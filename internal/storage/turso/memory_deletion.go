@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/MartinAndreev/conduit/internal/execution"
 	"github.com/MartinAndreev/conduit/internal/memory"
 	"github.com/MartinAndreev/conduit/internal/memory/deletion"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/internal/generated/table"
@@ -79,6 +80,38 @@ func (t memoryDeletionTx) ReadRecordDeletionFacts(ctx context.Context, recordID 
 	if err := rows.Err(); err != nil {
 		return deletion.RecordFacts{}, fmt.Errorf("iterate memory versions: %w", err)
 	}
+	if err := rows.Close(); err != nil {
+		return deletion.RecordFacts{}, fmt.Errorf("read memory versions: %w", err)
+	}
+	manifests, items, payloads, intents := table.ContextManifests, table.ContextManifestItems, table.ContextManifestPayloads, table.DispatchIntents
+	hasRecord := jet.EXISTS(jet.SELECT(jet.Int(1)).FROM(items).WHERE(
+		items.ManifestID.EQ(manifests.ID).AND(items.SourceIdentity.EQ(jet.String(recordID))),
+	))
+	query, args = jet.SELECT(manifests.ID, manifests.IntentID, manifests.PayloadHash, payloads.Status, intents.State, intents.Version).
+		FROM(manifests.
+			INNER_JOIN(payloads, payloads.ManifestID.EQ(manifests.ID)).
+			INNER_JOIN(intents, intents.ID.EQ(manifests.IntentID))).
+		WHERE(manifests.ProjectID.EQ(jet.String(record.ProjectID)).AND(hasRecord)).
+		ORDER_BY(manifests.ID).Sql()
+	rows, err = t.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return deletion.RecordFacts{}, fmt.Errorf("read manifest payloads: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var payload deletion.ManifestPayloadFacts
+		var intentState execution.IntentState
+		if err := rows.Scan(&payload.ManifestID, &payload.IntentID, &payload.PayloadHash, &payload.Status, &intentState, &payload.IntentVersion); err != nil {
+			return deletion.RecordFacts{}, fmt.Errorf("scan manifest payload: %w", ErrUndecodableMemoryRow)
+		}
+		if dispatchState, ok := execution.IntentDispatchState(intentState); ok {
+			payload.Dispatch = dispatchState
+		}
+		facts.Payloads = append(facts.Payloads, payload)
+	}
+	if err := rows.Err(); err != nil {
+		return deletion.RecordFacts{}, fmt.Errorf("iterate manifest payloads: %w", err)
+	}
 	return facts, nil
 }
 
@@ -87,6 +120,7 @@ func (t memoryDeletionTx) ReadRecordDeletionFacts(ctx context.Context, recordID 
 // and the caller's transaction rolls back.
 func (t memoryDeletionTx) DeleteRecordContent(ctx context.Context, d deletion.Deletion) error {
 	records, versions, sources, reviews, receipts := table.MemoryRecords, table.MemoryRecordVersions, table.MemorySources, table.MemoryReviews, table.ContextDeletionReceipts
+	manifests, payloads, intents := table.ContextManifests, table.ContextManifestPayloads, table.DispatchIntents
 	deletedAt := formatStoredTime(d.DeletedAt)
 	recordVersions := jet.SELECT(versions.ID).FROM(versions).WHERE(versions.RecordID.EQ(jet.String(d.RecordID)))
 
@@ -120,6 +154,32 @@ func (t memoryDeletionTx) DeleteRecordContent(ctx context.Context, d deletion.De
 		WHERE(reviews.Reason.IS_NOT_NULL().AND(reviews.VersionID.IN(recordVersions)))
 	if err := t.exec(ctx, "clear memory review reasons", clearReasons); err != nil {
 		return err
+	}
+	for _, payload := range d.Payloads {
+		belongsToProject := jet.EXISTS(jet.SELECT(jet.Int(1)).FROM(manifests).WHERE(
+			manifests.ID.EQ(payloads.ManifestID).
+				AND(manifests.ProjectID.EQ(jet.String(d.ProjectID))).
+				AND(manifests.IntentID.EQ(jet.String(payload.IntentID))),
+		))
+		clearPayload := payloads.UPDATE(payloads.Content, payloads.Status, payloads.RemovedAt).
+			SET(jet.NULL, jet.String(string(payload.Status)), jet.String(deletedAt)).
+			WHERE(payloads.ManifestID.EQ(jet.String(payload.ManifestID)).
+				AND(payloads.Status.EQ(jet.String(string(memory.PayloadPresent)))).
+				AND(belongsToProject))
+		if err := t.execExpecting(ctx, "clear context manifest payload", clearPayload, 1); err != nil {
+			return err
+		}
+		if payload.IntentEffect == memory.IntentInvalidate {
+			invalidate := intents.UPDATE(intents.State, intents.InvalidatedAt, intents.Version).
+				SET(jet.String(string(execution.StateInvalidated)), jet.String(deletedAt), intents.Version.ADD(jet.Int(1))).
+				WHERE(intents.ID.EQ(jet.String(payload.IntentID)).
+					AND(intents.ProjectID.EQ(jet.String(d.ProjectID))).
+					AND(intents.State.EQ(jet.String(string(execution.StateRecorded)))).
+					AND(intents.Version.EQ(jet.Int(payload.IntentVersion))))
+			if err := t.execExpecting(ctx, "invalidate dispatch intent", invalidate, 1); err != nil {
+				return err
+			}
+		}
 	}
 	for chunk := range slices.Chunk(d.Receipts, memoryIDChunk) {
 		insert := receipts.INSERT(receipts.ID, receipts.ProjectID, receipts.SubjectKind, receipts.SubjectID, receipts.ContentHash, receipts.DeletedAt)

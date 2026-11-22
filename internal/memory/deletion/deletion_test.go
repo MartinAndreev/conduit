@@ -207,3 +207,102 @@ func TestDeleteWithinUsesTheCallersTransaction(t *testing.T) {
 		t.Fatalf("error %v, reads %v", err, stale.readIDs)
 	}
 }
+
+func TestDeleteRecordRemovesManifestPayloadsByDispatchState(t *testing.T) {
+	facts := storedRecord()
+	facts.Payloads = []ManifestPayloadFacts{
+		{ManifestID: "m-recorded", IntentID: "i-recorded", IntentVersion: 1, PayloadHash: "ph1", Status: memory.PayloadPresent, Dispatch: memory.DispatchIntentRecorded},
+		{ManifestID: "m-unknown", IntentID: "i-unknown", IntentVersion: 2, PayloadHash: "ph2", Status: memory.PayloadPresent, Dispatch: memory.DispatchDeliveryUnknown},
+		{ManifestID: "m-delivered", IntentID: "i-delivered", IntentVersion: 3, PayloadHash: "ph3", Status: memory.PayloadPresent, Dispatch: memory.DispatchDelivered},
+		{ManifestID: "m-not-dispatched", IntentID: "i-not-dispatched", IntentVersion: 4, PayloadHash: "ph4", Status: memory.PayloadPresent, Dispatch: memory.DispatchNotDispatched},
+		{ManifestID: "m-already", IntentID: "i-already", IntentVersion: 5, PayloadHash: "ph5", Status: memory.PayloadRemovedBeforeDispatch, Dispatch: memory.DispatchNotDispatched},
+	}
+	store := &fakeStore{facts: facts}
+	got, err := Service{Store: store, NewID: sequentialIDs()}.DeleteRecord(context.Background(), humanRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPayloads := []PayloadRemoval{
+		{ManifestID: "m-recorded", IntentID: "i-recorded", IntentVersion: 1, Status: memory.PayloadRemovedBeforeDispatch, IntentEffect: memory.IntentInvalidate},
+		{ManifestID: "m-unknown", IntentID: "i-unknown", IntentVersion: 2, Status: memory.PayloadRemovedDeliveryUnknown, IntentEffect: memory.IntentForbidRetry},
+		{ManifestID: "m-delivered", IntentID: "i-delivered", IntentVersion: 3, Status: memory.PayloadRemovedAfterDelivery, IntentEffect: memory.IntentUnchanged},
+		{ManifestID: "m-not-dispatched", IntentID: "i-not-dispatched", IntentVersion: 4, Status: memory.PayloadRemovedBeforeDispatch, IntentEffect: memory.IntentUnchanged},
+	}
+	if got.Kind != memory.DeletionDelete || got.RecordVersion != 5 || !slices.Equal(got.Payloads, wantPayloads) {
+		t.Fatalf("result = %+v", got)
+	}
+	if len(store.deletions) != 1 || !slices.Equal(store.deletions[0].Payloads, wantPayloads) {
+		t.Fatalf("deletions = %+v", store.deletions)
+	}
+	utc := deletionTime.UTC()
+	wantReceipts := []memory.DeletionReceipt{
+		{ID: "deletion-1", ProjectID: "project", SubjectKind: memory.DeletionSubjectMemoryVersion, SubjectID: "v2", ContentHash: "h2", DeletedAt: utc},
+		{ID: "deletion-2", ProjectID: "project", SubjectKind: memory.DeletionSubjectMemoryVersion, SubjectID: "v3", ContentHash: "h3", DeletedAt: utc},
+		{ID: "deletion-3", ProjectID: "project", SubjectKind: memory.DeletionSubjectManifestPayload, SubjectID: "m-recorded", ContentHash: "ph1", DeletedAt: utc},
+		{ID: "deletion-4", ProjectID: "project", SubjectKind: memory.DeletionSubjectManifestPayload, SubjectID: "m-unknown", ContentHash: "ph2", DeletedAt: utc},
+		{ID: "deletion-5", ProjectID: "project", SubjectKind: memory.DeletionSubjectManifestPayload, SubjectID: "m-delivered", ContentHash: "ph3", DeletedAt: utc},
+		{ID: "deletion-6", ProjectID: "project", SubjectKind: memory.DeletionSubjectManifestPayload, SubjectID: "m-not-dispatched", ContentHash: "ph4", DeletedAt: utc},
+	}
+	if !slices.Equal(got.Receipts, wantReceipts) || !slices.Equal(store.deletions[0].Receipts, wantReceipts) {
+		t.Fatalf("receipts = %+v\nwant     = %+v", got.Receipts, wantReceipts)
+	}
+}
+
+func TestDeleteRecordRejectsInvalidPayloadFactsWithoutWriting(t *testing.T) {
+	valid := ManifestPayloadFacts{
+		ManifestID: "m1", IntentID: "i1", IntentVersion: 1, PayloadHash: "ph1",
+		Status: memory.PayloadPresent, Dispatch: memory.DispatchIntentRecorded,
+	}
+	for _, tc := range []struct {
+		name     string
+		payloads []ManifestPayloadFacts
+	}{
+		{"unknown status", []ManifestPayloadFacts{{ManifestID: "m1", IntentID: "i1", IntentVersion: 1, PayloadHash: "ph1", Status: "bogus", Dispatch: memory.DispatchIntentRecorded}}},
+		{"unknown dispatch", []ManifestPayloadFacts{{ManifestID: "m1", IntentID: "i1", IntentVersion: 1, PayloadHash: "ph1", Status: memory.PayloadPresent, Dispatch: "bogus"}}},
+		{"empty dispatch", []ManifestPayloadFacts{{ManifestID: "m1", IntentID: "i1", IntentVersion: 1, PayloadHash: "ph1", Status: memory.PayloadPresent}}},
+		{"already removed with unknown dispatch", []ManifestPayloadFacts{{ManifestID: "m1", IntentID: "i1", IntentVersion: 1, PayloadHash: "ph1", Status: memory.PayloadRemovedAfterDelivery, Dispatch: "bogus"}}},
+		{"empty manifest id", []ManifestPayloadFacts{{IntentID: "i1", IntentVersion: 1, PayloadHash: "ph1", Status: memory.PayloadPresent, Dispatch: memory.DispatchIntentRecorded}}},
+		{"empty intent id", []ManifestPayloadFacts{{ManifestID: "m1", IntentVersion: 1, PayloadHash: "ph1", Status: memory.PayloadPresent, Dispatch: memory.DispatchIntentRecorded}}},
+		{"empty payload hash", []ManifestPayloadFacts{{ManifestID: "m1", IntentID: "i1", IntentVersion: 1, Status: memory.PayloadPresent, Dispatch: memory.DispatchIntentRecorded}}},
+		{"non-positive intent version", []ManifestPayloadFacts{{ManifestID: "m1", IntentID: "i1", IntentVersion: 0, PayloadHash: "ph1", Status: memory.PayloadPresent, Dispatch: memory.DispatchIntentRecorded}}},
+		{"duplicate manifest id", []ManifestPayloadFacts{valid, valid}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := storedRecord()
+			facts.Payloads = tc.payloads
+			store := &fakeStore{facts: facts}
+			got, err := Service{Store: store, NewID: func(string) (string, error) { t.Fatal("receipt id drawn"); return "", nil }}.DeleteRecord(context.Background(), humanRequest())
+			if !errors.Is(err, ErrInvalidPayloadFacts) || got.Kind != "" || got.Receipts != nil || got.Payloads != nil {
+				t.Fatalf("result %+v, error %v", got, err)
+			}
+			if !errors.Is(store.callbackErr, ErrInvalidPayloadFacts) || len(store.deletions) != 0 {
+				t.Fatalf("callback %v, deletions %d", store.callbackErr, len(store.deletions))
+			}
+		})
+	}
+}
+
+func TestDeleteRecordRefusalIgnoresPayloads(t *testing.T) {
+	facts := storedRecord()
+	facts.Payloads = []ManifestPayloadFacts{{ManifestID: "m1", Status: "bogus"}}
+	store := &fakeStore{facts: facts}
+	request := humanRequest()
+	request.Actor = memory.ActorAgent
+	got, err := Service{Store: store, NewID: func(string) (string, error) { t.Fatal("receipt id drawn"); return "", nil }}.DeleteRecord(context.Background(), request)
+	if err != nil || got.Kind != memory.DeletionActorNotAllowed || got.Payloads != nil || len(store.deletions) != 0 {
+		t.Fatalf("result %+v, err %v, deletions %d", got, err, len(store.deletions))
+	}
+}
+
+func TestDeleteWithinRemovesPayloadsInCallersTransaction(t *testing.T) {
+	facts := storedRecord()
+	facts.Payloads = []ManifestPayloadFacts{{
+		ManifestID: "m1", IntentID: "i1", IntentVersion: 1, PayloadHash: "ph1",
+		Status: memory.PayloadPresent, Dispatch: memory.DispatchIntentRecorded,
+	}}
+	store := &fakeStore{facts: facts}
+	got, err := Service{Store: store, NewID: sequentialIDs()}.DeleteWithin(context.Background(), fakeTransaction{store}, humanRequest())
+	if err != nil || got.Kind != memory.DeletionDelete || len(got.Payloads) != 1 || got.Payloads[0].IntentEffect != memory.IntentInvalidate || len(got.Receipts) != 3 || store.transactions != 0 {
+		t.Fatalf("result %+v, err %v, transactions %d", got, err, store.transactions)
+	}
+}

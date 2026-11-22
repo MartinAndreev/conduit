@@ -1325,9 +1325,13 @@ outcome-а (`memory.DecidePayloadRemoval`):
 | intent-ът приключи без изпращане (`rejected`, `invalidated`) | payload-ът се трие; intent-ът не се променя | `removed_before_dispatch` |
 
 Вече премахнат payload е `already_removed`; непознат статус или dispatch
-състояние е `invalid_facts`. Засега е реализирано само правилото. Триенето на
-payload-ите, съдържали изтрития запис, и обезсилването на intent-а се свързват
-в задача 4.3; изтриването на запис (4.5) не пипа payload-ите.
+състояние е `invalid_facts` (проваля транзакцията без запис). Триенето на
+payload-ите, съдържали изтрития запис (`context_manifest_items`, включително
+`referenced` и по-стари версии на записа), записването на `manifest_payload`
+receipts и обезсилването на `recorded` intent-ите са вградени в
+`internal/memory/deletion` и `internal/storage/turso` в същата
+`BEGIN IMMEDIATE` транзакция (задача 4.3, 2026-11-22), включително през
+`DeleteWithin` при потвърждаване на одит предложение (5.5).
 
 Съпоставянето с dispatch intent-а (задача 2.1, `execution.IntentDispatchState`)
 е пълно: `recorded` → `intent_recorded`; `dispatching` и `unknown` →
