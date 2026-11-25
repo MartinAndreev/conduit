@@ -61,10 +61,15 @@ Conduit да поддържа **Antigravity** чрез собствения CLI 
 - **Комбиниран slug:** комбиниран `ModelID` от `models.availableModels` с празен `Variant` минава през `session/set_model`.
 - **`ProviderID`:** непразен `ProviderID` връща `capability_unsupported`, защото Antigravity няма `provider` config option.
 
+## Фаза 5 — Project Memory / `protected_paths` (2026-11-23)
+
+- **Launch:** `agy acp --sandbox --include-default-customizations=false` чрез `acp.LaunchPlan` с placeholder-нормализиран SHA-256 launch hash (`e693d5858f8cc4e8832685b8476ee6122b94a2562b3f7649b396fcab17c726ef`). Външен macOS `sandbox-exec` не се използва, защото `agy` пуска `run_command` във вътрешен Seatbelt и macOS отказва вложения `sandbox_apply`.
+- **Evidence (`specs/012-project-memory/evidence.md`):** live записи за `agy 1.5.13` на macOS (`darwin`) чрез `TestManualLiveProtectedPaths` (shell: `workspace_write=ok`, OS `Operation not permitted` за четене и запис в `~/.conduit`) и `TestManualLiveProtectedPathsFileTools` (`write_file` в workspace `ok`, `read_file` и `write_file` към `~/.conduit` отказани). `protected_paths` е `enforced` само за `(1.5.13, RecordedLaunchConfigHash, darwin)`; други версии, Linux и Windows остават `unknown`; всички native източници (`memory`, `instructions`, `mcp`, `hooks`) остават `possible`.
+
 ## Извън пакета
 
-- Ръчен live smoke тест в `internal/smoke/live` (Фаза 4).
-- Project Memory / `protected_paths` изолация (`spec 012`, `--sandbox` / `sandbox-exec`, `--include-default-customizations=false`) — `NativeContextEvidence` остава празно (`unknown`/`possible`) до реален тест (Фаза 5).
+- Ръчен live smoke тест `TestManualLiveHarness` в `internal/smoke/live` (Фаза 4; `TestManualLiveProtectedPaths` и `TestManualLiveProtectedPathsFileTools` са добавени за Фаза 5).
+- Side-effect / read-absence доказателство за native контекст източници (`memory`, `instructions`, `mcp`, `hooks`).
 - Turn steering, `session/resume`, интерактивни разрешения/въпроси, app/TUI/GUI wiring за избор на харнес.
 
 ## Приемане

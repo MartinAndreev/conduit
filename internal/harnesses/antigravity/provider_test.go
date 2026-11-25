@@ -21,8 +21,12 @@ import (
 func TestDescriptorLaunchesAntigravityACP(t *testing.T) {
 	descriptor := Descriptor()
 	if descriptor.ProviderName != "antigravity" || descriptor.AdapterVersion != adapterVersion ||
-		descriptor.Executable != "agy" || len(descriptor.Args) != 1 || descriptor.Args[0] != "acp" {
+		descriptor.Executable != "agy" || len(descriptor.Args) != 3 ||
+		descriptor.Args[0] != "acp" || descriptor.Args[1] != "--sandbox" || descriptor.Args[2] != "--include-default-customizations=false" {
 		t.Fatalf("descriptor = %+v", descriptor)
+	}
+	if descriptor.PlanLaunch == nil {
+		t.Fatal("antigravity descriptor must configure PlanLaunch")
 	}
 	if len(descriptor.Env) != 0 {
 		t.Fatalf("antigravity must inherit its environment unchanged: %v", descriptor.Env)
@@ -111,7 +115,7 @@ func TestOpenSessionAndTurnAgainstAntigravityFixture(t *testing.T) {
 	}
 	session := opened.Session
 	spec := launcher.spec
-	if spec.Path != "agy" || len(spec.Args) != 1 || spec.Args[0] != "acp" || spec.Dir != workspace || spec.Env != nil {
+	if spec.Path != "agy" || len(spec.Args) != 3 || spec.Args[0] != "acp" || spec.Args[1] != "--sandbox" || spec.Args[2] != "--include-default-customizations=false" || spec.Dir != workspace || spec.Env != nil {
 		t.Fatalf("launch spec = %+v", spec)
 	}
 	capabilities := session.Capabilities()

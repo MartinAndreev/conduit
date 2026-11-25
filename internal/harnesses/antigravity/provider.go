@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/acp"
+	"github.com/MartinAndreev/conduit/internal/harnesses/antigravity/rules"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
@@ -39,13 +40,14 @@ func (p *Provider) OpenSession(ctx context.Context, request provider.OpenSession
 // Descriptor is the Antigravity hook for the shared ACP client. Antigravity
 // inherits its credentials and cached CLI login from the environment, so no
 // environment entries are added. An agent that cannot switch to mode "auto"
-// fails OpenSession.
+// fails OpenSession. Sessions start `agy acp --sandbox
+// --include-default-customizations=false` with a launch hash bound to evidence.
 func Descriptor() acp.Descriptor {
 	return acp.Descriptor{
 		ProviderName:   providerName,
 		AdapterVersion: adapterVersion,
 		Executable:     executable,
-		Args:           []string{"acp"},
+		Args:           append([]string(nil), acpArguments...),
 		ParseVersion:   ParseVersion,
 		// Recorded live against agy 1.5.13 (2026-11-21): Antigravity exposes no
 		// provider selector (ProviderConfigID stays empty) and carries
@@ -56,8 +58,12 @@ func Descriptor() acp.Descriptor {
 		// (workspace edits and safe commands approved automatically; default
 		// mode would turn edits and commands into auto-rejected permission
 		// requests).
-		SessionSettings:     []acp.ConfigSetting{{ConfigID: "mode", Value: "auto"}},
-		CapabilityOverrides: capabilityOverrides,
+		SessionSettings:       []acp.ConfigSetting{{ConfigID: "mode", Value: "auto"}},
+		CapabilityOverrides:   capabilityOverrides,
+		NativeContextEvidence: rules.NativeContextEvidence(),
+		PlanLaunch: func(execPath, workspaceDir string) acp.LaunchPlan {
+			return planLaunch(execPath, workspaceDir, "")
+		},
 	}
 }
 

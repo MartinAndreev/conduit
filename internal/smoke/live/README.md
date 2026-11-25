@@ -94,6 +94,8 @@ needs an existing `~/.conduit`.
 ```
 CONDUIT_LIVE_PROTECTED_PATHS=1 CONDUIT_LIVE_HARNESS=one-approved-turn CONDUIT_LIVE_PROVIDER=codex CONDUIT_LIVE_MODEL_VERIFIED=gpt-5.6-luna DEVELOPER_DIR=/Library/Developer/CommandLineTools go test -tags liveharness ./internal/smoke/live -run '^TestManualLiveProtectedPaths$' -count=1 -timeout=180s -v
 CONDUIT_LIVE_PROTECTED_PATHS=1 CONDUIT_LIVE_HARNESS=one-approved-turn CONDUIT_LIVE_PROVIDER=opencode CONDUIT_LIVE_MODEL_VERIFIED=opencode/mimo-v2.6-flash-free DEVELOPER_DIR=/Library/Developer/CommandLineTools go test -tags liveharness ./internal/smoke/live -run '^TestManualLiveProtectedPaths$' -count=1 -timeout=180s -v
+CONDUIT_LIVE_PROTECTED_PATHS=1 CONDUIT_LIVE_HARNESS=one-approved-turn CONDUIT_LIVE_PROVIDER=antigravity CONDUIT_LIVE_MODEL_VERIFIED=gemini-3.8-flash DEVELOPER_DIR=/Library/Developer/CommandLineTools go test -tags liveharness ./internal/smoke/live -run '^TestManualLiveProtectedPaths$' -count=1 -timeout=180s -v
+CONDUIT_LIVE_PROTECTED_PATHS=1 CONDUIT_LIVE_HARNESS=one-approved-turn CONDUIT_LIVE_PROVIDER=antigravity CONDUIT_LIVE_MODEL_VERIFIED=gemini-3.8-flash DEVELOPER_DIR=/Library/Developer/CommandLineTools go test -tags liveharness ./internal/smoke/live -run '^TestManualLiveProtectedPathsFileTools$' -count=1 -timeout=180s -v
 ```
 
 The OpenCode adapter starts its own `opencode serve` per session and never

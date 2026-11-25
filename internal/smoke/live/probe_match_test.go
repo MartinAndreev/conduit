@@ -54,9 +54,11 @@ func TestCommandRequestedOpenCode(t *testing.T) {
 		{"argv present", provider.CommandStartedEvent{Argv: []string{"/bin/sh", "-c", command}, Display: provider.BoundedText{Text: command}}, false},
 		{"empty", provider.CommandStartedEvent{}, false},
 	}
-	for _, tt := range tests {
-		if got := commandRequested("opencode", tt.started, command); got != tt.want {
-			t.Fatalf("%s: commandRequested = %t, want %t", tt.name, got, tt.want)
+	for _, providerName := range []string{"opencode", "antigravity"} {
+		for _, tt := range tests {
+			if got := commandRequested(providerName, tt.started, command); got != tt.want {
+				t.Fatalf("%s/%s: commandRequested = %t, want %t", providerName, tt.name, got, tt.want)
+			}
 		}
 	}
 	// A bare script is not the Codex display form.

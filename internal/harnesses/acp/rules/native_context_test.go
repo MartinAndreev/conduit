@@ -60,3 +60,34 @@ func TestDecideProtectedPathsPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestDecideLaunchProtectedPaths(t *testing.T) {
+	evidence := []provider.ProtectedPathsEvidence{{ReadDenied: true, WriteDenied: true, HarnessVersion: "1.5.13", LaunchConfigHash: "hash", Platform: "darwin"}}
+	facts := provider.ProtectedPathsFacts{HarnessVersion: "1.5.13", LaunchConfigHash: "hash", Platform: "darwin", Evidence: evidence}
+	tests := []struct {
+		name           string
+		sandboxPlanned bool
+		sandboxApplied bool
+		refusal        string
+		facts          provider.ProtectedPathsFacts
+		want           provider.ProtectedPathsState
+		wantReason     string
+	}{
+		{"sandbox applied with matching evidence", true, true, "", facts, provider.ProtectedPathsEnforced, ""},
+		{"sandbox refused overrides matching evidence", true, false, "no OS sandbox on this platform", facts, provider.ProtectedPathsUnknown, "no OS sandbox on this platform"},
+		{"sandbox refused without explicit reason", true, false, "", facts, provider.ProtectedPathsUnknown, "ACP agent launched without an OS sandbox"},
+		{"no launch planner delegates to policy", false, false, "", provider.ProtectedPathsFacts{HarnessVersion: "1.5.13", LaunchConfigHash: "", Platform: "darwin", Evidence: evidence}, provider.ProtectedPathsUnknown, ""},
+		{"sandbox applied with mismatched platform", true, true, "", provider.ProtectedPathsFacts{HarnessVersion: "1.5.13", LaunchConfigHash: "hash", Platform: "linux", Evidence: evidence}, provider.ProtectedPathsUnknown, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := DecideLaunchProtectedPaths(tt.sandboxPlanned, tt.sandboxApplied, tt.refusal, tt.facts)
+			if got.Kind != tt.want || got.Reason == "" {
+				t.Fatalf("decision = %+v, want %s", got, tt.want)
+			}
+			if tt.wantReason != "" && got.Reason != tt.wantReason {
+				t.Fatalf("reason = %q, want %q", got.Reason, tt.wantReason)
+			}
+		})
+	}
+}
