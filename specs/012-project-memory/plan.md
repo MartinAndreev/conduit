@@ -13,11 +13,11 @@ Dispatch intent-ът е библиотечен slice (2.1, 2026-11-16); паме
 
 ## Блокери
 
-1. **Turso пакетите не се линкват на тази машина.** Причина (2026-11-10):
-   `xcode-select` сочи Xcode 26.6, чийто linker не чете MacOSX 27.0 SDK-а от
-   Command Line Tools. Заобикаляне: `DEVELOPER_DIR=/Library/Developer/CommandLineTools`
-   пред Go командите; с него целият `go test ./...` минава. Постоянна поправка:
-   Xcode 27 (Martin).
+1. ~~Turso пакетите не се линкват на тази машина~~ (2026-11-26): Xcode 27.2 е
+   инсталиран и `go test ./internal/storage/turso/` линква и минава без
+   `DEVELOPER_DIR`. За машини с по-стар Xcode (< 27) и Command Line Tools SDK
+   27 е добавено автоматично заобикаляне в `scripts/macos-toolchain-env.sh`
+   (ползвано от `scripts/go.sh` и `scripts/start-tui.sh`).
 2. ~~Схемата няма миграции~~: решено със 3.1 (адитивна миграция 1 → 2).
 3. ~~Няма dispatch процедура и intent запис~~: решено като библиотечен slice в
    2.1 (2026-11-16): `DispatchStartTurn`, `DispatchSteer` и атомарният port.
@@ -31,7 +31,7 @@ Dispatch intent-ът е библиотечен slice (2.1, 2026-11-16); паме
 
 | # | Задача | Проверка |
 | --- | --- | --- |
-| 0.1 | Поправка на toolchain-а, извън репото (Martin). Заобикаляне с `DEVELOPER_DIR` (блокер 1); постоянната поправка е Xcode 27 | `go test ./internal/storage/turso/` линква и минава |
+| 0.1 | ✅ Поправка на toolchain-а (2026-11-26): Xcode 27.2 линква `internal/storage/turso` без `DEVELOPER_DIR`; добавено заобикаляне в `scripts/macos-toolchain-env.sh` и `scripts/go.sh` за по-стар Xcode + CLT SDK 27 | `go test ./internal/storage/turso/` и `./scripts/go.sh test ./...` минават |
 | 0.2 | ✅ Проба: FTS, `LIKE`, `lower()` върху кирилица в Turso (2026-11-10) | резултатът е записан в спека |
 
 ### 1. Етап 0 — native контекст и защитени директории
@@ -69,7 +69,7 @@ Dispatch intent-ът е библиотечен slice (2.1, 2026-11-16); паме
 | --- | --- |
 | 4.1 | ✅ Redaction на входа: отчети, записи, рендериране; политика с версия (`redaction.PolicyVersion` 1) |
 | 4.2 | ✅ `ComposeContext` с explicit sources, локално търсене и проверка за остаряване, с повторна проверка при commit. Налага максималния размер на входа преди redaction и пренася находките от оригиналния материал: повторна redaction на маскиран текст не дава находки. Правилото за повторната проверка (`DecideManifestRecheck`) е готово; извикването му при commit е част от 4.3 |
-| 4.3 | Вграждане в dispatch, с тест за срив между manifest и intent; изисква 3.3, 4.1, 4.2, 4.4 и етап 0. Включва и премахването на payload-ите при изтриване (`memory.DecidePayloadRemoval`, обезсилване на intent-а), преместено от 4.5. Готово в 2.1 (2026-11-16): manifest, payload и intent се записват атомарно (manifest и intent в една транзакция, затова срив между тях няма); повторната проверка при commit; границата на `context_manifest_payloads.content` (1 MiB); пълното съпоставяне `execution.IntentDispatchState` и `not_dispatched`. Готово (2026-11-22): триенето на `context_manifest_payloads`, `manifest_payload` receipts и атомарното обезсилване на `recorded` dispatch intent-и при изтриване на запис (`DeleteRecord` и `DeleteWithin` при 5.5). Остава: вграждането на `ComposeContext` и workspace reader-а в реален flow |
+| 4.3 | Вграждане в dispatch, с тест за срив между manifest и intent; изисква 3.3, 4.1, 4.2, 4.4 и етап 0. Включва и премахването на payload-ите при изтриване (`memory.DecidePayloadRemoval`, обезсилване на intent-а), преместено от 4.5. Готово в 2.1 (2026-11-16): manifest, payload и intent се записват атомарно (manifest и intent в една транзакция, затова срив между тях няма); повторната проверка при commit; границата на `context_manifest_payloads.content` (1 MiB); пълното съпоставяне `execution.IntentDispatchState` и `not_dispatched`. Готово (2026-11-22): триенето на `context_manifest_payloads`, `manifest_payload` receipts и атомарното обезсилване на `recorded` dispatch intent-и при изтриване на запис (`DeleteRecord` и `DeleteWithin` при 5.5). Готово (2026-11-26, bounded application slice — решения на Martin): `internal/app/execution` (`StartTurn`, `Steer`, `PreviewContext`), чисти правила `DecideNativeContextReserve`, `DecideMemoryDispatchMode` и `DecideRecomposeRetry` (до 3 опита с нов маркер, `recompose_exhausted`), `(*turso.Store).ReadExistingIntent` за идемпотентно повторение чрез `MemoryInputStored`, и интеграционни тестове с реална Turso база и `memoryinfra.WorkspaceSnapshots`. Остава (отделен slice по spec 003): CLI, `OpenSession`/lifecycle и recovery |
 | 4.4 | ✅ Рендериране в `InputPart` с еднократен маркер |
 | 4.5 | ✅ Изтриване: tombstone, receipts (2026-11-11). `DecideRecordDeletion`, `DecidePayloadRemoval`, `internal/memory/deletion`, Turso адаптер; граници на `context_*` колоните. Премахването на payload-ите е преместено в 4.3 |
 

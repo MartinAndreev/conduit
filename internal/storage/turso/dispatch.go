@@ -25,6 +25,12 @@ import (
 // manifest and payload, the claim and the settlement.
 func (s *Store) Dispatch() dispatch.Store { return dispatchStore{db: s.db} }
 
+// ReadExistingIntent reads the stored request and manifest hashes of one
+// dispatch intent, if any.
+func (s *Store) ReadExistingIntent(ctx context.Context, id execution.IntentID) (execution.ExistingIntent, bool, error) {
+	return dispatchTx{db: s.db}.ReadExistingIntent(ctx, id)
+}
+
 var _ dispatch.Store = dispatchStore{}
 
 type dispatchStore struct{ db *sql.DB }
