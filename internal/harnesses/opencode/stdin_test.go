@@ -111,7 +111,7 @@ func openEOFSession(t *testing.T, launcher processruntime.Launcher) (provider.Se
 	t.Helper()
 	assignment := provider.AssignmentRef{AssignmentID: "fixture", Revision: 1}
 	contract := provider.ResultContractRef{Requested: provider.SchemaNone}
-	opened, err := New(Config{Control: &fakeControl{}, Launcher: launcher}).OpenSession(context.Background(), provider.OpenSessionRequest{Assignment: assignment, Workspace: provider.WorkspaceBinding{Path: t.TempDir(), Writable: true}, Model: provider.ModelSelection{ProviderID: "fixture", ModelID: "fixture"}, ResultContract: contract, PermissionMode: provider.PermissionDeny})
+	opened, err := New(withFakeServer(Config{Control: &fakeControl{}, Launcher: launcher})).OpenSession(context.Background(), provider.OpenSessionRequest{Assignment: assignment, Workspace: provider.WorkspaceBinding{Path: t.TempDir(), Writable: true}, Model: provider.ModelSelection{ProviderID: "fixture", ModelID: "fixture"}, ResultContract: contract, PermissionMode: provider.PermissionDeny})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestStdinCloseCleanupFailureIsBoundedAndRetainsOwnership(t *testing.T) {
 		deadline := time.Now().Add(time.Second)
 		for {
 			s.mu.Lock()
-			reaped := s.process == nil
+			reaped := s.client == nil
 			s.mu.Unlock()
 			if reaped {
 				return
@@ -249,7 +249,7 @@ func TestStdinCloseCleanupFailureIsBoundedAndRetainsOwnership(t *testing.T) {
 		t.Fatalf("cleanup causes lost: %v", err)
 	}
 	s.mu.Lock()
-	retained := s.process == proc && s.turn.Present && s.deliveryUnknown && s.state == provider.SessionLost
+	retained := s.client != nil && s.client.proc == proc && s.turn.Present && s.deliveryUnknown && s.state == provider.SessionLost
 	s.mu.Unlock()
 	if !retained {
 		t.Fatal("unreaped owned process or uncertainty discarded")

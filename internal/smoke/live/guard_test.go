@@ -11,6 +11,8 @@ func TestGate(t *testing.T) {
 		{"absent", nil, false},
 		{"codex", map[string]string{"CONDUIT_LIVE_HARNESS": "one-approved-turn", "CONDUIT_LIVE_PROVIDER": "codex", "CONDUIT_LIVE_MODEL_VERIFIED": "gpt-5.6-luna"}, true},
 		{"opencode", map[string]string{"CONDUIT_LIVE_HARNESS": "one-approved-turn", "CONDUIT_LIVE_PROVIDER": "opencode", "CONDUIT_LIVE_MODEL_VERIFIED": "opencode/mimo-v2.6-flash-free"}, true},
+		{"antigravity", map[string]string{"CONDUIT_LIVE_HARNESS": "one-approved-turn", "CONDUIT_LIVE_PROVIDER": "antigravity", "CONDUIT_LIVE_MODEL_VERIFIED": "gemini-3.8-flash"}, true},
+		{"antigravity-wrong-model", map[string]string{"CONDUIT_LIVE_HARNESS": "one-approved-turn", "CONDUIT_LIVE_PROVIDER": "antigravity", "CONDUIT_LIVE_MODEL_VERIFIED": "gemini-4-neon"}, false},
 		{"wrong-model", map[string]string{"CONDUIT_LIVE_HARNESS": "one-approved-turn", "CONDUIT_LIVE_PROVIDER": "codex", "CONDUIT_LIVE_MODEL_VERIFIED": "gpt-6.1-sol"}, false},
 		{"missing-model", map[string]string{"CONDUIT_LIVE_HARNESS": "one-approved-turn", "CONDUIT_LIVE_PROVIDER": "codex"}, false},
 	}

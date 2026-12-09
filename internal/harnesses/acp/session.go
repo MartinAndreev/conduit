@@ -43,6 +43,7 @@ type session struct {
 	adapter      *Adapter
 	config       Config
 	descriptor   Descriptor
+	launch       LaunchPlan
 	ref          provider.SessionRef
 	workspace    string
 	capabilities provider.CapabilitySnapshot
@@ -91,6 +92,10 @@ func (s *session) Ref() provider.SessionRef { return s.ref }
 // Capabilities is fixed when OpenSession returns.
 func (s *session) Capabilities() provider.CapabilitySnapshot { return s.capabilities }
 
+// LaunchConfigHash returns the placeholder-normalized launch hash of the
+// session's started agent process (empty when no launch planner was set).
+func (s *session) LaunchConfigHash() string { return s.launch.ConfigHash }
+
 func (s *session) startTransport() {
 	s.rpc = newRPCClient(s.process, s.config.MaxLineBytes)
 	s.rpc.callbackGrace = s.config.StopGrace
@@ -138,7 +143,7 @@ func (s *session) open(ctx context.Context, request provider.OpenSessionRequest)
 	if err != nil {
 		return err
 	}
-	s.capabilities = s.adapter.capabilities(request.Model, facts, s.config.Now())
+	s.capabilities = s.adapter.capabilities(request.Model, facts, s.launch, s.config.Now())
 	created, err := s.newNativeSession(ctx, request.RequestID)
 	if err != nil {
 		return err

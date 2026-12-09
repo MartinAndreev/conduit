@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,11 +19,13 @@ import (
 )
 
 type scriptedLauncher struct {
-	mu       sync.Mutex
-	spec     processruntime.Spec
-	requests []map[string]any
-	starts   int
-	proc     *scriptedProcess
+	// userAgent, when set before Start, is returned by initialize.
+	userAgent string
+	mu        sync.Mutex
+	spec      processruntime.Spec
+	requests  []map[string]any
+	starts    int
+	proc      *scriptedProcess
 }
 
 func (l *scriptedLauncher) Start(spec processruntime.Spec) (processruntime.Process, error) {
@@ -73,6 +76,10 @@ func (l *scriptedLauncher) serve(proc *scriptedProcess) {
 		}
 		var result any = map[string]any{}
 		switch request["method"] {
+		case "initialize":
+			if l.userAgent != "" {
+				result = map[string]any{"userAgent": l.userAgent}
+			}
 		case "thread/start":
 			result = map[string]any{"thread": map[string]any{"id": "native-thread-1"}}
 		case "turn/start":
@@ -238,7 +245,7 @@ func TestAdapterOpenStartSteerAndCloseAgainstScriptedAppServer(t *testing.T) {
 	if calls := launcher.proc.finalizes.Load(); calls != 1 {
 		t.Fatalf("Close finalized %d times, want once", calls)
 	}
-	if launcher.spec.Path != "/test/codex" || len(launcher.spec.Args) != 1 || launcher.spec.Args[0] != "app-server" {
+	if launcher.spec.Path != "/test/codex" || !slices.Equal(launcher.spec.Args, launchArguments(projectRootsWrite)) {
 		t.Fatalf("launch spec = %#v", launcher.spec)
 	}
 }

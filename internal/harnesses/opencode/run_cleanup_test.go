@@ -18,7 +18,7 @@ import (
 func runEndingSession(t *testing.T, launcher *fakeLauncher, config Config) (*fakeProcess, provider.SessionState) {
 	t.Helper()
 	config.Control, config.Launcher = &fakeControl{}, launcher
-	adapter := New(config)
+	adapter := New(withFakeServer(config))
 	assignment := provider.AssignmentRef{ProjectID: "p", RunID: "r", AttemptID: "a", AssignmentID: "x", Revision: 1}
 	contract := provider.ResultContractRef{Requested: provider.SchemaNone}
 	opened, err := adapter.OpenSession(context.Background(), provider.OpenSessionRequest{Assignment: assignment, Workspace: provider.WorkspaceBinding{Path: "/work", Writable: true}, Model: provider.ModelSelection{ProviderID: "opencode", ModelID: "m"}, ResultContract: contract, PermissionMode: provider.PermissionDeny})
@@ -67,10 +67,10 @@ func TestFailedRunKillsOwnedGroupOnce(t *testing.T) {
 	}
 }
 
-func TestCleanRunExitDoesNotKill(t *testing.T) {
+func TestCleanRunExitKillsOwnedGroupOnce(t *testing.T) {
 	proc, state := runEndingSession(t, &fakeLauncher{output: "", delay: time.Millisecond}, Config{})
-	if state != provider.SessionIdleObserved || proc.kills.Load() != 0 {
-		t.Fatalf("state = %s kills = %d", state, proc.kills.Load())
+	if state != provider.SessionIdleObserved || proc.kills.Load() != 1 {
+		t.Fatalf("state = %s kills = %d, want idle_observed and 1 kill", state, proc.kills.Load())
 	}
 }
 
@@ -138,7 +138,7 @@ func (p *heldRunProcess) Wait() processruntime.Result {
 
 func startHeldRun(t *testing.T, launcher *heldRunLauncher) (provider.Session, provider.EventStream) {
 	t.Helper()
-	adapter := New(Config{Control: &fakeControl{}, Launcher: launcher})
+	adapter := New(withFakeServer(Config{Control: &fakeControl{}, Launcher: launcher}))
 	assignment := provider.AssignmentRef{ProjectID: "p", RunID: "r", AttemptID: "a", AssignmentID: "x", Revision: 1}
 	contract := provider.ResultContractRef{Requested: provider.SchemaNone}
 	opened, err := adapter.OpenSession(context.Background(), provider.OpenSessionRequest{Assignment: assignment, Workspace: provider.WorkspaceBinding{Path: "/work", Writable: true}, Model: provider.ModelSelection{ProviderID: "opencode", ModelID: "m"}, ResultContract: contract, PermissionMode: provider.PermissionDeny})
@@ -196,16 +196,14 @@ func TestFailedRootExitWithOnlyStderrHeldKillsGroup(t *testing.T) {
 	}
 }
 
-// A clean root exit kills nothing (the group may hold a process meant to
-// outlive the client); the observation ends when the pipes end. readRun
-// joins the root-exit watch before its final events, so the kill count is
-// final once the idle event arrives.
-func TestCleanRootExitWithHeldStdoutDoesNotKill(t *testing.T) {
+// A clean root exit kills the run client's own process group (the session's
+// server runs in a separate group), so a descendant holding stdout is
+// terminated and the turn ends idle once the pipes close.
+func TestCleanRootExitWithHeldStdoutKillsGroup(t *testing.T) {
 	launcher := &heldRunLauncher{rootExit: 0}
 	_, stream := startHeldRun(t, launcher)
-	launcher.last.releasePipes()
 	receiveRunEnd(t, stream, provider.SessionIdleObserved)
-	if kills := launcher.last.kills.Load(); kills != 0 {
-		t.Fatalf("clean root exit killed the group %d times", kills)
+	if kills := launcher.last.kills.Load(); kills != 1 {
+		t.Fatalf("clean root exit killed the group %d times, want 1", kills)
 	}
 }

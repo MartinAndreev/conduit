@@ -19,7 +19,7 @@ func TestControlCommandReleaseFailureFailsCommand(t *testing.T) {
 	reapErr := errors.New("reap failed")
 	launcher := &fakeLauncher{output: "{}", delay: time.Millisecond, finalizeErr: reapErr}
 	control := &cliControl{executable: "opencode", launcher: launcher}
-	_, sent, err := control.run(context.Background(), "/work", "session", "list")
+	_, sent, err := control.run(context.Background(), testEndpoint, "/work", "session", "list")
 	if !sent || !errors.Is(err, errControlCleanup) || !errors.Is(err, reapErr) {
 		t.Fatalf("run = sent %v, %v; want the release failure", sent, err)
 	}
@@ -34,7 +34,7 @@ func TestControlCommandReleaseIsBoundedByCallerContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, sent, err := control.run(ctx, "/work", "session", "list")
+	_, sent, err := control.run(ctx, testEndpoint, "/work", "session", "list")
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		t.Fatalf("pending release blocked the command for %s", elapsed)
 	}
@@ -50,12 +50,15 @@ func TestControlCommandCancellationRegistersFinalization(t *testing.T) {
 	control := &cliControl{executable: "opencode", launcher: launcher}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	_, sent, err := control.run(ctx, "/work", "session", "list")
+	_, sent, err := control.run(ctx, testEndpoint, "/work", "session", "list")
 	if !sent || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("run = sent %v, %v; want cancellation", sent, err)
 	}
-	if kills, calls := launcher.last.kills.Load(), launcher.last.finalizes.Load(); kills != 1 || calls != 1 {
-		t.Fatalf("kills = %d, Finalize calls = %d, want one each", kills, calls)
+	// The command's cleanup owner registers finalization right after its
+	// kill and then waits for its outcome; Finalize is idempotent, so it may
+	// be called more than once.
+	if kills, calls := launcher.last.kills.Load(), launcher.last.finalizes.Load(); kills != 1 || calls == 0 {
+		t.Fatalf("kills = %d, Finalize calls = %d, want one kill and finalization", kills, calls)
 	}
 }
 
@@ -99,6 +102,8 @@ type heldPipeControlProcess struct {
 	stdin, stdout, stderr *closeRecorder
 	kills                 atomic.Int32
 	finalizes             atomic.Int32
+	// finalizeErr is a failed release.
+	finalizeErr error
 }
 
 type closeRecorder struct {
@@ -126,7 +131,7 @@ func (*heldPipeControlProcess) TreeKillSupported() bool { return true }
 func (p *heldPipeControlProcess) KillTree() error       { p.kills.Add(1); return nil }
 func (p *heldPipeControlProcess) Finalize(context.Context) error {
 	p.finalizes.Add(1)
-	return nil
+	return p.finalizeErr
 }
 func (p *heldPipeControlProcess) Wait() processruntime.Result {
 	<-p.stdout.closed
@@ -149,15 +154,15 @@ func TestControlCommandCancellationClosesPipesHeldByEscapedDescendant(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, sent, err := control.run(ctx, "/work", "session", "list")
+	_, sent, err := control.run(ctx, testEndpoint, "/work", "session", "list")
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("cancelled command returned after %s", elapsed)
 	}
 	if !sent || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("run = sent %v, %v; want cancellation", sent, err)
 	}
-	if proc.kills.Load() != 1 || proc.finalizes.Load() != 1 {
-		t.Fatalf("kills = %d, Finalize calls = %d, want one each", proc.kills.Load(), proc.finalizes.Load())
+	if proc.kills.Load() != 1 || proc.finalizes.Load() == 0 {
+		t.Fatalf("kills = %d, Finalize calls = %d, want one kill and finalization", proc.kills.Load(), proc.finalizes.Load())
 	}
 	for name, pipe := range map[string]*closeRecorder{"stdin": proc.stdin, "stdout": proc.stdout, "stderr": proc.stderr} {
 		select {

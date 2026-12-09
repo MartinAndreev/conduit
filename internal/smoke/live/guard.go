@@ -28,6 +28,10 @@ func CheckGate(lookup func(string) (string, bool)) (string, error) {
 		if model == "opencode/mimo-v2.6-flash-free" {
 			return selected, nil
 		}
+	case "antigravity":
+		if model == "gemini-3.8-flash" {
+			return selected, nil
+		}
 	}
 	return "", ErrDisabled
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/harnesses/opencode/rules"
 	processruntime "github.com/MartinAndreev/conduit/internal/process"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
@@ -32,7 +33,12 @@ var workspacePermissionRules = []struct{ action, effect string }{
 type cliControl struct {
 	executable string
 	launcher   processruntime.Launcher
+	// stopGrace bounds the cleanup wait of a cancelled command; zero uses
+	// defaultControlStopGrace.
+	stopGrace time.Duration
 }
+
+const defaultControlStopGrace = 2 * time.Second
 
 func (c *cliControl) CreateSession(ctx context.Context, request CreateSessionRequest) (CreateSessionResult, bool, error) {
 	payload := struct {
@@ -61,7 +67,7 @@ func (c *cliControl) CreateSession(ctx context.Context, request CreateSessionReq
 		}{Action: rule.action, Resource: "*", Effect: rule.effect})
 	}
 	raw, _ := json.Marshal(payload)
-	out, sent, err := c.call(ctx, request.Directory, "api", "session.create", "--data", string(raw))
+	out, sent, err := c.call(ctx, request.Server, request.Directory, "api", "session.create", "--data", string(raw))
 	if err != nil {
 		return CreateSessionResult{}, sent, err
 	}
@@ -78,6 +84,9 @@ func (c *cliControl) CreateSession(ctx context.Context, request CreateSessionReq
 	if json.Unmarshal(out, &response) != nil || response.Data.ID == "" {
 		return CreateSessionResult{}, true, errors.New("invalid session.create response")
 	}
+	if request.Server.carriesSecret(string(response.Data.ID)) {
+		return CreateSessionResult{}, true, errSecretInNativeID
+	}
 	observed := provider.ModelSelection{ProviderID: response.Data.Model.ProviderID, ModelID: response.Data.Model.ID, Variant: response.Data.Model.Variant}
 	return CreateSessionResult{SessionID: response.Data.ID, Model: observed, ModelVerified: observed.ProviderID != "" && observed.ModelID != ""}, true, nil
 }
@@ -88,7 +97,7 @@ func (c *cliControl) Prompt(ctx context.Context, request PromptRequest) (PromptR
 		Text     string `json:"text"`
 		Delivery string `json:"delivery"`
 	}{request.MessageID, request.Text, request.Delivery})
-	out, sent, err := c.call(ctx, request.Directory, "api", "session.prompt", "--param", "sessionID="+string(request.SessionID), "--data", string(raw))
+	out, sent, err := c.call(ctx, request.Server, request.Directory, "api", "session.prompt", "--param", "sessionID="+string(request.SessionID), "--data", string(raw))
 	if err != nil {
 		return PromptResult{}, sent, err
 	}
@@ -101,7 +110,28 @@ func (c *cliControl) Prompt(ctx context.Context, request PromptRequest) (PromptR
 	if json.Unmarshal(out, &response) != nil || response.Data == nil || response.Data.ID == "" || (response.Data.SessionID != "" && response.Data.SessionID != request.SessionID) {
 		return PromptResult{}, true, errors.New("invalid session.prompt response")
 	}
+	if request.Server.carriesSecret(string(response.Data.ID)) {
+		return PromptResult{}, true, errSecretInNativeID
+	}
 	return PromptResult{Accepted: true, ReceiptID: response.Data.ID}, true, nil
+}
+
+// ServerInfo is the read-only query step for the session's own server's
+// server.info. Only version, pid and urls are decoded.
+func (c *cliControl) ServerInfo(ctx context.Context, request ServerInfoRequest) (ServerInfoObservation, error) {
+	out, err := c.read(ctx, request.Server, request.Directory, "api", "server.info")
+	if err != nil {
+		return ServerInfoObservation{}, err
+	}
+	var response struct {
+		Version string   `json:"version"`
+		PID     int      `json:"pid"`
+		URLs    []string `json:"urls"`
+	}
+	if !out.succeeded || json.Unmarshal(out.stdout, &response) != nil {
+		return ServerInfoObservation{}, errors.New("OpenCode server.info failed")
+	}
+	return ServerInfoObservation{Version: response.Version, PID: response.PID, URLs: response.URLs}, nil
 }
 
 // QuerySteerDelivery is the named native query step for an unresolved steer.
@@ -184,7 +214,7 @@ func (c *cliControl) scanHistoryForMessage(ctx context.Context, query SteerDeliv
 		} else {
 			args = append(args, "--param", "cursor="+cursor)
 		}
-		out, err := c.read(ctx, query.Directory, args...)
+		out, err := c.read(ctx, query.Server, query.Directory, args...)
 		if err != nil {
 			return false, false, err
 		}
@@ -217,7 +247,7 @@ func (c *cliControl) scanHistoryForMessage(ctx context.Context, query SteerDeliv
 }
 
 func (c *cliControl) queryMessageInHistory(ctx context.Context, query SteerDeliveryQuery) (bool, error) {
-	out, err := c.read(ctx, query.Directory, "api", "session.message.get", "--param", "sessionID="+string(query.SessionID), "--param", "messageID="+query.MessageID)
+	out, err := c.read(ctx, query.Server, query.Directory, "api", "session.message.get", "--param", "sessionID="+string(query.SessionID), "--param", "messageID="+query.MessageID)
 	if err != nil {
 		return false, err
 	}
@@ -243,7 +273,7 @@ func (c *cliControl) queryMessageInHistory(ctx context.Context, query SteerDeliv
 }
 
 func (c *cliControl) queryMessageInInbox(ctx context.Context, query SteerDeliveryQuery) (bool, error) {
-	out, err := c.read(ctx, query.Directory, "api", "session.inbox.list", "--param", "sessionID="+string(query.SessionID))
+	out, err := c.read(ctx, query.Server, query.Directory, "api", "session.inbox.list", "--param", "sessionID="+string(query.SessionID))
 	if err != nil {
 		return false, err
 	}
@@ -272,13 +302,13 @@ type commandOutput struct {
 
 // read runs a read-only control command. It fails only when the command
 // could not run to completion; a nonzero exit is reported in the output.
-func (c *cliControl) read(ctx context.Context, dir string, args ...string) (commandOutput, error) {
-	out, _, err := c.run(ctx, dir, args...)
+func (c *cliControl) read(ctx context.Context, server ServerEndpoint, dir string, args ...string) (commandOutput, error) {
+	out, _, err := c.run(ctx, server, dir, args...)
 	return out, err
 }
 
-func (c *cliControl) call(ctx context.Context, dir string, args ...string) ([]byte, bool, error) {
-	out, sent, err := c.run(ctx, dir, args...)
+func (c *cliControl) call(ctx context.Context, server ServerEndpoint, dir string, args ...string) ([]byte, bool, error) {
+	out, sent, err := c.run(ctx, server, dir, args...)
 	if err != nil {
 		return nil, sent, err
 	}
@@ -288,13 +318,17 @@ func (c *cliControl) call(ctx context.Context, dir string, args ...string) ([]by
 	return out.stdout, true, nil
 }
 
-// run starts one owned control command, drains both pipes and waits for it.
-// sent is false only when the command never started.
-func (c *cliControl) run(ctx context.Context, dir string, args ...string) (commandOutput, bool, error) {
+// run starts one owned control command against the session's own server,
+// drains both pipes and waits for it. args starts with the subcommand; the
+// server flags follow it. sent is false only when the command never started.
+func (c *cliControl) run(ctx context.Context, server ServerEndpoint, dir string, args ...string) (commandOutput, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return commandOutput{}, false, err
 	}
-	proc, err := c.launcher.Start(processruntime.Spec{Path: c.executable, Args: args, Dir: dir})
+	if !server.usable() {
+		return commandOutput{}, false, errNoServer
+	}
+	proc, err := c.launcher.Start(clientSpec(c.executable, server, dir, args[0], args[1:]...))
 	if err != nil {
 		return commandOutput{}, false, err
 	}
@@ -303,42 +337,98 @@ func (c *cliControl) run(ctx context.Context, dir string, args ...string) (comma
 	wg.Add(2)
 	go func() { defer wg.Done(); _, _ = io.Copy(&stdout, proc.Stdout()) }()
 	go func() { defer wg.Done(); _, _ = io.Copy(&stderr, proc.Stderr()) }()
+	drained := make(chan struct{})
+	go func() { wg.Wait(); close(drained) }()
+	// One cleanup owner per command; it is used only when the caller stops
+	// waiting (its kill is then the last signal and it finalizes), and then
+	// stays observable if the cleanup does not finish. Wrapping Stdin lets
+	// the normal completion path await CleanupOwner's asynchronous stdin close
+	// via a channel without polling or modifying internal/process.
+	wrapped, stdinSig := wrapControlStdin(proc)
+	owner := processruntime.NewCleanupOwnerWithDrain(wrapped, drained)
 	done := make(chan processruntime.Result, 1)
-	go func() { result := proc.Wait(); wg.Wait(); done <- result }()
+	go func() { result := proc.Wait(); <-drained; done <- result }()
 	select {
 	case <-ctx.Done():
-		_ = proc.KillTree()
-		// The kill was the last signal: finalization is registered at once,
-		// independently of the pipes; the process releases the root once it
-		// exited. The parent's pipe ends are closed independently of Wait, so
-		// the copy workers and Wait end even when a descendant outside the
-		// group keeps its ends; the closes run in their own goroutine, so a
-		// slow close cannot extend the caller's wait.
-		processruntime.RequestFinalize(proc)
-		go func() {
-			_ = proc.Stdin().Close()
-			_ = proc.Stdout().Close()
-			_ = proc.Stderr().Close()
-		}()
-		return commandOutput{}, true, ctx.Err()
+		return commandOutput{}, true, errors.Join(ctx.Err(), c.abandon(owner, proc.TreeKillSupported()))
 	case result := <-done:
 		// A finished command is released within the caller's context and the
 		// cleanup budget; past that the process keeps ownership of the
 		// release, and the unconfirmed release fails the command.
 		finalizeCtx, cancel := context.WithTimeout(ctx, controlCleanupBudget)
 		defer cancel()
-		if err := processruntime.Finalize(finalizeCtx, proc); err != nil {
-			return commandOutput{}, true, fmt.Errorf("%w: %w", errControlCleanup, err)
+		// Wait's own release error (for example a Windows Job Object close),
+		// finalization, and the cleanup owner's asynchronous stdin close all
+		// belong to release confirmation.
+		finalizeErr := processruntime.Finalize(finalizeCtx, proc)
+		stdinComplete, stdinErr, stdinWaitErr := stdinSig.await(finalizeCtx)
+		facts := processReleaseFacts(
+			finalizeErr == nil && stdinWaitErr == nil && stdinComplete,
+			result.ReleaseErr,
+			finalizeErr,
+			stdinErr,
+		)
+		if !rules.DecideRelease(facts).Confirmed() {
+			err := errors.Join(result.ReleaseErr, finalizeErr, stdinWaitErr, stdinErr)
+			// The release keeps going (or failed); the session keeps observing
+			// it so Close accounts for it.
+			return commandOutput{}, true, &releasePendingError{release: startFinishedRelease(proc, result, stdinSig), cause: fmt.Errorf("%w: %w", errControlCleanup, err)}
 		}
 		return commandOutput{stdout: stdout.Bytes(), succeeded: result.Err == nil && result.ExitCode == 0}, true, nil
 	}
 }
 
+// abandon terminates a command the caller stopped waiting for and waits for
+// its cleanup within the stop grace. An unfinished cleanup is returned as a
+// *CleanupPendingError whose Owner keeps it observable. A finished one is
+// evaluated by rules.DecideCancelledControlRelease: a refused group kill,
+// unsupported tree kill, failed reap, or failed pipe/stdin close returns
+// errControlCleanup in a releasePendingError that the session keeps so Close
+// accounts for it.
+func (c *cliControl) abandon(owner *processruntime.CleanupOwner, treeKillSupported bool) error {
+	owner.BeginCleanup()
+	grace := c.stopGrace
+	if grace <= 0 {
+		grace = defaultControlStopGrace
+	}
+	waitCtx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	state, err := owner.Await(waitCtx)
+	if err != nil {
+		return &CleanupPendingError{
+			Owner:                owner,
+			Cause:                errors.New("cancelled OpenCode control command was not confirmed stopped"),
+			treeKillNotSupported: !treeKillSupported,
+		}
+	}
+	decision := rules.DecideCancelledControlRelease(rules.CancelledControlReleaseFacts{
+		TreeKillFailed:    state.TreeTerminationErr != nil,
+		TreeKillSupported: treeKillSupported,
+		Release:           cleanupReleaseFacts(state),
+	})
+	if decision.Confirmed() {
+		return nil
+	}
+	return &releasePendingError{
+		release: ownerRelease{owner: owner, treeKillNotSupported: !treeKillSupported},
+		cause:   errors.Join(errControlCleanup, state.TreeTerminationErr, state.RootResult.ReleaseErr, state.PipeCloseErr, state.StdinCloseErr),
+	}
+}
+
+// clientSpec is one client command of the session's own server: the
+// subcommand, the server flags, then the command's arguments, with the
+// password appended to the inherited environment.
+func clientSpec(executable string, server ServerEndpoint, dir, subcommand string, args ...string) processruntime.Spec {
+	full := append(append([]string{subcommand}, server.clientArgs()...), args...)
+	return processruntime.Spec{Path: executable, Args: full, Dir: dir, Env: server.clientEnv()}
+}
+
 // controlCleanupBudget bounds the release of a finished control command.
 const controlCleanupBudget = 2 * time.Second
 
-// errControlCleanup reports a finished control command whose release (root
-// reap) was not confirmed within the cleanup budget or failed.
+// errControlCleanup reports a control command whose release (root reap and,
+// after cancellation, pipe close) was not confirmed within its bound or
+// failed.
 var errControlCleanup = errors.New("OpenCode control command release was not confirmed")
 
 type limitedBuffer struct{ bytes.Buffer }

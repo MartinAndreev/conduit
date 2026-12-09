@@ -1,5 +1,7 @@
 # 006 — Локален проектен каталог
 
+> **Adapted for Conduit v2 (2026-12-09):** Локалният Turso каталог (`~/.conduit/catalog.db`) се запазва и разширява от [014-daemon-and-api](../014-daemon-and-api/spec.md), [017-threads-and-worktrees](../017-threads-and-worktrees/spec.md) и [020-kanban-plugins-and-integrations](../020-kanban-plugins-and-integrations/spec.md) с worktrees, Git/PM провайдъри и `.conduit/` trust състояние.
+
 Дата: 2026-10-04. Статус: **application група A е одобрена и се реализира**. Потребителят одобри общата глобална Turso база; конкретното местоположение е `~/.conduit/catalog.db`. Presentation група B следва приемането на A.
 
 ## Цел

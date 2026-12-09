@@ -213,13 +213,17 @@ func (s *session) publishToolCompletion(step toolStep) {
 }
 
 type commandRawInput struct {
-	Command string `json:"command"`
-	CWD     string `json:"cwd"`
+	Command     string `json:"command"`
+	CommandLine string `json:"CommandLine"`
+	CWD         string `json:"cwd"`
 }
 
 func commandInput(raw json.RawMessage) commandRawInput {
 	var input commandRawInput
 	_ = json.Unmarshal(raw, &input)
+	if input.Command == "" {
+		input.Command = input.CommandLine
+	}
 	return input
 }
 

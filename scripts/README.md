@@ -8,6 +8,7 @@ macOS / Linux:
 ```sh
 ./scripts/start-tui.sh
 ./scripts/start-gui.sh --lang bg --fixture ready
+./scripts/go.sh test ./...
 ```
 
 Windows PowerShell:
@@ -31,7 +32,12 @@ check Go and the macOS/Linux build dependencies and do not install anything.
 
 The macOS GUI launcher preserves an explicit `SDKROOT`. Otherwise it prefers an
 installed macOS 26.5 SDK to avoid the observed SDK 27/linker TAPI mismatch, then
-falls back to the SDK selected by xcrun. Linux automatically selects WebKitGTK
+falls back to the SDK selected by xcrun. For Go commands (`./scripts/go.sh` and
+`./scripts/start-tui.sh`), `scripts/macos-toolchain-env.sh` preserves an
+explicit `DEVELOPER_DIR` and any Xcode 27+ toolchain, and automatically sets
+`DEVELOPER_DIR=/Library/Developer/CommandLineTools` only when an older Xcode
+(< 27) is paired with Command Line Tools' MacOSX 27 SDK. Linux automatically
+selects WebKitGTK
 4.1 when installed, otherwise 4.0. Windows builds keep console output so help and
 build errors remain visible. The macOS/Linux GUI launcher enables CGO for its build only.
 

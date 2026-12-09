@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"slices"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/acp/rules"
@@ -30,7 +31,7 @@ func New(descriptor Descriptor, config Config) *Adapter {
 // Inspect reports the descriptor's static evidence. It does not start the
 // executable, so HarnessVersion stays unknown until a session initializes.
 func (a *Adapter) Inspect(_ context.Context, request provider.InspectRequest) (provider.ProviderDescriptor, error) {
-	capabilities := a.capabilities(request.Model, AgentFacts{}, a.config.Now())
+	capabilities := a.capabilities(request.Model, AgentFacts{}, LaunchPlan{}, a.config.Now())
 	return provider.ProviderDescriptor{
 		ProviderName: a.descriptor.ProviderName, AdapterVersion: a.descriptor.AdapterVersion,
 		HarnessVersion: capabilities.HarnessVersion, ProtocolVersion: protocolName,
@@ -58,11 +59,8 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if err != nil {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, err, "could not allocate adapter session ID")
 	}
-	spec := processruntime.Spec{Path: a.config.ExecutablePath, Args: slices.Clone(a.descriptor.Args), Dir: request.Workspace.Path}
-	if len(a.descriptor.Env) != 0 {
-		spec.Env = slices.Clone(a.descriptor.Env)
-	}
-	proc, err := a.config.Launcher.Start(spec)
+	plan := a.planLaunch(request.Workspace.Path)
+	proc, err := a.config.Launcher.Start(plan.Spec)
 	if err != nil {
 		return provider.OpenSessionResult{}, &provider.ProviderError{
 			Code: provider.ErrorExecutableMissing, Operation: provider.OperationOpenSession,
@@ -70,7 +68,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 			RemoteEffect: provider.RemoteEffectNotSent, Cause: err,
 		}
 	}
-	s := newSession(a, proc, provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)}, request, actual)
+	s := newSession(a, proc, plan, provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)}, request, actual)
 	s.startTransport()
 	s.emit(provider.SessionStateEvent{Previous: provider.SessionStateUnknown, Current: provider.SessionOpening})
 	if err := s.open(ctx, request); err != nil {
@@ -79,18 +77,34 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	return provider.OpenSessionResult{Session: s, Contract: s.contract}, nil
 }
 
-func newSession(a *Adapter, proc processruntime.Process, ref provider.SessionRef, request provider.OpenSessionRequest, actual provider.SchemaEnforcement) *session {
+func (a *Adapter) planLaunch(workspaceDir string) LaunchPlan {
+	if a.descriptor.PlanLaunch != nil {
+		plan := a.descriptor.PlanLaunch(a.config.ExecutablePath, workspaceDir)
+		if plan.Platform == "" {
+			plan.Platform = runtime.GOOS
+		}
+		return plan
+	}
+	spec := processruntime.Spec{Path: a.config.ExecutablePath, Args: slices.Clone(a.descriptor.Args), Dir: workspaceDir}
+	if len(a.descriptor.Env) != 0 {
+		spec.Env = slices.Clone(a.descriptor.Env)
+	}
+	return LaunchPlan{Spec: spec, Platform: runtime.GOOS}
+}
+
+func newSession(a *Adapter, proc processruntime.Process, launch LaunchPlan, ref provider.SessionRef, request provider.OpenSessionRequest, actual provider.SchemaEnforcement) *session {
 	return &session{
 		adapter:      a,
 		hooks:        a.hooks,
 		config:       a.config,
 		descriptor:   a.descriptor,
+		launch:       launch,
 		ref:          ref,
 		assignment:   request.Assignment,
 		model:        request.Model,
 		workspace:    request.Workspace.Path,
 		contract:     provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
-		capabilities: a.capabilities(request.Model, AgentFacts{}, a.config.Now()),
+		capabilities: a.capabilities(request.Model, AgentFacts{}, launch, a.config.Now()),
 		process:      proc,
 		broker:       eventstream.New(a.config.EventBuffer),
 		state:        provider.SessionOpening,
