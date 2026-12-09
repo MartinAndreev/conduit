@@ -8,6 +8,13 @@
 - After implementing a feature, offer to run the repository's `mentoring` skill to walk through what was built and explain the Go-specific details in the conversation language; do not load it automatically.
 - Exact domain boundaries, package layout, and unapproved library/framework choices must be discussed rather than inferred from older TypeScript conventions.
 
+## Task tracking (Linear)
+
+- Track all new milestones, tasks, status transitions, and follow-up work in **Linear** under team `CON`, project **Go Rewrite** (`P-CON-1`).
+- Keep technical specs and contracts in `specs/` in Git; reference the relevant `specs/<nnn-...>/spec.md` path inside the Linear issue description (put extensive file lists, commands, and agent-specific details in a collapsible `>>> Agent notes` section).
+- Check existing Linear issues before creating new ones to avoid duplicates, and keep granularity disciplined (Free plan active-issue cap). Do not add new standalone Markdown task tables (`plan.md` / `tasks/`) in Git for new features unless explicitly requested.
+- Do not mutate Linear issues outside approved scope; ask before creating large batches of new issues or changing priorities/milestones.
+
 ## Branch naming
 
 Use one of the following prefixes for new branches, followed by a short lowercase kebab-case description:

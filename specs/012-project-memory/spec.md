@@ -1,5 +1,7 @@
 # 012 — Проектна памет: canonical записи, контекст към агента и Engram
 
+> **Retained & Extended in Conduit v2 (2026-12-09):** Каноничната проектна памет (trust, redaction, deletion, proposals, audit, snapshot cache) се запазва изцяло като споделен проектен слой. В Conduit v2 се надгражда с MCP достъп ([015-conduit-mcp-server](../015-conduit-mcp-server/spec.md)), React Inspector UI ([018-workbench-ui-and-editor](../018-workbench-ui-and-editor/spec.md)) и съжителство с `SOUL.md` + 2-слойна `Bot Memory` ([016-bots-and-group-chat](../016-bots-and-group-chat/spec.md)).
+
 Дата: 2026-11-08. Статус: **предложение за преглед от Martin; не разрешава
 имплементация**. Надгражда [договора за памет](../004-project-navigation/contracts/project-memory.md)
 и [възлагането към агент](../003-session-workflow/contracts/agent-assignment-context.md).

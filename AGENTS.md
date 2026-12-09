@@ -17,7 +17,12 @@ Read only the instruction files relevant to the current task, before doing the c
 | Planning work, agreeing scope, or delegating to agents | [Collaboration](.agents/instructions/collaboration.md) |
 | Validating changes, reviewing delivery, or handing off | [Verification](.agents/instructions/verification.md) |
 
-Read the active feature's relevant documents under `specs/` and explicitly referenced planning documents before assigning or changing implementation. Surface conflicts before dependent work. Existing code does not establish architectural approval; these instructions do not authorize a bulk refactor.
+Read the active feature's relevant documents under `specs/` and its corresponding Linear issue(s) in project **Go Rewrite** (`P-CON-1`, team `CON`) before assigning or changing implementation. Surface conflicts before dependent work. Existing code does not establish architectural approval; these instructions do not authorize a bulk refactor.
+
+## Task tracking
+
+- **Linear** (workspace `Conduit`, team `CON`, project `Go Rewrite` / `P-CON-1`) is the source of truth for milestones, roadmap, and active implementation tasks.
+- Technical specifications and contracts remain versioned in Git under `specs/`. Link Linear issues to their corresponding `specs/` files rather than duplicating full specs in issues or creating new standalone `plan.md` / `tasks/` trackers in Git.
 
 ## Skills
 

@@ -1,5 +1,7 @@
 # Първи цялостен application flow
 
+> **Superseded (2026-12-09 — Conduit v2):** Продуктовият workflow и orchestration моделът са заменени от [017-threads-and-worktrees](../017-threads-and-worktrees/spec.md) и [016-bots-and-group-chat](../016-bots-and-group-chat/spec.md) (процесът Architect + Researcher се пренася като `SKILL.md` скил). Реализираните durable dispatch intent и execution основи в `internal/execution` се запазват.
+
 Статус: **application договори в уточняване; smoke slice е реализиран, а последващите одобрени продуктови посоки са в свързаните contracts**. Дата: 2026-10-02. Изходна версия на кода: `b9abcde`.
 
 Потребителят разреши да опишем сценария. Конкретните продуктови решения по-долу са предложения, освен изрично посочените установени граници. Не започваме имплементация от този документ. Имената на процедури, състояния и правила са работни; не определят автоматично Go пакети или публичен API.

@@ -1,5 +1,7 @@
 # 010 — Разговори между агенти: Council и договаряне
 
+> **Superseded (2026-12-09 — Conduit v2):** Заменен от [016-bots-and-group-chat](../016-bots-and-group-chat/spec.md) (ботове като членове със `SOUL.md` и 2-слойна `Bot Memory`, групи, групов чат, Private DM, loop guards и `@assistant`) и [015-conduit-mcp-server](../015-conduit-mcp-server/spec.md).
+
 Дата: 2026-11-07. Проект: **Conduit Go**.
 
 Статус: **потвърдена продуктова посока; feature spec за обсъждане, без

@@ -1,5 +1,7 @@
 # 005 — Инициализация на Conduit
 
+> **Adapted for Conduit v2 (2026-12-09):** Application startup и harness discovery логиката се запазват; презентационната и lifecycle частта се надграждат от [014-daemon-and-api](../014-daemon-and-api/spec.md) (Go headless daemon), [018-workbench-ui-and-editor](../018-workbench-ui-and-editor/spec.md) (React SPA в Wails) и [020-kanban-plugins-and-integrations](../020-kanban-plugins-and-integrations/spec.md) (OS Keychain и plugin discovery).
+
 Дата: 2026-10-03. Статус: **одобрен от потребителя за етап A — application логика и тестове**. TUI/GUI изчакват приемането на A.
 
 ## Цел
