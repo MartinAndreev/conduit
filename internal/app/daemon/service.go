@@ -1,0 +1,474 @@
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/MartinAndreev/conduit/internal/app/projects"
+	domain "github.com/MartinAndreev/conduit/internal/daemon"
+	"github.com/MartinAndreev/conduit/internal/daemon/eventbus"
+	"github.com/MartinAndreev/conduit/internal/daemon/rules"
+	"github.com/MartinAndreev/conduit/internal/id"
+	"github.com/MartinAndreev/conduit/internal/lockscope"
+	projectdomain "github.com/MartinAndreev/conduit/internal/projects"
+)
+
+const (
+	DefaultShutdownTimeout = 5 * time.Second
+	DefaultListenAddr      = "127.0.0.1:0"
+)
+
+// ErrProjectsUnavailable reports that the daemon has no configured project catalog service.
+var ErrProjectsUnavailable = errors.New("project catalog service is not configured")
+
+// LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
+type LockHandle interface {
+	PrepareUnixSocket(context.Context) (string, error)
+	PublishDescriptor(context.Context, domain.RuntimeInfo) error
+	CleanupArtifacts(context.Context) error
+	Release() error
+}
+
+// LockAcquirer acquires the single-writer lock for the configured data directory.
+type LockAcquirer interface {
+	Acquire(context.Context) (LockHandle, error)
+}
+
+// TransportEndpoints reports the actual bound local listener addresses.
+type TransportEndpoints struct {
+	UnixSocket string
+	HTTPURL    string
+}
+
+// Transport binds and drains the daemon's HTTP + WebSocket listeners.
+type Transport interface {
+	Start(ctx context.Context, unixSocketPath string, listenAddr string) (TransportEndpoints, error)
+	Shutdown(ctx context.Context) error
+}
+
+// ProjectCatalog matches the subset of internal/app/projects.Service exposed by the daemon.
+type ProjectCatalog interface {
+	ReadCatalog(context.Context) (projects.Catalog, error)
+	RegisterLocalProject(context.Context, string, string) (projects.RegistrationOutcome, error)
+	RestoreLastProject(context.Context, projectdomain.ApplicationID) (projects.RestoreOutcome, error)
+	RecordOpenedProject(context.Context, projectdomain.ApplicationID, projectdomain.ID) (projects.OpenedOutcome, error)
+}
+
+// HealthStatus aliases domain.HealthStatus for callers of internal/app/daemon.
+type HealthStatus = domain.HealthStatus
+
+// StartupState aliases domain.StartupState for callers of internal/app/daemon.
+type StartupState = domain.StartupState
+
+// Config injects ports and bounds for one daemon instance.
+type Config struct {
+	Locker          LockAcquirer
+	Startup         StartupInitializer
+	Projects        ProjectCatalog
+	ListenAddr      string
+	ShutdownTimeout time.Duration
+	BusOptions      eventbus.Options
+	Now             func() time.Time
+	Random          io.Reader
+}
+
+// Service owns one headless Conduit daemon instance from lock acquisition
+// through bounded graceful shutdown.
+type Service struct {
+	locker          LockAcquirer
+	projects        ProjectCatalog
+	listenAddr      string
+	shutdownTimeout time.Duration
+	now             func() time.Time
+	random          io.Reader
+
+	bus       *eventbus.Bus
+	processes *ProcessRegistry
+	startup   *StartupCoordinator
+
+	mu           sync.Mutex
+	state        domain.State
+	info         domain.RuntimeInfo
+	lockHandle   LockHandle
+	transport    Transport
+	closers      []io.Closer
+	shutdownDone chan struct{}
+	report       domain.ShutdownReport
+	runCtx       context.Context
+	runCancel    context.CancelFunc
+}
+
+// New constructs a daemon Service in StateStarting. Call Start to acquire the
+// single-writer lock, bind listeners, and publish daemon.json.
+func New(cfg Config) (*Service, error) {
+	if cfg.Locker == nil {
+		return nil, errors.New("daemon locker dependency is required")
+	}
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	randReader := cfg.Random
+	if randReader == nil {
+		randReader = rand.Reader
+	}
+	listenAddr := cfg.ListenAddr
+	if listenAddr == "" {
+		listenAddr = DefaultListenAddr
+	}
+	timeout := cfg.ShutdownTimeout
+	if timeout <= 0 {
+		timeout = DefaultShutdownTimeout
+	}
+
+	rawID, err := id.New("daemon")
+	if err != nil {
+		return nil, err
+	}
+	token, err := generateAuthToken(randReader)
+	if err != nil {
+		return nil, err
+	}
+	instanceID := domain.InstanceID(rawID)
+	busOpts := cfg.BusOptions
+	if busOpts.Now == nil {
+		busOpts.Now = nowFn
+	}
+	bus := eventbus.New(instanceID, busOpts)
+	processes := NewProcessRegistry()
+	startupCoord := NewStartupCoordinator(cfg.Startup, bus, processes)
+	runCtx, runCancel := context.WithCancel(context.Background())
+
+	return &Service{
+		locker:          cfg.Locker,
+		projects:        cfg.Projects,
+		listenAddr:      listenAddr,
+		shutdownTimeout: timeout,
+		now:             nowFn,
+		random:          randReader,
+		bus:             bus,
+		processes:       processes,
+		startup:         startupCoord,
+		state:           domain.StateStarting,
+		info: domain.RuntimeInfo{
+			InstanceID: instanceID,
+			PID:        os.Getpid(),
+			AuthToken:  token,
+		},
+		shutdownDone: make(chan struct{}),
+		runCtx:       runCtx,
+		runCancel:    runCancel,
+	}, nil
+}
+
+// Bus returns the daemon's monotonic cursor event hub.
+func (s *Service) Bus() *eventbus.Bus { return s.bus }
+
+// Processes returns the daemon's bounded process cleanup registry.
+func (s *Service) Processes() *ProcessRegistry { return s.processes }
+
+// Startup returns the daemon's startup coordinator.
+func (s *Service) Startup() *StartupCoordinator { return s.startup }
+
+// RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
+func (s *Service) RuntimeInfo() domain.RuntimeInfo {
+	var info domain.RuntimeInfo
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		info = s.info
+		return nil
+	})
+	return info
+}
+
+// State returns the current lifecycle state of the daemon.
+func (s *Service) State() domain.State {
+	var st domain.State
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		st = s.state
+		return nil
+	})
+	return st
+}
+
+// Health builds the current health read model.
+func (s *Service) Health() HealthStatus {
+	var st domain.State
+	var info domain.RuntimeInfo
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		st = s.state
+		info = s.info
+		return nil
+	})
+	head, _ := s.bus.SnapshotWindow()
+	var uptime int64
+	if !info.StartedAt.IsZero() {
+		uptime = s.now().Sub(info.StartedAt).Milliseconds()
+		if uptime < 0 {
+			uptime = 0
+		}
+	}
+	return HealthStatus{
+		InstanceID: info.InstanceID,
+		PID:        info.PID,
+		State:      st,
+		HeadCursor: head,
+		StartedAt:  info.StartedAt,
+		UptimeMS:   uptime,
+	}
+}
+
+// RegisterCloser records an owned resource (such as a storage handle) to close
+// during bounded daemon shutdown.
+func (s *Service) RegisterCloser(closer io.Closer) {
+	if closer == nil {
+		return
+	}
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.closers = append(s.closers, closer)
+		return nil
+	})
+}
+
+// Start acquires the single-writer lock, prepares stale socket cleanup, binds
+// the transport listeners, publishes daemon.json, and enters StateRunning.
+func (s *Service) Start(ctx context.Context, transport Transport) (domain.RuntimeInfo, error) {
+	if transport == nil {
+		return domain.RuntimeInfo{}, errors.New("daemon transport is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.RuntimeInfo{}, err
+	}
+	if st := s.State(); st != domain.StateStarting {
+		return domain.RuntimeInfo{}, fmt.Errorf("%w: daemon is in state %s", domain.ErrInvalidTransition, st)
+	}
+
+	lockHandle, err := s.locker.Acquire(ctx)
+	if err != nil {
+		s.runCancel()
+		return domain.RuntimeInfo{}, err
+	}
+
+	sockPath, err := lockHandle.PrepareUnixSocket(ctx)
+	if err != nil {
+		s.runCancel()
+		return domain.RuntimeInfo{}, errors.Join(err, lockHandle.Release())
+	}
+
+	endpoints, err := transport.Start(ctx, sockPath, s.listenAddr)
+	if err != nil {
+		s.runCancel()
+		return domain.RuntimeInfo{}, errors.Join(fmt.Errorf("start daemon transport: %w", err), lockHandle.Release())
+	}
+
+	startedAt := s.now()
+	var info domain.RuntimeInfo
+	err = lockscope.WithMutexLock(&s.mu, func() error {
+		decision := rules.DecideLifecycleTransition(string(s.state), string(domain.StateRunning))
+		if decision.Kind != rules.TransitionAllowed {
+			return fmt.Errorf("%w: %s", domain.ErrInvalidTransition, decision.Reason)
+		}
+		s.info.StartedAt = startedAt
+		s.info.UnixSocket = endpoints.UnixSocket
+		s.info.HTTPURL = endpoints.HTTPURL
+		info = s.info
+		s.lockHandle = lockHandle
+		s.transport = transport
+		s.state = domain.StateRunning
+		return nil
+	})
+	if err != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
+		defer cancel()
+		return domain.RuntimeInfo{}, errors.Join(err, transport.Shutdown(shutdownCtx), lockHandle.Release())
+	}
+
+	if err := lockHandle.PublishDescriptor(ctx, info); err != nil {
+		report := s.Shutdown(context.Background())
+		return domain.RuntimeInfo{}, errors.Join(err, report.Err)
+	}
+	return info, nil
+}
+
+// StartStartup launches startup.Initialize bound to the daemon's run context.
+func (s *Service) StartStartup() (StartupState, error) {
+	if s.State() != domain.StateRunning {
+		return StartupState{}, domain.ErrDraining
+	}
+	return s.startup.Start(s.runCtx)
+}
+
+// ReadCatalog delegates to projects.Service.ReadCatalog.
+func (s *Service) ReadCatalog(ctx context.Context) (projects.Catalog, error) {
+	if s.projects == nil {
+		return projects.Catalog{}, ErrProjectsUnavailable
+	}
+	return s.projects.ReadCatalog(ctx)
+}
+
+// RegisterLocalProject registers a project and emits projects.updated on persistence.
+func (s *Service) RegisterLocalProject(ctx context.Context, input, base string) (projects.RegistrationOutcome, error) {
+	if s.State() != domain.StateRunning {
+		return projects.RegistrationOutcome{}, domain.ErrDraining
+	}
+	if s.projects == nil {
+		return projects.RegistrationOutcome{}, ErrProjectsUnavailable
+	}
+	outcome, err := s.projects.RegisterLocalProject(ctx, input, base)
+	if outcome.Persisted && outcome.Kind == projectdomain.RegistrationAllowed {
+		_, _ = s.bus.Publish(domain.KindProjectsUpdated, map[string]any{
+			"action":     "registered",
+			"project_id": outcome.Project.ID,
+			"name":       outcome.Project.Name,
+		})
+	}
+	return outcome, err
+}
+
+// RestoreLastProject delegates to projects.Service.RestoreLastProject.
+func (s *Service) RestoreLastProject(ctx context.Context, appID projectdomain.ApplicationID) (projects.RestoreOutcome, error) {
+	if s.projects == nil {
+		return projects.RestoreOutcome{}, ErrProjectsUnavailable
+	}
+	return s.projects.RestoreLastProject(ctx, appID)
+}
+
+// RecordOpenedProject records the last-opened project and emits projects.updated on persistence.
+func (s *Service) RecordOpenedProject(ctx context.Context, appID projectdomain.ApplicationID, projectID projectdomain.ID) (projects.OpenedOutcome, error) {
+	if s.State() != domain.StateRunning {
+		return projects.OpenedOutcome{}, domain.ErrDraining
+	}
+	if s.projects == nil {
+		return projects.OpenedOutcome{}, ErrProjectsUnavailable
+	}
+	outcome, err := s.projects.RecordOpenedProject(ctx, appID, projectID)
+	if outcome.Persisted {
+		_, _ = s.bus.Publish(domain.KindProjectsUpdated, map[string]any{
+			"action":      "opened",
+			"application": appID,
+			"project_id":  outcome.Project.ID,
+		})
+	}
+	return outcome, err
+}
+
+// Shutdown executes an idempotent, bounded graceful shutdown of listeners,
+// event bus, active startup/process cleanups, owned closers, runtime files, and lock.
+func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
+	var alreadyShuttingDown bool
+	var transport Transport
+	var lockHandle LockHandle
+	var closers []io.Closer
+	var instanceID domain.InstanceID
+
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		decision := rules.DecideLifecycleTransition(string(s.state), string(domain.StateDraining))
+		if decision.Kind == rules.TransitionIdempotent {
+			alreadyShuttingDown = true
+			return nil
+		}
+		s.state = domain.StateDraining
+		transport = s.transport
+		lockHandle = s.lockHandle
+		instanceID = s.info.InstanceID
+		closers = append([]io.Closer(nil), s.closers...)
+		return nil
+	})
+	if alreadyShuttingDown {
+		select {
+		case <-s.shutdownDone:
+			return s.latestReport()
+		case <-ctx.Done():
+			return domain.ShutdownReport{Complete: false, Err: ctx.Err()}
+		}
+	}
+
+	shutdownCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		shutdownCtx, cancel = context.WithTimeout(ctx, s.shutdownTimeout)
+		defer cancel()
+	}
+
+	s.runCancel()
+	_, _ = s.bus.Publish(domain.KindDaemonShuttingDown, map[string]any{"instance_id": instanceID})
+	s.bus.Close()
+
+	var httpErr error
+	if transport != nil {
+		httpErr = transport.Shutdown(shutdownCtx)
+	}
+
+	startupDrainErr := s.startup.Drain(shutdownCtx)
+	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
+	cleanupErr := errors.Join(startupDrainErr, procCleanupErr)
+
+	var closerErrs []error
+	for _, c := range closers {
+		if err := c.Close(); err != nil {
+			closerErrs = append(closerErrs, err)
+		}
+	}
+	cleanupErr = errors.Join(cleanupErr, errors.Join(closerErrs...))
+
+	var artifactErr, lockErr error
+	if lockHandle != nil {
+		artifactErr = lockHandle.CleanupArtifacts(shutdownCtx)
+		lockErr = lockHandle.Release()
+	}
+
+	decision := rules.DecideShutdownOutcome(rules.ShutdownFacts{
+		PendingProcesses: len(pending),
+		HTTPDrainFailed:  httpErr != nil,
+		CleanupFailed:    cleanupErr != nil,
+		ArtifactFailed:   artifactErr != nil,
+		LockFailed:       lockErr != nil,
+	})
+	report := domain.ShutdownReport{
+		Complete:       decision.Kind == rules.ShutdownClean,
+		Pending:        pending,
+		HTTPDrainErr:   httpErr,
+		CleanupErr:     cleanupErr,
+		ArtifactErr:    artifactErr,
+		LockReleaseErr: lockErr,
+		Err:            errors.Join(httpErr, cleanupErr, artifactErr, lockErr),
+	}
+	if !report.Complete && report.Err == nil {
+		report.Err = fmt.Errorf("%w: %s", domain.ErrShutdownIncomplete, decision.Reason)
+	}
+
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.state = domain.StateStopped
+		s.report = report
+		close(s.shutdownDone)
+		return nil
+	})
+	return report
+}
+
+// Done closes when the daemon has finished shutting down.
+func (s *Service) Done() <-chan struct{} { return s.shutdownDone }
+
+func (s *Service) latestReport() domain.ShutdownReport {
+	var r domain.ShutdownReport
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		r = s.report
+		r.Pending = append([]domain.PendingCleanup(nil), s.report.Pending...)
+		return nil
+	})
+	return r
+}
+
+func generateAuthToken(source io.Reader) (string, error) {
+	var raw [32]byte
+	if _, err := io.ReadFull(source, raw[:]); err != nil {
+		return "", fmt.Errorf("generate daemon auth token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
+}

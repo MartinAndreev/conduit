@@ -48,7 +48,13 @@
 3. Адитивна Turso миграция за новите таблици (TODO/handover, Notes, Verification log, Telemetry, Cross-links) с round-trip и crash-recovery тестове.
 4. Опционален Tailscale/PWA endpoint е недостъпен без изрично включване и валиден auth токен.
 
-## Отворени технически решения преди имплементация
+## Приети технически решения за CON-2 (2026-12-09)
 
-- Точна схема на версиониране на HTTP/WS протокола (JSON-RPC vs REST + typed WS envelopes).
-- Механизъм за авто-стартиране на daemon-а при отваряне на Wails Desktop app (embedded lifecycle vs OS user service `launchd`/`systemd`).
+Детайлният протоколен и жизнен договор е в [contracts/daemon-api.md](contracts/daemon-api.md), а проверочните сценарии — в [test-cases.md](test-cases.md).
+
+- **Протокол и версиониране (D1):** Версиониран REST (`/api/v1/...`) върху стандартния `net/http` + типизирани JSON WebSocket envelopes (`/api/v1/events`).
+- **Авто-стартиране (D2):** Embedded / on-demand lifecycle чрез `~/.conduit/daemon.json` discovery. В CON-2 се реализират `conduit daemon`, single-writer lock, `daemon.json` и клиентски discovery/health; OS user services (`launchd`/`systemd`) остават извън CON-2.
+- **Локален транспорт и автентикация (D3):** На Unix daemon-ът слуша едновременно на Unix domain socket (`~/.conduit/daemon.sock`, `0600`) и loopback TCP (`127.0.0.1:0` или `--listen`); на Windows — loopback TCP. Всички `/api/v1/*` endpoints изискват `Authorization: Bearer <token>` (per-instance, constant-time сравнение). WebSocket приема `Authorization: Bearer` (native клиенти) или еднократен краткоживеещ ticket от `POST /api/v1/ws-tickets` чрез `?ticket=...` (browser/Wails/PWA клиенти).
+- **Монотонен event cursor (D4):** Bounded in-memory monotonic ring buffer (`uint64` + `instance_id`) с атомен replay→live handoff и `stream.resync_required` fallback към HTTP snapshot при изтекъл буфер или рестарт. **Задължително условие за последващи тикети (`CON-7` и др.):** всеки домейн, който публикува критични контролни събития (напр. чакащи approval карти), трябва да поддържа durable състояние и HTTP snapshot endpoint за възстановяване при `stream.resync_required`, преди да активира тези контролни събития.
+- **WebSocket библиотека (D5):** `github.com/coder/websocket` (context-native).
+- **Обхват на CON-2 (D6):** Подкоманда `conduit daemon` в `cmd/conduit` и начален набор endpoints (`health`, `startup/*`, `projects/*`, `ws-tickets`, `events`, `shutdown`), без пренаписване на TUI (`CON-21`) или GUI (`CON-9`).
