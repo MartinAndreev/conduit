@@ -12,11 +12,14 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "daemon" {
+		os.Exit(runDaemonCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	language := flag.String("lang", "en", "interface language: en or bg")
 	version := flag.Bool("version", false, "print the development version")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Conduit — terminal application")
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: conduit [--help] [--version]")
+		fmt.Fprintln(flag.CommandLine.Output(), "Usage: conduit [--help] [--version] | conduit daemon [--home PATH] [--listen ADDR]")
 		fmt.Fprintln(flag.CommandLine.Output(), "Run without flags to open the terminal application.")
 		flag.PrintDefaults()
 	}

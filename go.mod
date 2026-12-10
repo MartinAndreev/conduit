@@ -10,6 +10,7 @@ require (
 	github.com/axadrn/shadcn-templ/v2 v2.0.0-beta.10
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/x/ansi v0.11.8
+	github.com/coder/websocket v1.8.16
 	github.com/go-jet/jet/v2 v2.15.0
 	github.com/wailsapp/wails/v2 v2.15.0
 	golang.org/x/sys v0.47.0
