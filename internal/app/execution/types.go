@@ -1,11 +1,13 @@
 // Package execution owns the application procedures that compose project
-// memory for a turn or steer and hand it to durable dispatch: StartTurn, Steer
-// and PreviewContext.
+// memory for a turn or steer, hand it to durable dispatch, and run bounded
+// single-turn session lifecycles: PreviewContext, StartTurn, Steer,
+// Runner.RunTurn and Runner.RunMemoryAudit.
 //
-// It is a bounded application slice (spec 012 task 4.3): storage transactions
-// stay in internal/execution/dispatch and memory reading/hashing stay in
-// internal/memory/compose and internal/memoryinfra. CLI wiring, session
-// lifecycle and operational recovery remain separate work under spec 003.
+// Storage transactions stay in internal/execution/dispatch and memory
+// reading/hashing stay in internal/memory/compose and internal/memoryinfra.
+// Interactive mid-turn Steer from CLI, independent verification, human
+// acceptance and operational intent recovery remain separate work under spec
+// 003.
 package execution
 
 import (

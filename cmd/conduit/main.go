@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
@@ -18,19 +21,24 @@ func main() {
 	language := flag.String("lang", "en", "interface language: en or bg")
 	version := flag.Bool("version", false, "print the development version")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Conduit — terminal application")
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: conduit [--help] [--version] | conduit daemon [--home PATH] [--listen ADDR]")
-		fmt.Fprintln(flag.CommandLine.Output(), "Run without flags to open the terminal application.")
+		out := flag.CommandLine.Output()
+		fmt.Fprintln(out, "Conduit — terminal application and headless CLI")
+		fmt.Fprintln(out, "Usage: conduit [--help] [--version] [--lang en|bg]")
+		fmt.Fprintln(out, "       conduit daemon [--home PATH] [--listen ADDR]")
+		fmt.Fprintln(out, "       conduit run [flags]")
+		fmt.Fprintln(out, "       conduit memory <preview|audit> [flags]")
+		fmt.Fprintln(out, "Run without flags to open the terminal application.")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if flag.NArg() != 0 {
-		fmt.Fprintf(os.Stderr, "unsupported command: %s\n", flag.Arg(0))
-		os.Exit(2)
-	}
 	if *version {
 		fmt.Println("conduit go-rewrite-a (development scaffold)")
 		return
+	}
+	if flag.NArg() != 0 {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		os.Exit(defaultCLI().dispatch(ctx, flag.Args()))
 	}
 	if err := tui.RunLocale(startup.Service{Repository: startupinfra.Files{}, Detector: startupinfra.Detector{}, Migrator: startupinfra.Files{}}, i18n.Normalize(*language)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
