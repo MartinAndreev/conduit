@@ -24,5 +24,13 @@ func UseSchema(schema string) {
 	MemoryRelations = MemoryRelations.FromSchema(schema)
 	MemoryReviews = MemoryReviews.FromSchema(schema)
 	MemorySources = MemorySources.FromSchema(schema)
+	ProjectCrossLinks = ProjectCrossLinks.FromSchema(schema)
+	ProjectNotes = ProjectNotes.FromSchema(schema)
+	PullRequestCache = PullRequestCache.FromSchema(schema)
 	Sessions = Sessions.FromSchema(schema)
+	TelemetryEvents = TelemetryEvents.FromSchema(schema)
+	ThreadHandovers = ThreadHandovers.FromSchema(schema)
+	ThreadTodos = ThreadTodos.FromSchema(schema)
+	VerificationRuns = VerificationRuns.FromSchema(schema)
+	WorktreeCache = WorktreeCache.FromSchema(schema)
 }

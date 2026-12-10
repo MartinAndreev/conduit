@@ -111,7 +111,7 @@ func withoutSuggestion(t *testing.T, statements []string) []string {
 // Matching column names are not enough: a database whose tables lack a
 // constraint or an index is refused, before migrating and when current.
 func TestRejectsSchemaWithDroppedConstraintWithoutMutation(t *testing.T) {
-	v1, v2 := schema.Version1Statements, schema.Version2Statements
+	v1, v2, v3 := schema.Version1Statements, schema.Version2Statements, schema.Version3Statements
 	for _, tc := range []struct {
 		name       string
 		version    string
@@ -128,6 +128,8 @@ func TestRejectsSchemaWithDroppedConstraintWithoutMutation(t *testing.T) {
 		{"v2 draft receipt with free subject kind", "2", slices.Concat(v1, replaced(t, v2, "subject_kind TEXT NOT NULL CHECK (subject_kind IN ('memory_version', 'manifest_payload'))", "subject_kind TEXT NOT NULL CHECK (length(subject_kind) > 0)"))},
 		{"v2 draft context columns without byte bounds", "2", slices.Concat(v1, replaced(t, v2, "reason TEXT NOT NULL CHECK (length(CAST(reason AS BLOB)) BETWEEN 1 AND 4096),\n\t\ttrust", "reason TEXT NOT NULL CHECK (length(reason) > 0),\n\t\ttrust"))},
 		{"v2 without review index", "2", slices.Concat(v1, replaced(t, v2, "CREATE INDEX memory_reviews_version ON memory_reviews (version_id)", ""))},
+		{"v3 without note slug unique", "3", slices.Concat(v1, v2, replaced(t, v3, ",\n\t\tUNIQUE (project_id, slug)", ""))},
+		{"v3 without telemetry harness index", "3", slices.Concat(v1, v2, replaced(t, v3, "CREATE INDEX telemetry_events_harness_observed ON telemetry_events (harness_id, observed_at)", ""))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.db")

@@ -5,12 +5,15 @@ import (
 	"strings"
 )
 
-// Policy v1 covers secrets and credentials only; personal data such as e-mail
-// addresses or phone numbers is out of scope (Martin, 2026-11-10).
+// Policy v2 covers secrets and credentials only; personal data such as e-mail
+// addresses or phone numbers is out of scope (Martin, 2026-11-10). v2 adds
+// GitLab personal access tokens and Linear API keys (CON-3).
 const (
 	KindPrivateKey          Kind = "private_key"
 	KindAWSAccessKeyID      Kind = "aws_access_key_id"
 	KindGitHubToken         Kind = "github_token"
+	KindGitLabToken         Kind = "gitlab_token"
+	KindLinearAPIKey        Kind = "linear_api_key"
 	KindAnthropicAPIKey     Kind = "anthropic_api_key"
 	KindOpenAIAPIKey        Kind = "openai_api_key"
 	KindSlackToken          Kind = "slack_token"
@@ -67,6 +70,8 @@ var rules = []rule{
 	// become part of the key.
 	{KindAWSAccessKeyID, tokenMatches(`\b(?:AKIA|ASIA)[A-Z0-9]{16}` + gluedKeySuffix + `\b`)},
 	{KindGitHubToken, tokenMatches(`\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{36,})` + gluedKeySuffix + `\b`)},
+	{KindGitLabToken, tokenMatches(`\bglpat-[A-Za-z0-9_-]{20,}`)},
+	{KindLinearAPIKey, tokenMatches(`\blin_api_[A-Za-z0-9]{20,}` + gluedKeySuffix + `\b`)},
 	// Anthropic runs before OpenAI because both start with "sk-".
 	{KindAnthropicAPIKey, tokenMatches(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
 	// Legacy keys exclude hyphens so slugs such as "sk-learn-..." stay intact.
@@ -175,7 +180,7 @@ func placeholderLength(text string) int {
 	return len(placeholderPrefix) + kind + 1
 }
 
-// Policy is redaction policy v1. The zero value is ready to use.
+// Policy is redaction policy v2. The zero value is ready to use.
 type Policy struct{}
 
 var _ Redactor = Policy{}

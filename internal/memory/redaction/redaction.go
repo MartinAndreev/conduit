@@ -6,7 +6,7 @@ import "slices"
 
 // PolicyVersion identifies the detection rules; it is stored with every
 // redacted copy as redaction_policy_version.
-const PolicyVersion = "1"
+const PolicyVersion = "2"
 
 // Kind names a detected secret shape. It never carries the value.
 type Kind string

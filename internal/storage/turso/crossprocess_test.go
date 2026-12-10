@@ -15,6 +15,7 @@ import (
 
 	"github.com/MartinAndreev/conduit/internal/storage/turso/internal/childprocess"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/internal/engine"
+	"github.com/MartinAndreev/conduit/internal/storage/turso/schema"
 )
 
 // Cross-process behavior is proven with child processes of this test binary.
@@ -242,7 +243,7 @@ func TestCrossProcessLosingMigratorIsLockedOut(t *testing.T) {
 	if opened != 1 || locked != 1 {
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
-	if got := schemaVersion(t, openRaw(t, path, 5000)); got != "2" {
+	if got := schemaVersion(t, openRaw(t, path, 5000)); got != schema.Version {
 		t.Fatalf("schema_version = %q", got)
 	}
 }
@@ -294,7 +295,7 @@ func initializeSharedWAL(t *testing.T, path string) {
 func assertHealthyV2(t *testing.T, path string) {
 	t.Helper()
 	db := openRawWithOptions(t, path, Options{MultiprocessWAL: true})
-	if got := schemaVersion(t, db); got != "2" {
+	if got := schemaVersion(t, db); got != schema.Version {
 		t.Fatalf("schema_version = %q", got)
 	}
 	assertCurrentSchema(t, db)
@@ -319,7 +320,7 @@ func TestCrossProcessMultiprocessWALMigratorsRace(t *testing.T) {
 			initializeSharedWAL(t, path)
 			outcomes := raceChildren(t, path, childRequest{multiprocess: true})
 			for _, outcome := range outcomes {
-				if !outcome.opened || outcome.version != "2" {
+				if !outcome.opened || outcome.version != schema.Version {
 					t.Fatalf("outcomes = %+v", outcomes)
 				}
 			}
@@ -350,7 +351,7 @@ func TestCrossProcessMultiprocessWALFirstOpenRaceIsRetried(t *testing.T) {
 			}
 			outcomes := raceChildren(t, path, childRequest{multiprocess: true})
 			for _, outcome := range outcomes {
-				if !outcome.opened || outcome.version != "2" {
+				if !outcome.opened || outcome.version != schema.Version {
 					t.Fatalf("outcomes = %+v", outcomes)
 				}
 			}

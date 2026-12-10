@@ -8,10 +8,10 @@ import (
 type SchemaMigrationKind string
 
 const (
-	SchemaMigrationCurrent   SchemaMigrationKind = "current"
-	SchemaMigrationMigrateV1 SchemaMigrationKind = "migrate_v1"
-	SchemaMigrationFuture    SchemaMigrationKind = "future_schema"
-	SchemaMigrationInvalid   SchemaMigrationKind = "invalid"
+	SchemaMigrationCurrent SchemaMigrationKind = "current"
+	SchemaMigrationMigrate SchemaMigrationKind = "migrate"
+	SchemaMigrationFuture  SchemaMigrationKind = "future_schema"
+	SchemaMigrationInvalid SchemaMigrationKind = "invalid"
 )
 
 // SchemaMigrationFacts hold the schema_version marker exactly as read from an
@@ -22,17 +22,18 @@ type SchemaMigrationFacts struct {
 }
 
 type SchemaMigrationDecision struct {
-	Kind   SchemaMigrationKind
-	Reason string
+	Kind        SchemaMigrationKind
+	FromVersion int
+	ToVersion   int
+	Reason      string
 }
 
-const migratableSchemaVersion = 1
-
 // DecideSchemaMigration answers whether an existing database is used as is,
-// migrated additively from v1, or refused. A newer schema is never touched.
-// Markers that are not canonical positive integers are refused rather than
-// guessed. The procedure evaluates it once before and again after taking the
-// write lock, so a concurrent migrator's commit turns migrate into current.
+// migrated additively along the version chain (1 <= stored < current), or
+// refused. A newer schema is never touched. Markers that are not canonical
+// positive integers are refused rather than guessed. The procedure evaluates
+// it once before and again after taking the write lock, so a concurrent
+// migrator's commit turns migrate into current.
 func DecideSchemaMigration(f SchemaMigrationFacts) SchemaMigrationDecision {
 	current, ok := parseSchemaVersion(f.CurrentVersion)
 	if !ok {
@@ -44,13 +45,11 @@ func DecideSchemaMigration(f SchemaMigrationFacts) SchemaMigrationDecision {
 	}
 	switch {
 	case stored > current:
-		return SchemaMigrationDecision{Kind: SchemaMigrationFuture, Reason: fmt.Sprintf("schema_version %d is newer than supported %d", stored, current)}
+		return SchemaMigrationDecision{Kind: SchemaMigrationFuture, FromVersion: stored, ToVersion: current, Reason: fmt.Sprintf("schema_version %d is newer than supported %d", stored, current)}
 	case stored == current:
-		return SchemaMigrationDecision{Kind: SchemaMigrationCurrent, Reason: "schema_version is current"}
-	case stored == migratableSchemaVersion && current == migratableSchemaVersion+1:
-		return SchemaMigrationDecision{Kind: SchemaMigrationMigrateV1, Reason: "schema_version 1 is migrated additively to 2"}
+		return SchemaMigrationDecision{Kind: SchemaMigrationCurrent, FromVersion: stored, ToVersion: current, Reason: "schema_version is current"}
 	default:
-		return SchemaMigrationDecision{Kind: SchemaMigrationInvalid, Reason: fmt.Sprintf("schema_version %d cannot be migrated to %d", stored, current)}
+		return SchemaMigrationDecision{Kind: SchemaMigrationMigrate, FromVersion: stored, ToVersion: current, Reason: fmt.Sprintf("schema_version %d is migrated additively to %d", stored, current)}
 	}
 }
 

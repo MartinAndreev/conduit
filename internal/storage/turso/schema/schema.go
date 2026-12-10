@@ -1,17 +1,19 @@
 //go:generate sh -c "cd ../internal/generate && go run . -output ../generated"
 
 // Package schema owns the session database format. Version1Statements are the
-// frozen v1 format; Version2Statements are the additive 1 -> 2 migration.
+// frozen v1 format; Version2Statements are the frozen additive 1 -> 2
+// migration; Version3Statements are the additive 2 -> 3 migration (CON-3).
 package schema
 
 import "slices"
 
-const Version = "2"
+const Version = "3"
 
-// Byte bounds of the memory_* and context_* tables' free-text columns, as
-// their CHECKs state. MaxIdentityBytes and MaxTextFieldBytes equal
-// memory.MaxIdentityBytes and memory.MaxTextFieldBytes, which the write
-// path's rules refuse above; a test keeps them equal.
+// Byte bounds of the memory_*, context_* and v3 project-state tables'
+// free-text columns, as their CHECKs state. MaxIdentityBytes and
+// MaxTextFieldBytes equal memory.MaxIdentityBytes and memory.MaxTextFieldBytes
+// (and projectstate's matching bounds), which the write path's rules refuse
+// above; tests keep them equal.
 const (
 	MaxIdentityBytes  = 256
 	MaxTimestampBytes = 64
@@ -20,6 +22,13 @@ const (
 	// each. It equals memory.MaxStoredContentBytes, which the write path's
 	// rule refuses above rather than truncating; a test keeps the two equal.
 	MaxStoredContentBytes = 128 * 1024
+	// MaxNoteSearchBytes bounds project_notes.search_text (normalized title +
+	// "\n" + content). Post-normalization Unicode expansion (e.g. İ -> i̇) is
+	// checked by projectstate.DecideNoteWrite against this bound.
+	MaxNoteSearchBytes = MaxTextFieldBytes + 1 + MaxStoredContentBytes
+	// ContentHashBytes is the exact UTF-8 byte length of "sha256:" + 64
+	// lowercase hexadecimal digits, matching memory.ContentHash.
+	ContentHashBytes = 71
 	// MaxManifestPayloadBytes bounds context_manifest_payloads.content. It
 	// equals execution.MaxManifestPayloadBytes; a test keeps the two equal.
 	MaxManifestPayloadBytes = 1024 * 1024
@@ -318,6 +327,214 @@ var Version2Statements = []string{
 	`CREATE INDEX context_deletion_receipts_project ON context_deletion_receipts (project_id, deleted_at)`,
 }
 
+// Version3Statements add the extended project state tables (CON-3 / spec 014):
+// verification_runs, thread_todos, thread_handovers, project_notes,
+// telemetry_events, worktree_cache, pull_request_cache, and
+// project_cross_links. They are strictly additive and do not alter any v1 or
+// v2 table.
+//
+// Shared multi-project store & project deletion cascade note:
+// This database is a shared multi-project local Turso store keyed by
+// project_id across v1, v2, and v3 tables (not one file per project). Future
+// project deletion (deferred per spec 006) must execute a transactional
+// DELETE WHERE project_id = ? in reverse foreign-key order:
+//   1. project_cross_links
+//   2. pull_request_cache
+//   3. worktree_cache (child rows before parent rows)
+//   4. thread_handovers
+//   5. thread_todos
+//   6. verification_runs
+//   7. project_notes
+//   8. telemetry_events
+//   (plus v2/v1 tables in their reverse foreign-key order).
+//
+// Absent optional text columns are always NULL, never '' (including an empty
+// draft note's content). Enumerated CHECK lists and byte bounds mirror
+// internal/projectstate; a test keeps them equal.
+var Version3Statements = []string{
+	`CREATE TABLE verification_runs (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		worktree_id TEXT CHECK (length(CAST(worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		commit_sha TEXT CHECK (length(CAST(commit_sha AS BLOB)) BETWEEN 1 AND 256),
+		kind TEXT NOT NULL CHECK (kind IN ('build', 'test', 'lint', 'playwright', 'custom')),
+		status TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'error', 'skipped')),
+		command TEXT NOT NULL CHECK (length(CAST(command AS BLOB)) BETWEEN 1 AND 4096),
+		exit_code INTEGER CHECK (exit_code IS NULL OR typeof(exit_code) = 'integer'),
+		duration_ms INTEGER NOT NULL CHECK (typeof(duration_ms) = 'integer' AND duration_ms >= 0),
+		summary TEXT NOT NULL CHECK (length(CAST(summary AS BLOB)) BETWEEN 1 AND 131072),
+		evidence_ref TEXT CHECK (length(CAST(evidence_ref AS BLOB)) BETWEEN 1 AND 4096),
+		recorded_by_actor TEXT NOT NULL CHECK (recorded_by_actor IN ('human', 'bot', 'system')),
+		recorded_by_id TEXT NOT NULL CHECK (length(CAST(recorded_by_id AS BLOB)) BETWEEN 1 AND 256),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		started_at TEXT NOT NULL CHECK (length(CAST(started_at AS BLOB)) BETWEEN 1 AND 64),
+		finished_at TEXT NOT NULL CHECK (length(CAST(finished_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (id, project_id),
+		CHECK ((status = 'passed' AND exit_code IS NOT NULL AND exit_code = 0)
+			OR (status = 'failed' AND exit_code IS NOT NULL AND exit_code <> 0)
+			OR (status = 'skipped' AND exit_code IS NULL)
+			OR (status = 'error' AND (exit_code IS NULL OR exit_code <> 0)))
+	)`,
+	`CREATE INDEX verification_runs_project_thread ON verification_runs (project_id, thread_id, finished_at)`,
+	`CREATE INDEX verification_runs_project_worktree ON verification_runs (project_id, worktree_id, commit_sha, finished_at)`,
+	`CREATE TABLE thread_todos (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT NOT NULL CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		ordinal INTEGER NOT NULL CHECK (typeof(ordinal) = 'integer' AND ordinal >= 0),
+		title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 4096),
+		details TEXT CHECK (length(CAST(details AS BLOB)) BETWEEN 1 AND 131072),
+		status TEXT NOT NULL CHECK (status IN ('pending', 'in_progress', 'blocked', 'done', 'cancelled')),
+		owner_bot_id TEXT CHECK (length(CAST(owner_bot_id AS BLOB)) BETWEEN 1 AND 256),
+		blocker_reason TEXT CHECK (length(CAST(blocker_reason AS BLOB)) BETWEEN 1 AND 4096),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		completed_at TEXT CHECK (length(CAST(completed_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK ((status = 'blocked' AND blocker_reason IS NOT NULL)
+			OR (status <> 'blocked' AND blocker_reason IS NULL)),
+		CHECK ((status IN ('done', 'cancelled') AND completed_at IS NOT NULL)
+			OR (status NOT IN ('done', 'cancelled') AND completed_at IS NULL))
+	)`,
+	`CREATE INDEX thread_todos_project_thread_ordinal ON thread_todos (project_id, thread_id, ordinal)`,
+	`CREATE INDEX thread_todos_project_thread_status ON thread_todos (project_id, thread_id, status)`,
+	`CREATE TABLE thread_handovers (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT NOT NULL CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		sequence INTEGER NOT NULL CHECK (typeof(sequence) = 'integer' AND sequence >= 1),
+		author_actor TEXT NOT NULL CHECK (author_actor IN ('human', 'bot', 'system')),
+		author_id TEXT NOT NULL CHECK (length(CAST(author_id AS BLOB)) BETWEEN 1 AND 256),
+		worktree_id TEXT CHECK (length(CAST(worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		branch_name TEXT CHECK (length(CAST(branch_name AS BLOB)) BETWEEN 1 AND 256),
+		commit_sha TEXT CHECK (length(CAST(commit_sha AS BLOB)) BETWEEN 1 AND 256),
+		summary TEXT NOT NULL CHECK (length(CAST(summary AS BLOB)) BETWEEN 1 AND 131072),
+		current_state TEXT NOT NULL CHECK (length(CAST(current_state AS BLOB)) BETWEEN 1 AND 131072),
+		next_step TEXT NOT NULL CHECK (length(CAST(next_step AS BLOB)) BETWEEN 1 AND 4096),
+		open_risks TEXT CHECK (length(CAST(open_risks AS BLOB)) BETWEEN 1 AND 131072),
+		last_verification_id TEXT CHECK (length(CAST(last_verification_id AS BLOB)) BETWEEN 1 AND 256),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (project_id, thread_id, sequence),
+		FOREIGN KEY (last_verification_id, project_id) REFERENCES verification_runs (id, project_id)
+	)`,
+	`CREATE INDEX thread_handovers_project_thread_created ON thread_handovers (project_id, thread_id, created_at)`,
+	`CREATE TABLE project_notes (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		slug TEXT NOT NULL CHECK (length(CAST(slug AS BLOB)) BETWEEN 1 AND 256),
+		title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 4096),
+		content TEXT CHECK (length(CAST(content AS BLOB)) BETWEEN 1 AND 131072),
+		content_hash TEXT NOT NULL CHECK (length(CAST(content_hash AS BLOB)) = 71 AND substr(content_hash, 1, 7) = 'sha256:'),
+		search_text TEXT NOT NULL CHECK (length(CAST(search_text AS BLOB)) BETWEEN 1 AND 135169),
+		search_normalization_version INTEGER NOT NULL CHECK (typeof(search_normalization_version) = 'integer' AND search_normalization_version >= 1),
+		pinned INTEGER NOT NULL CHECK (pinned IN (0, 1)),
+		archived_at TEXT CHECK (length(CAST(archived_at AS BLOB)) BETWEEN 1 AND 64),
+		author_actor TEXT NOT NULL CHECK (author_actor IN ('human', 'bot', 'system')),
+		author_id TEXT NOT NULL CHECK (length(CAST(author_id AS BLOB)) BETWEEN 1 AND 256),
+		updated_by_actor TEXT NOT NULL CHECK (updated_by_actor IN ('human', 'bot', 'system')),
+		updated_by_id TEXT NOT NULL CHECK (length(CAST(updated_by_id AS BLOB)) BETWEEN 1 AND 256),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (project_id, slug)
+	)`,
+	`CREATE INDEX project_notes_project_archived_updated ON project_notes (project_id, archived_at, updated_at)`,
+	`CREATE INDEX project_notes_project_thread ON project_notes (project_id, thread_id)`,
+	`CREATE TABLE telemetry_events (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		run_id TEXT CHECK (length(CAST(run_id AS BLOB)) BETWEEN 1 AND 256),
+		session_id TEXT CHECK (length(CAST(session_id AS BLOB)) BETWEEN 1 AND 256),
+		bot_id TEXT CHECK (length(CAST(bot_id AS BLOB)) BETWEEN 1 AND 256),
+		harness_id TEXT NOT NULL CHECK (length(CAST(harness_id AS BLOB)) BETWEEN 1 AND 256),
+		model_id TEXT CHECK (length(CAST(model_id AS BLOB)) BETWEEN 1 AND 256),
+		event_kind TEXT NOT NULL CHECK (event_kind IN ('turn', 'tool_call', 'bot_hop', 'schedule_run', 'error')),
+		input_tokens INTEGER NOT NULL CHECK (typeof(input_tokens) = 'integer' AND input_tokens >= 0),
+		output_tokens INTEGER NOT NULL CHECK (typeof(output_tokens) = 'integer' AND output_tokens >= 0),
+		cache_read_tokens INTEGER NOT NULL CHECK (typeof(cache_read_tokens) = 'integer' AND cache_read_tokens >= 0),
+		cache_write_tokens INTEGER NOT NULL CHECK (typeof(cache_write_tokens) = 'integer' AND cache_write_tokens >= 0),
+		cost_micro_usd INTEGER NOT NULL CHECK (typeof(cost_micro_usd) = 'integer' AND cost_micro_usd >= 0),
+		duration_ms INTEGER NOT NULL CHECK (typeof(duration_ms) = 'integer' AND duration_ms >= 0),
+		hop_count INTEGER NOT NULL CHECK (typeof(hop_count) = 'integer' AND hop_count >= 0),
+		error_code TEXT CHECK (length(CAST(error_code AS BLOB)) BETWEEN 1 AND 256),
+		error_summary TEXT CHECK (length(CAST(error_summary AS BLOB)) BETWEEN 1 AND 4096),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		observed_at TEXT NOT NULL CHECK (length(CAST(observed_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK (event_kind <> 'error' OR error_code IS NOT NULL),
+		CHECK (error_summary IS NULL OR error_code IS NOT NULL)
+	)`,
+	`CREATE INDEX telemetry_events_project_observed ON telemetry_events (project_id, observed_at)`,
+	`CREATE INDEX telemetry_events_harness_observed ON telemetry_events (harness_id, observed_at)`,
+	`CREATE INDEX telemetry_events_project_thread_observed ON telemetry_events (project_id, thread_id, observed_at)`,
+	`CREATE TABLE worktree_cache (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		parent_worktree_id TEXT CHECK (length(CAST(parent_worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		role TEXT NOT NULL CHECK (role IN ('integration', 'child', 'automation')),
+		canonical_path TEXT NOT NULL CHECK (length(CAST(canonical_path AS BLOB)) BETWEEN 1 AND 4096),
+		branch_name TEXT NOT NULL CHECK (length(CAST(branch_name AS BLOB)) BETWEEN 1 AND 256),
+		base_branch TEXT CHECK (length(CAST(base_branch AS BLOB)) BETWEEN 1 AND 256),
+		head_commit_sha TEXT CHECK (length(CAST(head_commit_sha AS BLOB)) BETWEEN 1 AND 256),
+		dirty INTEGER NOT NULL CHECK (dirty IN (0, 1)),
+		availability TEXT NOT NULL CHECK (availability IN ('available', 'missing', 'conflict', 'removed')),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		synced_at TEXT NOT NULL CHECK (length(CAST(synced_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (id, project_id),
+		UNIQUE (project_id, canonical_path),
+		CHECK (parent_worktree_id IS NULL OR parent_worktree_id <> id),
+		CHECK (role <> 'child' OR parent_worktree_id IS NOT NULL),
+		FOREIGN KEY (parent_worktree_id, project_id) REFERENCES worktree_cache (id, project_id)
+	)`,
+	`CREATE INDEX worktree_cache_project_thread ON worktree_cache (project_id, thread_id)`,
+	`CREATE TABLE pull_request_cache (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		worktree_id TEXT CHECK (length(CAST(worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		provider TEXT NOT NULL CHECK (provider IN ('github', 'gitlab')),
+		external_id TEXT NOT NULL CHECK (length(CAST(external_id AS BLOB)) BETWEEN 1 AND 256),
+		url TEXT NOT NULL CHECK (length(CAST(url AS BLOB)) BETWEEN 1 AND 4096),
+		title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 4096),
+		head_branch TEXT NOT NULL CHECK (length(CAST(head_branch AS BLOB)) BETWEEN 1 AND 256),
+		base_branch TEXT NOT NULL CHECK (length(CAST(base_branch AS BLOB)) BETWEEN 1 AND 256),
+		state TEXT NOT NULL CHECK (state IN ('draft', 'open', 'merged', 'closed')),
+		ci_status TEXT NOT NULL CHECK (ci_status IN ('unknown', 'pending', 'passing', 'failing')),
+		has_merge_conflicts INTEGER NOT NULL CHECK (has_merge_conflicts IN (0, 1)),
+		unresolved_review_count INTEGER NOT NULL CHECK (typeof(unresolved_review_count) = 'integer' AND unresolved_review_count >= 0),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		synced_at TEXT NOT NULL CHECK (length(CAST(synced_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (project_id, provider, external_id),
+		FOREIGN KEY (worktree_id, project_id) REFERENCES worktree_cache (id, project_id)
+	)`,
+	`CREATE INDEX pull_request_cache_project_thread ON pull_request_cache (project_id, thread_id)`,
+	`CREATE INDEX pull_request_cache_project_state ON pull_request_cache (project_id, state)`,
+	`CREATE TABLE project_cross_links (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		from_kind TEXT NOT NULL CHECK (from_kind IN ('kanban_card', 'thread', 'worktree', 'note', 'pr', 'external_story', 'memory_record', 'verification_run', 'file', 'artifact')),
+		from_id TEXT NOT NULL CHECK (length(CAST(from_id AS BLOB)) BETWEEN 1 AND 256),
+		to_kind TEXT NOT NULL CHECK (to_kind IN ('kanban_card', 'thread', 'worktree', 'note', 'pr', 'external_story', 'memory_record', 'verification_run', 'file', 'artifact')),
+		to_id TEXT NOT NULL CHECK (length(CAST(to_id AS BLOB)) BETWEEN 1 AND 256),
+		relation TEXT NOT NULL CHECK (relation IN ('tracks', 'implements', 'documents', 'verifies', 'references', 'derived_from')),
+		created_by_actor TEXT NOT NULL CHECK (created_by_actor IN ('human', 'bot', 'system')),
+		created_by_id TEXT NOT NULL CHECK (length(CAST(created_by_id AS BLOB)) BETWEEN 1 AND 256),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK (NOT (from_kind = to_kind AND from_id = to_id)),
+		UNIQUE (project_id, from_kind, from_id, to_kind, to_id, relation)
+	)`,
+	`CREATE INDEX project_cross_links_from ON project_cross_links (project_id, from_kind, from_id)`,
+	`CREATE INDEX project_cross_links_to ON project_cross_links (project_id, to_kind, to_id)`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. A migrated v1 database executes the same Version2Statements.
-var Statements = slices.Concat(Version1Statements, Version2Statements)
+// generation. Migrated v1 and v2 databases execute the corresponding additive
+// slices in order.
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements)

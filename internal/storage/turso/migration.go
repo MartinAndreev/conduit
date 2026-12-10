@@ -6,18 +6,20 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/MartinAndreev/conduit/internal/storage/turso/rules"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/schema"
 	tursogo "turso.tech/database/tursogo"
 )
 
-// migrateSchema applies the additive 1 -> 2 migration. A migrator that loses a
-// race either waits for the winner's commit or receives a busy error and tries
-// again; in both cases it then reads v2 and changes nothing. Repeating is safe
-// only after the busy attempt was rolled back, which rules.DecideMigrationRetry
-// requires: the transaction has no effect outside the database and decides
-// again from the version it reads under the write lock.
+// migrateSchema applies the additive migration chain (v1 -> v2 -> v3 or
+// v2 -> v3). A migrator that loses a race either waits for the winner's commit
+// or receives a busy error and tries again; in both cases it then reads the
+// current version and changes nothing. Repeating is safe only after the busy
+// attempt was rolled back, which rules.DecideMigrationRetry requires: the
+// transaction has no effect outside the database and decides again from the
+// version it reads under the write lock.
 func migrateSchema(ctx context.Context, db *sql.DB) error {
 	for attempts := 1; ; attempts++ {
 		failure, cleanup := migrateSchemaOnce(ctx, db)
@@ -63,7 +65,8 @@ func migrateSchemaOnce(ctx context.Context, db *sql.DB) (failure, cleanup error)
 }
 
 // migrateInTransaction reports whether COMMIT succeeded. Without a commit,
-// including when another migrator already reached v2, the caller rolls back.
+// including when another migrator already reached the current version, the
+// caller rolls back.
 func migrateInTransaction(ctx context.Context, conn *sql.Conn) (bool, error) {
 	decision, err := readSchemaMigrationDecision(ctx, conn)
 	if err != nil {
@@ -72,14 +75,18 @@ func migrateInTransaction(ctx context.Context, conn *sql.Conn) (bool, error) {
 	switch decision.Kind {
 	case rules.SchemaMigrationCurrent:
 		return false, nil
-	case rules.SchemaMigrationMigrateV1:
+	case rules.SchemaMigrationMigrate:
 	default:
 		return false, fmt.Errorf("%w: %s", ErrIncompatibleDatabase, decision.Reason)
 	}
-	if err := validateSchemaObjects(ctx, conn, schema.Version1Statements); err != nil {
+	expectedBaseline, pendingStatements, ok := migrationPlan(decision.FromVersion)
+	if !ok {
+		return false, fmt.Errorf("%w: unsupported migration from schema_version %d", ErrIncompatibleDatabase, decision.FromVersion)
+	}
+	if err := validateSchemaObjects(ctx, conn, expectedBaseline); err != nil {
 		return false, err
 	}
-	for _, statement := range schema.Version2Statements {
+	for _, statement := range pendingStatements {
 		if _, err := conn.ExecContext(ctx, statement); err != nil {
 			return false, fmt.Errorf("migrate schema: %w", err)
 		}
@@ -92,6 +99,19 @@ func migrateInTransaction(ctx context.Context, conn *sql.Conn) (bool, error) {
 		return false, fmt.Errorf("commit schema migration: %w", err)
 	}
 	return true, nil
+}
+
+// migrationPlan returns the schema statements that must already exist at
+// fromVersion and the additive statements required to reach schema.Version.
+func migrationPlan(fromVersion int) (baseline, pending []string, ok bool) {
+	switch fromVersion {
+	case 1:
+		return schema.Version1Statements, slices.Concat(schema.Version2Statements, schema.Version3Statements), true
+	case 2:
+		return slices.Concat(schema.Version1Statements, schema.Version2Statements), schema.Version3Statements, true
+	default:
+		return nil, nil, false
+	}
 }
 
 // rollbackAndRelease ends the pinned connection's transaction and returns the

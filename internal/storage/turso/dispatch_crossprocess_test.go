@@ -173,7 +173,7 @@ func TestCrossProcessOldV1WriterIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if got := schemaVersion(t, store.db); got != "2" {
+	if got := schemaVersion(t, store.db); got != schema.Version {
 		t.Fatalf("schema_version = %q", got)
 	}
 	start := startCommandFor("start-v1", "v1-session")

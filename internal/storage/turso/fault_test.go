@@ -355,7 +355,7 @@ func TestValidationWithFailedRollbackFailsAndDiscardsConnection(t *testing.T) {
 	if got := connector.closes.Load(); got != 1 {
 		t.Fatalf("driver connections closed = %d", got)
 	}
-	if got := schemaVersion(t, db); got != "2" {
+	if got := schemaVersion(t, db); got != schema.Version {
 		t.Fatalf("schema_version = %q", got)
 	}
 	if got := connector.connects.Load(); got != 2 {

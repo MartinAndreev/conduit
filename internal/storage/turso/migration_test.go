@@ -95,6 +95,37 @@ func assertCurrentSchema(t *testing.T, db database) {
 	}
 }
 
+// createV2Database writes a v2 database with one v1 session, one v1 event, and
+// one v2 memory record (with its version) so v2 -> v3 migration tests prove v2
+// tables and rows survive intact.
+func createV2Database(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	ctx := context.Background()
+	db := openRaw(t, path, 5000)
+	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range append(append([]string{}, schema.Version1Statements...), schema.Version2Statements...) {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for key, value := range map[string]string{"schema_version": "2", "application_id": schema.ApplicationID} {
+		if _, err := db.ExecContext(ctx, "INSERT INTO conduit_metadata (key, value) VALUES (?, ?)", key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := sessions.Record{ID: "v2-session", ProjectID: "project", RunID: "run", AttemptID: "attempt", AssignmentID: "assignment", Revision: 1, AdapterSessionID: "adapter", State: "open", CreatedAt: migrationTime, UpdatedAt: migrationTime}
+	if _, err := (sessionRepository{db: db}).Save(ctx, record, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (eventRepository{db: db, begin: db.BeginTx}).Append(ctx, v1Event("v2-event-1")); err != nil {
+		t.Fatal(err)
+	}
+	mustInsertMemory(t, db, newMemoryFixture("v2-mem", "project"))
+	return db
+}
+
 func TestFreshDatabaseOpensAtCurrentSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "fresh.db")
@@ -102,7 +133,7 @@ func TestFreshDatabaseOpensAtCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := schemaVersion(t, store.db); got != "2" {
+	if got := schemaVersion(t, store.db); got != "3" {
 		t.Fatalf("schema_version = %q", got)
 	}
 	assertCurrentSchema(t, store.db)
@@ -130,7 +161,7 @@ func TestMigratesV1DatabaseWithDataIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if got := schemaVersion(t, store.db); got != "2" {
+	if got := schemaVersion(t, store.db); got != "3" {
 		t.Fatalf("schema_version = %q", got)
 	}
 	assertCurrentSchema(t, store.db)
@@ -148,13 +179,89 @@ func TestMigratesV1DatabaseWithDataIntact(t *testing.T) {
 	if err != nil || len(replayed) != 1 || replayed[0].ID != "v1-event-1" {
 		t.Fatalf("events = %#v, %v", replayed, err)
 	}
-	if _, err := store.Events().Append(ctx, v1Event("v2-event-2")); err != nil {
+	if _, err := store.Events().Append(ctx, v1Event("v3-event-2")); err != nil {
 		t.Fatal(err)
 	}
 }
 
+func TestMigratesV2DatabaseWithDataIntact(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v2.db")
+	v2 := createV2Database(t, path)
+	v2Tables := []string{
+		"conduit_metadata", "sessions", "event_journal", "event_journal_replay",
+		"memory_records", "memory_record_versions", "memory_sources", "memory_reviews",
+		"memory_relations", "dispatch_intents", "dispatch_outcomes",
+		"context_manifests", "context_manifest_items", "context_manifest_payloads",
+		"context_manifest_exclusions", "context_deletion_receipts",
+	}
+	before := tableDefinitions(t, v2, v2Tables...)
+	if err := v2.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got := schemaVersion(t, store.db); got != "3" {
+		t.Fatalf("schema_version = %q", got)
+	}
+	assertCurrentSchema(t, store.db)
+	after := tableDefinitions(t, store.db, v2Tables...)
+	for name, definition := range before {
+		if after[name] != definition {
+			t.Fatalf("v2->v3 migration changed %s:\n%s\n%s", name, definition, after[name])
+		}
+	}
+	session, err := store.Sessions().Get(ctx, "v2-session")
+	if err != nil || session.Version != 1 {
+		t.Fatalf("session = %#v, %v", session, err)
+	}
+	linked, err := store.MemoryReader().ReadLinkedRecords(ctx, "project", []string{"v2-mem"})
+	if err != nil || len(linked) != 1 || linked[0].Record.ID != "v2-mem" {
+		t.Fatalf("v2 memory record after migration = %#v, %v", linked, err)
+	}
+}
+
+func TestConcurrentV2MigratorsInOneProcess(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v2-concurrent.db")
+	createV2Database(t, path).Close()
+	const migrators = 8
+	start := make(chan struct{})
+	results := make(chan error, migrators)
+	var wg sync.WaitGroup
+	for range migrators {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			store, err := Open(ctx, path)
+			if err == nil {
+				err = store.Close()
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Fatalf("v2 migrator: %v", err)
+		}
+	}
+	db := openRaw(t, path, 5000)
+	if got := schemaVersion(t, db); got != "3" {
+		t.Fatalf("schema_version = %q", got)
+	}
+	assertCurrentSchema(t, db)
+}
+
 func TestRefusesUnsupportedSchemaVersionWithoutMutation(t *testing.T) {
-	for _, version := range []string{"3", "0", "x"} {
+	for _, version := range []string{"4", "0", "x"} {
 		t.Run(version, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "state.db")
@@ -279,7 +386,7 @@ func TestMigratorThatLostTheRaceRereadsUnderWriteLock(t *testing.T) {
 	loser := sql.OpenDB(foreignKeyConnector{Connector: mustConnector(t, path, 5000)})
 	defer loser.Close()
 	decision, err := readSchemaMigrationDecision(ctx, loser)
-	if err != nil || decision.Kind != rules.SchemaMigrationMigrateV1 {
+	if err != nil || decision.Kind != rules.SchemaMigrationMigrate {
 		t.Fatalf("loser decision = %#v, %v", decision, err)
 	}
 	winner, err := Open(ctx, path)
@@ -290,7 +397,7 @@ func TestMigratorThatLostTheRaceRereadsUnderWriteLock(t *testing.T) {
 	if err := migrateSchema(ctx, loser); err != nil {
 		t.Fatalf("loser migration: %v", err)
 	}
-	if got := schemaVersion(t, loser); got != "2" {
+	if got := schemaVersion(t, loser); got != "3" {
 		t.Fatalf("schema_version = %q", got)
 	}
 }
@@ -324,7 +431,7 @@ func TestConcurrentMigratorsInOneProcess(t *testing.T) {
 		}
 	}
 	db := openRaw(t, path, 5000)
-	if got := schemaVersion(t, db); got != "2" {
+	if got := schemaVersion(t, db); got != "3" {
 		t.Fatalf("schema_version = %q", got)
 	}
 	assertCurrentSchema(t, db)
@@ -361,7 +468,7 @@ func TestMigrationReportsBusyAfterBoundedAttempts(t *testing.T) {
 	if err := migrateSchema(ctx, migrator); err != nil {
 		t.Fatalf("migration after release: %v", err)
 	}
-	if got := schemaVersion(t, migrator); got != "2" {
+	if got := schemaVersion(t, migrator); got != "3" {
 		t.Fatalf("schema_version = %q", got)
 	}
 }

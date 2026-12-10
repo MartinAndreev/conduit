@@ -12,6 +12,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/memory"
 	"github.com/MartinAndreev/conduit/internal/memory/compose"
 	"github.com/MartinAndreev/conduit/internal/memory/deletion"
+	"github.com/MartinAndreev/conduit/internal/memory/redaction"
 	"github.com/MartinAndreev/conduit/internal/sessions"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
@@ -68,7 +69,7 @@ func TestDispatchStartWithComposedMemory(t *testing.T) {
 	if !slices.Equal(inputKinds(input), []string{"instruction", "context"}) || input[1].Text != composition.Part.Text || input[1].URI != "" {
 		t.Fatalf("input = %+v", input)
 	}
-	if got := queryStrings(t, store, "SELECT composition || ' ' || payload_hash || ' ' || redaction_policy_version || ' ' || CAST(revision AS TEXT) FROM context_manifests WHERE intent_id = 'start-1'"); !slices.Equal(got, []string{"composed " + composition.TextHash + " 1 3"}) {
+	if got := queryStrings(t, store, "SELECT composition || ' ' || payload_hash || ' ' || redaction_policy_version || ' ' || CAST(revision AS TEXT) FROM context_manifests WHERE intent_id = 'start-1'"); !slices.Equal(got, []string{"composed " + composition.TextHash + " " + redaction.PolicyVersion + " 3"}) {
 		t.Fatalf("manifest = %v", got)
 	}
 	if got := queryStrings(t, store, "SELECT source_identity FROM context_manifest_items WHERE manifest_id = 'start-1' ORDER BY ordinal"); !slices.Equal(got, []string{first.RecordID, second.RecordID}) {
