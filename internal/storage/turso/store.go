@@ -97,8 +97,9 @@ func openFailure(err error, existing bool) error {
 	}
 }
 
-// prepareExistingSchema validates an existing database and, for schema v1,
-// performs the additive migration before validating the complete schema.
+// prepareExistingSchema validates an existing database and, for older schemas
+// (v1 or v2), performs the additive migration before validating the complete
+// schema.
 func prepareExistingSchema(ctx context.Context, db *sql.DB) error {
 	decision, err := readSchemaMigrationDecision(ctx, db)
 	if err != nil {
@@ -106,7 +107,7 @@ func prepareExistingSchema(ctx context.Context, db *sql.DB) error {
 	}
 	switch decision.Kind {
 	case rules.SchemaMigrationCurrent:
-	case rules.SchemaMigrationMigrateV1:
+	case rules.SchemaMigrationMigrate:
 		if err := migrateSchema(ctx, db); err != nil {
 			return err
 		}

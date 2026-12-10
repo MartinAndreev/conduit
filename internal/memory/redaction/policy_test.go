@@ -20,6 +20,8 @@ var (
 	fakeGitHub     = "ghp_" + strings.Repeat("Ex4mple", 6)
 	fakeGitHubApp  = "ghs_" + strings.Repeat("Ex4mple", 6)
 	fakeGitHubPAT  = "github_pat_" + strings.Repeat("Ex4mple_", 6)
+	fakeGitLab     = "glpat-" + "Ex4mple_Fake-Token0123"
+	fakeLinear     = "lin_api_" + "Ex4mpleFakeLinearKey123456"
 	fakeAnthropic  = "sk-ant-" + "api03-" + "fakeEXAMPLEfakeEXAMPLE-fake"
 	fakeOpenAI     = "sk-" + "proj-" + "fakeEXAMPLEfakeEXAMPLE_fake"
 	fakeOpenAIOld  = "sk-" + strings.Repeat("Ex4mple", 6)
@@ -51,6 +53,8 @@ func TestPolicyRedact(t *testing.T) {
 		{"github classic token", "use " + fakeGitHub, "use [REDACTED:github_token]", findings(KindGitHubToken, 1), []string{fakeGitHub}},
 		{"github app token", fakeGitHubApp, "[REDACTED:github_token]", findings(KindGitHubToken, 1), []string{fakeGitHubApp}},
 		{"github fine-grained token", fakeGitHubPAT, "[REDACTED:github_token]", findings(KindGitHubToken, 1), []string{fakeGitHubPAT}},
+		{"gitlab personal access token", "git push failed with " + fakeGitLab, "git push failed with [REDACTED:gitlab_token]", findings(KindGitLabToken, 1), []string{fakeGitLab}},
+		{"linear api key", "linear auth failed: " + fakeLinear, "linear auth failed: [REDACTED:linear_api_key]", findings(KindLinearAPIKey, 1), []string{fakeLinear}},
 		{"anthropic key", "k=" + fakeAnthropic, "k=[REDACTED:anthropic_api_key]", findings(KindAnthropicAPIKey, 1), []string{fakeAnthropic}},
 		{"openai project key", fakeOpenAI, "[REDACTED:openai_api_key]", findings(KindOpenAIAPIKey, 1), []string{fakeOpenAI}},
 		{"openai legacy key", "(" + fakeOpenAIOld + ")", "([REDACTED:openai_api_key])", findings(KindOpenAIAPIKey, 1), []string{fakeOpenAIOld}},
@@ -92,6 +96,7 @@ func TestPolicyRedact(t *testing.T) {
 		{"comparison", "if password == other {", "if password == other {", nil, nil},
 		{"url without password", "https://user@example.test/path and http://example.test:8080/x", "https://user@example.test/path and http://example.test:8080/x", nil, nil},
 		{"sk slug and short sk", "sk-learn-preprocessing-pipeline-v2 and sk-short", "sk-learn-preprocessing-pipeline-v2 and sk-short", nil, nil},
+		{"short glpat and lin_api prefixes", "glpat-short and lin_api_short", "glpat-short and lin_api_short", nil, nil},
 		{"bearer in prose", "a bearer token is required", "a bearer token is required", nil, nil},
 		{"aws-like inside word", "XAKIA" + "EXAMPLEEXAMPLE12", "XAKIA" + "EXAMPLEEXAMPLE12", nil, nil},
 		{"public key block", "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----", "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----", nil, nil},
@@ -266,7 +271,7 @@ func TestAmbiguousValuesAreMasked(t *testing.T) {
 // input. The seeds cover each rule and their overlaps.
 func FuzzRedactIsIdempotent(f *testing.F) {
 	for _, seed := range []string{
-		fakePEM, fakeAWS, fakeGitHub, fakeAnthropic, fakeOpenAI, fakeSlack, fakeJWT,
+		fakePEM, fakeAWS, fakeGitHub, fakeGitLab, fakeLinear, fakeAnthropic, fakeOpenAI, fakeSlack, fakeJWT,
 		"Authorization: Bearer " + fakeJWT + ".x",
 		"https://u:" + fakeGitHub + "@h",
 		"token=" + fakeGitHub + "." + fakeSecret,
@@ -482,6 +487,8 @@ func overlapInputs() []string {
 		fakeOpenAIOld + "Password = " + fakeSecret,
 		fakeAnthropic + "_passwd=" + fakeSecret,
 		fakeJWT + "-secret: " + fakeSecret,
+		fakeGitLab + "-password=" + fakeSecret,
+		fakeLinear + "_token=" + fakeSecret,
 		`{"` + fakeSlack + `-token": "` + fakeSecret + `"}`,
 	}
 }
@@ -500,7 +507,7 @@ func TestComposedRulesLeaveNoSecret(t *testing.T) {
 
 // leaksVendorToken reports whether a fixture token survived.
 func leaksVendorToken(text string) bool {
-	for _, token := range []string{fakeSlack, fakeAWS, fakeOpenAI, fakeOpenAIOld, fakeAnthropic, fakeJWT, fakeGitHub, "ghp_AAAA"} {
+	for _, token := range []string{fakeSlack, fakeAWS, fakeOpenAI, fakeOpenAIOld, fakeAnthropic, fakeJWT, fakeGitHub, fakeGitLab, fakeLinear, "ghp_AAAA"} {
 		if strings.Contains(text, token) {
 			return true
 		}
@@ -520,6 +527,8 @@ func TestGluedKeyAfterVendorToken(t *testing.T) {
 		{"github with separator", fakeGitHub + "_secret_key = " + fakeSecret, "[REDACTED:github_token]_secret_key = [REDACTED:secret_assignment]", findings(KindGitHubToken, 1, KindSecretAssignment, 1), []string{fakeGitHub, fakeSecret}},
 		{"openai legacy with separator", fakeOpenAIOld + "_token: " + fakeSecret, "[REDACTED:openai_api_key]_token: [REDACTED:secret_assignment]", findings(KindOpenAIAPIKey, 1, KindSecretAssignment, 1), []string{fakeOpenAIOld, fakeSecret}},
 		{"github", fakeGitHub + "token=" + fakeSecret, "[REDACTED:github_token]token=" + p, findings(KindGitHubToken, 1, KindSecretAssignment, 1), []string{fakeGitHub, fakeSecret}},
+		{"gitlab with separator", fakeGitLab + "-password=" + fakeSecret, "[REDACTED:gitlab_token]-password=" + p, findings(KindGitLabToken, 1, KindSecretAssignment, 1), []string{fakeGitLab, fakeSecret}},
+		{"linear with separator", fakeLinear + "_token=" + fakeSecret, "[REDACTED:linear_api_key]_token=" + p, findings(KindLinearAPIKey, 1, KindSecretAssignment, 1), []string{fakeLinear, fakeSecret}},
 		{"openai quoted key", `{"` + fakeOpenAI + `-token": "` + fakeSecret + `"}`, `{"[REDACTED:openai_api_key]-token": "` + p + `"}`, findings(KindOpenAIAPIKey, 1, KindSecretAssignment, 1), []string{fakeOpenAI, fakeSecret}},
 		{"key name without operator stays in token", fakeSlack + "-password and more", "[REDACTED:slack_token] and more", findings(KindSlackToken, 1), []string{fakeSlack}},
 	}

@@ -1,7 +1,7 @@
 // Package turso implements Conduit's persistence ports with the embedded Turso
 // Database engine. SQL connections and transactions do not cross this package
-// boundary. Open creates fresh databases at the current schema and migrates
-// schema v1 additively to v2; other versions are refused.
+// boundary. Open creates fresh databases at the current schema (v3) and
+// migrates schema v1 and v2 additively to v3; other versions are refused.
 //
 // Another process holding the file is reported as ErrDatabaseLocked. With
 // Options.MultiprocessWAL, processes opening together before <db>-tshm exists
