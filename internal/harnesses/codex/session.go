@@ -71,6 +71,9 @@ type session struct {
 
 func (s *session) Ref() provider.SessionRef { return s.ref }
 
+// RootPID reports the spawned `codex app-server` process ID for MCP peer-PID binding.
+func (s *session) RootPID() int { return s.process.PID() }
+
 func (s *session) Capabilities() provider.CapabilitySnapshot { return s.capabilities }
 
 func (s *session) initialize(ctx context.Context, request provider.OpenSessionRequest) error {

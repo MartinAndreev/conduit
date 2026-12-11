@@ -57,6 +57,7 @@ type sessionBinding struct {
 	assignment    provider.AssignmentRef
 	model         provider.ModelSelection
 	contract      provider.ResultContractNegotiation
+	mcpEnabled    bool
 }
 
 type session struct {
@@ -65,6 +66,7 @@ type session struct {
 	nativeSession string
 	workspace     string
 	model         provider.ModelSelection
+	mcpEnabled    bool
 	// capabilities is replaced by initialize before the session is returned
 	// to the caller and is read-only afterwards.
 	capabilities provider.CapabilitySnapshot
@@ -125,7 +127,8 @@ func newSession(config Config, binding sessionBinding, proc processruntime.Proce
 		nativeSession: binding.nativeSession,
 		workspace:     binding.workspace,
 		model:         binding.model,
-		capabilities:  claudeCapabilities(binding.model, "", config.Now()),
+		mcpEnabled:    binding.mcpEnabled,
+		capabilities:  claudeCapabilitiesForLaunch(binding.model, "", config.Now(), binding.mcpEnabled),
 		process:       proc,
 		transport:     newTransport(proc, config.MaxLineBytes, config.StderrTailBytes),
 		broker:        eventstream.New(config.EventBuffer),
@@ -152,6 +155,9 @@ func (s *session) start() {
 }
 
 func (s *session) Ref() provider.SessionRef { return s.ref }
+
+// RootPID reports the spawned `claude -p` process ID for MCP peer-PID binding.
+func (s *session) RootPID() int { return s.process.PID() }
 
 func (s *session) Capabilities() provider.CapabilitySnapshot { return s.capabilities }
 
@@ -233,7 +239,7 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 }
 
 func (s *session) recordInitializeEvidence(model provider.ModelSelection, response initializeResponse) {
-	s.capabilities = claudeCapabilities(model, response.ClaudeCodeVersion, s.config.Now())
+	s.capabilities = claudeCapabilitiesForLaunch(model, response.ClaudeCodeVersion, s.config.Now(), s.mcpEnabled)
 }
 
 func modelListed(model string, response initializeResponse) bool {

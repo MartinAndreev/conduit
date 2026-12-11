@@ -57,10 +57,12 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if err != nil {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, err, "could not allocate adapter session ID")
 	}
+	mcpEnabled := len(request.MCPServers) > 0
 	proc, err := a.config.Launcher.Start(processruntime.Spec{
 		Path: a.config.ExecutablePath,
-		Args: launchArguments(access),
+		Args: launchArgumentsWithMCP(access, request.MCPServers),
 		Dir:  request.Workspace.Path,
+		Env:  launchMCPEnv(request.MCPServers),
 	})
 	if err != nil {
 		return provider.OpenSessionResult{}, &provider.ProviderError{
@@ -69,14 +71,18 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 			RemoteEffect: provider.RemoteEffectNotSent, Cause: err,
 		}
 	}
+	if request.OnProcessStarted != nil {
+		request.OnProcessStarted(proc.PID())
+	}
+	hash := launchConfigHashFor(access, mcpEnabled)
 	s := &session{
 		config:       a.config,
 		ref:          provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)},
 		assignment:   request.Assignment,
 		model:        request.Model,
 		contract:     provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
-		launchHash:   launchConfigHash(access),
-		capabilities: codexCapabilities(request.Model, "", launchConfigHash(access), a.config.Now()),
+		launchHash:   hash,
+		capabilities: codexCapabilities(request.Model, "", hash, a.config.Now()),
 		process:      proc,
 		broker:       eventstream.New(a.config.EventBuffer),
 		state:        provider.SessionOpening,

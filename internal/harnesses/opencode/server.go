@@ -114,6 +114,10 @@ type readiness struct {
 // a failure after the launch the returned server is non-nil and must be
 // stopped by the caller.
 func startOwnedServer(ctx context.Context, launcher processruntime.Launcher, launch serverLaunch, password string, timeout, stopGrace time.Duration) (*ownedServer, error) {
+	return startOwnedServerWithCallback(ctx, launcher, launch, password, timeout, stopGrace, nil)
+}
+
+func startOwnedServerWithCallback(ctx context.Context, launcher processruntime.Launcher, launch serverLaunch, password string, timeout, stopGrace time.Duration, onStarted func(int)) (*ownedServer, error) {
 	// Checked again right before the effect: the host queries may have taken
 	// long enough for the caller to cancel.
 	if err := ctx.Err(); err != nil {
@@ -122,6 +126,9 @@ func startOwnedServer(ctx context.Context, launcher processruntime.Launcher, lau
 	proc, err := launcher.Start(launch.spec)
 	if err != nil {
 		return nil, err
+	}
+	if onStarted != nil {
+		onStarted(proc.PID())
 	}
 	ready := make(chan readiness, 1)
 	drained := make(chan struct{})

@@ -67,11 +67,18 @@ type HealthStatus = domain.HealthStatus
 // StartupState aliases domain.StartupState for callers of internal/app/daemon.
 type StartupState = domain.StartupState
 
+// MCPRuntime is the optional daemon-owned capability-scoped MCP session runtime
+// drained during bounded graceful shutdown before lock artifacts are cleaned up.
+type MCPRuntime interface {
+	Shutdown(context.Context) error
+}
+
 // Config injects ports and bounds for one daemon instance.
 type Config struct {
 	Locker          LockAcquirer
 	Startup         StartupInitializer
 	Projects        ProjectCatalog
+	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
 	BusOptions      eventbus.Options
@@ -84,6 +91,7 @@ type Config struct {
 type Service struct {
 	locker          LockAcquirer
 	projects        ProjectCatalog
+	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
 	now             func() time.Time
@@ -149,6 +157,7 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		locker:          cfg.Locker,
 		projects:        cfg.Projects,
+		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
 		now:             nowFn,
@@ -176,6 +185,9 @@ func (s *Service) Processes() *ProcessRegistry { return s.processes }
 
 // Startup returns the daemon's startup coordinator.
 func (s *Service) Startup() *StartupCoordinator { return s.startup }
+
+// MCP returns the daemon's optional MCP session runtime.
+func (s *Service) MCP() MCPRuntime { return s.mcp }
 
 // RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
 func (s *Service) RuntimeInfo() domain.RuntimeInfo {
@@ -405,9 +417,14 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		httpErr = transport.Shutdown(shutdownCtx)
 	}
 
+	var mcpDrainErr error
+	if s.mcp != nil {
+		mcpDrainErr = s.mcp.Shutdown(shutdownCtx)
+	}
+
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(mcpDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {

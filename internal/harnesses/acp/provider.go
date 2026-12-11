@@ -60,6 +60,12 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, err, "could not allocate adapter session ID")
 	}
 	plan := a.planLaunch(request.Workspace.Path)
+	// ProtectedPaths evidence has not been recorded for MCP child processes
+	// (CON-4 D3/M7), so clear the evidence hash when MCP servers are injected
+	// while keeping the zero-MCP path byte-for-byte unchanged.
+	if len(request.MCPServers) > 0 {
+		plan.ConfigHash = ""
+	}
 	proc, err := a.config.Launcher.Start(plan.Spec)
 	if err != nil {
 		return provider.OpenSessionResult{}, &provider.ProviderError{
@@ -67,6 +73,9 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 			RequestID: provider.Some(request.RequestID), Retry: provider.RetryNever,
 			RemoteEffect: provider.RemoteEffectNotSent, Cause: err,
 		}
+	}
+	if request.OnProcessStarted != nil {
+		request.OnProcessStarted(proc.PID())
 	}
 	s := newSession(a, proc, plan, provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)}, request, actual)
 	s.startTransport()
@@ -106,6 +115,7 @@ func newSession(a *Adapter, proc processruntime.Process, launch LaunchPlan, ref 
 		contract:     provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
 		capabilities: a.capabilities(request.Model, AgentFacts{}, launch, a.config.Now()),
 		process:      proc,
+		mcpServers:   slices.Clone(request.MCPServers),
 		broker:       eventstream.New(a.config.EventBuffer),
 		state:        provider.SessionOpening,
 		exitDone:     make(chan struct{}),

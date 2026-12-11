@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -48,6 +49,7 @@ type session struct {
 	workspace    string
 	capabilities provider.CapabilitySnapshot
 	process      processruntime.Process
+	mcpServers   []provider.MCPServerConfig
 	rpc          *rpcClient
 	broker       *eventstream.Broker
 
@@ -88,6 +90,9 @@ type session struct {
 }
 
 func (s *session) Ref() provider.SessionRef { return s.ref }
+
+// RootPID reports the spawned ACP agent process ID for MCP peer-PID binding.
+func (s *session) RootPID() int { return s.process.PID() }
 
 // Capabilities is fixed when OpenSession returns.
 func (s *session) Capabilities() provider.CapabilitySnapshot { return s.capabilities }
@@ -205,11 +210,52 @@ func presentJSON(raw json.RawMessage) bool {
 	return len(raw) != 0 && string(raw) != "null"
 }
 
+type acpMCPEnv struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type acpMCPServer struct {
+	Name    string      `json:"name"`
+	Command string      `json:"command"`
+	Args    []string    `json:"args"`
+	Env     []acpMCPEnv `json:"env"`
+}
+
+func (s *session) acpMCPServers() []any {
+	if len(s.mcpServers) == 0 {
+		return []any{}
+	}
+	out := make([]any, 0, len(s.mcpServers))
+	for _, srv := range s.mcpServers {
+		keys := make([]string, 0, len(srv.Env))
+		for k := range srv.Env {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		env := make([]acpMCPEnv, 0, len(keys))
+		for _, k := range keys {
+			env = append(env, acpMCPEnv{Name: k, Value: srv.Env[k]})
+		}
+		args := slices.Clone(srv.Args)
+		if args == nil {
+			args = []string{}
+		}
+		out = append(out, acpMCPServer{
+			Name:    srv.Name,
+			Command: srv.Command,
+			Args:    args,
+			Env:     env,
+		})
+	}
+	return out
+}
+
 func (s *session) newNativeSession(ctx context.Context, requestID provider.RequestID) (sessionNewResult, error) {
 	params := struct {
 		CWD        string `json:"cwd"`
 		MCPServers []any  `json:"mcpServers"`
-	}{CWD: s.workspace, MCPServers: []any{}}
+	}{CWD: s.workspace, MCPServers: s.acpMCPServers()}
 	// The session ID is committed on the reader goroutine so session/update
 	// notifications that immediately follow the reply correlate with it.
 	var created sessionNewResult

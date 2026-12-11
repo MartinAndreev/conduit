@@ -16,6 +16,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/execution/dispatch"
 	"github.com/MartinAndreev/conduit/internal/harnesses/registry"
+	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/memory/audit"
 	"github.com/MartinAndreev/conduit/internal/memory/compose"
 	"github.com/MartinAndreev/conduit/internal/memory/deletion"
@@ -109,6 +110,10 @@ func (c cliDeps) runCommand(ctx context.Context, args []string) int {
 	noMemory := fs.Bool("no-memory", false, "disable project memory composition")
 	noProposals := fs.Bool("no-proposals", false, "do not extract conduit-memory proposals from the report")
 	readOnly := fs.Bool("read-only", false, "open workspace in read-only sandbox (currently supported: codex)")
+	enableMCP := fs.Bool("mcp", false, "expose capability-scoped Conduit MCP server to the harness session")
+	mcpRole := fs.String("role", string(domainmcp.RoleCoder), "bot role for MCP capability policy: "+supportedRoleNames())
+	mcpThread := fs.String("thread", "", "thread id for MCP thread-scoped tools (optional; defaults to cli-thread-<workspace>)")
+	mcpBot := fs.String("bot", "", "bot id for MCP attribution (defaults to @<role>)")
 	timeout := fs.Duration("timeout", 10*time.Minute, "execution timeout")
 	jsonOut := fs.Bool("json", false, "print machine-readable JSON output")
 	if err := fs.Parse(args); err != nil {
@@ -168,9 +173,42 @@ func (c cliDeps) runCommand(ctx context.Context, args []string) int {
 		fmt.Fprintln(c.stderr, err)
 		return 1
 	}
+	if *enableMCP {
+		role := domainmcp.Role(strings.TrimSpace(*mcpRole))
+		if !domainmcp.ValidRole(role) {
+			fmt.Fprintf(c.stderr, "invalid --role %q\n", *mcpRole)
+			return 2
+		}
+		home, herr := c.homeDir()
+		if herr != nil {
+			fmt.Fprintf(c.stderr, "resolve home dir for mcp runtime: %v\n", herr)
+			return 1
+		}
+		execPath, eerr := os.Executable()
+		if eerr != nil {
+			fmt.Fprintf(c.stderr, "resolve conduit executable for mcp-bridge: %v\n", eerr)
+			return 1
+		}
+		mcpRT, merr := buildCLIMCPRuntime(home, resolvedWorkspace, c.homeDir, store)
+		if merr != nil {
+			fmt.Fprintf(c.stderr, "initialize mcp runtime: %v\n", merr)
+			return 1
+		}
+		defer func() {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = mcpRT.Shutdown(shutCtx)
+			cancel()
+		}()
+		runner.MCPRuntime = mcpRT
+		runner.MCPBridgeBinary = execPath
+	}
 	memMode := appexec.MemoryModeCompose
 	if *noMemory {
 		memMode = appexec.MemoryModeNone
+	}
+	threadID := strings.TrimSpace(*mcpThread)
+	if *enableMCP && threadID == "" {
+		threadID = "cli-thread-" + filepath.Base(resolvedWorkspace)
 	}
 	res, runErr := runner.RunTurn(runCtx, prov, appexec.RunTurnRequest{
 		ProjectID:       resolvedProject,
@@ -180,6 +218,11 @@ func (c cliDeps) runCommand(ctx context.Context, args []string) int {
 		Parts:           []provider.InputPart{{Kind: provider.InputInstruction, Text: instruction}},
 		Memory:          appexec.MemoryOptions{Mode: memMode, WorkspaceDir: resolvedWorkspace, ExplicitRecordIDs: recordIDs, Query: *query},
 		RecordProposals: !*noProposals,
+		ThreadID:        threadID,
+		BotID:           strings.TrimSpace(*mcpBot),
+		Role:            domainmcp.Role(strings.TrimSpace(*mcpRole)),
+		EnableMCP:       *enableMCP,
+		RunTimeout:      *timeout,
 	})
 	if encErr := c.renderRunOutput(res, runErr, *jsonOut); encErr != nil {
 		fmt.Fprintf(c.stderr, "write output: %v\n", encErr)

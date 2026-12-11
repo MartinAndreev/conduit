@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
 // Launch policy for the only accepted session mode: a writable workspace with
@@ -56,12 +58,99 @@ func launchPolicyArguments() []string {
 // launchArguments returns the argument vector after the executable. schema is
 // passed only when native result enforcement was negotiated.
 func launchArguments(nativeSessionID, model string, schema json.RawMessage) []string {
+	return launchArgumentsWithMCP(nativeSessionID, model, schema, nil)
+}
+
+// launchArgumentsWithMCP builds the Claude launch vector. When mcpServers is
+// empty it returns the exact legacy arguments so launchConfigHash and
+// ProtectedPaths evidence remain byte-for-byte unchanged. When mcpServers is
+// non-empty it injects --mcp-config (using the lease-owned 0600 config file,
+// never inline secrets in argv), pre-approves only mcp__<name>__* tools via
+// --allowedTools, and extends --settings denyRead/permissions.deny to hide the
+// shared MCP runtime root from sibling sessions.
+func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessage, mcpServers []provider.MCPServerConfig) []string {
 	args := launchProtocolArguments()
 	args = append(args, "--session-id", nativeSessionID, "--model", model)
 	if len(schema) != 0 {
 		args = append(args, "--json-schema", string(schema))
 	}
-	return append(args, launchPolicyArguments()...)
+	if len(mcpServers) == 0 {
+		return append(args, launchPolicyArguments()...)
+	}
+	settingsArg := launchSettingsWithMCP(mcpServers)
+	args = append(args,
+		"--setting-sources", settingSourcesArgument,
+		"--strict-mcp-config",
+	)
+	var allowedTools []string
+	for _, srv := range mcpServers {
+		if srv.ConfigFilePath != "" {
+			args = append(args, "--mcp-config", srv.ConfigFilePath)
+		}
+		if srv.Name != "" {
+			allowedTools = append(allowedTools, "mcp__"+srv.Name+"__*")
+		}
+	}
+	if len(allowedTools) > 0 {
+		args = append(args, "--allowedTools", strings.Join(allowedTools, ","))
+	}
+	args = append(args,
+		"--permission-mode", permissionModeArgument,
+		"--settings", settingsArg,
+		"--disallowedTools", disallowedToolsArgument,
+	)
+	return args
+}
+
+func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig) string {
+	denyRead := []string{"~/.conduit"}
+	allowRead := []string{}
+	denyPerm := []string{"Read(~/.conduit/**)"}
+	allowPerm := []string{}
+	seenRoots := make(map[string]struct{})
+	seenDirs := make(map[string]struct{})
+	for _, srv := range mcpServers {
+		if root := strings.TrimSpace(srv.RuntimeRoot); root != "" {
+			if _, dup := seenRoots[root]; !dup {
+				seenRoots[root] = struct{}{}
+				denyRead = append(denyRead, root)
+				denyPerm = append(denyPerm, "Read("+root+"/**)")
+			}
+		}
+		if dir := strings.TrimSpace(srv.SessionDir); dir != "" {
+			if _, dup := seenDirs[dir]; !dup {
+				seenDirs[dir] = struct{}{}
+				allowRead = append(allowRead, dir)
+				allowPerm = append(allowPerm, "Read("+dir+"/**)")
+			}
+		}
+	}
+	fsSettings := map[string]any{
+		"denyRead": denyRead,
+	}
+	if len(allowRead) > 0 {
+		fsSettings["allowRead"] = allowRead
+	}
+	permSettings := map[string]any{
+		"deny": denyPerm,
+	}
+	if len(allowPerm) > 0 {
+		permSettings["allow"] = allowPerm
+	}
+	payload := map[string]any{
+		"sandbox": map[string]any{
+			"enabled":                  true,
+			"autoAllowBashIfSandboxed": true,
+			"filesystem":               fsSettings,
+		},
+		"permissions":       permSettings,
+		"autoMemoryEnabled": false,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return launchSettingsArgument
+	}
+	return string(encoded)
 }
 
 // launchConfigHash identifies the launch configuration evidence is bound to.
@@ -70,7 +159,26 @@ func launchArguments(nativeSessionID, model string, schema json.RawMessage) []st
 // per-session values (session id, model, JSON schema, workspace directory) and
 // the child environment, whose sanitisation is separate from this policy.
 func launchConfigHash() string {
-	return hashLaunchArguments(append(launchProtocolArguments(), launchPolicyArguments()...))
+	return launchConfigHashFor(false)
+}
+
+// launchConfigHashFor returns the legacy hash when mcpEnabled is false, and a
+// distinct placeholder-normalized hash when MCP injection is enabled so
+// ProtectedPaths stays honestly unverified until live MCP evidence is recorded.
+func launchConfigHashFor(mcpEnabled bool) string {
+	if !mcpEnabled {
+		return hashLaunchArguments(append(launchProtocolArguments(), launchPolicyArguments()...))
+	}
+	args := append(launchProtocolArguments(),
+		"--setting-sources", settingSourcesArgument,
+		"--strict-mcp-config",
+		"--mcp-config", "<mcp-config>",
+		"--allowedTools", "<mcp-allowed-tools>",
+		"--permission-mode", permissionModeArgument,
+		"--settings", "<mcp-settings>",
+		"--disallowedTools", disallowedToolsArgument,
+	)
+	return hashLaunchArguments(args)
 }
 
 // hashLaunchArguments length-prefixes each argument, so moving text between

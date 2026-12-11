@@ -168,6 +168,12 @@ type permissionRequest struct {
 	ToolCall struct {
 		ToolCallID string `json:"toolCallId"`
 		Title      string `json:"title"`
+		Kind       string `json:"kind"`
+		ServerName string `json:"serverName"`
+		Meta       struct {
+			MCPServer  string `json:"mcpServer"`
+			ServerName string `json:"serverName"`
+		} `json:"_meta"`
 	} `json:"toolCall"`
 	Options []struct {
 		OptionID string `json:"optionId"`
@@ -182,7 +188,26 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 	for _, option := range request.Options {
 		options = append(options, rules.PermissionOption{OptionID: option.OptionID, Kind: option.Kind})
 	}
-	decision := rules.DecidePermissionAnswer(rules.PermissionAnswerFacts{Options: options})
+	allowedServers := make([]string, 0, len(s.mcpServers))
+	for _, srv := range s.mcpServers {
+		if srv.Name != "" {
+			allowedServers = append(allowedServers, srv.Name)
+		}
+	}
+	// Structured MCP server identity only — never trust free-text ToolCall.Title.
+	structuredServer := request.ToolCall.Meta.MCPServer
+	if structuredServer == "" {
+		structuredServer = request.ToolCall.Meta.ServerName
+	}
+	if structuredServer == "" {
+		structuredServer = request.ToolCall.ServerName
+	}
+	decision := rules.DecidePermissionAnswer(rules.PermissionAnswerFacts{
+		Options:             options,
+		ToolKind:            request.ToolCall.Kind,
+		StructuredMCPServer: structuredServer,
+		AllowedMCPServers:   allowedServers,
+	})
 	type outcome struct {
 		Outcome  string `json:"outcome"`
 		OptionID string `json:"optionId,omitempty"`
@@ -191,7 +216,11 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 		Outcome outcome `json:"outcome"`
 	}{Outcome: outcome{Outcome: "cancelled"}}
 	code := "permission_auto_cancelled"
-	if decision.Kind == rules.PermissionAnswerRejectOnce {
+	switch decision.Kind {
+	case rules.PermissionAnswerAllowOnce:
+		answer.Outcome = outcome{Outcome: "selected", OptionID: decision.OptionID}
+		code = "permission_mcp_preapproved"
+	case rules.PermissionAnswerRejectOnce:
 		answer.Outcome = outcome{Outcome: "selected", OptionID: decision.OptionID}
 		code = "permission_auto_rejected"
 	}
