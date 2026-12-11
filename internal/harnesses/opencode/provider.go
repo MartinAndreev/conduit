@@ -48,7 +48,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if err != nil {
 		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, "could not allocate adapter session ID", err)
 	}
-	server, err := a.launchServer(ctx, request.RequestID, request.Workspace.Path)
+	server, err := a.launchServer(ctx, request)
 	if err != nil {
 		return provider.OpenSessionResult{}, err
 	}
@@ -69,7 +69,12 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if created.ModelVerified && created.Model != request.Model {
 		return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectAccepted, "OpenCode did not verify the exact requested model", nil))
 	}
-	s := &session{config: a.config, ref: provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)}, nativeSession: created.SessionID, assignment: request.Assignment, model: request.Model, workspace: request.Workspace.Path, server: server, endpoint: server.endpoint, contract: provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual}, capabilities: capabilities(request.Model, a.config.Now(), launchReport(server, info, a.config.host.goos)), broker: eventstream.New(a.config.EventBuffer), state: provider.SessionOpen}
+	mcpSecrets := extractMCPSecrets(request.MCPServers)
+	var extraSecretsFn func() []string
+	if len(mcpSecrets) > 0 {
+		extraSecretsFn = func() []string { return mcpSecrets }
+	}
+	s := &session{config: a.config, ref: provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)}, nativeSession: created.SessionID, assignment: request.Assignment, model: request.Model, workspace: request.Workspace.Path, server: server, endpoint: server.endpoint, extraSecrets: extraSecretsFn, contract: provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual}, capabilities: capabilities(request.Model, a.config.Now(), launchReport(server, info, a.config.host.goos)), broker: eventstream.New(a.config.EventBuffer), state: provider.SessionOpen}
 	// SessionOpen is published before the server is watched, so a server loss
 	// is always published after it.
 	s.emit(provider.SessionStateEvent{Previous: provider.SessionOpening, Current: provider.SessionOpen})
@@ -80,7 +85,9 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 // launchServer plans the server launch from the host facts, starts it and
 // waits for readiness. A failed launch is mapped to an open error; a server
 // that started but did not become ready is stopped first.
-func (a *Adapter) launchServer(ctx context.Context, requestID provider.RequestID, workspace string) (*ownedServer, error) {
+func (a *Adapter) launchServer(ctx context.Context, request provider.OpenSessionRequest) (*ownedServer, error) {
+	requestID := request.RequestID
+	workspace := request.Workspace.Path
 	if err := ctx.Err(); err != nil {
 		return nil, adaptererror.Delivery(provider.OperationOpenSession, requestID, false, err)
 	}
@@ -88,8 +95,11 @@ func (a *Adapter) launchServer(ctx context.Context, requestID provider.RequestID
 	if err != nil {
 		return nil, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, "could not generate the OpenCode server password", err)
 	}
-	launch := planServerLaunch(a.config.ExecutablePath, workspace, password, a.config.host.sandboxFacts())
-	server, err := startOwnedServer(ctx, a.config.serverLauncher, launch, password, a.config.ServerReadyTimeout, a.config.StopGrace)
+	launch, err := planServerLaunchWithMCP(a.config.ExecutablePath, workspace, password, a.config.host.sandboxFacts(), request.MCPServers, a.config.host.evalSymlinks)
+	if err != nil {
+		return nil, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, err.Error(), err)
+	}
+	server, err := startOwnedServerWithCallback(ctx, a.config.serverLauncher, launch, password, a.config.ServerReadyTimeout, a.config.StopGrace, request.OnProcessStarted)
 	switch {
 	case err == nil:
 		return server, nil

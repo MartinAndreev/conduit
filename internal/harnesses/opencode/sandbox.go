@@ -3,6 +3,7 @@ package opencode
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,9 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/opencode/rules"
 	processruntime "github.com/MartinAndreev/conduit/internal/process"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
 // sandboxExecPath is the macOS Seatbelt launcher. It is an absolute path so a
@@ -133,6 +137,17 @@ type serverLaunch struct {
 // server spec. The password is appended to the inherited environment, so it
 // wins over an inherited OPENCODE_SERVER_PASSWORD (the last duplicate wins).
 func planServerLaunch(executable, dir, password string, facts rules.SandboxFacts) serverLaunch {
+	launch, _ := planServerLaunchWithMCP(executable, dir, password, facts, nil, defaultSandboxHost().evalSymlinks)
+	return launch
+}
+
+// planServerLaunchWithMCP preserves exact legacy arguments and launchConfigHash
+// when mcpServers is empty. When mcpServers is non-empty it injects
+// OPENCODE_CONFIG_CONTENT via Spec.Env (never in argv), denies the shared MCP
+// runtime root while allowing only this session's directory in Seatbelt, and
+// FAILS CLOSED if any Seatbelt path contains unquotable characters (such as
+// quotes, backslashes, newlines, or NUL) rather than launching without the deny rule.
+func planServerLaunchWithMCP(executable, dir, password string, facts rules.SandboxFacts, mcpServers []provider.MCPServerConfig, evalSymlinks func(string) (string, error)) (serverLaunch, error) {
 	decision := rules.DecideSandbox(facts)
 	var denied, placeholders []string
 	if decision.Applied() {
@@ -142,12 +157,113 @@ func planServerLaunch(executable, dir, password string, facts rules.SandboxFacts
 			placeholders = append(placeholders, resolvedConduitDirHolder)
 		}
 	}
-	path, args := launchVector(executable, denied)
-	return serverLaunch{
-		spec:       processruntime.Spec{Path: path, Args: args, Dir: dir, Env: []string{serverPasswordEnv + "=" + password}},
-		sandbox:    decision,
-		configHash: launchConfigHash(placeholders),
+	if len(mcpServers) == 0 {
+		path, args := launchVector(executable, denied)
+		return serverLaunch{
+			spec:       processruntime.Spec{Path: path, Args: args, Dir: dir, Env: []string{serverPasswordEnv + "=" + password}},
+			sandbox:    decision,
+			configHash: launchConfigHash(placeholders),
+		}, nil
 	}
+
+	var mcpDeny, mcpAllow []string
+	if decision.Applied() {
+		addPath := func(dst *[]string, label, raw string) error {
+			p := strings.TrimSpace(raw)
+			if p == "" {
+				return nil
+			}
+			if strings.ContainsAny(p, "\"\\\n\r\x00") {
+				return fmt.Errorf("opencode seatbelt %s path contains unsafe characters; refusing MCP launch", label)
+			}
+			if !slices.Contains(*dst, p) {
+				*dst = append(*dst, p)
+			}
+			if evalSymlinks != nil {
+				if resolved, err := evalSymlinks(p); err == nil && resolved != "" {
+					if strings.ContainsAny(resolved, "\"\\\n\r\x00") {
+						return fmt.Errorf("opencode seatbelt resolved %s path contains unsafe characters; refusing MCP launch", label)
+					}
+					if !slices.Contains(*dst, resolved) {
+						*dst = append(*dst, resolved)
+					}
+				}
+			}
+			return nil
+		}
+		for _, srv := range mcpServers {
+			if err := addPath(&mcpDeny, "runtime root", srv.RuntimeRoot); err != nil {
+				return serverLaunch{}, err
+			}
+			if err := addPath(&mcpAllow, "session dir", srv.SessionDir); err != nil {
+				return serverLaunch{}, err
+			}
+		}
+	}
+
+	path, args := launchVectorWithMCP(executable, denied, mcpDeny, mcpAllow)
+	env := []string{serverPasswordEnv + "=" + password}
+	if cfgContent := buildOpenCodeMCPConfig(mcpServers); cfgContent != "" {
+		env = append(env, "OPENCODE_CONFIG_CONTENT="+cfgContent)
+	}
+	hashPlaceholders := append(placeholders, "<mcp-runtime-root>", "<mcp-session-dir>")
+	return serverLaunch{
+		spec:       processruntime.Spec{Path: path, Args: args, Dir: dir, Env: env},
+		sandbox:    decision,
+		configHash: launchConfigHash(hashPlaceholders),
+	}, nil
+}
+
+func launchVectorWithMCP(executable string, denied, mcpDeny, mcpAllow []string) (string, []string) {
+	if len(denied) == 0 && len(mcpDeny) == 0 {
+		return executable, append([]string(nil), serveArguments...)
+	}
+	profile := seatbeltProfile(append(slices.Clone(denied), mcpDeny...)...)
+	for _, allow := range mcpAllow {
+		profile += "(allow file-read* file-write* (subpath \"" + allow + "\"))\n"
+	}
+	return sandboxExecPath, append([]string{"-p", profile, executable}, serveArguments...)
+}
+
+func buildOpenCodeMCPConfig(mcpServers []provider.MCPServerConfig) string {
+	servers := make(map[string]any, len(mcpServers))
+	for _, srv := range mcpServers {
+		name := strings.TrimSpace(srv.Name)
+		if name == "" || srv.Command == "" {
+			continue
+		}
+		cmd := make([]string, 0, 1+len(srv.Args))
+		cmd = append(cmd, srv.Command)
+		cmd = append(cmd, srv.Args...)
+		entry := map[string]any{
+			"type":    "local",
+			"command": cmd,
+		}
+		if len(srv.Env) > 0 {
+			entry["environment"] = srv.Env
+		}
+		servers[name] = entry
+	}
+	if len(servers) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(map[string]any{"mcp": servers})
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func extractMCPSecrets(mcpServers []provider.MCPServerConfig) []string {
+	var secrets []string
+	for _, srv := range mcpServers {
+		for _, v := range srv.Env {
+			if v != "" && !slices.Contains(secrets, v) {
+				secrets = append(secrets, v)
+			}
+		}
+	}
+	return secrets
 }
 
 // launchConfigHash hashes the whole launch vector, including the

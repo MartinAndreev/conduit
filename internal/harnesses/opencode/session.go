@@ -31,6 +31,7 @@ type session struct {
 	// and password, used by every client command of the session.
 	server       *ownedServer
 	endpoint     ServerEndpoint
+	extraSecrets func() []string
 	contract     provider.ResultContractNegotiation
 	capabilities provider.CapabilitySnapshot
 	broker       *eventstream.Broker
@@ -109,7 +110,15 @@ func (s *session) LaunchConfigHash() string {
 	return s.server.configHash
 }
 
-func (s *session) Ref() provider.SessionRef                  { return s.ref }
+func (s *session) Ref() provider.SessionRef { return s.ref }
+
+// RootPID reports the spawned `opencode serve` process ID for MCP peer-PID binding.
+func (s *session) RootPID() int {
+	if s.server == nil || s.server.proc == nil {
+		return 0
+	}
+	return s.server.proc.PID()
+}
 func (s *session) Capabilities() provider.CapabilitySnapshot { return s.capabilities }
 func (s *session) Events(_ context.Context, cursor provider.EventCursor) (provider.EventStream, error) {
 	if cursor.AdapterCursor != "" {

@@ -16,6 +16,7 @@ import (
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
@@ -82,14 +83,28 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		Directories: projectinfra.Directories{},
 	}
 
+	var mcpRT appdaemon.MCPRuntime
+	rt, mcpErr := buildDaemonMCPRuntime(paths.DataDir, homeFn, nil)
+	if mcpErr != nil && !errors.Is(mcpErr, transport.ErrWindowsTransportUnsupported) {
+		fmt.Fprintf(stderr, "initialize daemon mcp runtime: %v\n", mcpErr)
+		return 1
+	}
+	if mcpErr == nil {
+		mcpRT = rt
+	}
+
 	svc, err := appdaemon.New(appdaemon.Config{
 		Locker:          dataDirLocker{paths: paths},
 		Startup:         startupSvc,
 		Projects:        projectsSvc,
+		MCPRuntime:      mcpRT,
 		ListenAddr:      *listenAddr,
 		ShutdownTimeout: *shutdownTimeout,
 	})
 	if err != nil {
+		if mcpRT != nil {
+			_ = mcpRT.Shutdown(context.Background())
+		}
 		fmt.Fprintf(stderr, "initialize daemon: %v\n", err)
 		return 1
 	}

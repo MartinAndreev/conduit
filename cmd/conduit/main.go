@@ -18,6 +18,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "daemon" {
 		os.Exit(runDaemonCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "mcp-bridge" {
+		os.Exit(runMCPBridgeCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	language := flag.String("lang", "en", "interface language: en or bg")
 	version := flag.Bool("version", false, "print the development version")
 	flag.Usage = func() {
@@ -25,6 +28,7 @@ func main() {
 		fmt.Fprintln(out, "Conduit — terminal application and headless CLI")
 		fmt.Fprintln(out, "Usage: conduit [--help] [--version] [--lang en|bg]")
 		fmt.Fprintln(out, "       conduit daemon [--home PATH] [--listen ADDR]")
+		fmt.Fprintln(out, "       conduit mcp-bridge --socket PATH --owner-pid PID [--token-env VAR]")
 		fmt.Fprintln(out, "       conduit run [flags]")
 		fmt.Fprintln(out, "       conduit memory <preview|audit> [flags]")
 		fmt.Fprintln(out, "Run without flags to open the terminal application.")

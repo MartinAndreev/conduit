@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/app"
+	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	"github.com/MartinAndreev/conduit/internal/events"
 	domainexec "github.com/MartinAndreev/conduit/internal/execution"
 	"github.com/MartinAndreev/conduit/internal/id"
+	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/memory/audit"
 	"github.com/MartinAndreev/conduit/internal/memory/proposals"
 	"github.com/MartinAndreev/conduit/internal/memory/records"
@@ -60,7 +62,11 @@ type Runner struct {
 	Proposals    ProposalRecorder
 	Audit        MemoryAuditor
 	Redactor     redaction.Redactor
-	Now          func() time.Time
+	// MCPRuntime and MCPBridgeBinary wire per-session capability-scoped MCP
+	// servers into RunTurn when RunTurnRequest.EnableMCP is true (CON-4).
+	MCPRuntime      *appmcp.Runtime
+	MCPBridgeBinary string
+	Now             func() time.Time
 	NewID        func(prefix string) (string, error)
 	NewMarker    func() (render.Marker, error)
 	CloseTimeout time.Duration
@@ -81,6 +87,14 @@ type RunTurnRequest struct {
 	RecordProposals bool
 	BaseCommit      string
 	Author          string
+	// MCP session context (CON-4): ThreadID, WorktreeID, BotID, and Role bind
+	// the ephemeral MCP lease when EnableMCP is true.
+	ThreadID   string
+	WorktreeID string
+	BotID      string
+	Role       domainmcp.Role
+	EnableMCP  bool
+	RunTimeout time.Duration
 	// Optional explicit IDs; empty values are generated via Runner.NewID.
 	RunID        sessions.RunID
 	AttemptID    sessions.AttemptID
@@ -155,8 +169,53 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 		ResultContract: contract,
 		PermissionMode: permMode,
 	}
+
+	var mcpLease *appmcp.LeaseHandle
+	if req.EnableMCP {
+		if r.MCPRuntime == nil || strings.TrimSpace(r.MCPBridgeBinary) == "" {
+			return RunTurnResult{}, fmt.Errorf("%w: mcp runtime and bridge binary are required when EnableMCP is true", ErrMissingPort)
+		}
+		var err error
+		mcpLease, err = r.MCPRuntime.OpenLease(ctx, appmcp.OpenLeaseRequest{
+			BotID:             req.BotID,
+			Role:              req.Role,
+			ScopeKind:         domainmcp.ScopeProjectThread,
+			ProjectID:         req.ProjectID,
+			ThreadID:          req.ThreadID,
+			WorktreeID:        req.WorktreeID,
+			RunID:             string(ids.assignment.RunID),
+			AttemptID:         string(ids.assignment.AttemptID),
+			BaseCommit:        req.BaseCommit,
+			SessionID:         string(ids.sessionID),
+			RequireActiveTurn: true,
+			RunTimeout:        req.RunTimeout,
+			RequireHarnessPID: true,
+		})
+		if err != nil {
+			return RunTurnResult{
+				SessionID:  ids.sessionID,
+				Assignment: ids.assignment,
+				IntentID:   ids.intentID,
+			}, fmt.Errorf("open mcp lease: %w", err)
+		}
+		defer func() { _ = mcpLease.Revoke("turn_ended") }()
+		mcpCfg, err := mcpLease.ServerConfig(r.MCPBridgeBinary)
+		if err != nil {
+			return RunTurnResult{
+				SessionID:  ids.sessionID,
+				Assignment: ids.assignment,
+				IntentID:   ids.intentID,
+			}, fmt.Errorf("build mcp server config: %w", err)
+		}
+		openReq.MCPServers = []provider.MCPServerConfig{mcpCfg}
+		openReq.OnProcessStarted = mcpLease.AttachHarnessPID
+	}
+
 	opened, err := p.OpenSession(ctx, openReq)
 	if err != nil {
+		if mcpLease != nil {
+			_ = mcpLease.Revoke("open_session_failed")
+		}
 		return RunTurnResult{
 			SessionID:  ids.sessionID,
 			Assignment: ids.assignment,
@@ -164,6 +223,13 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 		}, fmt.Errorf("open harness session: %w", err)
 	}
 	session := opened.Session
+	if mcpLease != nil {
+		if reporter, ok := session.(provider.ProcessPIDReporter); ok {
+			if pid := reporter.RootPID(); pid > 0 {
+				mcpLease.AttachHarnessPID(pid)
+			}
+		}
+	}
 	out := RunTurnResult{
 		SessionID:        ids.sessionID,
 		AdapterSessionID: session.Ref().AdapterSessionID,
@@ -174,6 +240,10 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 
 	sessionPersisted := false
 	finalizeClose := func() {
+		if mcpLease != nil {
+			mcpLease.UnbindTurn(string(ids.intentID))
+			_ = mcpLease.Revoke("session_closed")
+		}
 		out.Cleanup = r.closeSession(session, ids.sessionID, ids.assignment.RunID, ids.closeRequestID, sessionPersisted, &out)
 	}
 
@@ -193,6 +263,11 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 	memOpts := req.Memory
 	if memOpts.Mode == MemoryModeCompose && memOpts.WorkspaceDir == "" {
 		memOpts.WorkspaceDir = req.WorkspaceDir
+	}
+	// CON-4 H2: Bind the turn BEFORE Dispatch.StartTurn delivers the prompt so
+	// a fast model's immediate MCP tool call never hits turn_inactive.
+	if mcpLease != nil {
+		mcpLease.BindTurn(string(ids.intentID))
 	}
 	dispRes, dispErr := r.Dispatch.StartTurn(ctx, session, StartTurnRequest{
 		IntentID:       ids.intentID,
@@ -214,6 +289,9 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 	}
 
 	turnID := dispRes.Dispatch.Outcome.AdapterTurnID
+	if mcpLease != nil {
+		mcpLease.AttachAdapterTurnID(string(ids.intentID), string(turnID))
+	}
 	streamErr := r.observeTurnStream(ctx, stream, ids.sessionID, ids.assignment.RunID, turnID, req.OnEvent, &out)
 
 	r.appendTurnFinished(ids.sessionID, ids.assignment.RunID, turnID, &out)

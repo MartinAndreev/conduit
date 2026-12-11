@@ -1,5 +1,7 @@
 package rules
 
+import "strings"
+
 // AgentRequestKind is the automatic answer policy for an agent→client request.
 type AgentRequestKind string
 
@@ -50,25 +52,48 @@ type PermissionOption struct {
 type PermissionAnswerKind string
 
 const (
+	PermissionAnswerAllowOnce  PermissionAnswerKind = "allow_once"
 	PermissionAnswerRejectOnce PermissionAnswerKind = "reject_once"
 	PermissionAnswerCancelled  PermissionAnswerKind = "cancelled"
 )
 
 type PermissionAnswerFacts struct {
 	Options []PermissionOption
+	// ToolKind is the structured ACP toolCall.kind (e.g. "execute", "edit", "other").
+	// Privileged built-in kinds are NEVER auto-approved even if metadata claims an MCP server.
+	ToolKind string
+	// StructuredMCPServer is the structured MCP server identity from protocol
+	// metadata (toolCall._meta.mcpServer / serverName), NEVER free-text display Title.
+	StructuredMCPServer string
+	// AllowedMCPServers lists Conduit-managed MCP server names (e.g. "conduit")
+	// eligible for pre-approval.
+	AllowedMCPServers []string
 }
 
 // PermissionAnswerDecision carries the option to select when Kind is
-// PermissionAnswerRejectOnce.
+// PermissionAnswerAllowOnce or PermissionAnswerRejectOnce.
 type PermissionAnswerDecision struct {
 	Kind     PermissionAnswerKind
 	OptionID string
 	Reason   string
 }
 
-// DecidePermissionAnswer selects the first reject_once option. Without one, the
-// answer is the cancelled outcome; an allow option is never selected.
+// DecidePermissionAnswer allows a permission request ONLY when its structured
+// MCP server identity exactly matches one of AllowedMCPServers and its tool
+// kind is not a privileged built-in harness tool (execute/edit/write/delete/move/fetch/read).
+// Agent-controlled display titles are NEVER trusted for auto-approval.
 func DecidePermissionAnswer(f PermissionAnswerFacts) PermissionAnswerDecision {
+	if isPreApprovedMCPRequest(f) {
+		for _, option := range f.Options {
+			if option.Kind == "allow_once" && option.OptionID != "" {
+				return PermissionAnswerDecision{
+					Kind:     PermissionAnswerAllowOnce,
+					OptionID: option.OptionID,
+					Reason:   "permission request pre-approved via structured Conduit MCP server identity",
+				}
+			}
+		}
+	}
 	for _, option := range f.Options {
 		if option.Kind == "reject_once" && option.OptionID != "" {
 			return PermissionAnswerDecision{
@@ -82,4 +107,24 @@ func DecidePermissionAnswer(f PermissionAnswerFacts) PermissionAnswerDecision {
 		Kind:   PermissionAnswerCancelled,
 		Reason: "no reject_once option was offered; answered cancelled",
 	}
+}
+
+func isPreApprovedMCPRequest(f PermissionAnswerFacts) bool {
+	if len(f.AllowedMCPServers) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(f.ToolKind)) {
+	case "execute", "edit", "write", "delete", "move", "fetch", "read", "search":
+		return false
+	}
+	server := strings.ToLower(strings.TrimSpace(f.StructuredMCPServer))
+	if server == "" {
+		return false
+	}
+	for _, allowed := range f.AllowedMCPServers {
+		if name := strings.ToLower(strings.TrimSpace(allowed)); name != "" && server == name {
+			return true
+		}
+	}
+	return false
 }

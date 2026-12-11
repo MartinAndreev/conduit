@@ -69,9 +69,15 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if actual == provider.SchemaNative {
 		schema = request.ResultContract.Schema
 	}
+	for _, srv := range request.MCPServers {
+		if srv.ConfigFilePath == "" {
+			return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, nil, "Claude MCP injection requires a lease-owned ConfigFilePath (never inline token secrets in argv)")
+		}
+	}
+	mcpEnabled := len(request.MCPServers) > 0
 	proc, err := a.config.Launcher.Start(processruntime.Spec{
 		Path:       a.config.ExecutablePath,
-		Args:       launchArguments(nativeSessionID, request.Model.ModelID, schema),
+		Args:       launchArgumentsWithMCP(nativeSessionID, request.Model.ModelID, schema, request.MCPServers),
 		Dir:        request.Workspace.Path,
 		Env:        launchEnvironment(a.config.Environ()),
 		ReplaceEnv: true,
@@ -83,6 +89,9 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 			RemoteEffect: provider.RemoteEffectNotSent, Cause: err,
 		}
 	}
+	if request.OnProcessStarted != nil {
+		request.OnProcessStarted(proc.PID())
+	}
 	s := newSession(a.config, sessionBinding{
 		ref:           provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)},
 		nativeSession: nativeSessionID,
@@ -90,6 +99,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		assignment:    request.Assignment,
 		model:         request.Model,
 		contract:      provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
+		mcpEnabled:    mcpEnabled,
 	}, proc)
 	s.start()
 
@@ -123,6 +133,10 @@ func negotiateResultContract(contract provider.ResultContractRef) (provider.Sche
 // interrupt receipt and result shapes. Model output, tools, steer during an
 // active turn, structured_output and sandbox behaviour are fixture-only.
 func claudeCapabilities(model provider.ModelSelection, harnessVersion string, observedAt time.Time) provider.CapabilitySnapshot {
+	return claudeCapabilitiesForLaunch(model, harnessVersion, observedAt, false)
+}
+
+func claudeCapabilitiesForLaunch(model provider.ModelSelection, harnessVersion string, observedAt time.Time, mcpEnabled bool) provider.CapabilitySnapshot {
 	const fixtureOnly = "synthesized fixture shapes; not observed live with a logged-in claude"
 	items := []provider.CapabilityObservation{
 		{Capability: provider.CapabilityEventText, Support: provider.SupportUnknown, Evidence: provider.EvidenceFixtureVerified, Detail: fixtureOnly},
@@ -143,7 +157,7 @@ func claudeCapabilities(model provider.ModelSelection, harnessVersion string, ob
 	return provider.CapabilitySnapshot{
 		ProviderName: providerName, AdapterVersion: adapterVersion, HarnessVersion: harnessVersion,
 		ProtocolVersion: protocolVersion, Model: model, ObservedAt: observedAt, Items: items,
-		NativeContext: nativeContextReport(harnessVersion, runtime.GOOS),
+		NativeContext: nativeContextReportForLaunch(harnessVersion, runtime.GOOS, mcpEnabled),
 	}
 }
 
@@ -152,7 +166,11 @@ func claudeCapabilities(model provider.ModelSelection, harnessVersion string, ob
 // empty version, as in Inspect or before initialize, matches no evidence.
 // platform is the host GOOS; protected paths evidence binds to it.
 func nativeContextReport(harnessVersion, platform string) provider.NativeContextReport {
-	configHash := launchConfigHash()
+	return nativeContextReportForLaunch(harnessVersion, platform, false)
+}
+
+func nativeContextReportForLaunch(harnessVersion, platform string, mcpEnabled bool) provider.NativeContextReport {
+	configHash := launchConfigHashFor(mcpEnabled)
 	evidence := rules.NativeContextEvidence()
 	return provider.NewNativeContextReport(
 		func(source provider.NativeContextSource) provider.NativeContextDecision {

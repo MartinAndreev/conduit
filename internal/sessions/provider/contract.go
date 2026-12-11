@@ -3,6 +3,9 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -67,6 +70,43 @@ type WorkspaceBinding struct {
 	Writable    bool
 }
 
+// ProcessPIDReporter is an optional extension implemented by local-subprocess
+// harness sessions so callers (such as Conduit's MCP lease runtime) can verify
+// kernel peer-PID ancestry against the spawned harness process tree.
+type ProcessPIDReporter interface {
+	RootPID() int
+}
+
+// MCPServerConfig describes one Conduit-managed stdio MCP server injected into
+// a harness session. Env carries per-session secrets (e.g. CONDUIT_MCP_TOKEN);
+// adapters must never place Env values into CLI argv, logs, errors, or launch
+// config hashes.
+type MCPServerConfig struct {
+	Name    string
+	Command string
+	Args    []string
+	Env     map[string]string
+	// RuntimeRoot is the parent runtime directory containing all session dirs
+	// (denied to sibling sessions in sandbox profiles).
+	RuntimeRoot string
+	// SessionDir is this session's private 0700 directory (allowed in sandbox).
+	SessionDir string
+	// ConfigFilePath is an optional pre-written 0600 MCP JSON config file owned
+	// by the lease runtime (used by adapters such as Claude --mcp-config).
+	ConfigFilePath string
+}
+
+// String formats MCPServerConfig safely without revealing secret Env values.
+func (c MCPServerConfig) String() string {
+	keys := make([]string, 0, len(c.Env))
+	for k := range c.Env {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return fmt.Sprintf("MCPServerConfig{Name:%q, Command:%q, Args:%d, EnvKeys:[%s], SessionDir:%q}",
+		c.Name, c.Command, len(c.Args), strings.Join(keys, ","), c.SessionDir)
+}
+
 type OpenSessionRequest struct {
 	RequestID      RequestID
 	Assignment     AssignmentRef
@@ -74,6 +114,13 @@ type OpenSessionRequest struct {
 	Model          ModelSelection
 	ResultContract ResultContractRef
 	PermissionMode PermissionMode
+	// MCPServers injects per-session Conduit MCP bridges without modifying the
+	// user's global harness configuration. Empty preserves legacy launch hashes.
+	MCPServers []MCPServerConfig
+	// OnProcessStarted, when non-nil, is called by local-subprocess adapters
+	// immediately after Launcher.Start returns the root PID so MCP peer-PID
+	// binding is active before the harness spawns MCP children.
+	OnProcessStarted func(pid int)
 }
 
 type OpenSessionResult struct {

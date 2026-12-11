@@ -21,15 +21,32 @@ func redactSecret(text, secret string) string {
 	return strings.ReplaceAll(text, secret, redactionMarker)
 }
 
-// redact removes the session's own server password from native text before
-// it becomes an event. Tools executed by the server inherit
-// OPENCODE_SERVER_PASSWORD (verified live, OpenCode 2.0.22), so a command
-// such as `env` can put it into tool output.
-func (s *session) redact(text string) string {
-	if s.endpoint.password == nil {
-		return text
+func (s *session) allSecrets() []string {
+	var out []string
+	if s.endpoint.password != nil {
+		if p := s.endpoint.password(); p != "" {
+			out = append(out, p)
+		}
 	}
-	return redactSecret(text, s.endpoint.password())
+	if s.extraSecrets != nil {
+		for _, sec := range s.extraSecrets() {
+			if sec != "" {
+				out = append(out, sec)
+			}
+		}
+	}
+	return out
+}
+
+// redact removes the session's own server password and any injected MCP tokens
+// from native text before it becomes an event. Tools executed by the server
+// inherit OPENCODE_SERVER_PASSWORD and OPENCODE_CONFIG_CONTENT, so a command
+// such as `env` can put them into tool output.
+func (s *session) redact(text string) string {
+	for _, secret := range s.allSecrets() {
+		text = redactSecret(text, secret)
+	}
+	return text
 }
 
 // redactJSON redacts secret from every decoded string (values and keys) of a
@@ -84,17 +101,18 @@ func redactValue(value any, secret string) (any, bool) {
 	return value, false
 }
 
-// redactEvent redacts the session password from every decoded field of a
-// native event before any of it reaches an event: identifiers, kinds, texts,
-// and the tool input and error, walked as JSON.
+// redactEvent redacts the session password and any injected MCP tokens from
+// every decoded field of a native event before any of it reaches an event.
 func (s *session) redactEvent(event *nativeEvent) {
-	if s.endpoint.password == nil {
+	secrets := s.allSecrets()
+	if len(secrets) == 0 {
 		return
 	}
-	secret := s.endpoint.password()
-	for _, field := range []*string{&event.Type, &event.SessionID, &event.Part.ID, &event.Part.Type, &event.Part.Text, &event.Part.Tool, &event.Part.State.Status, &event.Part.State.Output, &event.Part.State.Title} {
-		*field = redactSecret(*field, secret)
+	for _, secret := range secrets {
+		for _, field := range []*string{&event.Type, &event.SessionID, &event.Part.ID, &event.Part.Type, &event.Part.Text, &event.Part.Tool, &event.Part.State.Status, &event.Part.State.Output, &event.Part.State.Title} {
+			*field = redactSecret(*field, secret)
+		}
+		event.Part.State.Input = redactJSON(event.Part.State.Input, secret)
+		event.Part.State.Error = redactJSON(event.Part.State.Error, secret)
 	}
-	event.Part.State.Input = redactJSON(event.Part.State.Input, secret)
-	event.Part.State.Error = redactJSON(event.Part.State.Error, secret)
 }
