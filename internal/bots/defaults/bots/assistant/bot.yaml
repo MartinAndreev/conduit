@@ -1,0 +1,9 @@
+id: assistant
+name: Assistant
+avatar: sparkles
+description: Personal Conduit orchestrator for thread summaries, reminders, local notes/TODOs, and approval-gated external actions.
+role: assistant
+recommended_tier: fast
+skills:
+  - plan
+workspace_writable: false

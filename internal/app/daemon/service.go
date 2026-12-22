@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
+	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/eventbus"
 	"github.com/MartinAndreev/conduit/internal/daemon/rules"
@@ -27,6 +29,9 @@ const (
 
 // ErrProjectsUnavailable reports that the daemon has no configured project catalog service.
 var ErrProjectsUnavailable = errors.New("project catalog service is not configured")
+
+// ErrBotsUnavailable reports that the daemon has no configured bots service.
+var ErrBotsUnavailable = errors.New("bots service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -73,11 +78,32 @@ type MCPRuntime interface {
 	Shutdown(context.Context) error
 }
 
+// BotsService matches the subset of internal/app/bots.Service exposed by the daemon.
+type BotsService interface {
+	ListBots(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.EffectiveBotProfile, error)
+	GetBot(ctx context.Context, rawBotID string, ref appbots.ProjectRef) (domainbots.EffectiveBotProfile, error)
+	ListGroups(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.BotGroup, error)
+	ListSkills(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.Skill, error)
+	UpdateBotSoul(ctx context.Context, req appbots.UpdateBotSoulRequest) (appbots.UpdateBotSoulResult, error)
+	UpsertUserSkill(ctx context.Context, req appbots.UpsertUserSkillRequest) (domainbots.Skill, string, error)
+	ReadBotMemory(ctx context.Context, rawBotID string, scope domainbots.MemoryScope, projectID string) (domainbots.BotMemoryDocument, error)
+	UpdateBotMemory(ctx context.Context, req appbots.UpdateBotMemoryRequest) (appbots.UpdateBotMemoryResult, error)
+	ListBotMemoryHistory(ctx context.Context, rawBotID string, scope domainbots.MemoryScope, projectID string, limit int) ([]domainbots.BotMemoryRevision, error)
+	RollbackBotMemory(ctx context.Context, req appbots.RollbackBotMemoryRequest) (appbots.UpdateBotMemoryResult, error)
+	InspectRepoTrust(ctx context.Context, ref appbots.ProjectRef) (appbots.RepoTrustInspection, error)
+	ApproveRepoTrust(ctx context.Context, req appbots.ApproveRepoTrustRequest) (appbots.RepoTrustInspection, error)
+	RevokeRepoTrust(ctx context.Context, ref appbots.ProjectRef) (appbots.RepoTrustInspection, error)
+	GetLocalMappings(ctx context.Context) (domainbots.LocalMappingConfig, error)
+	SetLocalMappings(ctx context.Context, cfg domainbots.LocalMappingConfig) (domainbots.LocalMappingConfig, error)
+}
+
 // Config injects ports and bounds for one daemon instance.
 type Config struct {
 	Locker          LockAcquirer
+	OnLockAcquired  func(context.Context) error
 	Startup         StartupInitializer
 	Projects        ProjectCatalog
+	Bots            BotsService
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -90,7 +116,9 @@ type Config struct {
 // through bounded graceful shutdown.
 type Service struct {
 	locker          LockAcquirer
+	onLockAcquired  func(context.Context) error
 	projects        ProjectCatalog
+	bots            BotsService
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -156,7 +184,9 @@ func New(cfg Config) (*Service, error) {
 
 	return &Service{
 		locker:          cfg.Locker,
+		onLockAcquired:  cfg.OnLockAcquired,
 		projects:        cfg.Projects,
+		bots:            cfg.Bots,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -188,6 +218,25 @@ func (s *Service) Startup() *StartupCoordinator { return s.startup }
 
 // MCP returns the daemon's optional MCP session runtime.
 func (s *Service) MCP() MCPRuntime { return s.mcp }
+
+// Bots returns the daemon's optional bots service.
+func (s *Service) Bots() BotsService {
+	var b BotsService
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		b = s.bots
+		return nil
+	})
+	return b
+}
+
+// SetBots attaches or replaces the bots service before Start (useful when the
+// bots service publishes live events onto s.Bus()).
+func (s *Service) SetBots(b BotsService) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.bots = b
+		return nil
+	})
+}
 
 // RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
 func (s *Service) RuntimeInfo() domain.RuntimeInfo {
@@ -265,6 +314,13 @@ func (s *Service) Start(ctx context.Context, transport Transport) (domain.Runtim
 	if err != nil {
 		s.runCancel()
 		return domain.RuntimeInfo{}, err
+	}
+
+	if s.onLockAcquired != nil {
+		if err := s.onLockAcquired(ctx); err != nil {
+			s.runCancel()
+			return domain.RuntimeInfo{}, errors.Join(err, lockHandle.Release())
+		}
 	}
 
 	sockPath, err := lockHandle.PrepareUnixSocket(ctx)

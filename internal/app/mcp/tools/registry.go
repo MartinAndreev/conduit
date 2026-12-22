@@ -89,6 +89,8 @@ type Ports struct {
 	ProjectWriter     ProjectStateWriter
 	BotMessenger      BotMessenger
 	ApprovalGate      ApprovalGate
+	BotMemory         BotMemoryPort
+	BotProfiles       BotProfilePort
 	Redactor          redaction.Redactor
 	Now               func() time.Time
 }
@@ -138,6 +140,7 @@ func NewRegistry(ports Ports) *Registry {
 		todoTools(),
 		verificationTools(),
 		collabTools(),
+		botTools(),
 	} {
 		for _, entry := range group {
 			r.Register(entry)

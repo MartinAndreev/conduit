@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/app"
+	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
+	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/events"
 	domainexec "github.com/MartinAndreev/conduit/internal/execution"
 	"github.com/MartinAndreev/conduit/internal/id"
@@ -50,6 +52,13 @@ type MemoryAuditor interface {
 	RecordSuggestions(ctx context.Context, request audit.RecordRequest) (audit.RecordResult, error)
 }
 
+// BotContextComposer resolves an effective bot profile (with .conduit/ trust
+// gate) and renders SOUL.md + 2-layer Bot Memory + active SKILL.md context.
+// appbots.Service satisfies this port.
+type BotContextComposer interface {
+	ComposeBotContext(ctx context.Context, req appbots.ComposeContextRequest) (domainbots.RenderedBotContext, domainbots.EffectiveBotProfile, error)
+}
+
 // Runner owns the single-turn session lifecycle procedures (spec 003 Slice A):
 // RunTurn and RunMemoryAudit.
 type Runner struct {
@@ -62,6 +71,10 @@ type Runner struct {
 	Proposals    ProposalRecorder
 	Audit        MemoryAuditor
 	Redactor     redaction.Redactor
+	// Bots is optional; when wired and RunTurnRequest.BotID is set, RunTurn
+	// composes SOUL.md + 2-layer Bot Memory + SKILL.md and enforces the
+	// .conduit/ repo trust gate on workspace writability and MCP capabilities.
+	Bots BotContextComposer
 	// MCPRuntime and MCPBridgeBinary wire per-session capability-scoped MCP
 	// servers into RunTurn when RunTurnRequest.EnableMCP is true (CON-4).
 	MCPRuntime      *appmcp.Runtime
@@ -87,14 +100,17 @@ type RunTurnRequest struct {
 	RecordProposals bool
 	BaseCommit      string
 	Author          string
-	// MCP session context (CON-4): ThreadID, WorktreeID, BotID, and Role bind
-	// the ephemeral MCP lease when EnableMCP is true.
-	ThreadID   string
-	WorktreeID string
-	BotID      string
-	Role       domainmcp.Role
-	EnableMCP  bool
-	RunTimeout time.Duration
+	// MCP session context (CON-4) & Bot profile context (CON-5): ThreadID,
+	// WorktreeID, BotID, Role, and BotSkills bind the ephemeral MCP lease and
+	// optional bot persona/memory stack.
+	ThreadID           string
+	WorktreeID         string
+	BotID              string
+	Role               domainmcp.Role
+	BotSkills          []domainbots.SkillID
+	DeniedCapabilities []domainmcp.Capability
+	EnableMCP          bool
+	RunTimeout         time.Duration
 	// Optional explicit IDs; empty values are generated via Runner.NewID.
 	RunID        sessions.RunID
 	AttemptID    sessions.AttemptID
@@ -132,6 +148,7 @@ type RunTurnResult struct {
 	ProposalsSkipped  string
 	Proposals         proposals.RecordResult
 	ProposalsErr      error
+	BotProfile        *domainbots.EffectiveBotProfile
 	Cleanup           CleanupResult
 }
 
@@ -161,10 +178,57 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 		contract.Requested = provider.SchemaNone
 	}
 
+	writable := !req.ReadOnly
+	effectiveBotID := strings.TrimSpace(req.BotID)
+	effectiveRole := req.Role
+	deniedCaps := slices.Clone(req.DeniedCapabilities)
+	turnParts := slices.Clone(req.Parts)
+	memOpts := req.Memory
+
+	var resolvedBot *domainbots.EffectiveBotProfile
+	if r.Bots != nil && effectiveBotID != "" {
+		renderedBot, botProfile, berr := r.Bots.ComposeBotContext(ctx, appbots.ComposeContextRequest{
+			BotID: effectiveBotID,
+			Project: appbots.ProjectRef{
+				ProjectID: req.ProjectID,
+				RepoRoot:  req.WorkspaceDir,
+			},
+			ExtraSkillIDs: req.BotSkills,
+		})
+		if berr != nil {
+			return RunTurnResult{
+				SessionID:  ids.sessionID,
+				Assignment: ids.assignment,
+				IntentID:   ids.intentID,
+			}, fmt.Errorf("compose bot context: %w", berr)
+		}
+		resolvedBot = &botProfile
+		effectiveBotID = botProfile.Handle
+		if effectiveRole == "" {
+			effectiveRole = botProfile.Role
+		}
+		// Trust gate and bot profile read-only constraints strictly narrow
+		// writability and MCP capabilities (never widen them).
+		if !botProfile.WorkspaceWritable {
+			writable = false
+		}
+		for _, dc := range botProfile.DeniedCapabilities {
+			if !slices.Contains(deniedCaps, dc) {
+				deniedCaps = append(deniedCaps, dc)
+			}
+		}
+		if strings.TrimSpace(renderedBot.Text) != "" {
+			// InputContext is reserved for spec-012 Project Memory manifests;
+			// bot persona/memory/skills enter as a marker-delimited instruction
+			// part so dispatch accounts for its tokens alongside req.Parts.
+			turnParts = append([]provider.InputPart{{Kind: provider.InputInstruction, Text: renderedBot.Text}}, turnParts...)
+		}
+	}
+
 	openReq := provider.OpenSessionRequest{
 		RequestID:      provider.RequestID(ids.openRequestID),
 		Assignment:     ids.assignment,
-		Workspace:      provider.WorkspaceBinding{WorkspaceID: provider.WorkspaceID(req.ProjectID), Path: req.WorkspaceDir, Writable: !req.ReadOnly},
+		Workspace:      provider.WorkspaceBinding{WorkspaceID: provider.WorkspaceID(req.ProjectID), Path: req.WorkspaceDir, Writable: writable},
 		Model:          req.Model,
 		ResultContract: contract,
 		PermissionMode: permMode,
@@ -177,19 +241,20 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 		}
 		var err error
 		mcpLease, err = r.MCPRuntime.OpenLease(ctx, appmcp.OpenLeaseRequest{
-			BotID:             req.BotID,
-			Role:              req.Role,
-			ScopeKind:         domainmcp.ScopeProjectThread,
-			ProjectID:         req.ProjectID,
-			ThreadID:          req.ThreadID,
-			WorktreeID:        req.WorktreeID,
-			RunID:             string(ids.assignment.RunID),
-			AttemptID:         string(ids.assignment.AttemptID),
-			BaseCommit:        req.BaseCommit,
-			SessionID:         string(ids.sessionID),
-			RequireActiveTurn: true,
-			RunTimeout:        req.RunTimeout,
-			RequireHarnessPID: true,
+			BotID:              effectiveBotID,
+			Role:               effectiveRole,
+			ScopeKind:          domainmcp.ScopeProjectThread,
+			ProjectID:          req.ProjectID,
+			ThreadID:           req.ThreadID,
+			WorktreeID:         req.WorktreeID,
+			RunID:              string(ids.assignment.RunID),
+			AttemptID:          string(ids.assignment.AttemptID),
+			BaseCommit:         req.BaseCommit,
+			SessionID:          string(ids.sessionID),
+			DeniedCapabilities: deniedCaps,
+			RequireActiveTurn:  true,
+			RunTimeout:         req.RunTimeout,
+			RequireHarnessPID:  true,
 		})
 		if err != nil {
 			return RunTurnResult{
@@ -236,6 +301,7 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 		Assignment:       ids.assignment,
 		IntentID:         ids.intentID,
 		Capabilities:     session.Capabilities(),
+		BotProfile:       resolvedBot,
 	}
 
 	sessionPersisted := false
@@ -260,7 +326,6 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 	}
 	sessionPersisted = true
 
-	memOpts := req.Memory
 	if memOpts.Mode == MemoryModeCompose && memOpts.WorkspaceDir == "" {
 		memOpts.WorkspaceDir = req.WorkspaceDir
 	}
@@ -275,7 +340,7 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 		Session:        session.Ref(),
 		Current:        ids.assignment,
 		ResultContract: contract,
-		Parts:          slices.Clone(req.Parts),
+		Parts:          turnParts,
 		Memory:         memOpts,
 	})
 	out.Dispatch = dispRes

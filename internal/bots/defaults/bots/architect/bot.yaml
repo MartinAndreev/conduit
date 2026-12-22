@@ -1,0 +1,14 @@
+id: architect
+name: Architect
+avatar: compass
+description: System design, specifications, trade-offs, and evidence-backed architectural planning.
+role: architect
+recommended_tier: reasoning
+skills:
+  - architect-researcher
+  - plan
+  - grill-me
+groups:
+  - dev-squad
+  - review-council
+workspace_writable: false

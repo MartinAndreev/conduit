@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
 	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/execution/dispatch"
@@ -53,6 +54,8 @@ func (c cliDeps) dispatch(ctx context.Context, args []string) int {
 	switch args[0] {
 	case "run":
 		return c.runCommand(ctx, args[1:])
+	case "bots":
+		return c.botsCommand(ctx, args[1:])
 	case "memory":
 		return c.memoryCommand(ctx, args[1:])
 	default:
@@ -173,6 +176,12 @@ func (c cliDeps) runCommand(ctx context.Context, args []string) int {
 		fmt.Fprintln(c.stderr, err)
 		return 1
 	}
+	var botsSvcPtr *appbots.Service
+	if home, herr := c.homeDir(); herr == nil && strings.TrimSpace(home) != "" {
+		bs := buildBotsService(filepath.Join(home, ".conduit"), store, nil, nil)
+		botsSvcPtr = &bs
+		runner.Bots = bs
+	}
 	if *enableMCP {
 		role := domainmcp.Role(strings.TrimSpace(*mcpRole))
 		if !domainmcp.ValidRole(role) {
@@ -189,7 +198,7 @@ func (c cliDeps) runCommand(ctx context.Context, args []string) int {
 			fmt.Fprintf(c.stderr, "resolve conduit executable for mcp-bridge: %v\n", eerr)
 			return 1
 		}
-		mcpRT, merr := buildCLIMCPRuntime(home, resolvedWorkspace, c.homeDir, store)
+		mcpRT, merr := buildCLIMCPRuntime(home, resolvedWorkspace, c.homeDir, store, botsSvcPtr)
 		if merr != nil {
 			fmt.Fprintf(c.stderr, "initialize mcp runtime: %v\n", merr)
 			return 1

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
+	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
+	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/memory/compose"
@@ -25,14 +29,14 @@ func supportedRoleNames() string {
 	return strings.Join(names, ", ")
 }
 
-func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string, error), store *turso.Store) (*appmcp.Runtime, error) {
+func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string, error), store *turso.Store, botsSvc *appbots.Service) (*appmcp.Runtime, error) {
 	pSvc := projectsvc.Service{
 		Todos:         store.Todos(),
 		Handovers:     store.Handovers(),
 		Notes:         store.Notes(),
 		Verifications: store.Verifications(),
 	}
-	mcpReg := mcptools.NewRegistry(mcptools.Ports{
+	ports := mcptools.Ports{
 		MemoryReader:      store.MemoryReader(),
 		SnapshotReader:    memoryinfra.NewWorkspaceSnapshots(nil),
 		SnapshotRefFor:    func(string) compose.SnapshotRef { return compose.SnapshotRef(resolvedWorkspace) },
@@ -43,7 +47,12 @@ func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string
 		VerificationStore: store.Verifications(),
 		ProjectWriter:     pSvc,
 		Redactor:          redaction.Policy{},
-	})
+	}
+	if botsSvc != nil {
+		ports.BotMemory = *botsSvc
+		ports.BotProfiles = *botsSvc
+	}
+	mcpReg := mcptools.NewRegistry(ports)
 	return appmcp.NewRuntime(appmcp.Config{
 		DataDir:   filepath.Join(homeDir, ".conduit"),
 		Transport: transport.Adapter{},
@@ -53,11 +62,53 @@ func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string
 	})
 }
 
-func buildDaemonMCPRuntime(dataDir string, homeFn func() (string, error), publishLive func(kind string, payload any)) (*appmcp.Runtime, error) {
+type lazyDaemonBotsPort struct {
+	get func() appdaemon.BotsService
+}
+
+func (p lazyDaemonBotsPort) ReadBotMemory(ctx context.Context, rawBotID string, scope domainbots.MemoryScope, projectID string) (domainbots.BotMemoryDocument, error) {
+	b := p.get()
+	if b == nil {
+		return domainbots.BotMemoryDocument{}, domainmcp.ErrServiceUnavailable
+	}
+	return b.ReadBotMemory(ctx, rawBotID, scope, projectID)
+}
+
+func (p lazyDaemonBotsPort) UpdateBotMemory(ctx context.Context, req appbots.UpdateBotMemoryRequest) (appbots.UpdateBotMemoryResult, error) {
+	b := p.get()
+	if b == nil {
+		return appbots.UpdateBotMemoryResult{}, domainmcp.ErrServiceUnavailable
+	}
+	return b.UpdateBotMemory(ctx, req)
+}
+
+func (p lazyDaemonBotsPort) UpdateBotSoul(ctx context.Context, req appbots.UpdateBotSoulRequest) (appbots.UpdateBotSoulResult, error) {
+	b := p.get()
+	if b == nil {
+		return appbots.UpdateBotSoulResult{}, domainmcp.ErrServiceUnavailable
+	}
+	return b.UpdateBotSoul(ctx, req)
+}
+
+func (p lazyDaemonBotsPort) UpsertUserSkill(ctx context.Context, req appbots.UpsertUserSkillRequest) (domainbots.Skill, string, error) {
+	b := p.get()
+	if b == nil {
+		return domainbots.Skill{}, "", domainmcp.ErrServiceUnavailable
+	}
+	return b.UpsertUserSkill(ctx, req)
+}
+
+func buildDaemonMCPRuntime(dataDir string, homeFn func() (string, error), getBots func() appdaemon.BotsService, publishLive func(kind string, payload any)) (*appmcp.Runtime, error) {
+	ports := mcptools.Ports{Redactor: redaction.Policy{}}
+	if getBots != nil {
+		proxy := lazyDaemonBotsPort{get: getBots}
+		ports.BotMemory = proxy
+		ports.BotProfiles = proxy
+	}
 	return appmcp.NewRuntime(appmcp.Config{
 		DataDir:     dataDir,
 		Transport:   transport.Adapter{},
-		Registry:    mcptools.NewRegistry(mcptools.Ports{Redactor: redaction.Policy{}}),
+		Registry:    mcptools.NewRegistry(ports),
 		PublishLive: publishLive,
 		HomeDir:     homeFn,
 	})

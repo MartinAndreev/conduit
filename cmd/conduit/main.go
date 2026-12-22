@@ -30,6 +30,7 @@ func main() {
 		fmt.Fprintln(out, "       conduit daemon [--home PATH] [--listen ADDR]")
 		fmt.Fprintln(out, "       conduit mcp-bridge --socket PATH --owner-pid PID [--token-env VAR]")
 		fmt.Fprintln(out, "       conduit run [flags]")
+		fmt.Fprintln(out, "       conduit bots <list|show|skills|groups|trust|memory> [flags]")
 		fmt.Fprintln(out, "       conduit memory <preview|audit> [flags]")
 		fmt.Fprintln(out, "Run without flags to open the terminal application.")
 		flag.PrintDefaults()
