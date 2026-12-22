@@ -169,6 +169,7 @@ func baselineCapabilities() []provider.CapabilityObservation {
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "elicitation requests are declined automatically"},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "ACP has no native result schema"},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
+		{Capability: provider.CapabilityInputImage, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "ACP resource_link carries image URI and mimeType"},
 	}
 }
 

@@ -261,7 +261,7 @@ func TestConcurrentV2MigratorsInOneProcess(t *testing.T) {
 }
 
 func TestRefusesUnsupportedSchemaVersionWithoutMutation(t *testing.T) {
-	for _, version := range []string{"5", "0", "x"} {
+	for _, version := range []string{"6", "0", "x"} {
 		t.Run(version, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "state.db")
@@ -470,6 +470,37 @@ func TestMigrationReportsBusyAfterBoundedAttempts(t *testing.T) {
 	}
 	if got := schemaVersion(t, migrator); got != schema.Version {
 		t.Fatalf("schema_version = %q, want %q", got, schema.Version)
+	}
+}
+
+func TestMigrationFromV4ToV5PreservesData(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v4.db")
+	v4Stmts := append(append(append(append([]string{}, schema.Version1Statements...), schema.Version2Statements...), schema.Version3Statements...), schema.Version4Statements...)
+	createDatabase(t, path, "4", v4Stmts)
+
+	// Seed a v4 repo_trust_approvals row to verify migration preserves v4 data.
+	raw := openRaw(t, path, 5000)
+	if _, err := raw.ExecContext(ctx, `INSERT INTO repo_trust_approvals
+		(project_id, canonical_path, manifest_hash, status, allow_write, allow_shell, allow_auto_triggers, approved_at, updated_at)
+		VALUES ('proj-v4', '/tmp/proj-v4', 'sha256:0000000000000000000000000000000000000000000000000000000000000000', 'trusted', 1, 0, 0, '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z')`); err != nil {
+		t.Fatalf("seed v4 row: %v", err)
+	}
+	_ = raw.Close()
+
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open v4 db for migration to v5: %v", err)
+	}
+	defer store.Close()
+
+	if got := schemaVersion(t, store.db); got != schema.Version {
+		t.Fatalf("schema_version = %q, want %q", got, schema.Version)
+	}
+	assertCurrentSchema(t, store.db)
+	rec, found, err := store.BotTrust().GetRepoTrust(ctx, "proj-v4")
+	if err != nil || !found || rec.CanonicalPath != "/tmp/proj-v4" {
+		t.Fatalf("v4 repo_trust_approvals row lost during migration: (%+v, %v, %v)", rec, found, err)
 	}
 }
 

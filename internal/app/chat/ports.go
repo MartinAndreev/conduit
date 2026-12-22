@@ -1,0 +1,102 @@
+package chat
+
+import (
+	"context"
+
+	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	"github.com/MartinAndreev/conduit/internal/bots"
+	domain "github.com/MartinAndreev/conduit/internal/chat"
+	"github.com/MartinAndreev/conduit/internal/configuration"
+	"github.com/MartinAndreev/conduit/internal/harnesses/registry"
+	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
+)
+
+// BotCatalogPort reads effective bots, groups, and skills for routing and `/`
+// slash-command resolution. Satisfied by internal/app/bots.Service.
+type BotCatalogPort interface {
+	ListBots(ctx context.Context, ref appbots.ProjectRef) ([]bots.EffectiveBotProfile, error)
+	GetBot(ctx context.Context, rawBotID string, ref appbots.ProjectRef) (bots.EffectiveBotProfile, error)
+	ListGroups(ctx context.Context, ref appbots.ProjectRef) ([]bots.BotGroup, error)
+	ListSkills(ctx context.Context, ref appbots.ProjectRef) ([]bots.Skill, error)
+}
+
+// BotTurnRequest supplies all isolated inputs for executing one bot turn in a
+// group chat, Thread Private DM, or Global Bot Home Chat.
+type BotTurnRequest struct {
+	Conversation   domain.Conversation
+	Bot            bots.EffectiveBotProfile
+	WorkspaceDir   string
+	ScopeKind      domainmcp.ScopeKind
+	HistoryContext string
+	Prompt         string
+	Parts          []provider.InputPart
+	ActiveSkills   []bots.SkillID
+	Attachments    []domain.Attachment
+	HopDepth       int
+	OnEvent        func(provider.ProviderEvent)
+}
+
+// BotTurnResult is the structured outcome of executing one bot turn.
+type BotTurnResult struct {
+	ReplyText    string
+	SessionID    string
+	RunID        string
+	Collapsible  []domain.CollapsibleEntry
+	Capabilities provider.CapabilitySnapshot
+}
+
+// BotTurnExecutor executes one bot turn against a resolved harness provider.
+type BotTurnExecutor interface {
+	RunBotTurn(ctx context.Context, req BotTurnRequest) (BotTurnResult, error)
+}
+
+// HarnessCapabilityInfo reports attachment-delivery capabilities for a bot's
+// resolved local harness before a turn is dispatched.
+type HarnessCapabilityInfo struct {
+	HarnessID            string
+	ImageSupport         provider.SupportState
+	ArtifactRefSupported bool
+}
+
+// HarnessCapabilityInspector resolves attachment/image capabilities for a bot.
+type HarnessCapabilityInspector interface {
+	InspectBotCapabilities(ctx context.Context, bot bots.EffectiveBotProfile) HarnessCapabilityInfo
+}
+
+// MemoryAuditTrigger executes a read-only project memory audit when `/audit-memory`
+// is invoked from a project chat.
+type MemoryAuditTrigger interface {
+	TriggerMemoryAudit(ctx context.Context, projectID, workspaceDir string) (summary string, err error)
+}
+
+// DefaultHarnessCapabilityInspector queries the harness registry's adapter-owned
+// CapabilitySnapshot (single owner for supported variants) via SupportFor.
+type DefaultHarnessCapabilityInspector struct {
+	Factory registry.Factory
+}
+
+func (i DefaultHarnessCapabilityInspector) InspectBotCapabilities(ctx context.Context, bot bots.EffectiveBotProfile) HarnessCapabilityInfo {
+	if bot.Mapping.Kind != bots.MappingResolved {
+		return HarnessCapabilityInfo{
+			HarnessID:            "unmapped",
+			ImageSupport:         provider.SupportUnknown,
+			ArtifactRefSupported: false,
+		}
+	}
+	hid := bot.Mapping.Target.HarnessID
+	snap, err := i.Factory.BaselineCapabilities(ctx, hid, configuration.Config{})
+	if err != nil {
+		return HarnessCapabilityInfo{
+			HarnessID:            string(hid),
+			ImageSupport:         provider.SupportUnknown,
+			ArtifactRefSupported: false,
+		}
+	}
+	imgSupport := snap.SupportFor(provider.CapabilityInputImage)
+	return HarnessCapabilityInfo{
+		HarnessID:            string(hid),
+		ImageSupport:         imgSupport,
+		ArtifactRefSupported: imgSupport == provider.SupportSupported,
+	}
+}

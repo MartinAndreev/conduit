@@ -72,6 +72,7 @@ const (
 	CapabilityQuestionRoundTrip   Capability = "question.round_trip"
 	CapabilityResultNativeSchema  Capability = "result.native_schema"
 	CapabilityEventsNativeReplay  Capability = "events.native_replay"
+	CapabilityInputImage          Capability = "input.image"
 )
 
 // NativeContextSource names a kind of context a harness can load by itself.

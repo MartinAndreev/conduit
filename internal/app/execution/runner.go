@@ -107,6 +107,7 @@ type RunTurnRequest struct {
 	WorktreeID         string
 	BotID              string
 	Role               domainmcp.Role
+	ScopeKind          domainmcp.ScopeKind
 	BotSkills          []domainbots.SkillID
 	DeniedCapabilities []domainmcp.Capability
 	EnableMCP          bool
@@ -185,14 +186,25 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 	turnParts := slices.Clone(req.Parts)
 	memOpts := req.Memory
 
+	scopeKind := req.ScopeKind
+	if scopeKind == "" {
+		scopeKind = domainmcp.ScopeProjectThread
+	}
+
 	var resolvedBot *domainbots.EffectiveBotProfile
 	if r.Bots != nil && effectiveBotID != "" {
+		botProject := appbots.ProjectRef{
+			ProjectID: req.ProjectID,
+			RepoRoot:  req.WorkspaceDir,
+		}
+		if scopeKind == domainmcp.ScopeGlobalHome {
+			// Global Bot Home Chat operates strictly outside any project context:
+			// never load project Bot Memory or repository .conduit/ definitions.
+			botProject = appbots.ProjectRef{}
+		}
 		renderedBot, botProfile, berr := r.Bots.ComposeBotContext(ctx, appbots.ComposeContextRequest{
-			BotID: effectiveBotID,
-			Project: appbots.ProjectRef{
-				ProjectID: req.ProjectID,
-				RepoRoot:  req.WorkspaceDir,
-			},
+			BotID:         effectiveBotID,
+			Project:       botProject,
 			ExtraSkillIDs: req.BotSkills,
 		})
 		if berr != nil {
@@ -240,13 +252,21 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 			return RunTurnResult{}, fmt.Errorf("%w: mcp runtime and bridge binary are required when EnableMCP is true", ErrMissingPort)
 		}
 		var err error
+		leaseProjectID := req.ProjectID
+		leaseThreadID := req.ThreadID
+		leaseWorktreeID := req.WorktreeID
+		if scopeKind == domainmcp.ScopeGlobalHome {
+			leaseProjectID = ""
+			leaseThreadID = ""
+			leaseWorktreeID = ""
+		}
 		mcpLease, err = r.MCPRuntime.OpenLease(ctx, appmcp.OpenLeaseRequest{
 			BotID:              effectiveBotID,
 			Role:               effectiveRole,
-			ScopeKind:          domainmcp.ScopeProjectThread,
-			ProjectID:          req.ProjectID,
-			ThreadID:           req.ThreadID,
-			WorktreeID:         req.WorktreeID,
+			ScopeKind:          scopeKind,
+			ProjectID:          leaseProjectID,
+			ThreadID:           leaseThreadID,
+			WorktreeID:         leaseWorktreeID,
 			RunID:              string(ids.assignment.RunID),
 			AttemptID:          string(ids.assignment.AttemptID),
 			BaseCommit:         req.BaseCommit,
@@ -387,7 +407,14 @@ func (r Runner) validateRunTurn(p provider.Provider, req RunTurnRequest) error {
 	if r.Events == nil {
 		return fmt.Errorf("%w: events", ErrMissingPort)
 	}
-	if strings.TrimSpace(req.ProjectID) == "" {
+	scopeKind := req.ScopeKind
+	if scopeKind == "" {
+		scopeKind = domainmcp.ScopeProjectThread
+	}
+	if !domainmcp.ValidScopeKind(scopeKind) {
+		return fmt.Errorf("%w: invalid scope kind %q", ErrInvalidRunRequest, req.ScopeKind)
+	}
+	if scopeKind != domainmcp.ScopeGlobalHome && strings.TrimSpace(req.ProjectID) == "" {
 		return fmt.Errorf("%w: project id is required", ErrInvalidRunRequest)
 	}
 	if strings.TrimSpace(req.WorkspaceDir) == "" {
@@ -440,13 +467,17 @@ func (r Runner) allocateIDs(req RunTurnRequest) (allocatedIDs, error) {
 	if err != nil {
 		return allocatedIDs{}, err
 	}
+	assignProjectID := strings.TrimSpace(req.ProjectID)
+	if assignProjectID == "" && req.ScopeKind == domainmcp.ScopeGlobalHome {
+		assignProjectID = "_global_home"
+	}
 	return allocatedIDs{
 		sessionID:      sessions.ID(sessionID),
 		intentID:       domainexec.IntentID(intentID),
 		openRequestID:  openID,
 		closeRequestID: closeID,
 		assignment: provider.AssignmentRef{
-			ProjectID:    sessions.ProjectID(req.ProjectID),
+			ProjectID:    sessions.ProjectID(assignProjectID),
 			RunID:        sessions.RunID(runID),
 			AttemptID:    sessions.AttemptID(attemptID),
 			AssignmentID: sessions.AssignmentID(assignmentID),

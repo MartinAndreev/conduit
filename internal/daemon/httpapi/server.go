@@ -221,6 +221,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/v1/projects/last-opened", s.requireBearer(http.HandlerFunc(s.handleLastOpenedProject)))
 	mux.Handle("POST /api/v1/projects/open", s.requireBearer(http.HandlerFunc(s.handleOpenProject)))
 	s.registerBotRoutes(mux)
+	s.registerChatRoutes(mux)
 	mux.Handle("POST /api/v1/ws-tickets", s.requireBearer(http.HandlerFunc(s.handleIssueWSTicket)))
 	mux.Handle("POST /api/v1/shutdown", s.requireBearer(http.HandlerFunc(s.handleShutdown)))
 	mux.HandleFunc("GET /api/v1/events", s.handleEventsWS)

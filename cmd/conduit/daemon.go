@@ -11,14 +11,19 @@ import (
 	"path/filepath"
 	"syscall"
 
+	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
+	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
+	"github.com/MartinAndreev/conduit/internal/chatinfra"
+	"github.com/MartinAndreev/conduit/internal/configuration"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
@@ -87,11 +92,17 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 
 	var svc *appdaemon.Service
 	var mcpRT appdaemon.MCPRuntime
+	var concreteMCPRT *appmcp.Runtime
 	rt, mcpErr := buildDaemonMCPRuntime(paths.DataDir, homeFn, func() appdaemon.BotsService {
 		if svc == nil {
 			return nil
 		}
 		return svc.Bots()
+	}, func() appdaemon.ChatService {
+		if svc == nil {
+			return nil
+		}
+		return svc.Chat()
 	}, func(kind string, payload any) {
 		if svc != nil {
 			_, _ = svc.Bus().Publish(kind, payload)
@@ -103,6 +114,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if mcpErr == nil {
 		mcpRT = rt
+		concreteMCPRT = rt
 	}
 
 	svc, err = appdaemon.New(appdaemon.Config{
@@ -123,6 +135,48 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				_, _ = svc.Bus().Publish(kind, payload)
 			})
 			svc.SetBots(botsSvc)
+
+			bridgeBin, _ := os.Executable()
+			chatRunner, runnerErr := buildRunner(store)
+			if runnerErr != nil {
+				return fmt.Errorf("build daemon execution runner: %w", runnerErr)
+			}
+			chatRunner.Bots = botsSvc
+			chatRunner.MCPRuntime = concreteMCPRT
+			chatRunner.MCPBridgeBinary = bridgeBin
+			homeWorkspace := filepath.Join(paths.DataDir, "home-workspace")
+			if mkErr := os.MkdirAll(homeWorkspace, 0o700); mkErr != nil {
+				return fmt.Errorf("create isolated global home workspace: %w", mkErr)
+			}
+			chatExec := appchat.RunnerBotExecutor{
+				Runner: chatRunner,
+				LoadConfig: func(cfgCtx context.Context) (configuration.Config, error) {
+					cfgPath := filepath.Join(paths.DataDir, "config.yaml")
+					data, rerr := os.ReadFile(cfgPath)
+					if errors.Is(rerr, os.ErrNotExist) {
+						return configuration.Config{}, nil
+					}
+					if rerr != nil {
+						return configuration.Config{}, fmt.Errorf("read configuration: %w", rerr)
+					}
+					return configuration.Decode(data)
+				},
+				HomeWorkspace:  homeWorkspace,
+				EnableMCP:      concreteMCPRT != nil && bridgeBin != "",
+				PermissionMode: provider.PermissionDeny,
+				CodexEphemeral: true,
+			}
+			chatSvc := appchat.NewService(appchat.Service{
+				Store:    store.Chat(),
+				Blobs:    chatinfra.NewAttachmentStore(paths.DataDir),
+				Bots:     botsSvc,
+				Projects: catalogPathResolver{catalog: projectsSvc},
+				Executor: chatExec,
+				PublishLive: func(kind string, payload any) {
+					_, _ = svc.Bus().Publish(kind, payload)
+				},
+			})
+			svc.SetChat(chatSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

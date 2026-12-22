@@ -3,12 +3,13 @@
 // Package schema owns the session database format. Version1Statements are the
 // frozen v1 format; Version2Statements are the frozen additive 1 -> 2
 // migration; Version3Statements are the frozen additive 2 -> 3 migration (CON-3);
-// Version4Statements are the additive 3 -> 4 migration (CON-5).
+// Version4Statements are the frozen additive 3 -> 4 migration (CON-5);
+// Version5Statements are the additive 4 -> 5 migration (CON-6).
 package schema
 
 import "slices"
 
-const Version = "4"
+const Version = "5"
 
 // Byte bounds of the memory_*, context_* and v3 project-state tables'
 // free-text columns, as their CHECKs state. MaxIdentityBytes and
@@ -571,7 +572,95 @@ var Version4Statements = []string{
 	`CREATE INDEX bot_memory_revisions_lookup ON bot_memory_revisions (bot_id, scope, scope_project_key, version)`,
 }
 
+// Version5Statements add the multi-agent group chat, 2-mode Private DM
+// (Thread Private DM + Global Bot Home Chat), attachment metadata, durable
+// compaction checkpoints, and per-thread chat/loop-guard settings tables
+// (CON-6 / spec 016). They are strictly additive and do not alter v1-v4 tables.
+var Version5Statements = []string{
+	`CREATE TABLE chat_conversations (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		mode TEXT NOT NULL CHECK (mode IN ('group', 'thread_dm', 'global_home')),
+		scope_project_key TEXT NOT NULL CHECK (length(CAST(scope_project_key AS BLOB)) <= 256),
+		scope_thread_key TEXT NOT NULL CHECK (length(CAST(scope_thread_key AS BLOB)) <= 256),
+		scope_bot_key TEXT NOT NULL CHECK (length(CAST(scope_bot_key AS BLOB)) <= 64),
+		project_id TEXT CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		dm_bot_id TEXT CHECK (length(CAST(dm_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (mode, scope_project_key, scope_thread_key, scope_bot_key),
+		CHECK ((mode = 'group' AND project_id IS NOT NULL AND thread_id IS NOT NULL AND dm_bot_id IS NULL
+				AND scope_project_key = project_id AND scope_thread_key = thread_id AND scope_bot_key = '')
+			OR (mode = 'thread_dm' AND project_id IS NOT NULL AND thread_id IS NOT NULL AND dm_bot_id IS NOT NULL
+				AND scope_project_key = project_id AND scope_thread_key = thread_id AND scope_bot_key = dm_bot_id)
+			OR (mode = 'global_home' AND project_id IS NULL AND thread_id IS NULL AND dm_bot_id IS NOT NULL
+				AND scope_project_key = '' AND scope_thread_key = '' AND scope_bot_key = dm_bot_id))
+	)`,
+	`CREATE INDEX chat_conversations_project_thread ON chat_conversations (project_id, thread_id, mode)`,
+	`CREATE TABLE chat_messages (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		conversation_id TEXT NOT NULL REFERENCES chat_conversations (id),
+		sequence INTEGER NOT NULL CHECK (typeof(sequence) = 'integer' AND sequence >= 1),
+		author_kind TEXT NOT NULL CHECK (author_kind IN ('human', 'bot', 'system')),
+		author_id TEXT NOT NULL CHECK (length(CAST(author_id AS BLOB)) BETWEEN 1 AND 256),
+		content TEXT NOT NULL CHECK (length(CAST(content AS BLOB)) <= 131072),
+		mentions_json TEXT CHECK (length(CAST(mentions_json AS BLOB)) <= 16384),
+		target_bots_json TEXT CHECK (length(CAST(target_bots_json AS BLOB)) <= 16384),
+		slash_command TEXT CHECK (length(CAST(slash_command AS BLOB)) BETWEEN 1 AND 64),
+		hop_depth INTEGER NOT NULL CHECK (typeof(hop_depth) = 'integer' AND hop_depth >= 0),
+		session_id TEXT CHECK (length(CAST(session_id AS BLOB)) BETWEEN 1 AND 256),
+		run_id TEXT CHECK (length(CAST(run_id AS BLOB)) BETWEEN 1 AND 256),
+		collapsible_json TEXT CHECK (length(CAST(collapsible_json AS BLOB)) <= 131072),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (conversation_id, sequence)
+	)`,
+	`CREATE INDEX chat_messages_conv_seq ON chat_messages (conversation_id, sequence)`,
+	`CREATE TABLE chat_attachments (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		conversation_id TEXT NOT NULL REFERENCES chat_conversations (id),
+		message_id TEXT REFERENCES chat_messages (id),
+		file_name TEXT NOT NULL CHECK (length(CAST(file_name AS BLOB)) BETWEEN 1 AND 256),
+		media_type TEXT NOT NULL CHECK (length(CAST(media_type AS BLOB)) BETWEEN 1 AND 256),
+		kind TEXT NOT NULL CHECK (kind IN ('image', 'text', 'file')),
+		size_bytes INTEGER NOT NULL CHECK (typeof(size_bytes) = 'integer' AND size_bytes >= 0),
+		content_hash TEXT NOT NULL CHECK (length(CAST(content_hash AS BLOB)) = 71 AND substr(content_hash, 1, 7) = 'sha256:'),
+		storage_uri TEXT NOT NULL CHECK (length(CAST(storage_uri AS BLOB)) BETWEEN 1 AND 4096),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64)
+	)`,
+	`CREATE INDEX chat_attachments_message ON chat_attachments (message_id)`,
+	`CREATE INDEX chat_attachments_conversation ON chat_attachments (conversation_id, created_at)`,
+	`CREATE TABLE chat_compactions (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		conversation_id TEXT NOT NULL REFERENCES chat_conversations (id),
+		from_sequence INTEGER NOT NULL CHECK (typeof(from_sequence) = 'integer' AND from_sequence >= 1),
+		through_sequence INTEGER NOT NULL CHECK (typeof(through_sequence) = 'integer' AND through_sequence >= from_sequence),
+		summary TEXT NOT NULL CHECK (length(CAST(summary AS BLOB)) BETWEEN 1 AND 65536),
+		strategy TEXT NOT NULL CHECK (strategy IN ('bot_summary', 'extractive')),
+		summary_bot_id TEXT CHECK (length(CAST(summary_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64)
+	)`,
+	`CREATE INDEX chat_compactions_conv_through ON chat_compactions (conversation_id, through_sequence)`,
+	`CREATE TABLE chat_thread_settings (
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT NOT NULL CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		default_addressing TEXT NOT NULL CHECK (default_addressing IN ('all', 'explicit_only', 'default_bot')),
+		default_bot_id TEXT CHECK (length(CAST(default_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		active_bots_json TEXT CHECK (length(CAST(active_bots_json AS BLOB)) <= 16384),
+		max_bot_hops INTEGER NOT NULL CHECK (typeof(max_bot_hops) = 'integer' AND max_bot_hops BETWEEN 1 AND 50),
+		max_concurrent_bots INTEGER NOT NULL CHECK (typeof(max_concurrent_bots) = 'integer' AND max_concurrent_bots BETWEEN 1 AND 16),
+		consecutive_bot_hops INTEGER NOT NULL CHECK (typeof(consecutive_bot_hops) = 'integer' AND consecutive_bot_hops >= 0),
+		paused INTEGER NOT NULL CHECK (paused IN (0, 1)),
+		pause_reason TEXT CHECK (length(CAST(pause_reason AS BLOB)) BETWEEN 1 AND 4096),
+		paused_at TEXT CHECK (length(CAST(paused_at AS BLOB)) BETWEEN 1 AND 64),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		PRIMARY KEY (project_id, thread_id)
+	)`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. Migrated v1, v2, and v3 databases execute the corresponding
+// generation. Migrated v1, v2, v3, and v4 databases execute the corresponding
 // additive slices in order.
-var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements)
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements)

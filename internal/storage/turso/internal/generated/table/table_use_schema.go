@@ -11,6 +11,11 @@ package table
 // this method only once at the beginning of the program.
 func UseSchema(schema string) {
 	BotMemoryRevisions = BotMemoryRevisions.FromSchema(schema)
+	ChatAttachments = ChatAttachments.FromSchema(schema)
+	ChatCompactions = ChatCompactions.FromSchema(schema)
+	ChatConversations = ChatConversations.FromSchema(schema)
+	ChatMessages = ChatMessages.FromSchema(schema)
+	ChatThreadSettings = ChatThreadSettings.FromSchema(schema)
 	ConduitMetadata = ConduitMetadata.FromSchema(schema)
 	ContextDeletionReceipts = ContextDeletionReceipts.FromSchema(schema)
 	ContextManifestExclusions = ContextManifestExclusions.FromSchema(schema)

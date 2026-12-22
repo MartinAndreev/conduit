@@ -165,6 +165,7 @@ func codexCapabilities(model provider.ModelSelection, harnessVersion, launchHash
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnknown, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportSupported, Evidence: provider.EvidenceLiveObserved, Detail: fixture},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
+		{Capability: provider.CapabilityInputImage, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "codex adapter currently encodes text instruction/context parts only"},
 	}
 	return provider.CapabilitySnapshot{
 		ProviderName: "codex", AdapterVersion: adapterVersion, HarnessVersion: harnessVersion,
