@@ -5,6 +5,7 @@
 package registry
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -126,6 +127,21 @@ func (f Factory) Resolve(id configuration.HarnessID, cfg configuration.Config) (
 		return nil, fmt.Errorf("%w: %s (currently supported: codex)", ErrReadOnlyUnsupported, id)
 	}
 	return desc.build(configuredExecutable(cfg, id), f.Options), nil
+}
+
+// BaselineCapabilities returns the adapter-owned CapabilitySnapshot for id
+// without launching an external harness process, keeping one owner for harness
+// capability declarations (including provider.CapabilityInputImage).
+func (f Factory) BaselineCapabilities(ctx context.Context, id configuration.HarnessID, cfg configuration.Config) (provider.CapabilitySnapshot, error) {
+	prov, err := f.Resolve(id, cfg)
+	if err != nil {
+		return provider.CapabilitySnapshot{}, err
+	}
+	desc, err := prov.Inspect(ctx, provider.InspectRequest{ExecutablePath: configuredExecutable(cfg, id)})
+	if err != nil {
+		return provider.CapabilitySnapshot{}, err
+	}
+	return desc.Capabilities, nil
 }
 
 func codexReasoning(variant string) codex.ReasoningEffort {

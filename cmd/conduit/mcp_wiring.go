@@ -98,12 +98,33 @@ func (p lazyDaemonBotsPort) UpsertUserSkill(ctx context.Context, req appbots.Ups
 	return b.UpsertUserSkill(ctx, req)
 }
 
-func buildDaemonMCPRuntime(dataDir string, homeFn func() (string, error), getBots func() appdaemon.BotsService, publishLive func(kind string, payload any)) (*appmcp.Runtime, error) {
+type lazyDaemonChatPort struct {
+	get func() appdaemon.ChatService
+}
+
+func (p lazyDaemonChatPort) AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcptools.AskBotResult, error) {
+	c := p.get()
+	if c == nil {
+		return mcptools.AskBotResult{}, domainmcp.ErrServiceUnavailable
+	}
+	return c.AskBot(ctx, req)
+}
+
+func buildDaemonMCPRuntime(
+	dataDir string,
+	homeFn func() (string, error),
+	getBots func() appdaemon.BotsService,
+	getChat func() appdaemon.ChatService,
+	publishLive func(kind string, payload any),
+) (*appmcp.Runtime, error) {
 	ports := mcptools.Ports{Redactor: redaction.Policy{}}
 	if getBots != nil {
 		proxy := lazyDaemonBotsPort{get: getBots}
 		ports.BotMemory = proxy
 		ports.BotProfiles = proxy
+	}
+	if getChat != nil {
+		ports.BotMessenger = lazyDaemonChatPort{get: getChat}
 	}
 	return appmcp.NewRuntime(appmcp.Config{
 		DataDir:     dataDir,

@@ -351,3 +351,17 @@ type CapabilityObservation struct {
 	Targeting  TargetingStrength
 	Detail     string
 }
+
+// SupportFor returns the observed SupportState for cap, or SupportUnknown when
+// the capability is not listed in the snapshot.
+func (s CapabilitySnapshot) SupportFor(cap Capability) SupportState {
+	for _, item := range s.Items {
+		if item.Capability == cap {
+			if item.Support == "" {
+				return SupportUnknown
+			}
+			return item.Support
+		}
+	}
+	return SupportUnknown
+}

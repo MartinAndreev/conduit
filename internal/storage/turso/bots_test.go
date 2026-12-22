@@ -156,8 +156,8 @@ func TestV3ToV4MigrationPreservesExistingData(t *testing.T) {
 	}
 	defer store.Close()
 
-	if got := schemaVersion(t, store.db); got != "4" {
-		t.Fatalf("schema_version = %q, want 4", got)
+	if got := schemaVersion(t, store.db); got != schema.Version {
+		t.Fatalf("schema_version = %q, want %s", got, schema.Version)
 	}
 	assertCurrentSchema(t, store.db)
 }

@@ -31,6 +31,15 @@ const (
 	KindBotsUpdated          = "bots.updated"
 	KindBotMemoryUpdated     = "bot_memory.updated"
 	KindRepoTrustUpdated     = "repo_trust.updated"
+	KindChatMessageCreated   = "chat.message_created"
+	KindChatBotTurnStarted   = "chat.bot_turn_started"
+	KindChatBotTurnComplete  = "chat.bot_turn_completed"
+	KindChatThreadPaused     = "chat.thread_paused"
+	KindChatThreadResumed    = "chat.thread_resumed"
+	KindChatGlobalPaused     = "chat.global_paused"
+	KindChatGlobalResumed    = "chat.global_resumed"
+	KindChatCompacted        = "chat.compacted"
+	KindChatSettingsUpdated  = "chat.settings_updated"
 )
 
 // EnvelopePayloadVersion is the current wire schema version for daemon envelopes.

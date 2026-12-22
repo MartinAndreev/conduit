@@ -12,8 +12,11 @@ import (
 	"time"
 
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
+	domainchat "github.com/MartinAndreev/conduit/internal/chat"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/eventbus"
 	"github.com/MartinAndreev/conduit/internal/daemon/rules"
@@ -32,6 +35,9 @@ var ErrProjectsUnavailable = errors.New("project catalog service is not configur
 
 // ErrBotsUnavailable reports that the daemon has no configured bots service.
 var ErrBotsUnavailable = errors.New("bots service is not configured")
+
+// ErrChatUnavailable reports that the daemon has no configured chat service.
+var ErrChatUnavailable = errors.New("chat service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -97,6 +103,30 @@ type BotsService interface {
 	SetLocalMappings(ctx context.Context, cfg domainbots.LocalMappingConfig) (domainbots.LocalMappingConfig, error)
 }
 
+// ChatService matches the subset of internal/app/chat.Service exposed by the daemon.
+type ChatService interface {
+	OpenGroupChat(ctx context.Context, projectID, threadID string) (domainchat.Conversation, error)
+	OpenThreadDM(ctx context.Context, projectID, threadID, rawBotID string) (domainchat.Conversation, error)
+	OpenGlobalHomeChat(ctx context.Context, rawBotID string) (domainchat.Conversation, error)
+	GetConversation(ctx context.Context, conversationID string) (domainchat.Conversation, error)
+	ListMessages(ctx context.Context, conversationID string, afterSeq int64, limit int) ([]domainchat.Message, error)
+	ListGlobalHomeConversations(ctx context.Context) ([]domainchat.Conversation, error)
+	GetThreadSettings(ctx context.Context, projectID, threadID string) (domainchat.ThreadSettings, error)
+	UpdateThreadSettings(ctx context.Context, req appchat.UpdateThreadSettingsRequest) (domainchat.ThreadSettings, error)
+	GetThreadSnapshot(ctx context.Context, projectID, threadID string, messageLimit int) (appchat.ThreadSnapshot, error)
+	PauseThread(ctx context.Context, projectID, threadID, reason string, cancelActive bool) (domainchat.ThreadSettings, int, error)
+	ResumeThread(ctx context.Context, projectID, threadID string) (domainchat.ThreadSettings, error)
+	PauseGlobal(reason string, cancelActive bool) (appchat.GlobalPauseState, int)
+	ResumeGlobal() appchat.GlobalPauseState
+	UploadAttachment(ctx context.Context, req appchat.UploadAttachmentRequest) (domainchat.Attachment, error)
+	ReadAttachment(ctx context.Context, attachmentID string) (domainchat.Attachment, []byte, error)
+	ListSlashCommands(ctx context.Context, req appchat.SlashPaletteRequest) ([]domainchat.SlashCommandItem, error)
+	CompactConversation(ctx context.Context, req appchat.CompactRequest) (appchat.CompactResult, error)
+	SendMessage(ctx context.Context, req appchat.SendMessageRequest) (appchat.SendMessageResult, error)
+	AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcptools.AskBotResult, error)
+	Shutdown(ctx context.Context) error
+}
+
 // Config injects ports and bounds for one daemon instance.
 type Config struct {
 	Locker          LockAcquirer
@@ -104,6 +134,7 @@ type Config struct {
 	Startup         StartupInitializer
 	Projects        ProjectCatalog
 	Bots            BotsService
+	Chat            ChatService
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -119,6 +150,7 @@ type Service struct {
 	onLockAcquired  func(context.Context) error
 	projects        ProjectCatalog
 	bots            BotsService
+	chat            ChatService
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -187,6 +219,7 @@ func New(cfg Config) (*Service, error) {
 		onLockAcquired:  cfg.OnLockAcquired,
 		projects:        cfg.Projects,
 		bots:            cfg.Bots,
+		chat:            cfg.Chat,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -234,6 +267,24 @@ func (s *Service) Bots() BotsService {
 func (s *Service) SetBots(b BotsService) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.bots = b
+		return nil
+	})
+}
+
+// Chat returns the daemon's optional group-chat / DM / loop-guard service.
+func (s *Service) Chat() ChatService {
+	var c ChatService
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		c = s.chat
+		return nil
+	})
+	return c
+}
+
+// SetChat attaches or replaces the chat service during daemon initialization.
+func (s *Service) SetChat(c ChatService) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.chat = c
 		return nil
 	})
 }
@@ -473,6 +524,11 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		httpErr = transport.Shutdown(shutdownCtx)
 	}
 
+	var chatDrainErr error
+	if c := s.Chat(); c != nil {
+		chatDrainErr = c.Shutdown(shutdownCtx)
+	}
+
 	var mcpDrainErr error
 	if s.mcp != nil {
 		mcpDrainErr = s.mcp.Shutdown(shutdownCtx)
@@ -480,7 +536,7 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(mcpDrainErr, startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(chatDrainErr, mcpDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {
