@@ -62,8 +62,13 @@ const (
 	CapBotUpdateSoul      = rules.CapBotUpdateSoul
 	CapBotUpdateSkill     = rules.CapBotUpdateSkill
 	CapTerminalExec       = rules.CapTerminalExec
+	CapThreadSummarize    = rules.CapThreadSummarize
+	CapThreadPause        = rules.CapThreadPause
+	CapCollabPingBot      = rules.CapCollabPingBot
+	CapChatDeferTask      = rules.CapChatDeferTask
 	CapPRComment          = rules.CapPRComment
 	CapPMWrite            = rules.CapPMWrite
+	CapWorktreeDelete     = rules.CapWorktreeDelete
 	CapScheduleWrite      = rules.CapScheduleWrite
 	CapPRMerge            = rules.CapPRMerge
 
@@ -82,6 +87,17 @@ const (
 	ToolUpdateBotMemory    = rules.ToolUpdateBotMemory
 	ToolUpdateSoul         = rules.ToolUpdateSoul
 	ToolUpdateSkill        = rules.ToolUpdateSkill
+	ToolSummarizeThread    = rules.ToolSummarizeThread
+	ToolPingBot            = rules.ToolPingBot
+	ToolPauseThread        = rules.ToolPauseThread
+	ToolResumeThread       = rules.ToolResumeThread
+	ToolDeferTask          = rules.ToolDeferTask
+	ToolListDeferredTasks  = rules.ToolListDeferredTasks
+	ToolCancelDeferredTask = rules.ToolCancelDeferredTask
+	ToolPRComment          = rules.ToolPRComment
+	ToolPMUpdate           = rules.ToolPMUpdate
+	ToolWorktreeDelete     = rules.ToolWorktreeDelete
+	ToolScheduleEdit       = rules.ToolScheduleEdit
 	ToolPRMerge            = rules.ToolPRMerge
 )
 

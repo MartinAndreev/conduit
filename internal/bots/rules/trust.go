@@ -199,7 +199,10 @@ var writeGateCapabilities = []mcprules.Capability{
 	mcprules.CapBotMemoryWrite,
 	mcprules.CapBotUpdateSoul,
 	mcprules.CapBotUpdateSkill,
+	mcprules.CapThreadPause,
+	mcprules.CapChatDeferTask,
 	mcprules.CapPRComment,
 	mcprules.CapPMWrite,
+	mcprules.CapWorktreeDelete,
 	mcprules.CapScheduleWrite,
 }

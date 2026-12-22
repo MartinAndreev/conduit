@@ -261,7 +261,7 @@ func TestConcurrentV2MigratorsInOneProcess(t *testing.T) {
 }
 
 func TestRefusesUnsupportedSchemaVersionWithoutMutation(t *testing.T) {
-	for _, version := range []string{"6", "0", "x"} {
+	for _, version := range []string{"7", "0", "x"} {
 		t.Run(version, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "state.db")
@@ -501,6 +501,36 @@ func TestMigrationFromV4ToV5PreservesData(t *testing.T) {
 	rec, found, err := store.BotTrust().GetRepoTrust(ctx, "proj-v4")
 	if err != nil || !found || rec.CanonicalPath != "/tmp/proj-v4" {
 		t.Fatalf("v4 repo_trust_approvals row lost during migration: (%+v, %v, %v)", rec, found, err)
+	}
+}
+
+func TestMigrationFromV5ToV6PreservesData(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v5.db")
+	v5Stmts := append(append(append(append(append([]string{}, schema.Version1Statements...), schema.Version2Statements...), schema.Version3Statements...), schema.Version4Statements...), schema.Version5Statements...)
+	createDatabase(t, path, "5", v5Stmts)
+
+	raw := openRaw(t, path, 5000)
+	if _, err := raw.ExecContext(ctx, `INSERT INTO chat_conversations
+		(id, mode, scope_project_key, scope_thread_key, scope_bot_key, project_id, thread_id, dm_bot_id, created_at, updated_at)
+		VALUES ('chat_v5', 'group', 'proj-v5', 'thread-v5', '', 'proj-v5', 'thread-v5', NULL, '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z')`); err != nil {
+		t.Fatalf("seed v5 row: %v", err)
+	}
+	_ = raw.Close()
+
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open v5 db for migration to v6: %v", err)
+	}
+	defer store.Close()
+
+	if got := schemaVersion(t, store.db); got != schema.Version {
+		t.Fatalf("schema_version = %q, want %q", got, schema.Version)
+	}
+	assertCurrentSchema(t, store.db)
+	conv, found, err := store.Chat().GetConversation(ctx, "chat_v5")
+	if err != nil || !found || conv.ProjectID != "proj-v5" {
+		t.Fatalf("v5 chat_conversations row lost during migration: (%+v, %v, %v)", conv, found, err)
 	}
 }
 

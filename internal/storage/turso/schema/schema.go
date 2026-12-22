@@ -4,12 +4,13 @@
 // frozen v1 format; Version2Statements are the frozen additive 1 -> 2
 // migration; Version3Statements are the frozen additive 2 -> 3 migration (CON-3);
 // Version4Statements are the frozen additive 3 -> 4 migration (CON-5);
-// Version5Statements are the additive 4 -> 5 migration (CON-6).
+// Version5Statements are the frozen additive 4 -> 5 migration (CON-6);
+// Version6Statements are the additive 5 -> 6 migration (CON-7).
 package schema
 
 import "slices"
 
-const Version = "5"
+const Version = "6"
 
 // Byte bounds of the memory_*, context_* and v3 project-state tables'
 // free-text columns, as their CHECKs state. MaxIdentityBytes and
@@ -660,7 +661,87 @@ var Version5Statements = []string{
 	)`,
 }
 
+// Version6Statements add the durable 1-click approval cards, notifications
+// feed, and @assistant deferred chat tasks tables (CON-7 / spec 015 & 016).
+// They are strictly additive and do not alter v1-v5 tables.
+var Version6Statements = []string{
+	`CREATE TABLE approval_requests (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		lease_id TEXT CHECK (length(CAST(lease_id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		conversation_id TEXT CHECK (length(CAST(conversation_id AS BLOB)) BETWEEN 1 AND 256),
+		chat_message_id TEXT CHECK (length(CAST(chat_message_id AS BLOB)) BETWEEN 1 AND 256),
+		bot_id TEXT NOT NULL CHECK (length(CAST(bot_id AS BLOB)) BETWEEN 1 AND 256),
+		tool_name TEXT NOT NULL CHECK (length(CAST(tool_name AS BLOB)) BETWEEN 1 AND 256 AND tool_name <> 'conduit_pr_merge'),
+		canonical_args_json TEXT NOT NULL CHECK (length(CAST(canonical_args_json AS BLOB)) BETWEEN 1 AND 65536),
+		binding_hash TEXT NOT NULL CHECK (length(CAST(binding_hash AS BLOB)) = 71 AND substr(binding_hash, 1, 7) = 'sha256:'),
+		summary TEXT NOT NULL CHECK (length(CAST(summary AS BLOB)) BETWEEN 1 AND 4096),
+		agent_rationale TEXT CHECK (length(CAST(agent_rationale AS BLOB)) BETWEEN 1 AND 4096),
+		status TEXT NOT NULL CHECK (status IN ('pending', 'executing', 'executed', 'failed', 'connector_unavailable', 'dismissed', 'expired')),
+		decided_by TEXT CHECK (length(CAST(decided_by AS BLOB)) BETWEEN 1 AND 256),
+		decided_at TEXT CHECK (length(CAST(decided_at AS BLOB)) BETWEEN 1 AND 64),
+		dismiss_reason TEXT CHECK (length(CAST(dismiss_reason AS BLOB)) BETWEEN 1 AND 4096),
+		execution_result_json TEXT CHECK (length(CAST(execution_result_json AS BLOB)) BETWEEN 1 AND 65536),
+		error_code TEXT CHECK (length(CAST(error_code AS BLOB)) BETWEEN 1 AND 256),
+		error_message TEXT CHECK (length(CAST(error_message AS BLOB)) BETWEEN 1 AND 4096),
+		idempotency_key TEXT CHECK (length(CAST(idempotency_key AS BLOB)) BETWEEN 1 AND 256),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		expires_at TEXT NOT NULL CHECK (length(CAST(expires_at AS BLOB)) BETWEEN 1 AND 64),
+		executed_at TEXT CHECK (length(CAST(executed_at AS BLOB)) BETWEEN 1 AND 64)
+	)`,
+	`CREATE INDEX approval_requests_status_created ON approval_requests (status, created_at)`,
+	`CREATE INDEX approval_requests_project_thread ON approval_requests (project_id, thread_id, created_at)`,
+	`CREATE TABLE notifications (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		conversation_id TEXT CHECK (length(CAST(conversation_id AS BLOB)) BETWEEN 1 AND 256),
+		kind TEXT NOT NULL CHECK (kind IN ('approval_pending', 'approval_resolved', 'deferred_task_triggered', 'deferred_task_failed', 'thread_paused')),
+		severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'action_required')),
+		title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 512),
+		body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 8192),
+		approval_id TEXT REFERENCES approval_requests (id),
+		deferred_task_id TEXT CHECK (length(CAST(deferred_task_id AS BLOB)) BETWEEN 1 AND 256),
+		read_at TEXT CHECK (length(CAST(read_at AS BLOB)) BETWEEN 1 AND 64),
+		dismissed_at TEXT CHECK (length(CAST(dismissed_at AS BLOB)) BETWEEN 1 AND 64),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64)
+	)`,
+	`CREATE INDEX notifications_created ON notifications (created_at)`,
+	`CREATE INDEX notifications_approval ON notifications (approval_id)`,
+	`CREATE TABLE deferred_chat_tasks (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT NOT NULL CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		conversation_id TEXT CHECK (length(CAST(conversation_id AS BLOB)) BETWEEN 1 AND 256),
+		requested_by_actor TEXT NOT NULL CHECK (requested_by_actor IN ('human', 'bot')),
+		requested_by_id TEXT NOT NULL CHECK (length(CAST(requested_by_id AS BLOB)) BETWEEN 1 AND 256),
+		trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('after_bot_turn', 'at_time')),
+		trigger_bot_id TEXT CHECK (length(CAST(trigger_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		run_at TEXT CHECK (length(CAST(run_at AS BLOB)) BETWEEN 1 AND 64),
+		target_bot_id TEXT NOT NULL CHECK (length(CAST(target_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		prompt TEXT NOT NULL CHECK (length(CAST(prompt AS BLOB)) BETWEEN 1 AND 16384),
+		status TEXT NOT NULL CHECK (status IN ('pending', 'waiting_resume', 'running', 'completed', 'failed', 'cancelled')),
+		status_reason TEXT CHECK (length(CAST(status_reason AS BLOB)) BETWEEN 1 AND 4096),
+		triggered_at TEXT CHECK (length(CAST(triggered_at AS BLOB)) BETWEEN 1 AND 64),
+		completed_at TEXT CHECK (length(CAST(completed_at AS BLOB)) BETWEEN 1 AND 64),
+		result_message_id TEXT CHECK (length(CAST(result_message_id AS BLOB)) BETWEEN 1 AND 256),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK ((trigger_kind = 'after_bot_turn' AND trigger_bot_id IS NOT NULL AND run_at IS NULL AND trigger_bot_id <> target_bot_id)
+			OR (trigger_kind = 'at_time' AND trigger_bot_id IS NULL AND run_at IS NOT NULL))
+	)`,
+	`CREATE INDEX deferred_chat_tasks_project_thread_status ON deferred_chat_tasks (project_id, thread_id, status)`,
+	`CREATE INDEX deferred_chat_tasks_trigger_bot ON deferred_chat_tasks (project_id, thread_id, trigger_bot_id, status)`,
+	`CREATE INDEX deferred_chat_tasks_due ON deferred_chat_tasks (trigger_kind, status, run_at)`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. Migrated v1, v2, v3, and v4 databases execute the corresponding
-// additive slices in order.
-var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements)
+// generation. Migrated v1-v5 databases execute the corresponding additive
+// slices in order.
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements)

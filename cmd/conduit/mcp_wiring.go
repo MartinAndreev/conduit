@@ -5,10 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
+	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
+	"github.com/MartinAndreev/conduit/internal/app/projects"
+	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
@@ -36,6 +41,16 @@ func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string
 		Notes:         store.Notes(),
 		Verifications: store.Verifications(),
 	}
+	approvalsSvc := &appapprovals.Service{
+		Store:    store.Approvals(),
+		Executor: domainapprovals.NewExecutorRegistry(),
+		Redactor: redaction.Policy{},
+	}
+	assistantSvc := appassistant.NewService(appassistant.Config{
+		Store:         store.Assistant(),
+		Notifications: approvalsSvc,
+		Redactor:      redaction.Policy{},
+	})
 	ports := mcptools.Ports{
 		MemoryReader:      store.MemoryReader(),
 		SnapshotReader:    memoryinfra.NewWorkspaceSnapshots(nil),
@@ -46,6 +61,8 @@ func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string
 		HandoverStore:     store.Handovers(),
 		VerificationStore: store.Verifications(),
 		ProjectWriter:     pSvc,
+		ApprovalGate:      approvalsSvc,
+		Assistant:         assistantSvc,
 		Redactor:          redaction.Policy{},
 	}
 	if botsSvc != nil {
@@ -132,5 +149,56 @@ func buildDaemonMCPRuntime(
 		Registry:    mcptools.NewRegistry(ports),
 		PublishLive: publishLive,
 		HomeDir:     homeFn,
+	})
+}
+
+func wireDaemonMCPStorePorts(
+	rt *appmcp.Runtime,
+	store *turso.Store,
+	projectsSvc projects.Service,
+	botsSvc *appbots.Service,
+	chatSvc *appchat.Service,
+	approvalsSvc *appapprovals.Service,
+	assistantSvc *appassistant.Service,
+) {
+	if rt == nil || store == nil {
+		return
+	}
+	pSvc := projectsvc.Service{
+		Todos:         store.Todos(),
+		Handovers:     store.Handovers(),
+		Notes:         store.Notes(),
+		Verifications: store.Verifications(),
+	}
+	resolver := catalogPathResolver{catalog: projectsSvc}
+	rt.Registry().UpdatePorts(func(p *mcptools.Ports) {
+		p.MemoryReader = store.MemoryReader()
+		p.SnapshotReader = memoryinfra.NewWorkspaceSnapshots(nil)
+		p.SnapshotRefFor = func(projectID string) compose.SnapshotRef {
+			path, ok, err := resolver.ProjectCanonicalPath(context.Background(), projectID)
+			if err != nil || !ok {
+				return ""
+			}
+			return compose.SnapshotRef(path)
+		}
+		p.MemoryProposer = records.Service{Store: store.MemoryRecords()}
+		p.NoteStore = store.Notes()
+		p.TodoStore = store.Todos()
+		p.HandoverStore = store.Handovers()
+		p.VerificationStore = store.Verifications()
+		p.ProjectWriter = pSvc
+		if botsSvc != nil {
+			p.BotMemory = *botsSvc
+			p.BotProfiles = *botsSvc
+		}
+		if chatSvc != nil {
+			p.BotMessenger = chatSvc
+		}
+		if approvalsSvc != nil {
+			p.ApprovalGate = approvalsSvc
+		}
+		if assistantSvc != nil {
+			p.Assistant = assistantSvc
+		}
 	})
 }

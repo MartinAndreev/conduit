@@ -37,9 +37,17 @@ func TestRolePoliciesNeverIncludePRMergeAndCoverAllRoles(t *testing.T) {
 		t.Fatal("reviewer pr.comment must require approval")
 	}
 	asst, _ := RolePolicy(RoleAssistant)
-	for _, gated := range []Capability{CapPRComment, CapPMWrite, CapScheduleWrite} {
+	for _, gated := range []Capability{CapPRComment, CapPMWrite, CapWorktreeDelete, CapScheduleWrite} {
 		if !slices.Contains(asst.ApprovalRequired, gated) {
 			t.Fatalf("assistant %q must require approval", gated)
+		}
+	}
+	for _, immediate := range []Capability{CapThreadSummarize, CapThreadPause, CapCollabPingBot, CapChatDeferTask, CapNotesWrite, CapTodoWrite} {
+		if !slices.Contains(asst.Allowed, immediate) {
+			t.Fatalf("assistant missing immediate orchestrator capability %q", immediate)
+		}
+		if slices.Contains(asst.ApprovalRequired, immediate) {
+			t.Fatalf("assistant immediate capability %q must not require approval", immediate)
 		}
 	}
 	if slices.Contains(asst.Allowed, CapTerminalExec) {
@@ -255,6 +263,34 @@ func TestDecideMCPCallMatrixAndPrecedence(t *testing.T) {
 				return f
 			},
 			want: CallCapabilityDenied,
+		},
+		{
+			name: "assistant terminal exec hard-denied even if injected into allowed capabilities",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleAssistant)
+				f.LeaseAllowedCapabilities = append(f.LeaseAllowedCapabilities, CapTerminalExec)
+				f.Tool = ToolSpec{Name: "conduit_terminal_run", RequiredCapability: CapTerminalExec, Scope: ToolScopeProject}
+				return f
+			},
+			want: CallCapabilityDenied,
+		},
+		{
+			name: "assistant worktree delete requires approval",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleAssistant)
+				f.Tool = ToolSpec{Name: ToolWorktreeDelete, RequiredCapability: CapWorktreeDelete, Scope: ToolScopeProject, RequiresApproval: true}
+				return f
+			},
+			want: CallApprovalRequired,
+		},
+		{
+			name: "assistant summarize thread allowed immediately",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleAssistant)
+				f.Tool = ToolSpec{Name: ToolSummarizeThread, RequiredCapability: CapThreadSummarize, Scope: ToolScopeThread}
+				return f
+			},
+			want: CallAllowed,
 		},
 	}
 

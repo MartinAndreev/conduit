@@ -74,8 +74,13 @@ const (
 	CapBotUpdateSoul      Capability = "bot.update_soul"
 	CapBotUpdateSkill     Capability = "bot.update_skill"
 	CapTerminalExec       Capability = "terminal.exec"
+	CapThreadSummarize    Capability = "thread.summarize"
+	CapThreadPause        Capability = "thread.pause"
+	CapCollabPingBot      Capability = "collab.ping_bot"
+	CapChatDeferTask      Capability = "chat.defer_task"
 	CapPRComment          Capability = "pr.comment"
 	CapPMWrite            Capability = "pm.write"
+	CapWorktreeDelete     Capability = "worktree.delete"
 	CapScheduleWrite      Capability = "schedule.write"
 	// CapPRMerge is an unconditional sentinel forbidden for every bot role.
 	CapPRMerge Capability = "pr.merge"
@@ -100,6 +105,17 @@ const (
 	ToolUpdateBotMemory    ToolName = "conduit_update_bot_memory"
 	ToolUpdateSoul         ToolName = "conduit_update_soul"
 	ToolUpdateSkill        ToolName = "conduit_update_skill"
+	ToolSummarizeThread    ToolName = "conduit_summarize_thread"
+	ToolPingBot            ToolName = "conduit_ping_bot"
+	ToolPauseThread        ToolName = "conduit_pause_thread"
+	ToolResumeThread       ToolName = "conduit_resume_thread"
+	ToolDeferTask          ToolName = "conduit_defer_task"
+	ToolListDeferredTasks  ToolName = "conduit_list_deferred_tasks"
+	ToolCancelDeferredTask ToolName = "conduit_cancel_deferred_task"
+	ToolPRComment          ToolName = "conduit_pr_comment"
+	ToolPMUpdate           ToolName = "conduit_pm_update"
+	ToolWorktreeDelete     ToolName = "conduit_worktree_delete"
+	ToolScheduleEdit       ToolName = "conduit_schedule_edit"
 	// ToolPRMerge is never registered and always hard-denied by DecideMCPCall.
 	ToolPRMerge ToolName = "conduit_pr_merge"
 )
@@ -199,14 +215,20 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapTodoWrite,
 			CapHandoverWrite,
 			CapCollabAskBot,
+			CapCollabPingBot,
+			CapThreadSummarize,
+			CapThreadPause,
+			CapChatDeferTask,
 			CapApprovalRequest,
 			CapPRComment,
 			CapPMWrite,
+			CapWorktreeDelete,
 			CapScheduleWrite,
 		},
 		ApprovalRequired: []Capability{
 			CapPRComment,
 			CapPMWrite,
+			CapWorktreeDelete,
 			CapScheduleWrite,
 		},
 	},
@@ -329,6 +351,13 @@ func DecideMCPCall(f MCPCallFacts) MCPCallDecision {
 	}
 	if decision, denied := checkToolScope(f.Tool.Scope, f.LeaseScopeKind, f.LeaseProjectID, f.LeaseThreadID, f.LeaseWorktreeID, f.RequestedProjectID, f.RequestedThreadID, f.RequestedWorktreeID); denied {
 		return decision
+	}
+	if f.LeaseRole == RoleAssistant && f.Tool.RequiredCapability == CapTerminalExec {
+		return MCPCallDecision{
+			Kind:   CallCapabilityDenied,
+			Code:   "capability_denied",
+			Reason: "assistant role cannot execute terminal or direct code-editing commands",
+		}
 	}
 	if slices.Contains(f.LeaseDeniedCapabilities, f.Tool.RequiredCapability) ||
 		!slices.Contains(f.LeaseAllowedCapabilities, f.Tool.RequiredCapability) {

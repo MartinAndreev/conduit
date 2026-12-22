@@ -15,6 +15,8 @@ import (
 
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
+	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
+	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
 	"github.com/MartinAndreev/conduit/internal/bots"
 	botsrules "github.com/MartinAndreev/conduit/internal/bots/rules"
 	domain "github.com/MartinAndreev/conduit/internal/chat"
@@ -50,6 +52,11 @@ type Service struct {
 	Capabilities      HarnessCapabilityInspector
 	Runtime           *RuntimeController
 	MemoryAudit       MemoryAuditTrigger
+	ApprovalsStore    domainapprovals.Store
+	DeferredStore     domainassistant.Store
+	OnBotTurnFinished func(ctx context.Context, projectID, threadID string, botID bots.BotID, success bool, errText string)
+	OnThreadResumed   func(ctx context.Context, projectID, threadID string)
+	OnGlobalResumed   func(ctx context.Context)
 	AvailableMCPTools map[string]bool
 	Redactor          redaction.Redactor
 	Now               func() time.Time
@@ -58,7 +65,10 @@ type Service struct {
 	PublishLive       func(kind string, payload any)
 }
 
-var _ mcptools.BotMessenger = (*Service)(nil)
+var (
+	_ mcptools.BotMessenger             = (*Service)(nil)
+	_ domainapprovals.ChatCardPublisher = (*Service)(nil)
+)
 
 // NewService constructs a Service with a default RuntimeController when unset.
 func NewService(s Service) *Service {
@@ -416,13 +426,15 @@ func (s *Service) UpdateThreadSettings(ctx context.Context, req UpdateThreadSett
 
 // ThreadSnapshot is the HTTP recovery snapshot for one project thread (spec 014 D4).
 type ThreadSnapshot struct {
-	GroupConversation domain.Conversation          `json:"group_conversation"`
-	PrivateDMs        []domain.Conversation        `json:"private_dms,omitempty"`
-	Settings          domain.ThreadSettings        `json:"settings"`
-	LatestCompaction  *domain.CompactionCheckpoint `json:"latest_compaction,omitempty"`
-	Messages          []domain.Message             `json:"messages,omitempty"`
-	ActiveThreadBots  int                          `json:"active_thread_bots"`
-	GlobalPause       GlobalPauseState             `json:"global_pause"`
+	GroupConversation domain.Conversation            `json:"group_conversation"`
+	PrivateDMs        []domain.Conversation          `json:"private_dms,omitempty"`
+	Settings          domain.ThreadSettings          `json:"settings"`
+	LatestCompaction  *domain.CompactionCheckpoint   `json:"latest_compaction,omitempty"`
+	Messages          []domain.Message               `json:"messages,omitempty"`
+	PendingApprovals  []domainapprovals.ApprovalCard `json:"pending_approvals,omitempty"`
+	DeferredTasks     []domainassistant.DeferredTask `json:"deferred_tasks,omitempty"`
+	ActiveThreadBots  int                            `json:"active_thread_bots"`
+	GlobalPause       GlobalPauseState               `json:"global_pause"`
 }
 
 // GetThreadSnapshot builds a durable + live snapshot of a project thread's
@@ -457,15 +469,49 @@ func (s *Service) GetThreadSnapshot(ctx context.Context, projectID, threadID str
 		latestCP = &cp
 	}
 	threadActive, _, _ := s.runtime().Counts(projectID, threadID)
+	var pendingApprovals []domainapprovals.ApprovalCard
+	if s.ApprovalsStore != nil {
+		pendingApprovals, _ = s.ApprovalsStore.ListApprovals(ctx, domainapprovals.ApprovalFilter{
+			ProjectID: projectID,
+			ThreadID:  threadID,
+			Statuses:  []domainapprovals.Status{domainapprovals.StatusPending, domainapprovals.StatusExecuting},
+			Limit:     50,
+		})
+	}
+	var deferredTasks []domainassistant.DeferredTask
+	if s.DeferredStore != nil {
+		deferredTasks, _ = s.DeferredStore.ListDeferredTasks(ctx, domainassistant.DeferredTaskFilter{
+			ProjectID: projectID,
+			ThreadID:  threadID,
+			Statuses:  []domainassistant.TaskStatus{domainassistant.StatusPending, domainassistant.StatusWaitingResume, domainassistant.StatusRunning},
+			Limit:     50,
+		})
+	}
 	return ThreadSnapshot{
 		GroupConversation: groupConv,
 		PrivateDMs:        dms,
 		Settings:          settings,
 		LatestCompaction:  latestCP,
 		Messages:          msgs,
+		PendingApprovals:  pendingApprovals,
+		DeferredTasks:     deferredTasks,
 		ActiveThreadBots:  threadActive,
 		GlobalPause:       s.runtime().GlobalState(),
 	}, nil
+}
+
+// PublishApprovalCard opens the thread's group chat and appends a durable
+// system card notice for a created or resolved 1-click approval card.
+func (s *Service) PublishApprovalCard(ctx context.Context, projectID, threadID, content string) (string, string, error) {
+	conv, err := s.OpenGroupChat(ctx, projectID, threadID)
+	if err != nil {
+		return "", "", err
+	}
+	msg, err := s.appendSystemMessage(ctx, conv.ID, content)
+	if err != nil {
+		return "", "", err
+	}
+	return conv.ID, msg.ID, nil
 }
 
 // PauseThread pauses a thread's bot routing/hops and optionally cancels active turns.
@@ -543,6 +589,9 @@ func (s *Service) ResumeThread(ctx context.Context, projectID, threadID string) 
 		"project_id": saved.ProjectID,
 		"thread_id":  saved.ThreadID,
 	})
+	if s.OnThreadResumed != nil {
+		s.OnThreadResumed(ctx, saved.ProjectID, saved.ThreadID)
+	}
 	return saved, nil
 }
 
@@ -565,6 +614,9 @@ func (s *Service) ResumeGlobal() GlobalPauseState {
 	s.runtime().SetGlobalPaused(false, "", false, s.now())
 	state := s.runtime().GlobalState()
 	s.emit(EventChatGlobalResumed, state)
+	if s.OnGlobalResumed != nil {
+		s.OnGlobalResumed(context.Background())
+	}
 	return state
 }
 
@@ -1541,12 +1593,16 @@ func (s *Service) executeSingleBotTurn(
 		OnEvent:        eventBridge,
 	})
 	if err != nil {
+		errText := s.redactor().Redact(err.Error()).Text
 		s.emit(EventChatBotTurnComplete, map[string]any{
 			"conversation_id": conv.ID,
 			"bot_id":          botProfile.ID,
 			"status":          "failed",
-			"error":           s.redactor().Redact(err.Error()).Text,
+			"error":           errText,
 		})
+		if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
+			s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, false, errText)
+		}
 		return domain.Message{}, err
 	}
 
@@ -1591,6 +1647,9 @@ func (s *Service) executeSingleBotTurn(
 		"message_id":      saved.ID,
 		"status":          "completed",
 	})
+	if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
+		s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, true, "")
+	}
 	return saved, nil
 }
 

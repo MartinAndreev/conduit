@@ -11,10 +11,14 @@ import (
 	"sync"
 	"time"
 
+	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
+	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
+	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
+	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domainchat "github.com/MartinAndreev/conduit/internal/chat"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
@@ -38,6 +42,12 @@ var ErrBotsUnavailable = errors.New("bots service is not configured")
 
 // ErrChatUnavailable reports that the daemon has no configured chat service.
 var ErrChatUnavailable = errors.New("chat service is not configured")
+
+// ErrApprovalsUnavailable reports that the daemon has no configured approvals service.
+var ErrApprovalsUnavailable = errors.New("approvals service is not configured")
+
+// ErrAssistantUnavailable reports that the daemon has no configured assistant service.
+var ErrAssistantUnavailable = errors.New("assistant service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -127,6 +137,28 @@ type ChatService interface {
 	Shutdown(ctx context.Context) error
 }
 
+// ApprovalsService matches the subset of internal/app/approvals.Service exposed by the daemon.
+type ApprovalsService interface {
+	GetApproval(ctx context.Context, id string) (domainapprovals.ApprovalCard, error)
+	ListApprovals(ctx context.Context, filter domainapprovals.ApprovalFilter) ([]domainapprovals.ApprovalCard, error)
+	Approve(ctx context.Context, req appapprovals.ApproveRequest) (appapprovals.ResolveResult, error)
+	Dismiss(ctx context.Context, req appapprovals.DismissRequest) (appapprovals.ResolveResult, error)
+	ListNotifications(ctx context.Context, filter domainapprovals.NotificationFilter) ([]domainapprovals.Notification, error)
+	MarkNotificationRead(ctx context.Context, id string) (domainapprovals.Notification, error)
+	DismissNotification(ctx context.Context, id string) (domainapprovals.Notification, error)
+}
+
+// AssistantService matches the subset of internal/app/assistant.Service exposed by the daemon.
+type AssistantService interface {
+	SummarizeThread(ctx context.Context, projectID, threadID string, messageLimit int) (appassistant.SummarizeThreadResult, error)
+	PingBot(ctx context.Context, req appassistant.PingBotRequest) (appassistant.PingBotResult, error)
+	DeferTask(ctx context.Context, req appassistant.DeferTaskRequest) (domainassistant.DeferredTask, error)
+	GetDeferredTask(ctx context.Context, id string) (domainassistant.DeferredTask, error)
+	ListDeferredTasks(ctx context.Context, filter domainassistant.DeferredTaskFilter) ([]domainassistant.DeferredTask, error)
+	CancelDeferredTask(ctx context.Context, id, reason string) (domainassistant.DeferredTask, error)
+	Shutdown(ctx context.Context) error
+}
+
 // Config injects ports and bounds for one daemon instance.
 type Config struct {
 	Locker          LockAcquirer
@@ -135,6 +167,8 @@ type Config struct {
 	Projects        ProjectCatalog
 	Bots            BotsService
 	Chat            ChatService
+	Approvals       ApprovalsService
+	Assistant       AssistantService
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -151,6 +185,8 @@ type Service struct {
 	projects        ProjectCatalog
 	bots            BotsService
 	chat            ChatService
+	approvals       ApprovalsService
+	assistant       AssistantService
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -220,6 +256,8 @@ func New(cfg Config) (*Service, error) {
 		projects:        cfg.Projects,
 		bots:            cfg.Bots,
 		chat:            cfg.Chat,
+		approvals:       cfg.Approvals,
+		assistant:       cfg.Assistant,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -285,6 +323,42 @@ func (s *Service) Chat() ChatService {
 func (s *Service) SetChat(c ChatService) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.chat = c
+		return nil
+	})
+}
+
+// Approvals returns the daemon's optional approvals and notifications service.
+func (s *Service) Approvals() ApprovalsService {
+	var a ApprovalsService
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		a = s.approvals
+		return nil
+	})
+	return a
+}
+
+// SetApprovals attaches or replaces the approvals service during initialization.
+func (s *Service) SetApprovals(a ApprovalsService) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.approvals = a
+		return nil
+	})
+}
+
+// Assistant returns the daemon's optional @assistant orchestrator service.
+func (s *Service) Assistant() AssistantService {
+	var a AssistantService
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		a = s.assistant
+		return nil
+	})
+	return a
+}
+
+// SetAssistant attaches or replaces the assistant service during initialization.
+func (s *Service) SetAssistant(a AssistantService) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.assistant = a
 		return nil
 	})
 }
@@ -524,6 +598,11 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		httpErr = transport.Shutdown(shutdownCtx)
 	}
 
+	var assistantDrainErr error
+	if a := s.Assistant(); a != nil {
+		assistantDrainErr = a.Shutdown(shutdownCtx)
+	}
+
 	var chatDrainErr error
 	if c := s.Chat(); c != nil {
 		chatDrainErr = c.Shutdown(shutdownCtx)
@@ -536,7 +615,7 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(chatDrainErr, mcpDrainErr, startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {

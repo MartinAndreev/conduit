@@ -10,12 +10,17 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
+	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
+	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
+	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
+	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
@@ -166,17 +171,51 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PermissionMode: provider.PermissionDeny,
 				CodexEphemeral: true,
 			}
+			publishLive := func(kind string, payload any) {
+				_, _ = svc.Bus().Publish(kind, payload)
+			}
 			chatSvc := appchat.NewService(appchat.Service{
-				Store:    store.Chat(),
-				Blobs:    chatinfra.NewAttachmentStore(paths.DataDir),
-				Bots:     botsSvc,
-				Projects: catalogPathResolver{catalog: projectsSvc},
-				Executor: chatExec,
-				PublishLive: func(kind string, payload any) {
-					_, _ = svc.Bus().Publish(kind, payload)
-				},
+				Store:          store.Chat(),
+				Blobs:          chatinfra.NewAttachmentStore(paths.DataDir),
+				Bots:           botsSvc,
+				Projects:       catalogPathResolver{catalog: projectsSvc},
+				Executor:       chatExec,
+				ApprovalsStore: store.Approvals(),
+				DeferredStore:  store.Assistant(),
+				PublishLive:    publishLive,
 			})
+			approvalsSvc := &appapprovals.Service{
+				Store:       store.Approvals(),
+				Executor:    domainapprovals.NewExecutorRegistry(),
+				ChatCards:   chatSvc,
+				PublishLive: publishLive,
+			}
+			assistantSvc := appassistant.NewService(appassistant.Config{
+				Store:         store.Assistant(),
+				Chat:          chatSvc.AssistantOrchestrator(),
+				Notifications: approvalsSvc,
+				PublishLive:   publishLive,
+			})
+			chatSvc.OnBotTurnFinished = func(hookCtx context.Context, projectID, threadID string, botID domainbots.BotID, success bool, errText string) {
+				_, _ = assistantSvc.OnBotTurnCompleted(hookCtx, appassistant.BotTurnOutcome{
+					ProjectID: projectID,
+					ThreadID:  threadID,
+					BotID:     botID,
+					Success:   success,
+					ErrorText: errText,
+				})
+			}
+			chatSvc.OnThreadResumed = func(hookCtx context.Context, projectID, threadID string) {
+				_, _ = assistantSvc.OnThreadResumed(hookCtx, projectID, threadID)
+			}
+			chatSvc.OnGlobalResumed = func(hookCtx context.Context) {
+				_, _ = assistantSvc.OnGlobalResumed(hookCtx)
+			}
+			assistantSvc.StartTimerLoop(2 * time.Second)
 			svc.SetChat(chatSvc)
+			svc.SetApprovals(approvalsSvc)
+			svc.SetAssistant(assistantSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,
