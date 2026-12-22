@@ -40,6 +40,12 @@ const (
 	KindChatGlobalResumed    = "chat.global_resumed"
 	KindChatCompacted        = "chat.compacted"
 	KindChatSettingsUpdated  = "chat.settings_updated"
+	KindApprovalCreated      = "approval.created"
+	KindApprovalUpdated      = "approval.updated"
+	KindNotificationCreated  = "notification.created"
+	KindNotificationUpdated  = "notification.updated"
+	KindDeferredTaskCreated  = "assistant.deferred_task_created"
+	KindDeferredTaskUpdated  = "assistant.deferred_task_updated"
 )
 
 // EnvelopePayloadVersion is the current wire schema version for daemon envelopes.

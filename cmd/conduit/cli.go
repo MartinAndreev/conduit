@@ -58,6 +58,12 @@ func (c cliDeps) dispatch(ctx context.Context, args []string) int {
 		return c.botsCommand(ctx, args[1:])
 	case "chat":
 		return c.chatCommand(ctx, args[1:])
+	case "approvals":
+		return c.approvalsCommand(ctx, args[1:])
+	case "notifications":
+		return c.notificationsCommand(ctx, args[1:])
+	case "assistant":
+		return c.assistantCommand(ctx, args[1:])
 	case "memory":
 		return c.memoryCommand(ctx, args[1:])
 	default:

@@ -10,6 +10,7 @@ package table
 // UseSchema sets a new schema name for all generated table SQL builder types. It is recommended to invoke
 // this method only once at the beginning of the program.
 func UseSchema(schema string) {
+	ApprovalRequests = ApprovalRequests.FromSchema(schema)
 	BotMemoryRevisions = BotMemoryRevisions.FromSchema(schema)
 	ChatAttachments = ChatAttachments.FromSchema(schema)
 	ChatCompactions = ChatCompactions.FromSchema(schema)
@@ -22,6 +23,7 @@ func UseSchema(schema string) {
 	ContextManifestItems = ContextManifestItems.FromSchema(schema)
 	ContextManifestPayloads = ContextManifestPayloads.FromSchema(schema)
 	ContextManifests = ContextManifests.FromSchema(schema)
+	DeferredChatTasks = DeferredChatTasks.FromSchema(schema)
 	DispatchIntents = DispatchIntents.FromSchema(schema)
 	DispatchOutcomes = DispatchOutcomes.FromSchema(schema)
 	EventJournal = EventJournal.FromSchema(schema)
@@ -30,6 +32,7 @@ func UseSchema(schema string) {
 	MemoryRelations = MemoryRelations.FromSchema(schema)
 	MemoryReviews = MemoryReviews.FromSchema(schema)
 	MemorySources = MemorySources.FromSchema(schema)
+	Notifications = Notifications.FromSchema(schema)
 	ProjectCrossLinks = ProjectCrossLinks.FromSchema(schema)
 	ProjectNotes = ProjectNotes.FromSchema(schema)
 	PullRequestCache = PullRequestCache.FromSchema(schema)

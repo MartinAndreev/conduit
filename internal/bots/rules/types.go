@@ -234,6 +234,8 @@ func ClassifyCapability(c mcprules.Capability) CapabilityClass {
 		mcprules.CapNotesRead,
 		mcprules.CapTodoRead,
 		mcprules.CapCollabAskBot,
+		mcprules.CapCollabPingBot,
+		mcprules.CapThreadSummarize,
 		mcprules.CapApprovalRequest:
 		return CapClassReadOnly
 	default:

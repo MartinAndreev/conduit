@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/memory/compose"
 	"github.com/MartinAndreev/conduit/internal/memory/records"
@@ -89,6 +91,7 @@ type Ports struct {
 	ProjectWriter     ProjectStateWriter
 	BotMessenger      BotMessenger
 	ApprovalGate      ApprovalGate
+	Assistant         AssistantOrchestratorPort
 	BotMemory         BotMemoryPort
 	BotProfiles       BotProfilePort
 	Redactor          redaction.Redactor
@@ -116,13 +119,15 @@ func (e *ToolError) Error() string {
 
 // ToolEntry binds a ToolSpec to its port availability check and handler.
 type ToolEntry struct {
-	Spec          mcp.ToolSpec
-	PortAvailable func(Ports) bool
-	Execute       func(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error)
+	Spec                 mcp.ToolSpec
+	PortAvailable        func(Ports) bool
+	ValidateApprovalArgs func(rawArgs json.RawMessage) (actionArgs json.RawMessage, rationale string, err error)
+	Execute              func(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error)
 }
 
 // Registry owns the catalog of Conduit MCP tools.
 type Registry struct {
+	mu      sync.Mutex
 	ports   Ports
 	ordered []ToolEntry
 	byName  map[mcp.ToolName]ToolEntry
@@ -141,6 +146,8 @@ func NewRegistry(ports Ports) *Registry {
 		verificationTools(),
 		collabTools(),
 		botTools(),
+		assistantTools(),
+		externalApprovalTools(),
 	} {
 		for _, entry := range group {
 			r.Register(entry)
@@ -167,7 +174,27 @@ func (r *Registry) Register(entry ToolEntry) {
 	r.byName[entry.Spec.Name] = entry
 }
 
-func (r *Registry) Ports() Ports { return r.ports }
+// Ports returns a snapshot copy of the registry's configured ports.
+func (r *Registry) Ports() Ports {
+	var snap Ports
+	_ = lockscope.WithMutexLock(&r.mu, func() error {
+		snap = r.ports
+		return nil
+	})
+	return snap
+}
+
+// UpdatePorts atomically updates the registry's backing ports (for example
+// after the daemon acquires the single-writer lock and opens Turso).
+func (r *Registry) UpdatePorts(fn func(*Ports)) {
+	if fn == nil {
+		return
+	}
+	_ = lockscope.WithMutexLock(&r.mu, func() error {
+		fn(&r.ports)
+		return nil
+	})
+}
 
 func (r *Registry) Entries() []ToolEntry {
 	out := make([]ToolEntry, len(r.ordered))

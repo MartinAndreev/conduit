@@ -106,13 +106,15 @@ func migrateInTransaction(ctx context.Context, conn *sql.Conn) (bool, error) {
 func migrationPlan(fromVersion int) (baseline, pending []string, ok bool) {
 	switch fromVersion {
 	case 1:
-		return schema.Version1Statements, slices.Concat(schema.Version2Statements, schema.Version3Statements, schema.Version4Statements, schema.Version5Statements), true
+		return schema.Version1Statements, slices.Concat(schema.Version2Statements, schema.Version3Statements, schema.Version4Statements, schema.Version5Statements, schema.Version6Statements), true
 	case 2:
-		return slices.Concat(schema.Version1Statements, schema.Version2Statements), slices.Concat(schema.Version3Statements, schema.Version4Statements, schema.Version5Statements), true
+		return slices.Concat(schema.Version1Statements, schema.Version2Statements), slices.Concat(schema.Version3Statements, schema.Version4Statements, schema.Version5Statements, schema.Version6Statements), true
 	case 3:
-		return slices.Concat(schema.Version1Statements, schema.Version2Statements, schema.Version3Statements), slices.Concat(schema.Version4Statements, schema.Version5Statements), true
+		return slices.Concat(schema.Version1Statements, schema.Version2Statements, schema.Version3Statements), slices.Concat(schema.Version4Statements, schema.Version5Statements, schema.Version6Statements), true
 	case 4:
-		return slices.Concat(schema.Version1Statements, schema.Version2Statements, schema.Version3Statements, schema.Version4Statements), schema.Version5Statements, true
+		return slices.Concat(schema.Version1Statements, schema.Version2Statements, schema.Version3Statements, schema.Version4Statements), slices.Concat(schema.Version5Statements, schema.Version6Statements), true
+	case 5:
+		return slices.Concat(schema.Version1Statements, schema.Version2Statements, schema.Version3Statements, schema.Version4Statements, schema.Version5Statements), schema.Version6Statements, true
 	default:
 		return nil, nil, false
 	}

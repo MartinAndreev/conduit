@@ -43,7 +43,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	}
 
 	target := req.Bot.Mapping.Target
-	readOnly := !req.Bot.WorkspaceWritable || req.ScopeKind == domainmcp.ScopeGlobalHome
+	readOnly := !req.Bot.WorkspaceWritable || req.Bot.Role == domainmcp.RoleAssistant || req.ScopeKind == domainmcp.ScopeGlobalHome
 	factory := registry.Factory{
 		Options: registry.Options{
 			ReadOnly:       readOnly && target.HarnessID == configuration.Codex,

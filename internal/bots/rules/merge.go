@@ -106,7 +106,11 @@ func DecideProfileMerge(f ProfileMergeFacts) ProfileMergeDecision {
 	}
 
 	// Collect denied capabilities; user denies cannot be undone by repo layer.
+	// RoleAssistant is a personal orchestrator and must never gain terminal.exec.
 	denied := []mcprules.Capability{mcprules.CapPRMerge}
+	if role == mcprules.RoleAssistant {
+		denied = append(denied, mcprules.CapTerminalExec)
+	}
 	for _, l := range layers {
 		if !l.Present {
 			continue
@@ -141,6 +145,9 @@ func DecideProfileMerge(f ProfileMergeFacts) ProfileMergeDecision {
 	reqWritable := role == mcprules.RoleCoder || role == mcprules.RoleTester
 	if writable != nil {
 		reqWritable = *writable
+	}
+	if role == mcprules.RoleAssistant {
+		reqWritable = false
 	}
 
 	return ProfileMergeDecision{

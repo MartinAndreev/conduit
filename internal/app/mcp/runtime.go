@@ -233,8 +233,9 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	return rt, nil
 }
 
-func (r *Runtime) BaseRoot() string { return r.ownerRoot.BaseRoot() }
-func (r *Runtime) OwnerDir() string { return r.ownerRoot.OwnerDir() }
+func (r *Runtime) BaseRoot() string        { return r.ownerRoot.BaseRoot() }
+func (r *Runtime) OwnerDir() string        { return r.ownerRoot.OwnerDir() }
+func (r *Runtime) Registry() *tools.Registry { return r.registry }
 
 // OpenLease validates role/scope, mints a 256-bit ephemeral token, binds a
 // private per-session 0700 dir and 0600 socket, and starts serving.
@@ -265,9 +266,16 @@ func (r *Runtime) OpenLease(ctx context.Context, req OpenLeaseRequest) (*LeaseHa
 		if cap == domain.CapPRMerge || cap == "" {
 			continue
 		}
+		if req.Role == domain.RoleAssistant && cap == domain.CapTerminalExec {
+			continue
+		}
 		if !slices.Contains(allowed, cap) {
 			allowed = append(allowed, cap)
 		}
+	}
+	deniedCaps := slices.Clone(req.DeniedCapabilities)
+	if req.Role == domain.RoleAssistant && !slices.Contains(deniedCaps, domain.CapTerminalExec) {
+		deniedCaps = append(deniedCaps, domain.CapTerminalExec)
 	}
 	approvalReq := slices.Clone(roleSpec.ApprovalRequired)
 	for _, cap := range req.ExtraApprovalRequired {
@@ -335,7 +343,7 @@ func (r *Runtime) OpenLease(ctx context.Context, req OpenLeaseRequest) (*LeaseHa
 				SessionID:  strings.TrimSpace(req.SessionID),
 			},
 			AllowedCapabilities:          allowed,
-			DeniedCapabilities:           slices.Clone(req.DeniedCapabilities),
+			DeniedCapabilities:           deniedCaps,
 			ApprovalRequiredCapabilities: approvalReq,
 			RequireActiveTurn:            req.RequireActiveTurn,
 			CreatedAt:                    now,
@@ -904,7 +912,17 @@ func (a *activeLease) CallTool(ctx context.Context, params protocol.CallToolPara
 	switch decision.Kind {
 	case rules.CallAllowed:
 	case rules.CallApprovalRequired:
-		pending, appErr := tools.RequestApprovalForCall(ctx, a.rt.registry.Ports(), spec, toolName, params.Arguments, "")
+		actionArgs := params.Arguments
+		rationale := ""
+		if entry.ValidateApprovalArgs != nil {
+			cleaned, rat, valErr := entry.ValidateApprovalArgs(params.Arguments)
+			if valErr != nil {
+				return a.handleExecutionError(callID, spec, activeIntentID, adapterTurnID, toolName, decision.Kind, params.Arguments, valErr, a.rt.now().Sub(start))
+			}
+			actionArgs = cleaned
+			rationale = rat
+		}
+		pending, appErr := tools.RequestApprovalForCall(ctx, a.rt.registry.Ports(), spec, toolName, actionArgs, rationale)
 		if appErr != nil {
 			errCode := "approval_gate_unavailable"
 			if te, ok := tools.IsToolError(appErr); ok {
