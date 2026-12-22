@@ -45,6 +45,7 @@ const (
 	ToolScopeProject    = rules.ToolScopeProject
 	ToolScopeThread     = rules.ToolScopeThread
 	ToolScopeGlobalHome = rules.ToolScopeGlobalHome
+	ToolScopeBotSelf    = rules.ToolScopeBotSelf
 
 	CapMemoryRead         = rules.CapMemoryRead
 	CapMemoryPropose      = rules.CapMemoryPropose
@@ -56,6 +57,8 @@ const (
 	CapVerificationRecord = rules.CapVerificationRecord
 	CapCollabAskBot       = rules.CapCollabAskBot
 	CapApprovalRequest    = rules.CapApprovalRequest
+	CapBotMemoryRead      = rules.CapBotMemoryRead
+	CapBotMemoryWrite     = rules.CapBotMemoryWrite
 	CapBotUpdateSoul      = rules.CapBotUpdateSoul
 	CapBotUpdateSkill     = rules.CapBotUpdateSkill
 	CapTerminalExec       = rules.CapTerminalExec
@@ -75,6 +78,8 @@ const (
 	ToolRecordVerification = rules.ToolRecordVerification
 	ToolAskBot             = rules.ToolAskBot
 	ToolRequestApproval    = rules.ToolRequestApproval
+	ToolReadBotMemory      = rules.ToolReadBotMemory
+	ToolUpdateBotMemory    = rules.ToolUpdateBotMemory
 	ToolUpdateSoul         = rules.ToolUpdateSoul
 	ToolUpdateSkill        = rules.ToolUpdateSkill
 	ToolPRMerge            = rules.ToolPRMerge
@@ -85,6 +90,9 @@ func Roles() []Role { return rules.Roles() }
 
 // ValidRole reports whether r is a recognized Conduit bot role.
 func ValidRole(r Role) bool { return rules.ValidRole(r) }
+
+// RolePolicy returns a defensive copy of the default capability policy for role.
+func RolePolicy(r Role) (rules.RolePolicySpec, bool) { return rules.RolePolicy(r) }
 
 // ValidScopeKind reports whether s is a recognized lease scope kind.
 func ValidScopeKind(s ScopeKind) bool { return rules.ValidScopeKind(s) }

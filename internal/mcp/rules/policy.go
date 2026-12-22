@@ -52,6 +52,7 @@ const (
 	ToolScopeProject    ToolScope = "project"
 	ToolScopeThread     ToolScope = "thread"
 	ToolScopeGlobalHome ToolScope = "global_home"
+	ToolScopeBotSelf    ToolScope = "bot_self"
 )
 
 // Capability names one atomic permission checked by DecideMCPCall.
@@ -68,6 +69,8 @@ const (
 	CapVerificationRecord Capability = "verification.record"
 	CapCollabAskBot       Capability = "collab.ask_bot"
 	CapApprovalRequest    Capability = "approval.request"
+	CapBotMemoryRead      Capability = "bot_memory.read"
+	CapBotMemoryWrite     Capability = "bot_memory.write"
 	CapBotUpdateSoul      Capability = "bot.update_soul"
 	CapBotUpdateSkill     Capability = "bot.update_skill"
 	CapTerminalExec       Capability = "terminal.exec"
@@ -93,6 +96,8 @@ const (
 	ToolRecordVerification ToolName = "conduit_record_verification"
 	ToolAskBot             ToolName = "conduit_ask_bot"
 	ToolRequestApproval    ToolName = "conduit_request_approval"
+	ToolReadBotMemory      ToolName = "conduit_read_bot_memory"
+	ToolUpdateBotMemory    ToolName = "conduit_update_bot_memory"
 	ToolUpdateSoul         ToolName = "conduit_update_soul"
 	ToolUpdateSkill        ToolName = "conduit_update_skill"
 	// ToolPRMerge is never registered and always hard-denied by DecideMCPCall.
@@ -121,6 +126,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 		Allowed: []Capability{
 			CapMemoryRead,
 			CapMemoryPropose,
+			CapBotMemoryRead,
+			CapBotMemoryWrite,
 			CapNotesRead,
 			CapNotesWrite,
 			CapTodoRead,
@@ -133,6 +140,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 		Allowed: []Capability{
 			CapMemoryRead,
 			CapMemoryPropose,
+			CapBotMemoryRead,
+			CapBotMemoryWrite,
 			CapNotesRead,
 			CapNotesWrite,
 			CapTodoRead,
@@ -148,6 +157,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 		Allowed: []Capability{
 			CapMemoryRead,
 			CapMemoryPropose,
+			CapBotMemoryRead,
+			CapBotMemoryWrite,
 			CapNotesRead,
 			CapTodoRead,
 			CapHandoverWrite,
@@ -164,6 +175,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 		Allowed: []Capability{
 			CapMemoryRead,
 			CapMemoryPropose,
+			CapBotMemoryRead,
+			CapBotMemoryWrite,
 			CapNotesRead,
 			CapTodoRead,
 			CapTodoWrite,
@@ -178,6 +191,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 		Allowed: []Capability{
 			CapMemoryRead,
 			CapMemoryPropose,
+			CapBotMemoryRead,
+			CapBotMemoryWrite,
 			CapNotesRead,
 			CapNotesWrite,
 			CapTodoRead,
@@ -353,6 +368,25 @@ func checkToolScope(toolScope ToolScope, leaseScope ScopeKind, leaseProject, lea
 				Code:   "scope_denied",
 				Reason: "tool is only available in Global Home Chat sessions",
 			}, true
+		}
+		return MCPCallDecision{}, false
+
+	case ToolScopeBotSelf:
+		if leaseScope != ScopeGlobalHome && leaseScope != ScopeProjectThread {
+			return MCPCallDecision{
+				Kind:   CallScopeDenied,
+				Code:   "scope_denied",
+				Reason: "bot-self tool requires a valid project_thread or global_home lease",
+			}, true
+		}
+		if rp := strings.TrimSpace(reqProject); rp != "" {
+			if leaseScope != ScopeProjectThread || strings.TrimSpace(leaseProject) == "" || rp != leaseProject {
+				return MCPCallDecision{
+					Kind:   CallCrossProjectDenied,
+					Code:   "cross_project_denied",
+					Reason: "requested project does not match the session lease project",
+				}, true
+			}
 		}
 		return MCPCallDecision{}, false
 

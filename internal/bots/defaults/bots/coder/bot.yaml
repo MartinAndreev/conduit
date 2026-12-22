@@ -1,0 +1,12 @@
+id: coder
+name: Coder
+avatar: terminal
+description: Implementation, refactoring, targeted tests, and clean incremental delivery.
+role: coder
+recommended_tier: balanced
+skills:
+  - plan
+  - test-verification
+groups:
+  - dev-squad
+workspace_writable: true

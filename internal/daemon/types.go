@@ -28,6 +28,9 @@ const (
 	KindDaemonShuttingDown   = "daemon.shutting_down"
 	KindStartupUpdated       = "startup.updated"
 	KindProjectsUpdated      = "projects.updated"
+	KindBotsUpdated          = "bots.updated"
+	KindBotMemoryUpdated     = "bot_memory.updated"
+	KindRepoTrustUpdated     = "repo_trust.updated"
 )
 
 // EnvelopePayloadVersion is the current wire schema version for daemon envelopes.

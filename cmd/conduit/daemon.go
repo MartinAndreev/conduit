@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
@@ -19,6 +20,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
+	"github.com/MartinAndreev/conduit/internal/storage/turso"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
 )
 
@@ -83,8 +85,18 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		Directories: projectinfra.Directories{},
 	}
 
+	var svc *appdaemon.Service
 	var mcpRT appdaemon.MCPRuntime
-	rt, mcpErr := buildDaemonMCPRuntime(paths.DataDir, homeFn, nil)
+	rt, mcpErr := buildDaemonMCPRuntime(paths.DataDir, homeFn, func() appdaemon.BotsService {
+		if svc == nil {
+			return nil
+		}
+		return svc.Bots()
+	}, func(kind string, payload any) {
+		if svc != nil {
+			_, _ = svc.Bus().Publish(kind, payload)
+		}
+	})
 	if mcpErr != nil && !errors.Is(mcpErr, transport.ErrWindowsTransportUnsupported) {
 		fmt.Fprintf(stderr, "initialize daemon mcp runtime: %v\n", mcpErr)
 		return 1
@@ -93,12 +105,26 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		mcpRT = rt
 	}
 
-	svc, err := appdaemon.New(appdaemon.Config{
-		Locker:          dataDirLocker{paths: paths},
-		Startup:         startupSvc,
-		Projects:        projectsSvc,
-		MCPRuntime:      mcpRT,
-		ListenAddr:      *listenAddr,
+	svc, err = appdaemon.New(appdaemon.Config{
+		Locker:     dataDirLocker{paths: paths},
+		Startup:    startupSvc,
+		Projects:   projectsSvc,
+		MCPRuntime: mcpRT,
+		ListenAddr: *listenAddr,
+		OnLockAcquired: func(lockCtx context.Context) error {
+			// Open conduit.db strictly AFTER acquiring the single-writer lock
+			// so a second daemon never touches the database and DataDir exists.
+			store, openErr := turso.Open(lockCtx, filepath.Join(paths.DataDir, "conduit.db"))
+			if openErr != nil {
+				return fmt.Errorf("open daemon state store: %w", openErr)
+			}
+			svc.RegisterCloser(store)
+			botsSvc := buildBotsService(paths.DataDir, store, catalogPathResolver{catalog: projectsSvc}, func(kind string, payload any) {
+				_, _ = svc.Bus().Publish(kind, payload)
+			})
+			svc.SetBots(botsSvc)
+			return nil
+		},
 		ShutdownTimeout: *shutdownTimeout,
 	})
 	if err != nil {

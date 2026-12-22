@@ -1,0 +1,11 @@
+id: reviewer
+name: Reviewer
+avatar: shield
+description: Independent contract, security, architecture, and readability review.
+role: reviewer
+recommended_tier: reasoning
+skills:
+  - code-review
+groups:
+  - review-council
+workspace_writable: false

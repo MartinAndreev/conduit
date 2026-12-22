@@ -1,0 +1,12 @@
+id: tester
+name: Tester
+avatar: flask
+description: Test strategy, edge-case coverage, regression checks, and reproducible verification evidence.
+role: tester
+recommended_tier: balanced
+skills:
+  - test-verification
+groups:
+  - dev-squad
+  - review-council
+workspace_writable: true

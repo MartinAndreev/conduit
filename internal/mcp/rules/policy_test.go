@@ -75,6 +75,7 @@ func TestDecideMCPCallMatrixAndPrecedence(t *testing.T) {
 	prCommentTool := ToolSpec{Name: "conduit_pr_comment", RequiredCapability: CapPRComment, Scope: ToolScopeProject, RequiresApproval: true}
 	reqApprovalTool := ToolSpec{Name: ToolRequestApproval, RequiredCapability: CapApprovalRequest, Scope: ToolScopeThread}
 	soulTool := ToolSpec{Name: ToolUpdateSoul, RequiredCapability: CapBotUpdateSoul, Scope: ToolScopeGlobalHome}
+	botMemWriteTool := ToolSpec{Name: ToolUpdateBotMemory, RequiredCapability: CapBotMemoryWrite, Scope: ToolScopeBotSelf}
 	prMergeTool := ToolSpec{Name: ToolPRMerge, RequiredCapability: CapPRMerge, Scope: ToolScopeProject, Forbidden: true}
 
 	cases := []struct {
@@ -212,6 +213,48 @@ func TestDecideMCPCallMatrixAndPrecedence(t *testing.T) {
 				return f
 			},
 			want: CallAllowed,
+		},
+		{
+			name: "bot_self memory update allowed in project_thread for own project",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleCoder)
+				f.Tool = botMemWriteTool
+				f.RequestedProjectID = "proj-a"
+				return f
+			},
+			want: CallAllowed,
+		},
+		{
+			name: "bot_self memory update denied for another project",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleCoder)
+				f.Tool = botMemWriteTool
+				f.RequestedProjectID = "proj-b"
+				return f
+			},
+			want: CallCrossProjectDenied,
+		},
+		{
+			name: "bot_self memory update allowed in global_home when no project requested",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleCoder)
+				f.LeaseScopeKind = ScopeGlobalHome
+				f.LeaseProjectID = ""
+				f.LeaseThreadID = ""
+				f.Tool = botMemWriteTool
+				return f
+			},
+			want: CallAllowed,
+		},
+		{
+			name: "bot_self memory update blocked when untrusted repo denies CapBotMemoryWrite",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleCoder)
+				f.LeaseDeniedCapabilities = []Capability{CapBotMemoryWrite}
+				f.Tool = botMemWriteTool
+				return f
+			},
+			want: CallCapabilityDenied,
 		},
 	}
 

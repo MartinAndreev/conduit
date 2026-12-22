@@ -2,12 +2,13 @@
 
 // Package schema owns the session database format. Version1Statements are the
 // frozen v1 format; Version2Statements are the frozen additive 1 -> 2
-// migration; Version3Statements are the additive 2 -> 3 migration (CON-3).
+// migration; Version3Statements are the frozen additive 2 -> 3 migration (CON-3);
+// Version4Statements are the additive 3 -> 4 migration (CON-5).
 package schema
 
 import "slices"
 
-const Version = "3"
+const Version = "4"
 
 // Byte bounds of the memory_*, context_* and v3 project-state tables'
 // free-text columns, as their CHECKs state. MaxIdentityBytes and
@@ -534,7 +535,43 @@ var Version3Statements = []string{
 	`CREATE INDEX project_cross_links_to ON project_cross_links (project_id, to_kind, to_id)`,
 }
 
+// Version4Statements add the local Bot Memory revision history and repository
+// .conduit/ trust approval tables (CON-5 / spec 016). They are strictly
+// additive and do not alter any v1, v2, or v3 table.
+var Version4Statements = []string{
+	`CREATE TABLE repo_trust_approvals (
+		project_id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		canonical_path TEXT NOT NULL CHECK (length(CAST(canonical_path AS BLOB)) BETWEEN 1 AND 4096),
+		manifest_hash TEXT NOT NULL CHECK (length(CAST(manifest_hash AS BLOB)) = 71 AND substr(manifest_hash, 1, 7) = 'sha256:'),
+		status TEXT NOT NULL CHECK (status IN ('untrusted', 'trusted', 'revoked')),
+		allow_write INTEGER NOT NULL CHECK (allow_write IN (0, 1)),
+		allow_shell INTEGER NOT NULL CHECK (allow_shell IN (0, 1)),
+		allow_auto_triggers INTEGER NOT NULL CHECK (allow_auto_triggers IN (0, 1)),
+		approved_at TEXT CHECK (length(CAST(approved_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK ((status = 'trusted' AND approved_at IS NOT NULL) OR status <> 'trusted')
+	)`,
+	`CREATE TABLE bot_memory_revisions (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		bot_id TEXT NOT NULL CHECK (length(CAST(bot_id AS BLOB)) BETWEEN 1 AND 64),
+		scope TEXT NOT NULL CHECK (scope IN ('global', 'project')),
+		scope_project_key TEXT NOT NULL CHECK (length(CAST(scope_project_key AS BLOB)) <= 256),
+		project_id TEXT CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		content TEXT NOT NULL CHECK (length(CAST(content AS BLOB)) <= 65536),
+		content_hash TEXT NOT NULL CHECK (length(CAST(content_hash AS BLOB)) = 71 AND substr(content_hash, 1, 7) = 'sha256:'),
+		actor TEXT NOT NULL CHECK (actor IN ('human', 'bot', 'human_external')),
+		summary TEXT CHECK (length(CAST(summary AS BLOB)) BETWEEN 1 AND 4096),
+		redaction_policy_version TEXT NOT NULL CHECK (length(CAST(redaction_policy_version AS BLOB)) BETWEEN 1 AND 256),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (bot_id, scope, scope_project_key, version),
+		CHECK ((scope = 'global' AND project_id IS NULL AND scope_project_key = '')
+			OR (scope = 'project' AND project_id IS NOT NULL AND scope_project_key = project_id))
+	)`,
+	`CREATE INDEX bot_memory_revisions_lookup ON bot_memory_revisions (bot_id, scope, scope_project_key, version)`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. Migrated v1 and v2 databases execute the corresponding additive
-// slices in order.
-var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements)
+// generation. Migrated v1, v2, and v3 databases execute the corresponding
+// additive slices in order.
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements)
