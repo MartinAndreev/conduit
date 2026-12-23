@@ -33,6 +33,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
+	"github.com/MartinAndreev/conduit/internal/memoryinfra"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
 	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -275,9 +276,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				Notes:          store.Notes(),
 				Verifications:  store.Verifications(),
 				Telemetry:      store.Telemetry(),
-				CrossLinks:     store.CrossLinks(),
-				Memory:         store.MemoryReader(),
-				HarnessCatalog: harnessInspector,
+				CrossLinks:        store.CrossLinks(),
+				Memory:            store.MemoryReader(),
+				MemoryRecords:     store.MemoryRecords(),
+				ProposalQueue:     store.ProposalQueue(),
+				AuditSuggestions:  store.AuditSuggestions(),
+				SuggestionConfirm: store.SuggestionConfirmations(),
+				MemoryDeletion:    store.MemoryDeletion(),
+				MemorySnapshot:    memoryinfra.NewWorkspaceSnapshots(nil),
+				HarnessCatalog:    harnessInspector,
 				LocalUsage:     harnessInspector,
 				StateService: projectstatesvc.Service{
 					Todos:         store.Todos(),

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import {
+  Brain,
   Columns2,
   FileCode2,
   GitBranch,
@@ -7,6 +8,7 @@ import {
   MessageSquare,
   PanelLeft,
   PanelRight,
+  StickyNote,
   Terminal,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
@@ -26,6 +28,8 @@ import { AutomationsView } from '@/features/automations';
 import { ArtifactsView } from '@/features/artifacts';
 import { SkillsCatalogView } from '@/features/skills';
 import { TerminalPanel } from '@/features/terminal';
+import { NotesEditorView } from '@/features/notes';
+import { ProjectMemoryInspectorView } from '@/features/memory';
 import { BrowserPlaceholder, RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
@@ -194,6 +198,8 @@ export interface WorkbenchShellProps {
 const CENTER_TABS: Array<{ id: CenterTab; labelKey: string; icon: typeof MessageSquare }> = [
   { id: 'chat', labelKey: 'tabs.chat', icon: MessageSquare },
   { id: 'editor', labelKey: 'tabs.editor', icon: FileCode2 },
+  { id: 'notes', labelKey: 'tabs.notes', icon: StickyNote },
+  { id: 'memory', labelKey: 'tabs.memory', icon: Brain },
   { id: 'browser', labelKey: 'tabs.browser', icon: Globe },
   { id: 'terminal', labelKey: 'tabs.terminal', icon: Terminal },
 ];
@@ -220,7 +226,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     initialSplitView: props.initialSplitView,
     initialInspectorTab: props.initialInspectorTab,
   });
-  const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection } = layout;
+  const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection, activeNoteId } = layout;
 
   const handleOpenSettings = (section: SettingsSectionId = 'general') => {
     layoutDispatch({ type: 'set_settings_section', section });
@@ -579,6 +585,29 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           branch={activeWorktree?.worktree.BranchName}
                           rootPath={activeWorktree?.worktree.CanonicalPath || activeProject?.canonical_path}
                         />
+                      ) : centerTab === 'notes' ? (
+                        <NotesEditorView
+                          transport={props.daemonTransport}
+                          projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                          threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                          notes={props.notes}
+                          initialNoteId={activeNoteId}
+                          onOpenFile={handleOpenFile}
+                          onLocalCreate={props.onCreateNote}
+                          onLocalUpdate={props.onUpdateNote}
+                        />
+                      ) : centerTab === 'memory' ? (
+                        <ProjectMemoryInspectorView
+                          transport={props.daemonTransport}
+                          projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                          worktreeId={
+                            activeSelection.kind === 'thread'
+                              ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                              : undefined
+                          }
+                          fallbackRecords={props.memoryRecords}
+                          onOpenFile={handleOpenFile}
+                        />
                       ) : (
                         <FileDiffViewer
                           mode={props.editorViewMode}
@@ -652,6 +681,31 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onCloseOtherTabs={props.onCloseOtherTabs}
                       />
                     )}
+                    {centerTab === 'notes' && (
+                      <NotesEditorView
+                        transport={props.daemonTransport}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                        notes={props.notes}
+                        initialNoteId={activeNoteId}
+                        onOpenFile={handleOpenFile}
+                        onLocalCreate={props.onCreateNote}
+                        onLocalUpdate={props.onUpdateNote}
+                      />
+                    )}
+                    {centerTab === 'memory' && (
+                      <ProjectMemoryInspectorView
+                        transport={props.daemonTransport}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        worktreeId={
+                          activeSelection.kind === 'thread'
+                            ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                            : undefined
+                        }
+                        fallbackRecords={props.memoryRecords}
+                        onOpenFile={handleOpenFile}
+                      />
+                    )}
                     {centerTab === 'browser' && <BrowserPlaceholder />}
                     {centerTab === 'terminal' && (
                       <TerminalPanel
@@ -692,6 +746,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                   notes={props.notes}
                   onCreateNote={props.onCreateNote}
                   onUpdateNote={props.onUpdateNote}
+                  onOpenNotesEditor={(noteId) => layoutDispatch({ type: 'open_notes', noteId })}
+                  onOpenMemoryInspector={() => layoutDispatch({ type: 'open_memory' })}
                   pullRequests={
                     activeSelection.kind === 'thread'
                       ? (prsByProject[activeSelection.projectId] ?? []).filter(

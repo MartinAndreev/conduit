@@ -8,6 +8,7 @@ export interface WorkbenchLayoutState {
   splitView: boolean;
   inspectorTab: InspectorTab;
   settingsSection: SettingsSectionId;
+  activeNoteId: string | null;
 }
 
 export type WorkbenchLayoutAction =
@@ -18,6 +19,8 @@ export type WorkbenchLayoutAction =
   | { type: 'set_inspector_tab'; tab: InspectorTab }
   | { type: 'set_settings_section'; section: SettingsSectionId }
   | { type: 'open_editor_if_single' }
+  | { type: 'open_notes'; noteId?: string | null }
+  | { type: 'open_memory' }
   | { type: 'apply_responsive_width'; width: number };
 
 export function workbenchLayoutReducer(
@@ -39,6 +42,14 @@ export function workbenchLayoutReducer(
       return { ...state, settingsSection: action.section };
     case 'open_editor_if_single':
       return state.splitView ? state : { ...state, centerTab: 'editor' };
+    case 'open_notes':
+      return {
+        ...state,
+        centerTab: 'notes',
+        activeNoteId: action.noteId ?? state.activeNoteId,
+      };
+    case 'open_memory':
+      return { ...state, centerTab: 'memory' };
     case 'apply_responsive_width': {
       let next = state;
       if (action.width < 980 && (next.inspectorOpen || next.splitView)) {
@@ -71,6 +82,7 @@ export function useWorkbenchLayout(options: UseWorkbenchLayoutOptions) {
     splitView: options.initialSplitView ?? false,
     inspectorTab: options.initialInspectorTab ?? 'files',
     settingsSection: options.initialSettingsSection ?? 'general',
+    activeNoteId: null,
   });
 
   useEffect(() => {
