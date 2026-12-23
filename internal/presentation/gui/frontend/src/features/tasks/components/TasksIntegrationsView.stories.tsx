@@ -57,6 +57,20 @@ export const UnifiedKanbanBoard: Story = {
   args: {
     initialProvider: 'local',
     initialViewMode: 'board',
+    initialGrouping: 'unified',
+  },
+  render: (args) => (
+    <div className="h-[720px]">
+      <TasksIntegrationsView {...args} />
+    </div>
+  ),
+};
+
+export const GroupedByProjectSwimlanes: Story = {
+  args: {
+    initialProvider: 'local',
+    initialViewMode: 'board',
+    initialGrouping: 'project',
   },
   render: (args) => (
     <div className="h-[720px]">

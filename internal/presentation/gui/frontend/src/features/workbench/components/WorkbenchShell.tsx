@@ -371,10 +371,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           />
         ) : railSection === 'kanban' ? (
           <TasksIntegrationsView
+            transport={props.daemonTransport ?? null}
+            projects={projects}
+            activeProjectId={activeProject?.id}
             tasks={props.externalTasks ?? []}
-            initialProvider={props.initialTasksProvider ?? 'linear'}
-            initialViewMode={props.initialTasksViewMode ?? 'list'}
+            initialProvider={props.initialTasksProvider ?? (props.daemonTransport ? 'local' : 'linear')}
+            initialViewMode={props.initialTasksViewMode ?? (props.daemonTransport ? 'board' : 'list')}
             onOpenTaskWorkspace={props.onOpenExternalTask}
+            onNavigateToThread={(projectId, threadId) => {
+              props.onSelectThread(projectId, threadId);
+              props.onSelectRailSection('workspace');
+            }}
           />
         ) : railSection === 'automations' ? (
           <AutomationsView

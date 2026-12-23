@@ -1,41 +1,62 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Columns3,
   ExternalLink,
   Filter,
+  FolderKanban,
   GitBranch,
+  Globe,
+  Layers,
   LayoutList,
   Plus,
   RefreshCw,
+  Rows3,
   Search,
-  SlidersHorizontal,
 } from 'lucide-react';
-import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { DataTable, createDataTableColumnHelper, type DataTableColumnDef } from '@/shared/ui/data-table';
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
-import { useTasksHub } from '@/features/tasks';
 import { cn } from '@/shared/lib/utils';
-import type { ExternalTaskItem, TaskProvider, TaskStatusKind } from '@/shared/api/types';
+import type { DaemonTransport } from '@/shared/api/http';
+import type { CatalogEntryDTO, ExternalTaskItem, TaskProvider, TaskStatusKind } from '@/shared/api/types';
+import { useKanbanBoard } from '../api/queries';
+import { useKanbanMutations } from '../api/commands';
+import {
+  externalTaskToBoardCard,
+  type CreateKanbanCardInput,
+  type KanbanBoardCardDTO,
+  type KanbanProjectSummaryDTO,
+  type KanbanStatus,
+  type UpdateKanbanCardInput,
+} from '../api/types';
+import { useTasksHub, type KanbanGroupingMode } from '../hooks/useTasksHub';
+import { KanbanBoardCanvas } from './KanbanBoardCanvas';
+import { KanbanCardModal } from './KanbanCardModal';
 
 export interface TasksIntegrationsViewProps {
-  tasks: ExternalTaskItem[];
+  transport?: DaemonTransport | null;
+  projects?: CatalogEntryDTO[];
+  activeProjectId?: string;
+  tasks?: ExternalTaskItem[];
   initialProvider?: TaskProvider;
   initialViewMode?: 'list' | 'board';
+  initialGrouping?: KanbanGroupingMode;
+  initialScopeProjectId?: string;
   onOpenTaskWorkspace?: (task: ExternalTaskItem) => void;
+  onNavigateToThread?: (projectId: string, threadId: string) => void;
   onCreateTask?: (provider: TaskProvider) => void;
   onRefresh?: () => void;
 }
 
 const PROVIDERS: Array<{ id: TaskProvider; label: string; sectionTitle: string }> = [
+  { id: 'local', label: 'Local Kanban', sectionTitle: 'ALL WORKSPACE TASKS' },
   { id: 'github', label: 'GitHub', sectionTitle: 'GITHUB ISSUES & PRS' },
   { id: 'linear', label: 'Linear', sectionTitle: 'LINEAR ISSUES' },
   { id: 'jira', label: 'Jira', sectionTitle: 'JIRA ISSUES' },
-  { id: 'local', label: 'Local Kanban', sectionTitle: 'ALL WORKSPACE TASKS' },
 ];
 
 const STATUS_STYLE: Record<TaskStatusKind, { pill: string; dot: string; colTitle: string }> = {
@@ -61,7 +82,7 @@ const STATUS_STYLE: Record<TaskStatusKind, { pill: string; dot: string; colTitle
   },
 };
 
-const taskColumnHelper = createDataTableColumnHelper<ExternalTaskItem>();
+const cardColumnHelper = createDataTableColumnHelper<KanbanBoardCardDTO>();
 
 function ProviderGlyph({ provider, className }: { provider: TaskProvider; className?: string }) {
   if (provider === 'github') {
@@ -88,17 +109,18 @@ function ProviderGlyph({ provider, className }: { provider: TaskProvider; classN
   return <Columns3 className={className} />;
 }
 
-function PriorityBars({ priority }: { priority: 1 | 2 | 3 | 4 }) {
-  const filled = 5 - priority;
+function PriorityBars({ priority }: { priority: number }) {
+  const clamped = Math.min(4, Math.max(1, priority || 3));
+  const filled = 5 - clamped;
   return (
-    <span className="inline-flex items-end gap-[2px] h-3 shrink-0" title={`Priority P${priority}`}>
+    <span className="inline-flex items-end gap-[2px] h-3 shrink-0" title={`Priority P${clamped}`}>
       {[1, 2, 3].map((idx) => (
         <span
           key={idx}
           style={{ height: `${idx * 3 + 2}px` }}
           className={cn(
             'w-[2.5px] rounded-[1px]',
-            idx <= filled ? (priority === 1 ? 'bg-amber-400' : 'bg-muted-foreground') : 'bg-border',
+            idx <= filled ? (clamped === 1 ? 'bg-amber-400' : 'bg-muted-foreground') : 'bg-border',
           )}
         />
       ))}
@@ -107,46 +129,223 @@ function PriorityBars({ priority }: { priority: 1 | 2 | 3 | 4 }) {
 }
 
 export function TasksIntegrationsView({
-  tasks,
+  transport = null,
+  projects: catalogProjects = [],
+  activeProjectId,
+  tasks = [],
   initialProvider = 'linear',
   initialViewMode = 'list',
+  initialGrouping = 'unified',
+  initialScopeProjectId = 'all',
   onOpenTaskWorkspace,
+  onNavigateToThread,
   onCreateTask,
   onRefresh,
 }: TasksIntegrationsViewProps) {
-  const { state, dispatch, teams, filteredTasks } = useTasksHub(tasks, initialProvider, initialViewMode);
-  const { provider, subTab, viewMode, teamFilter, statusFilter, search } = state;
+  const isLive = Boolean(transport);
+  const boardQuery = useKanbanBoard(transport, 'all');
+  const mutations = useKanbanMutations(transport);
 
-  const activeProviderMeta = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[1];
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
+  const [editingCard, setEditingCard] = useState<KanbanBoardCardDTO | null>(null);
+  const [modalDefaultProjectId, setModalDefaultProjectId] = useState<string | undefined>(undefined);
+  const [modalDefaultStatus, setModalDefaultStatus] = useState<KanbanStatus>('backlog');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [openingCardId, setOpeningCardId] = useState<string | null>(null);
 
-  const columns = useMemo<ReadonlyArray<DataTableColumnDef<ExternalTaskItem>>>(
+  const fallbackCards = useMemo(
+    () => tasks.map((item, idx) => externalTaskToBoardCard(item, idx)),
+    [tasks],
+  );
+
+  const allCards = useMemo<KanbanBoardCardDTO[]>(() => {
+    if (isLive) {
+      return boardQuery.data?.cards ?? [];
+    }
+    return fallbackCards;
+  }, [isLive, boardQuery.data, fallbackCards]);
+
+  const boardProjects = useMemo<KanbanProjectSummaryDTO[]>(() => {
+    if (isLive) {
+      const fromBoard = boardQuery.data?.projects ?? [];
+      if (fromBoard.length > 0) return fromBoard;
+      return catalogProjects.map((entry) => ({
+        id: entry.project.id,
+        name: entry.project.name,
+        card_count: 0,
+      }));
+    }
+    const seen = new Map<string, KanbanProjectSummaryDTO>();
+    for (const c of fallbackCards) {
+      const existing = seen.get(c.project_id);
+      if (existing) {
+        existing.card_count += 1;
+      } else {
+        seen.set(c.project_id, { id: c.project_id, name: c.project_name, card_count: 1 });
+      }
+    }
+    return Array.from(seen.values());
+  }, [isLive, boardQuery.data, catalogProjects, fallbackCards]);
+
+  const { state, dispatch, filteredCards, swimlanes } = useTasksHub(
+    allCards,
+    boardProjects,
+    initialProvider,
+    initialViewMode,
+    initialScopeProjectId,
+    initialGrouping,
+  );
+  const { provider, subTab, viewMode, grouping, scopeProjectId, statusFilter, search, collapsedLanes } = state;
+
+  const activeProviderMeta = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
+  const providerStatuses = boardQuery.data?.providers ?? [];
+
+  const handleRefresh = () => {
+    if (isLive) {
+      void boardQuery.refetch();
+    }
+    onRefresh?.();
+  };
+
+  const handleOpenCreateModal = (projectId?: string, status: KanbanStatus = 'backlog') => {
+    if (!isLive) {
+      onCreateTask?.(provider);
+      return;
+    }
+    setActionError(null);
+    setModalMode('create');
+    setEditingCard(null);
+    setModalDefaultProjectId(
+      projectId ?? (scopeProjectId !== 'all' ? scopeProjectId : activeProjectId ?? boardProjects[0]?.id),
+    );
+    setModalDefaultStatus(status);
+    setModalOpen(true);
+  };
+
+  const handleOpenEditModal = (card: KanbanBoardCardDTO) => {
+    if (!isLive || card.read_only) return;
+    setActionError(null);
+    setModalMode('edit');
+    setEditingCard(card);
+    setModalOpen(true);
+  };
+
+  const handleCreateCard = async (input: CreateKanbanCardInput) => {
+    setActionError(null);
+    try {
+      await mutations.createCard.mutateAsync(input);
+      setModalOpen(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUpdateCard = async (input: UpdateKanbanCardInput) => {
+    setActionError(null);
+    try {
+      await mutations.updateCard.mutateAsync(input);
+      setModalOpen(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteCard = async (projectId: string, cardId: string) => {
+    setActionError(null);
+    try {
+      await mutations.deleteCard.mutateAsync({ projectId, cardId });
+      setModalOpen(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleMoveCard = (card: KanbanBoardCardDTO, targetStatus: KanbanStatus) => {
+    if (!isLive) return;
+    setActionError(null);
+    mutations.moveCard.mutate(
+      {
+        projectId: card.project_id,
+        cardId: card.id,
+        status: targetStatus,
+        position: Date.now() % 1_000_000,
+        expected_version: card.version ?? 0,
+      },
+      {
+        onError: (err) => {
+          setActionError(err instanceof Error ? err.message : String(err));
+        },
+      },
+    );
+  };
+
+  const handleOpenCardThread = async (card: KanbanBoardCardDTO) => {
+    if (!isLive) {
+      const legacy = tasks.find((t) => t.id === card.id);
+      if (legacy) onOpenTaskWorkspace?.(legacy);
+      return;
+    }
+    if (card.linked_thread) {
+      onNavigateToThread?.(card.project_id, card.linked_thread.id);
+      return;
+    }
+    setActionError(null);
+    setOpeningCardId(card.id);
+    try {
+      const res = await mutations.openThread.mutateAsync({
+        projectId: card.project_id,
+        cardId: card.id,
+        title: card.title,
+        external_provider: card.external_provider || (card.source !== 'local' ? card.source : undefined),
+        external_id: card.external_id || (card.source !== 'local' ? card.key : undefined),
+      });
+      if (res.thread?.id) {
+        onNavigateToThread?.(card.project_id, res.thread.id);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOpeningCardId(null);
+    }
+  };
+
+  const columns = useMemo<ReadonlyArray<DataTableColumnDef<KanbanBoardCardDTO>>>(
     () =>
-      taskColumnHelper.columns([
-        taskColumnHelper.accessor('key', {
+      cardColumnHelper.columns([
+        cardColumnHelper.accessor('key', {
           header: 'Key',
           cell: (info) => (
-            <span className="font-mono text-[11.5px] text-muted-foreground whitespace-nowrap">{info.getValue()}</span>
+            <span className="font-mono text-[11.5px] text-muted-foreground whitespace-nowrap">
+              {info.getValue()}
+            </span>
           ),
         }),
-        taskColumnHelper.accessor('title', {
+        cardColumnHelper.accessor('title', {
           header: 'Issue',
           cell: (info) => {
             const item = info.row.original;
             return (
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
                 <PriorityBars priority={item.priority} />
                 <span className="truncate font-medium text-foreground/95">{item.title}</span>
-                {item.linkedBranch && (
+                {scopeProjectId === 'all' && (
+                  <Badge variant="secondary" className="hidden lg:inline-flex shrink-0 text-[9.5px]">
+                    {item.project_name}
+                  </Badge>
+                )}
+                {item.linked_thread?.base_branch && (
                   <Badge variant="outline" className="hidden xl:inline-flex shrink-0 font-mono text-[9.5px]">
                     <GitBranch className="h-2.5 w-2.5 text-sky-400" />
-                    {item.linkedBranch.replace(/^feature\//, '')}
+                    {item.linked_thread.base_branch.replace(/^feature\//, '')}
                   </Badge>
                 )}
               </div>
             );
           },
         }),
-        taskColumnHelper.accessor('labels', {
+        cardColumnHelper.accessor((row) => row.labels ?? [], {
+          id: 'labels',
           header: 'Labels',
           enableSorting: false,
           cell: (info) => (
@@ -159,11 +358,12 @@ export function TasksIntegrationsView({
             </div>
           ),
         }),
-        taskColumnHelper.accessor('statusLabel', {
+        cardColumnHelper.accessor((row) => row.status_label || STATUS_STYLE[row.status].colTitle, {
+          id: 'statusLabel',
           header: 'Status',
           cell: (info) => {
             const item = info.row.original;
-            const st = STATUS_STYLE[item.status];
+            const st = STATUS_STYLE[item.status] ?? STATUS_STYLE.backlog;
             return (
               <span
                 className={cn(
@@ -172,30 +372,35 @@ export function TasksIntegrationsView({
                 )}
               >
                 <span className={cn('h-1.5 w-1.5 rounded-full', st.dot)} />
-                {item.statusLabel}
+                {info.getValue()}
               </span>
             );
           },
         }),
-        taskColumnHelper.accessor((row) => row.assignee.name, {
-          id: 'assignee',
-          header: 'Assignee',
+        cardColumnHelper.display({
+          id: 'progress',
+          header: 'Progress',
           cell: (info) => {
-            const a = info.row.original.assignee;
+            const item = info.row.original;
             return (
-              <div className="inline-flex justify-center">
-                <Avatar label={a.initials} accent={a.accent} size="xs" />
+              <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground whitespace-nowrap">
+                {item.todo_progress ? (
+                  <span className="font-mono text-emerald-400">
+                    {item.todo_progress.done}/{item.todo_progress.total} TODOs
+                  </span>
+                ) : (
+                  <span>—</span>
+                )}
+                {item.pr && (
+                  <Badge variant="outline" className="font-mono text-[9.5px]">
+                    {item.pr.number ? `#${item.pr.number}` : 'PR'} · {item.pr.ci_status || item.pr.state}
+                  </Badge>
+                )}
               </div>
             );
           },
         }),
-        taskColumnHelper.accessor('updatedLabel', {
-          header: 'Updated',
-          cell: (info) => (
-            <span className="text-[11px] text-muted-foreground whitespace-nowrap">{info.getValue()}</span>
-          ),
-        }),
-        taskColumnHelper.display({
+        cardColumnHelper.display({
           id: 'workspace',
           header: 'Workspace',
           cell: (info) => {
@@ -206,38 +411,40 @@ export function TasksIntegrationsView({
                   <TooltipTrigger asChild>
                     <Button
                       size="icon-sm"
-                      variant={item.linkedThreadId ? 'secondary' : 'ghost'}
+                      variant={item.linked_thread ? 'secondary' : 'ghost'}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onOpenTaskWorkspace?.(item);
+                        void handleOpenCardThread(item);
                       }}
                       aria-label={
-                        item.linkedThreadId ? `Open thread for ${item.key}` : `Start thread for ${item.key}`
+                        item.linked_thread ? `Open thread for ${item.key}` : `Start thread for ${item.key}`
                       }
                     >
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="left">
-                    {item.linkedThreadId ? 'Open linked Task Thread' : 'Create Task Thread + Worktree'}
+                    {item.linked_thread ? 'Open linked Task Thread' : 'Create Task Thread + Worktree'}
                   </TooltipContent>
                 </Tooltip>
-                <a
-                  href={item.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                  aria-label={`Open ${item.key} externally`}
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                {item.external_url && (
+                  <a
+                    href={item.external_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                    aria-label={`Open ${item.key} externally`}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
               </div>
             );
           },
         }),
       ]),
-    [onOpenTaskWorkspace],
+    [scopeProjectId, isLive, tasks],
   );
 
   return (
@@ -247,6 +454,32 @@ export function TasksIntegrationsView({
         <div className="flex items-center gap-2.5 min-w-0">
           <h1 className="text-xs font-semibold tracking-tight text-foreground">Tasks</h1>
 
+          {/* Global vs Per-Project Scope Selector */}
+          <Select
+            value={scopeProjectId}
+            onValueChange={(projectId) => dispatch({ type: 'set_scope_project', projectId })}
+          >
+            <SelectTrigger size="sm" aria-label="Project scope" className="w-[168px]">
+              <span className="inline-flex items-center gap-1.5 truncate">
+                {scopeProjectId === 'all' ? (
+                  <Globe className="h-3 w-3 text-primary shrink-0" />
+                ) : (
+                  <FolderKanban className="h-3 w-3 text-primary shrink-0" />
+                )}
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Projects (Global)</SelectItem>
+              {boardProjects.map((proj) => (
+                <SelectItem key={proj.id} value={proj.id}>
+                  {proj.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {/* Provider Tabs */}
           <div
             role="tablist"
             aria-label="Issue provider"
@@ -288,30 +521,23 @@ export function TasksIntegrationsView({
               );
             })}
           </div>
-
-          <Select
-            value={teamFilter}
-            onValueChange={(team) => dispatch({ type: 'set_team_filter', team })}
-          >
-            <SelectTrigger size="sm" aria-label="Team filter" className="w-[144px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All teams</SelectItem>
-              {teams.map((tm) => (
-                <SelectItem key={tm} value={tm}>
-                  {tm}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <Button size="icon-sm" variant="ghost" onClick={onRefresh} title="Sync issues" aria-label="Sync issues">
-            <RefreshCw className="h-3.5 w-3.5" />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={handleRefresh}
+            title="Sync board & providers"
+            aria-label="Sync issues"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', boardQuery.isFetching && 'animate-spin')} />
           </Button>
-          <Button size="sm" onClick={() => onCreateTask?.(provider)}>
+          <Button
+            size="sm"
+            onClick={() => handleOpenCreateModal()}
+            disabled={isLive && boardProjects.length === 0}
+          >
             <Plus className="h-3.5 w-3.5" />
             <span>New</span>
           </Button>
@@ -323,10 +549,8 @@ export function TasksIntegrationsView({
         <div className="flex items-center gap-4 text-xs">
           {(
             [
-              { id: 'issues', label: 'Issues' },
-              { id: 'projects', label: 'Projects' },
-              { id: 'views', label: 'Views' },
-              { id: 'has_workspace', label: 'Has Workspace' },
+              { id: 'issues', label: 'All Cards' },
+              { id: 'has_workspace', label: 'Has Thread' },
             ] as const
           ).map((tab) => {
             const active = subTab === tab.id;
@@ -353,7 +577,7 @@ export function TasksIntegrationsView({
             value={statusFilter}
             onValueChange={(v) => dispatch({ type: 'set_status_filter', status: v as TaskStatusKind | 'all' })}
           >
-            <SelectTrigger size="sm" aria-label="Status filter" className="w-[138px]">
+            <SelectTrigger size="sm" aria-label="Status filter" className="w-[134px]">
               <span className="inline-flex items-center gap-1.5">
                 <Filter className="h-3 w-3 text-muted-foreground shrink-0" />
                 <SelectValue />
@@ -373,7 +597,7 @@ export function TasksIntegrationsView({
             <Input
               value={search}
               onChange={(e) => dispatch({ type: 'set_search', search: e.target.value })}
-              placeholder="Search..."
+              placeholder="Search cards..."
               className="h-7 pl-7 pr-9 text-[11.5px] bg-background/80"
             />
             <span className="pointer-events-none absolute right-2 top-1.5 font-mono text-[9.5px] text-muted-foreground/60">
@@ -383,14 +607,63 @@ export function TasksIntegrationsView({
         </div>
       </div>
 
-      {/* Section Subheader + List/Board Toggle */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-border/60 bg-background">
+      {/* Section Subheader + Unified / Grouped Swimlanes Toggle + List/Board Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border/60 bg-background">
         <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
           <ProviderGlyph provider={provider} className="h-3.5 w-3.5 text-muted-foreground" />
           <span>{activeProviderMeta.sectionTitle}</span>
+          {providerStatuses.map((ps) => (
+            <Badge
+              key={ps.plugin_id}
+              variant={ps.healthy ? 'secondary' : 'destructive'}
+              className="text-[9.5px] normal-case"
+              title={ps.error || `${ps.provider}: ${ps.count} stories synced`}
+            >
+              {ps.provider}: {ps.healthy ? `${ps.count} synced` : 'sync error'}
+            </Badge>
+          ))}
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Unified vs Grouped by Project (Swimlanes) Toggle */}
+          {viewMode === 'board' && scopeProjectId === 'all' && (
+            <div
+              role="group"
+              aria-label="Kanban grouping mode"
+              className="inline-flex rounded-md border border-border bg-panel/70 p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={grouping === 'unified'}
+                onClick={() => dispatch({ type: 'set_grouping', grouping: 'unified' })}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
+                  grouping === 'unified'
+                    ? 'bg-accent text-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Layers className="h-3 w-3" />
+                <span>Unified</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={grouping === 'project'}
+                onClick={() => dispatch({ type: 'set_grouping', grouping: 'project' })}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors',
+                  grouping === 'project'
+                    ? 'bg-accent text-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Rows3 className="h-3 w-3" />
+                <span>By Project</span>
+              </button>
+            </div>
+          )}
+
+          {/* List / Board Toggle */}
           <div className="inline-flex rounded-md border border-border bg-panel/70 p-0.5">
             <button
               type="button"
@@ -416,84 +689,74 @@ export function TasksIntegrationsView({
             </button>
           </div>
 
-          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]">
-            <SlidersHorizontal className="h-3 w-3" />
-            <span>View</span>
-          </Button>
-          <span className="text-[11px] font-mono text-muted-foreground">{filteredTasks.length} shown</span>
+          <span className="text-[11px] font-mono text-muted-foreground">{filteredCards.length} shown</span>
         </div>
       </div>
 
-      {/* Body: TanStack DataTable OR Kanban Board */}
+      {/* Inline Error Banner */}
+      {(actionError || boardQuery.error) && (
+        <div className="flex items-center justify-between border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
+          <span>
+            {actionError || (boardQuery.error instanceof Error ? boardQuery.error.message : 'Failed to load Kanban board')}
+          </span>
+          {actionError && (
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="text-[11px] underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Body: TanStack DataTable OR Kanban Board (Unified / Project Swimlanes) */}
       <div className="flex-1 overflow-auto">
         {viewMode === 'list' ? (
           <DataTable
-            data={filteredTasks}
+            data={filteredCards}
             columns={columns}
-            emptyMessage="No issues match the current filter."
+            emptyMessage={
+              isLive && allCards.length === 0
+                ? 'No Kanban cards yet. Click "+ New" to create your first card.'
+                : 'No issues match the current filter.'
+            }
           />
         ) : (
-          <div className="grid h-full grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 p-4">
-            {(['backlog', 'in_progress', 'in_review', 'done'] as const).map((col) => {
-              const colItems = filteredTasks.filter((t) => t.status === col);
-              const st = STATUS_STYLE[col];
-              return (
-                <div
-                  key={col}
-                  className="flex flex-col rounded-xl border border-border/80 bg-panel/45 overflow-hidden"
-                >
-                  <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
-                    <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                      <span className={cn('h-2 w-2 rounded-full', st.dot)} />
-                      {st.colTitle}
-                    </span>
-                    <Badge variant="secondary" className="font-mono">
-                      {colItems.length}
-                    </Badge>
-                  </div>
-                  <div className="flex-1 overflow-y-auto p-2 space-y-2">
-                    {colItems.map((item) => (
-                      <div
-                        key={item.id}
-                        className="rounded-lg border border-border/70 bg-card p-2.5 space-y-2 hover:border-primary/40 transition-colors"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
-                            <ProviderGlyph provider={item.provider} className="h-3 w-3" />
-                            {item.key}
-                          </span>
-                          <PriorityBars priority={item.priority} />
-                        </div>
-                        <div className="text-xs font-medium text-foreground leading-snug">{item.title}</div>
-                        <div className="flex items-center justify-between gap-2 pt-0.5">
-                          <div className="flex flex-wrap gap-1">
-                            {item.labels.slice(0, 2).map((lbl) => (
-                              <Badge key={lbl} variant="secondary" className="text-[9.5px]">
-                                {lbl}
-                              </Badge>
-                            ))}
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Avatar label={item.assignee.initials} accent={item.assignee.accent} size="xs" />
-                            <Button
-                              size="icon-sm"
-                              variant={item.linkedThreadId ? 'secondary' : 'ghost'}
-                              onClick={() => onOpenTaskWorkspace?.(item)}
-                              title="Open or create Task Thread"
-                            >
-                              <ArrowRight className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <KanbanBoardCanvas
+            cards={filteredCards}
+            swimlanes={swimlanes}
+            grouping={scopeProjectId === 'all' ? grouping : 'unified'}
+            isGlobalScope={scopeProjectId === 'all'}
+            collapsedLanes={collapsedLanes}
+            canMutate={isLive}
+            openingCardId={openingCardId}
+            onToggleLane={(projectId) => dispatch({ type: 'toggle_lane', projectId })}
+            onMoveCard={handleMoveCard}
+            onEditCard={handleOpenEditModal}
+            onOpenCardThread={(card) => void handleOpenCardThread(card)}
+            onQuickCreateCard={handleOpenCreateModal}
+          />
         )}
       </div>
+
+      {/* Create / Edit Local Kanban Card Modal */}
+      <KanbanCardModal
+        open={modalOpen}
+        mode={modalMode}
+        card={editingCard}
+        projects={boardProjects}
+        defaultProjectId={modalDefaultProjectId}
+        defaultStatus={modalDefaultStatus}
+        submitting={mutations.createCard.isPending || mutations.updateCard.isPending}
+        deleting={mutations.deleteCard.isPending}
+        error={actionError}
+        onClose={() => setModalOpen(false)}
+        onCreate={handleCreateCard}
+        onUpdate={handleUpdateCard}
+        onDelete={handleDeleteCard}
+      />
     </div>
   );
 }

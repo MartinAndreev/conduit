@@ -113,9 +113,12 @@ describe('Workbench pure reducers', () => {
         provider: 'linear',
         subTab: 'issues',
         viewMode: 'list',
+        grouping: 'unified',
+        scopeProjectId: 'all',
         teamFilter: 'Conduit',
         statusFilter: 'all',
         search: '',
+        collapsedLanes: {},
       },
       { type: 'set_provider', provider: 'jira' },
     );

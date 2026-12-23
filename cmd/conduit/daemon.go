@@ -18,6 +18,7 @@ import (
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
+	appkanban "github.com/MartinAndreev/conduit/internal/app/kanban"
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
@@ -340,6 +341,17 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetVisuals(visualsSvc)
+			kanbanSvc := appkanban.NewService(appkanban.Config{
+				Store:       store.Kanban(),
+				Projects:    projectsSvc,
+				Threads:     threadsSvc,
+				Todos:       store.Todos(),
+				Handovers:   store.Handovers(),
+				PRs:         store.WorktreeCache(),
+				Plugins:     pluginsSvc,
+				PublishLive: publishLive,
+			})
+			svc.SetKanban(kanbanSvc)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc)
 			return nil
 		},
