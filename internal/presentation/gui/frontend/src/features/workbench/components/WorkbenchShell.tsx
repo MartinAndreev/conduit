@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Brain,
   Columns2,
@@ -10,12 +10,14 @@ import {
   PanelRight,
   StickyNote,
   Terminal,
+  Users,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
+import { CreateChatModal, type CreateChatModalInput } from './CreateChatModal';
 import { UsageStatusBar } from '@/features/usage';
 import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
@@ -35,8 +37,9 @@ import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
-import type {
-  ApprovalCardDTO,
+import {
+  GLOBAL_GROUP_PROJECT_ID,
+  type ApprovalCardDTO,
   ArtifactDTO,
   AutomationDTO,
   AutomationRunDTO,
@@ -112,6 +115,7 @@ export interface WorkbenchShellProps {
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   onCreateBot?: (botId: string, payload: UpsertBotPayload) => void;
   onCreateThread?: (projectId: string) => void;
+  onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
   chatMode: 'group' | 'thread_dm';
   activeDMBotId?: string;
   onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
@@ -239,6 +243,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     initialInspectorTab: props.initialInspectorTab,
   });
   const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection, activeNoteId } = layout;
+  const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
 
   const handleOpenSettings = (section: SettingsSectionId = 'general') => {
     layoutDispatch({ type: 'set_settings_section', section });
@@ -269,8 +274,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const pendingApprovalsCount = approvals.filter((a) => a.status === 'pending').length;
   const unreadNotifsCount = notifications.filter((n) => !n.read_at && !n.dismissed_at).length;
 
+  const isGlobalGroupChat =
+    activeSelection.kind === 'thread' && activeSelection.projectId === GLOBAL_GROUP_PROJECT_ID;
   const activeProject =
-    activeSelection.kind === 'thread'
+    activeSelection.kind === 'thread' && !isGlobalGroupChat
       ? projects.find((p) => p.project.id === activeSelection.projectId)?.project
       : undefined;
   const activeThread =
@@ -326,7 +333,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           activeSelection={activeSelection}
           onSelectThread={props.onSelectThread}
           onSelectBot={(botId) => props.onSelectBot(botId, 'home_chat')}
-          onCreateThread={props.onCreateThread}
+          onCreateThread={(projectId) => {
+            if (props.onCreateChatRoom) {
+              setCreateModalProjectId(projectId);
+            } else {
+              props.onCreateThread?.(projectId);
+            }
+          }}
+          onCreateGroupChat={
+            props.onCreateChatRoom ? () => setCreateModalProjectId(GLOBAL_GROUP_PROJECT_ID) : undefined
+          }
+          onToggleBotInProject={props.onToggleBotInProject}
           onManageBots={props.onOpenBotsDirectory}
           quota={props.quota}
           quotaWindow={props.quotaWindow}
@@ -453,6 +470,16 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       Home DM
                     </Badge>
                   </div>
+                ) : isGlobalGroupChat ? (
+                  <div className="flex items-center gap-1.5 min-w-0 pl-1">
+                    <Users className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                    <span className="text-xs font-semibold text-foreground truncate">
+                      {activeThread?.title ?? 'Group Chat'}
+                    </span>
+                    <Badge variant="default" className="font-mono text-[10px]">
+                      Global Group
+                    </Badge>
+                  </div>
                 ) : (
                   <div className="flex items-center gap-1.5 min-w-0 pl-1">
                     <span className="text-xs text-muted-foreground truncate">{activeProject?.name ?? 'Workspace'}</span>
@@ -470,8 +497,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 )}
               </div>
 
-              {/* Center Tab Switcher + Split Toggle + Inspector Toggle */}
-              {activeSelection.kind === 'thread' && (
+              {/* Center Tab Switcher + Split Toggle + Inspector Toggle (hidden for Global Group rooms) */}
+              {activeSelection.kind === 'thread' && !isGlobalGroupChat && (
                 <div className="flex items-center gap-1 shrink-0">
                   <div className="inline-flex items-center rounded-md border border-border bg-background/80 p-0.5">
                     {CENTER_TABS.map(({ id, labelKey, icon: Icon }) => {
@@ -567,6 +594,39 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onDeleteOrResetBot={props.onDeleteOrResetBot}
                       locale={locale}
                       initialSubTab={props.initialBotSubTab}
+                    />
+                  </div>
+                ) : isGlobalGroupChat ? (
+                  <div className="flex-1 min-w-0 h-full">
+                    <ChatPanel
+                      mode={props.chatMode}
+                      projectId={GLOBAL_GROUP_PROJECT_ID}
+                      projectName="Global Group Chat"
+                      activeDMBotId={props.activeDMBotId}
+                      onSelectMode={props.onSelectChatMode}
+                      messages={props.messages}
+                      activeBots={props.activeBots}
+                      transport={props.daemonTransport}
+                      errorBanner={props.chatError}
+                      onDismissError={props.onDismissChatError}
+                      hasMoreMessages={props.hasMoreMessages}
+                      loadingOlderMessages={props.loadingOlderMessages}
+                      onLoadOlderMessages={props.onLoadOlderMessages}
+                      approvals={[]}
+                      bots={bots}
+                      groups={props.groups}
+                      slashCommands={props.slashCommands}
+                      threadSettings={props.threadSettings}
+                      onUpdateThreadSettings={props.onUpdateThreadSettings}
+                      pendingAttachments={props.pendingAttachments}
+                      onAttachFile={props.onAttachFile}
+                      onRemoveAttachment={props.onRemoveAttachment}
+                      onSendMessage={props.onSendMessage}
+                      onPauseThread={props.onPauseThread}
+                      onResumeThread={props.onResumeThread}
+                      onApproveCard={props.onApproveCard}
+                      onDismissCard={props.onDismissCard}
+                      locale={locale}
                     />
                   </div>
                 ) : splitView ? (
@@ -789,7 +849,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               </main>
 
               {/* Zone 4: Collapsible Right Inspector */}
-              {inspectorOpen && activeSelection.kind === 'thread' && (
+              {inspectorOpen && activeSelection.kind === 'thread' && !isGlobalGroupChat && (
                 <InspectorPanel
                   activeTab={inspectorTab}
                   onSelectTab={(tab) => layoutDispatch({ type: 'set_inspector_tab', tab })}
@@ -828,6 +888,22 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         )}
       </div>
       </div>
+
+      {/* Create Group Chat / Project Thread Modal */}
+      {props.onCreateChatRoom && createModalProjectId && (
+        <CreateChatModal
+          open={Boolean(createModalProjectId)}
+          projectId={createModalProjectId}
+          projectName={
+            createModalProjectId === GLOBAL_GROUP_PROJECT_ID
+              ? 'Global'
+              : projects.find((p) => p.project.id === createModalProjectId)?.project.name
+          }
+          bots={bots}
+          onClose={() => setCreateModalProjectId(null)}
+          onCreate={props.onCreateChatRoom}
+        />
+      )}
 
       {/* Global Orca-style Bottom Usage Bar + Two-Pane Popover */}
       <UsageStatusBar

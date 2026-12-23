@@ -159,6 +159,20 @@ export function App() {
           const title = window.prompt('New thread title:');
           if (title?.trim()) mutations.createThread.mutate({ projectId, title: title.trim() });
         }}
+        onCreateChatRoom={async ({ projectId, title, activeBots, defaultAddressing, defaultBotId }) => {
+          if (!client) return;
+          const created = await mutations.createThread.mutateAsync({
+            projectId,
+            title,
+            activeBots,
+            defaultAddressing,
+            defaultBotId,
+          });
+          if (created?.thread?.id) {
+            dispatch({ type: 'select_thread', projectId, threadId: created.thread.id });
+            dispatch({ type: 'select_chat_mode', mode: 'group' });
+          }
+        }}
         chatMode={nav.chatMode}
         activeDMBotId={nav.activeDMBotId}
         onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}

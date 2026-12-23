@@ -5,6 +5,7 @@ import {
   FolderMinus,
   FolderPlus,
   Loader2,
+  Plus,
   Users,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
@@ -115,19 +116,41 @@ export function ChatMembersPopover({
     });
   };
 
+  const activeBotList = projectBots.filter((b) => activeSet.has(b.id));
+
   return (
     <div ref={containerRef} className="relative">
-      <Button
-        size="sm"
-        variant={open ? 'secondary' : 'ghost'}
+      <button
+        type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-label="Manage chat & project bots"
-        className="h-7 px-2 text-[11px] gap-1.5"
+        title="Manage chat members & routing"
+        className={cn(
+          'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] transition-colors cursor-pointer',
+          open
+            ? 'border-primary/50 bg-accent text-foreground'
+            : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+        )}
       >
-        <Users className="h-3.5 w-3.5 text-violet-400" />
-        <span>Members ({activeCount})</span>
-      </Button>
+        {activeBotList.length > 0 ? (
+          <span className="flex items-center -space-x-1.5">
+            {activeBotList.slice(0, 4).map((b) => (
+              <span key={b.id} className="ring-1 ring-panel rounded-md">
+                <Avatar label={b.avatar || b.name} src={b.avatar_image || undefined} size="xs" />
+              </span>
+            ))}
+            {activeBotList.length > 4 && (
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-border bg-panel px-1 text-[9px] font-mono text-muted-foreground">
+                +{activeBotList.length - 4}
+              </span>
+            )}
+          </span>
+        ) : (
+          <Users className="h-3.5 w-3.5 text-violet-400" />
+        )}
+        <Plus className="h-3 w-3 opacity-75" />
+      </button>
 
       {open && (
         <div

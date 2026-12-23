@@ -216,7 +216,7 @@ func (e EffectiveBotProfile) EnabledForProject(projectID string) bool {
 		return false
 	}
 	pid := strings.TrimSpace(projectID)
-	if pid == "" {
+	if pid == "" || pid == "__global__" {
 		return true
 	}
 	scope := strings.TrimSpace(e.ProjectScope)

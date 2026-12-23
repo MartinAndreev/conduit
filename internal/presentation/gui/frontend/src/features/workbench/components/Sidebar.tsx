@@ -1,4 +1,6 @@
 import {
+  Bot,
+  Check,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -10,6 +12,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
@@ -17,14 +20,16 @@ import { Input } from '@/shared/ui/input';
 import { useSidebarState } from '@/features/workbench';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
-import type {
-  CatalogEntryDTO,
-  EffectiveBotProfile,
-  HarnessQuotaViewDTO,
-  Locale,
-  PullRequestDTO,
-  ThreadDTO,
-  WorktreeViewDTO,
+import {
+  GLOBAL_GROUP_PROJECT_ID,
+  isBotEnabledForProject,
+  type CatalogEntryDTO,
+  type EffectiveBotProfile,
+  type HarnessQuotaViewDTO,
+  type Locale,
+  type PullRequestDTO,
+  type ThreadDTO,
+  type WorktreeViewDTO,
 } from '@/shared/api/types';
 
 export interface SidebarProps {
@@ -42,6 +47,8 @@ export interface SidebarProps {
   onSelectThread: (projectId: string, threadId: string, worktreeId?: string) => void;
   onSelectBot: (botId: string) => void;
   onCreateThread?: (projectId: string) => void;
+  onCreateGroupChat?: () => void;
+  onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
   onManageBots?: () => void;
   quota: HarnessQuotaViewDTO | null;
   quotaWindow: 'day' | 'month';
@@ -69,15 +76,17 @@ export function Sidebar({
   onSelectThread,
   onSelectBot,
   onCreateThread,
+  onCreateGroupChat,
+  onToggleBotInProject,
   onManageBots,
   locale,
 }: SidebarProps) {
-  const { state, dispatch, query: q, filteredBots, filteredProjects } = useSidebarState(
+  const { state, dispatch, query: q, filteredBots, filteredGroupChats, filteredProjects } = useSidebarState(
     bots,
     projects,
     threadsByProject,
   );
-  const { search, collapsedProjects, botsExpanded } = state;
+  const { search, collapsedProjects, expandedProjectBots, botsExpanded, groupChatsExpanded } = state;
 
   return (
     <aside
@@ -186,6 +195,74 @@ export function Sidebar({
                     {bots.filter((b) => b.enabled).length}/{bots.length}
                   </span>
                 </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* GROUP CHATS SECTION (Global multi-bot rooms) */}
+        <section>
+          <div className="flex items-center justify-between px-1 mb-1">
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'toggle_group_chats_expanded' })}
+              className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {groupChatsExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <span>Group Chats</span>
+              <span className="ml-0.5 text-muted-foreground/60">{filteredGroupChats.length}</span>
+            </button>
+            {onCreateGroupChat && (
+              <button
+                type="button"
+                onClick={onCreateGroupChat}
+                title="New Group Chat with selected bots"
+                aria-label="New Group Chat"
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {groupChatsExpanded && (
+            <div className="space-y-0.5">
+              {filteredGroupChats.length === 0 ? (
+                onCreateGroupChat ? (
+                  <button
+                    type="button"
+                    onClick={onCreateGroupChat}
+                    className="w-full flex items-center gap-1.5 rounded-md border border-dashed border-border/70 px-2 py-1.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    <Users className="h-3 w-3 text-violet-400" />
+                    <span>New multi-bot chat...</span>
+                  </button>
+                ) : (
+                  <div className="px-2 py-1 text-[11px] text-muted-foreground/60">No group chats</div>
+                )
+              ) : (
+                filteredGroupChats.map((room) => {
+                  const isActive =
+                    activeSelection.kind === 'thread' &&
+                    activeSelection.projectId === GLOBAL_GROUP_PROJECT_ID &&
+                    activeSelection.threadId === room.id;
+                  return (
+                    <button
+                      key={room.id}
+                      type="button"
+                      onClick={() => onSelectThread(GLOBAL_GROUP_PROJECT_ID, room.id)}
+                      className={cn(
+                        'w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
+                        isActive
+                          ? 'bg-accent text-foreground ring-1 ring-primary/35'
+                          : 'text-foreground/85 hover:bg-accent/50',
+                      )}
+                    >
+                      <Users className="h-3.5 w-3.5 shrink-0 text-violet-400" />
+                      <span className="truncate text-xs font-medium">{room.title}</span>
+                    </button>
+                  );
+                })
               )}
             </div>
           )}
@@ -345,6 +422,92 @@ export function Sidebar({
                             </div>
                           );
                         })
+                      )}
+
+                      {/* Per-project Bots membership toggle inside Sidebar */}
+                      {bots.some((b) => b.enabled) && (
+                        <div className="pt-1">
+                          {(() => {
+                            const globalEnabledBots = bots.filter((b) => b.enabled);
+                            const activeInProj = globalEnabledBots.filter((b) => isBotEnabledForProject(b, pid));
+                            const botsOpen = Boolean(expandedProjectBots[pid]);
+                            return (
+                              <div className="rounded-md border border-border/50 bg-background/30">
+                                <button
+                                  type="button"
+                                  onClick={() => dispatch({ type: 'toggle_project_bots', projectId: pid })}
+                                  className="w-full flex items-center justify-between px-2 py-1 text-[10.5px] text-muted-foreground hover:text-foreground cursor-pointer"
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    {botsOpen ? (
+                                      <ChevronDown className="h-2.5 w-2.5" />
+                                    ) : (
+                                      <ChevronRight className="h-2.5 w-2.5" />
+                                    )}
+                                    <Bot className="h-3 w-3 text-violet-400/80" />
+                                    <span>Project bots</span>
+                                  </span>
+                                  <span className="font-mono text-[9.5px]">
+                                    {activeInProj.length}/{globalEnabledBots.length}
+                                  </span>
+                                </button>
+                                {botsOpen && (
+                                  <div className="space-y-0.5 border-t border-border/40 px-1.5 py-1">
+                                    {globalEnabledBots.map((bot) => {
+                                      const included = isBotEnabledForProject(bot, pid);
+                                      return (
+                                        <div
+                                          key={bot.id}
+                                          className="flex items-center justify-between gap-1.5 rounded px-1 py-0.5 text-[11px] hover:bg-accent/40"
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => onSelectBot(bot.id)}
+                                            className={cn(
+                                              'flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer',
+                                              !included && 'opacity-50 line-through',
+                                            )}
+                                          >
+                                            <Avatar
+                                              label={bot.avatar || bot.name}
+                                              src={bot.avatar_image || undefined}
+                                              size="xs"
+                                            />
+                                            <span className="truncate">{bot.name}</span>
+                                          </button>
+                                          {onToggleBotInProject && (
+                                            <button
+                                              type="button"
+                                              onClick={() => void onToggleBotInProject(bot, pid, !included)}
+                                              title={
+                                                included
+                                                  ? `Remove ${bot.name} from ${entry.project.name}`
+                                                  : `Add ${bot.name} to ${entry.project.name}`
+                                              }
+                                              aria-label={
+                                                included
+                                                  ? `Remove ${bot.name} from ${entry.project.name}`
+                                                  : `Add ${bot.name} to ${entry.project.name}`
+                                              }
+                                              className={cn(
+                                                'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer',
+                                                included
+                                                  ? 'border-primary bg-primary text-primary-foreground'
+                                                  : 'border-border bg-background text-muted-foreground hover:border-primary/60',
+                                              )}
+                                            >
+                                              {included && <Check className="h-2.5 w-2.5" />}
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
                       )}
                     </div>
                   )}

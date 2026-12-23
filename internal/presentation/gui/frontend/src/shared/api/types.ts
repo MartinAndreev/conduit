@@ -341,10 +341,12 @@ export interface UpdateThreadSettingsPayload {
   max_concurrent_bots?: number;
 }
 
+export const GLOBAL_GROUP_PROJECT_ID = '__global__' as const;
+
 export function isBotEnabledForProject(bot: EffectiveBotProfile, projectId?: string): boolean {
   if (!bot.enabled) return false;
   const pid = (projectId ?? '').trim();
-  if (!pid) return true;
+  if (!pid || pid === GLOBAL_GROUP_PROJECT_ID) return true;
   const scope = (bot.project_scope ?? '').trim();
   if (scope && scope !== 'all' && scope !== pid) return false;
   return !(bot.excluded_projects ?? []).includes(pid);

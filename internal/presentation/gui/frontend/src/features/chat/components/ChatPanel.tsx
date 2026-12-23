@@ -122,6 +122,8 @@ export function ChatPanel({
   locale,
 }: ChatPanelProps) {
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
+  const [dmMenuOpen, setDmMenuOpen] = useState(false);
+  const dmMenuRef = useRef<HTMLDivElement>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -274,6 +276,24 @@ export function ChatPanel({
     [onSendMessage],
   );
 
+  useEffect(() => {
+    if (!dmMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (dmMenuRef.current && !dmMenuRef.current.contains(e.target as Node)) {
+        setDmMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDmMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [dmMenuOpen]);
+
   // Reset scroll stickiness when switching chat target/mode.
   useEffect(() => {
     stickToBottomRef.current = true;
@@ -286,10 +306,10 @@ export function ChatPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      {/* Sub-header: Group Chat / Private Thread DM switcher + loop-guard pause/resume */}
+      {/* Sub-header: Clean Group Chat / Private DM dropdown + compact Members avatar stack + Pause */}
       {mode !== 'global_home' && (
         <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3 py-1.5">
-          <div className="flex items-center gap-1 overflow-x-auto">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => onSelectMode?.('group')}
@@ -304,27 +324,81 @@ export function ChatPanel({
               <span>{t(locale, 'tabs.chat')}</span>
             </button>
 
-            <span className="mx-1 h-3.5 w-[1px] bg-border" />
+            <span className="h-3.5 w-[1px] bg-border shrink-0" />
 
-            {projectVisibleBots.map((bot) => {
-              const active = mode === 'thread_dm' && activeDMBotId === bot.id;
-              return (
-                <button
-                  key={bot.id}
-                  type="button"
-                  onClick={() => onSelectMode?.('thread_dm', bot.id)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer shrink-0',
-                    active
-                      ? 'bg-primary/20 text-violet-200 ring-1 ring-primary/35'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
-                  )}
+            {/* Compact Private DM Switcher Dropdown (keeps header uncluttered even with many bots) */}
+            <div ref={dmMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setDmMenuOpen((v) => !v)}
+                aria-expanded={dmMenuOpen}
+                aria-label="Private thread DM switcher"
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer shrink-0',
+                  mode === 'thread_dm'
+                    ? 'bg-primary/20 text-violet-200 ring-1 ring-primary/35 font-medium'
+                    : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                )}
+              >
+                <Lock className="h-2.5 w-2.5 opacity-75" />
+                <span>
+                  {mode === 'thread_dm' && activeDMBotId
+                    ? botById[activeDMBotId]?.handle || `@${activeDMBotId}`
+                    : 'Private DM'}
+                </span>
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </button>
+
+              {dmMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Private DM bots"
+                  className="absolute left-0 top-full z-50 mt-1 w-56 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl"
                 >
-                  <Lock className="h-2.5 w-2.5 opacity-70" />
-                  <span>{bot.handle}</span>
-                </button>
-              );
-            })}
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Private 1:1 DM (isolated)
+                  </div>
+                  {projectVisibleBots.length === 0 ? (
+                    <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                      No enabled bots in this project.
+                    </div>
+                  ) : (
+                    projectVisibleBots.map((bot) => {
+                      const selected = mode === 'thread_dm' && activeDMBotId === bot.id;
+                      return (
+                        <button
+                          key={bot.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onSelectMode?.('thread_dm', bot.id);
+                            setDmMenuOpen(false);
+                          }}
+                          className={cn(
+                            'w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] transition-colors cursor-pointer',
+                            selected
+                              ? 'bg-primary/15 text-foreground font-medium'
+                              : 'text-foreground/90 hover:bg-accent/60',
+                          )}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Avatar
+                              label={bot.avatar || bot.name}
+                              src={bot.avatar_image || undefined}
+                              size="xs"
+                            />
+                            <span className="truncate">{bot.name}</span>
+                          </span>
+                          <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                            {bot.handle}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">

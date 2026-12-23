@@ -137,7 +137,7 @@ func (s *Service) resolveWorkspace(ctx context.Context, projectID, explicitWorks
 		return ws, nil
 	}
 	pid := strings.TrimSpace(projectID)
-	if pid == "" || s.Projects == nil {
+	if pid == "" || pid == "__global__" || s.Projects == nil {
 		return "", nil
 	}
 	path, found, err := s.Projects.ProjectCanonicalPath(ctx, pid)
@@ -882,7 +882,7 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 			if botProfile, berr := s.Bots.GetBot(ctx, string(candidateBotID), ref); berr == nil && botProfile.Enabled && botProfile.Mapping.Kind == bots.MappingResolved {
 				ws, _ := s.resolveWorkspace(ctx, conv.ProjectID, req.WorkspaceDir)
 				scopeKind := domainmcp.ScopeProjectThread
-				if conv.Mode == domain.ModeGlobalHome {
+				if conv.Mode == domain.ModeGlobalHome || conv.ProjectID == "__global__" {
 					scopeKind = domainmcp.ScopeGlobalHome
 				}
 				prompt := buildCompactionPrompt(prevCP, window)
@@ -1652,7 +1652,7 @@ func (s *Service) executeSingleBotTurn(
 	}
 
 	scopeKind := domainmcp.ScopeProjectThread
-	if conv.Mode == domain.ModeGlobalHome {
+	if conv.Mode == domain.ModeGlobalHome || conv.ProjectID == "__global__" {
 		scopeKind = domainmcp.ScopeGlobalHome
 	}
 

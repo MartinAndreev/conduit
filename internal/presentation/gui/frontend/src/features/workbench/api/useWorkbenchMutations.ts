@@ -48,8 +48,31 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
   });
 
   const createThread = useMutation({
-    mutationFn: ({ projectId, title }: { projectId: string; title: string }) =>
-      client!.commands.createThread(projectId, { title, kind: 'free' }),
+    mutationFn: async ({
+      projectId,
+      title,
+      activeBots,
+      defaultAddressing,
+      defaultBotId,
+    }: {
+      projectId: string;
+      title: string;
+      activeBots?: string[];
+      defaultAddressing?: 'all' | 'default_bot';
+      defaultBotId?: string;
+    }) => {
+      const created = await client!.commands.createThread(projectId, { title, kind: 'free' });
+      const threadId = created?.thread?.id;
+      if (threadId && ((activeBots && activeBots.length > 0) || defaultAddressing)) {
+        await client!.commands.updateThreadSettings(projectId, threadId, {
+          active_bots: activeBots,
+          replace_active_bots: Boolean(activeBots && activeBots.length > 0),
+          default_addressing: defaultAddressing,
+          default_bot_id: defaultAddressing === 'default_bot' ? defaultBotId : '',
+        });
+      }
+      return created;
+    },
     onSuccess: invalidateCore,
   });
 
