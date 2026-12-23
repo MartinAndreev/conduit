@@ -56,6 +56,8 @@ const (
 	KindWorktreeConflict     = "worktree.conflict"
 	KindWorktreeDeleted      = "worktree.deleted"
 	KindWorktreeReconciled   = "worktree.reconciled"
+	KindWorkbenchTodoUpdated = "workbench.todo_updated"
+	KindWorkbenchNoteUpdated = "workbench.note_updated"
 )
 
 // EnvelopePayloadVersion is the current wire schema version for daemon envelopes.

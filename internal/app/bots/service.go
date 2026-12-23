@@ -556,15 +556,24 @@ func assembleEffectiveBot(
 		Name:                  string(bid),
 		Role:                  mergeDec.Role,
 		RecommendedTier:       mergeDec.RecommendedTier,
+		AccessPolicy:          "only_you",
 		PrimarySource:         mergeDec.PrimarySource,
+		IsBuiltin:             hasB,
+		HasUserOverride:       hasU,
 		HasRepoOverride:       mergeDec.DefinesRepoOverride,
 		Enabled:               true,
 		EffectiveCapabilities: trustDec.EffectiveCapabilities,
 		DeniedCapabilities:    mergeDec.UserDenied,
 		WorkspaceWritable:     trustDec.WorkspaceWritable,
 		AutoTriggersAllowed:   trustDec.AutoTriggersAllowed,
-		Trust:                 trustDec,
-		Mapping:               mappingDec,
+		Schedule: domain.BotScheduleSettings{
+			LookAroundInterval:  "4h",
+			MemoryUpkeepCadence: "daily",
+			StaleAfterDays:      5,
+		},
+		Notifications: domain.DefaultBotNotificationSettings(),
+		Trust:         trustDec,
+		Mapping:       mappingDec,
 	}
 	// Union trust-denied capabilities with user-denied capabilities so MCP leases
 	// enforce every single restriction.
@@ -584,8 +593,17 @@ func assembleEffectiveBot(
 		if strings.TrimSpace(p.Avatar) != "" {
 			eff.Avatar = strings.TrimSpace(p.Avatar)
 		}
+		if strings.TrimSpace(p.AvatarImage) != "" {
+			eff.AvatarImage = strings.TrimSpace(p.AvatarImage)
+		}
 		if strings.TrimSpace(p.Description) != "" {
 			eff.Description = strings.TrimSpace(p.Description)
+		}
+		if strings.TrimSpace(p.ProjectScope) != "" {
+			eff.ProjectScope = strings.TrimSpace(p.ProjectScope)
+		}
+		if strings.TrimSpace(p.AccessPolicy) != "" {
+			eff.AccessPolicy = strings.TrimSpace(p.AccessPolicy)
 		}
 		if strings.TrimSpace(p.Soul) != "" {
 			eff.Soul = strings.TrimSpace(p.Soul)
@@ -598,6 +616,12 @@ func assembleEffectiveBot(
 		}
 		if len(p.AutoTriggers) > 0 {
 			eff.AutoTriggers = append(eff.AutoTriggers, p.AutoTriggers...)
+		}
+		if p.Schedule != nil {
+			eff.Schedule = *p.Schedule
+		}
+		if p.Notifications != nil {
+			eff.Notifications = *p.Notifications
 		}
 		if p.Enabled != nil {
 			eff.Enabled = *p.Enabled

@@ -121,20 +121,53 @@ type AutoTrigger struct {
 	Enabled     bool        `yaml:"enabled,omitempty" json:"enabled"`
 }
 
+// BotScheduleSettings holds Orca-inspired periodic look-around, memory upkeep,
+// and stale-item thresholds configured per bot.
+type BotScheduleSettings struct {
+	LookAroundEnabled   bool   `yaml:"look_around_enabled,omitempty" json:"look_around_enabled"`
+	LookAroundInterval  string `yaml:"look_around_interval,omitempty" json:"look_around_interval,omitempty"`
+	MemoryUpkeepEnabled bool   `yaml:"memory_upkeep_enabled,omitempty" json:"memory_upkeep_enabled"`
+	MemoryUpkeepCadence string `yaml:"memory_upkeep_cadence,omitempty" json:"memory_upkeep_cadence,omitempty"`
+	StaleAfterDays      int    `yaml:"stale_after_days,omitempty" json:"stale_after_days,omitempty"`
+}
+
+// BotNotificationSettings controls per-bot desktop/system notification triggers.
+type BotNotificationSettings struct {
+	MuteAll         bool `yaml:"mute_all,omitempty" json:"mute_all"`
+	NeedsPermission bool `yaml:"needs_permission,omitempty" json:"needs_permission"`
+	TaskComplete    bool `yaml:"task_complete,omitempty" json:"task_complete"`
+	CouldntFinish   bool `yaml:"couldnt_finish,omitempty" json:"couldnt_finish"`
+}
+
+// DefaultBotNotificationSettings returns the default enabled alert triggers.
+func DefaultBotNotificationSettings() BotNotificationSettings {
+	return BotNotificationSettings{
+		MuteAll:         false,
+		NeedsPermission: true,
+		TaskComplete:    true,
+		CouldntFinish:   true,
+	}
+}
+
 // BotProfile is one layer's definition of a bot (builtin, user, or repo).
 type BotProfile struct {
 	ID                 BotID                    `yaml:"id,omitempty" json:"id"`
 	Name               string                   `yaml:"name,omitempty" json:"name"`
 	Avatar             string                   `yaml:"avatar,omitempty" json:"avatar,omitempty"`
+	AvatarImage        string                   `yaml:"avatar_image,omitempty" json:"avatar_image,omitempty"`
 	Description        string                   `yaml:"description,omitempty" json:"description,omitempty"`
 	Role               domainmcp.Role           `yaml:"role,omitempty" json:"role"`
 	RecommendedTier    ModelTier                `yaml:"recommended_tier,omitempty" json:"recommended_tier,omitempty"`
+	ProjectScope       string                   `yaml:"project_scope,omitempty" json:"project_scope,omitempty"`
+	AccessPolicy       string                   `yaml:"access_policy,omitempty" json:"access_policy,omitempty"`
 	Skills             []SkillID                `yaml:"skills,omitempty" json:"skills,omitempty"`
 	Groups             []GroupID                `yaml:"groups,omitempty" json:"groups,omitempty"`
 	ExtraCapabilities  []domainmcp.Capability   `yaml:"extra_capabilities,omitempty" json:"extra_capabilities,omitempty"`
 	DeniedCapabilities []domainmcp.Capability   `yaml:"denied_capabilities,omitempty" json:"denied_capabilities,omitempty"`
 	WorkspaceWritable  *bool                    `yaml:"workspace_writable,omitempty" json:"workspace_writable,omitempty"`
 	AutoTriggers       []AutoTrigger            `yaml:"auto_triggers,omitempty" json:"auto_triggers,omitempty"`
+	Schedule           *BotScheduleSettings     `yaml:"schedule,omitempty" json:"schedule,omitempty"`
+	Notifications      *BotNotificationSettings `yaml:"notifications,omitempty" json:"notifications,omitempty"`
 	Enabled            *bool                    `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	Soul               string                   `yaml:"-" json:"soul"`
 	Source             ProfileSource            `yaml:"-" json:"source"`
@@ -143,26 +176,33 @@ type BotProfile struct {
 // EffectiveBotProfile is the merged, trust-evaluated, locally-mapped bot view
 // ready for presentation, execution, and MCP lease minting.
 type EffectiveBotProfile struct {
-	ID                    BotID                  `json:"id"`
-	Handle                string                 `json:"handle"`
-	Name                  string                 `json:"name"`
-	Avatar                string                 `json:"avatar,omitempty"`
-	Description           string                 `json:"description,omitempty"`
-	Role                  domainmcp.Role         `json:"role"`
-	RecommendedTier       ModelTier              `json:"recommended_tier,omitempty"`
-	Skills                []SkillID              `json:"skills,omitempty"`
-	Groups                []GroupID              `json:"groups,omitempty"`
-	Soul                  string                 `json:"soul"`
-	PrimarySource         ProfileSource          `json:"primary_source"`
-	HasRepoOverride       bool                   `json:"has_repo_override"`
-	Enabled               bool                   `json:"enabled"`
-	EffectiveCapabilities []domainmcp.Capability `json:"effective_capabilities"`
-	DeniedCapabilities    []domainmcp.Capability `json:"denied_capabilities"`
-	WorkspaceWritable     bool                   `json:"workspace_writable"`
-	AutoTriggers          []AutoTrigger          `json:"auto_triggers,omitempty"`
-	AutoTriggersAllowed   bool                   `json:"auto_triggers_allowed"`
-	Trust                 RepoTrustDecision      `json:"trust"`
-	Mapping               MappingDecision        `json:"mapping"`
+	ID                    BotID                   `json:"id"`
+	Handle                string                  `json:"handle"`
+	Name                  string                  `json:"name"`
+	Avatar                string                  `json:"avatar,omitempty"`
+	AvatarImage           string                  `json:"avatar_image,omitempty"`
+	Description           string                  `json:"description,omitempty"`
+	Role                  domainmcp.Role          `json:"role"`
+	RecommendedTier       ModelTier               `json:"recommended_tier,omitempty"`
+	ProjectScope          string                  `json:"project_scope,omitempty"`
+	AccessPolicy          string                  `json:"access_policy"`
+	Skills                []SkillID               `json:"skills,omitempty"`
+	Groups                []GroupID               `json:"groups,omitempty"`
+	Soul                  string                  `json:"soul"`
+	PrimarySource         ProfileSource           `json:"primary_source"`
+	IsBuiltin             bool                    `json:"is_builtin"`
+	HasUserOverride       bool                    `json:"has_user_override"`
+	HasRepoOverride       bool                    `json:"has_repo_override"`
+	Enabled               bool                    `json:"enabled"`
+	EffectiveCapabilities []domainmcp.Capability  `json:"effective_capabilities"`
+	DeniedCapabilities    []domainmcp.Capability  `json:"denied_capabilities"`
+	WorkspaceWritable     bool                    `json:"workspace_writable"`
+	AutoTriggers          []AutoTrigger           `json:"auto_triggers,omitempty"`
+	AutoTriggersAllowed   bool                    `json:"auto_triggers_allowed"`
+	Schedule              BotScheduleSettings     `json:"schedule"`
+	Notifications         BotNotificationSettings `json:"notifications"`
+	Trust                 RepoTrustDecision       `json:"trust"`
+	Mapping               MappingDecision         `json:"mapping"`
 }
 
 // BotGroup groups bots under an @-addressable team handle (e.g. @dev-squad).

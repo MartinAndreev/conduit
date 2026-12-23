@@ -145,6 +145,51 @@ func (s LocalStore) LoadUserBots(ctx context.Context) ([]bots.BotProfile, error)
 	return out, nil
 }
 
+func (s LocalStore) WriteUserBotProfile(ctx context.Context, profile bots.BotProfile) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	raw, err := bots.EncodeBotProfile(profile)
+	if err != nil {
+		return "", err
+	}
+	root, err := s.requireRoot()
+	if err != nil {
+		return "", err
+	}
+	dir, err := s.botDir(root, profile.ID)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(dir, "bot.yaml")
+	if err := atomicPublishFile(target, raw); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func (s LocalStore) DeleteUserBotProfile(ctx context.Context, botID bots.BotID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, err := s.requireRoot()
+	if err != nil {
+		return err
+	}
+	dir, err := s.botDir(root, botID)
+	if err != nil {
+		return err
+	}
+	// Remove user bot.yaml override and SOUL.md if present; ignore missing files.
+	if err := os.Remove(filepath.Join(dir, "bot.yaml")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove user bot.yaml: %w", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "SOUL.md")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove user SOUL.md: %w", err)
+	}
+	return nil
+}
+
 func (s LocalStore) LoadUserGroups(ctx context.Context) ([]bots.BotGroup, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

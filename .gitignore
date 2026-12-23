@@ -1,6 +1,9 @@
 /bin/
 /dist/
 /node_modules/
+internal/presentation/gui/frontend/node_modules/
+internal/presentation/gui/frontend/storybook-static/
+internal/presentation/gui/frontend/.storybook/storybook.lock
 .DS_Store
 .idea/
 *.test

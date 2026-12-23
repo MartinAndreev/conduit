@@ -1,0 +1,613 @@
+// Wire DTOs mirroring Conduit Go daemon JSON responses 1:1.
+
+export type Locale = 'en' | 'bg';
+
+export type RailSection =
+  | 'workspace'
+  | 'notifications'
+  | 'kanban'
+  | 'automations'
+  | 'artifacts'
+  | 'skills'
+  | 'remote'
+  | 'settings';
+
+export type CenterTab = 'chat' | 'editor' | 'browser' | 'terminal';
+
+export type InspectorTab = 'files' | 'changes' | 'todo' | 'notes' | 'pr';
+
+export interface DaemonBootstrapConfig {
+  http_url: string;
+  auth_token: string;
+  instance_id?: string;
+  locale?: Locale;
+  mode?: 'wails' | 'daemon' | 'proxy';
+}
+
+export interface HealthStatus {
+  instance_id: string;
+  pid: number;
+  state: string;
+  head_cursor: number;
+  started_at: string;
+  uptime_ms: number;
+}
+
+export interface StartupStepDTO {
+  id: string;
+  status: string;
+  reason?: string;
+}
+
+export interface StartupDiagnosticDTO {
+  code: string;
+  severity: string;
+  step: string;
+  harness?: string;
+  details: string;
+}
+
+export interface StartupObservationDTO {
+  harness: string;
+  kind: string;
+  path?: string;
+  version?: string;
+  capabilities: {
+    session_protocol: string;
+    authentication: string;
+    models: string;
+  };
+}
+
+export interface StartupState {
+  generation: number;
+  active: boolean;
+  pending_cleanup: boolean;
+  snapshot: {
+    operation_id: string;
+    revision: number;
+    status: string;
+    steps?: StartupStepDTO[];
+    observations?: StartupObservationDTO[];
+    diagnostics?: StartupDiagnosticDTO[];
+    config_path?: string;
+  };
+}
+
+export interface ProjectDTO {
+  id: string;
+  name: string;
+  canonical_path: string;
+}
+
+export interface CatalogEntryDTO {
+  project: ProjectDTO;
+  directory: {
+    kind: string;
+    canonical_path?: string;
+    name?: string;
+    cause?: string;
+  };
+}
+
+export interface ThreadDTO {
+  id: string;
+  project_id: string;
+  kind: 'free' | 'task';
+  status: 'active' | 'archived';
+  title: string;
+  slug: string;
+  integration_worktree_id?: string;
+  base_branch?: string;
+  linked_task_kind?: string;
+  linked_task_id?: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorktreeCacheDTO {
+  ID: string;
+  ProjectID: string;
+  ThreadID: string;
+  ParentWorktreeID: string;
+  Role: 'integration' | 'child' | 'automation';
+  CanonicalPath: string;
+  BranchName: string;
+  BaseBranch: string;
+  HeadCommitSHA: string;
+  Dirty: boolean;
+  Availability: 'available' | 'missing' | 'conflict' | 'removed';
+  Version: number;
+  SyncedAt: string;
+}
+
+export interface WorktreeMetadataDTO {
+  worktree_id: string;
+  project_id: string;
+  owner_bot_id?: string;
+  conflict_files?: string[];
+  conflict_message?: string;
+  merged_into_sha?: string;
+  merged_at?: string;
+}
+
+export interface WorktreeViewDTO {
+  worktree: WorktreeCacheDTO;
+  metadata?: WorktreeMetadataDTO;
+}
+
+export interface BotScheduleSettings {
+  look_around_enabled: boolean;
+  look_around_interval: string;
+  memory_upkeep_enabled: boolean;
+  memory_upkeep_cadence: string;
+  stale_after_days: number;
+}
+
+export interface BotNotificationSettings {
+  mute_all: boolean;
+  needs_permission: boolean;
+  task_complete: boolean;
+  couldnt_finish: boolean;
+}
+
+export interface EffectiveBotProfile {
+  id: string;
+  handle: string;
+  name: string;
+  avatar?: string;
+  avatar_image?: string;
+  description?: string;
+  role: string;
+  recommended_tier?: string;
+  project_scope?: string;
+  access_policy?: 'only_you' | 'all_threads' | 'mentioned_only';
+  skills?: string[];
+  groups?: string[];
+  soul: string;
+  primary_source: string;
+  is_builtin?: boolean;
+  has_user_override?: boolean;
+  has_repo_override: boolean;
+  enabled: boolean;
+  effective_capabilities: string[];
+  workspace_writable: boolean;
+  schedule?: BotScheduleSettings;
+  notifications?: BotNotificationSettings;
+  mapping?: {
+    kind: string;
+    harness?: string;
+    model?: string;
+    reason?: string;
+  };
+}
+
+export interface UpsertBotPayload {
+  name?: string;
+  avatar?: string;
+  avatar_image?: string;
+  description?: string;
+  role?: string;
+  recommended_tier?: 'fast' | 'balanced' | 'reasoning';
+  project_scope?: string;
+  access_policy?: 'only_you' | 'all_threads' | 'mentioned_only';
+  workspace_writable?: boolean;
+  enabled?: boolean;
+  skills?: string[];
+  groups?: string[];
+  schedule?: BotScheduleSettings;
+  notifications?: BotNotificationSettings;
+  soul?: string;
+  harness_id?: string;
+  provider_id?: string;
+  model_id?: string;
+}
+
+export interface BotGroupDTO {
+  id: string;
+  name: string;
+  description?: string;
+  members: string[];
+}
+
+export interface SkillDTO {
+  id: string;
+  name: string;
+  description?: string;
+  body?: string;
+  source?: string;
+}
+
+export interface BotMemoryDocument {
+  bot_id: string;
+  scope: 'global' | 'project';
+  project_id?: string;
+  content: string;
+  content_hash: string;
+  version: number;
+  updated_at: string;
+}
+
+export interface BotMemoryRevision {
+  version: number;
+  actor: string;
+  summary?: string;
+  content_hash: string;
+  created_at: string;
+}
+
+export interface ConversationDTO {
+  id: string;
+  mode: 'group' | 'thread_dm' | 'global_home';
+  project_id?: string;
+  thread_id?: string;
+  dm_bot_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollapsibleEntryDTO {
+  kind: string;
+  label: string;
+  detail?: string;
+  status?: string;
+  duration_ms?: number;
+  collapsed: boolean;
+}
+
+export interface AttachmentDTO {
+  id: string;
+  conversation_id: string;
+  message_id?: string;
+  file_name: string;
+  media_type: string;
+  kind: 'image' | 'text' | 'file';
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface ChatMessageDTO {
+  id: string;
+  conversation_id: string;
+  sequence: number;
+  author_kind: 'human' | 'bot' | 'system';
+  author_id: string;
+  content: string;
+  mentions?: string[];
+  target_bots?: string[];
+  slash_command?: string;
+  hop_depth?: number;
+  collapsible?: CollapsibleEntryDTO[];
+  attachments?: AttachmentDTO[];
+  created_at: string;
+}
+
+export interface ThreadSettingsDTO {
+  project_id: string;
+  thread_id: string;
+  default_addressing: string;
+  default_bot_id?: string;
+  active_bots?: string[];
+  max_bot_hops: number;
+  paused: boolean;
+  pause_reason?: string;
+}
+
+export interface SlashCommandItem {
+  command: string;
+  category: 'skill' | 'builtin' | 'mcp';
+  description: string;
+}
+
+export interface ApprovalCardDTO {
+  id: string;
+  project_id: string;
+  thread_id?: string;
+  conversation_id?: string;
+  bot_id: string;
+  tool_name: string;
+  canonical_args_json: string;
+  binding_hash: string;
+  summary: string;
+  agent_rationale?: string;
+  status: 'pending' | 'executing' | 'executed' | 'failed' | 'connector_unavailable' | 'dismissed' | 'expired';
+  decided_by?: string;
+  dismiss_reason?: string;
+  error_message?: string;
+  version: number;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface NotificationDTO {
+  id: string;
+  project_id?: string;
+  thread_id?: string;
+  kind: string;
+  severity: 'info' | 'warning' | 'action_required';
+  title: string;
+  body: string;
+  approval_id?: string;
+  read_at?: string;
+  dismissed_at?: string;
+  created_at: string;
+}
+
+export interface TreeEntryDTO {
+  name: string;
+  path: string;
+  kind: 'file' | 'dir';
+  size_bytes?: number;
+  mod_time?: string;
+  has_children?: boolean;
+  children?: TreeEntryDTO[];
+}
+
+export interface FileTreeResponse {
+  root_path: string;
+  worktree_id?: string;
+  base_path?: string;
+  entries: TreeEntryDTO[];
+  truncated?: boolean;
+}
+
+export interface FileContentDTO {
+  path: string;
+  name: string;
+  language: string;
+  preview: 'text' | 'binary' | 'too_large' | 'not_file';
+  size_bytes: number;
+  line_count: number;
+  mod_time: string;
+  content?: string;
+  reason?: string;
+}
+
+export interface ChangeEntryDTO {
+  path: string;
+  original_path?: string;
+  status: 'M' | 'A' | 'D' | 'R' | '?' | 'U';
+  staged: boolean;
+  unstaged: boolean;
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+}
+
+export interface ChangesSummaryDTO {
+  worktree_id?: string;
+  root_path: string;
+  branch?: string;
+  head_commit_sha?: string;
+  is_git_repo: boolean;
+  total_additions: number;
+  total_deletions: number;
+  changes: ChangeEntryDTO[];
+}
+
+export interface DiffLineDTO {
+  kind: 'context' | 'add' | 'delete' | 'meta';
+  old_line?: number;
+  new_line?: number;
+  content: string;
+}
+
+export interface DiffHunkDTO {
+  header: string;
+  old_start: number;
+  old_count: number;
+  new_start: number;
+  new_count: number;
+  lines: DiffLineDTO[];
+}
+
+export interface FileDiffDTO {
+  path: string;
+  status: string;
+  language: string;
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+  truncated?: boolean;
+  unified: string;
+  hunks: DiffHunkDTO[];
+}
+
+export interface TodoDTO {
+  ID: string;
+  ProjectID: string;
+  ThreadID: string;
+  Ordinal: number;
+  Title: string;
+  Details: string;
+  Status: 'pending' | 'in_progress' | 'blocked' | 'done' | 'cancelled';
+  OwnerBotID: string;
+  BlockerReason: string;
+  Version: number;
+  CreatedAt: string;
+  UpdatedAt: string;
+}
+
+export interface HandoverDTO {
+  ID: string;
+  Sequence: number;
+  AuthorActor: string;
+  AuthorID: string;
+  BranchName: string;
+  CommitSHA: string;
+  Summary: string;
+  CurrentState: string;
+  NextStep: string;
+  OpenRisks: string;
+  CreatedAt: string;
+}
+
+export interface ProjectMemoryItemDTO {
+  id: string;
+  category: string;
+  status: string;
+  trust: string;
+  content: string;
+  version: number;
+  updated_at: string;
+  approved: boolean;
+}
+
+export interface NoteDTO {
+  ID: string;
+  ProjectID: string;
+  ThreadID: string;
+  Slug: string;
+  Title: string;
+  Content: string;
+  Pinned: boolean;
+  Version: number;
+  UpdatedAt: string;
+}
+
+export interface PullRequestDTO {
+  ID: string;
+  ProjectID: string;
+  ThreadID: string;
+  WorktreeID: string;
+  Provider: 'github' | 'gitlab';
+  ExternalID: string;
+  URL: string;
+  Title: string;
+  HeadBranch: string;
+  BaseBranch: string;
+  State: 'draft' | 'open' | 'merged' | 'closed';
+  CIStatus: 'unknown' | 'pending' | 'passing' | 'failing';
+  HasMergeConflicts: boolean;
+  UnresolvedReviewCount: number;
+  SyncedAt: string;
+}
+
+export interface VerificationRunDTO {
+  ID: string;
+  Kind: string;
+  Status: 'passed' | 'failed' | 'error' | 'skipped';
+  Command: string;
+  DurationMS: number;
+  Summary: string;
+  FinishedAt: string;
+}
+
+export interface CrossLinkDTO {
+  ID: string;
+  FromKind: string;
+  FromID: string;
+  ToKind: string;
+  ToID: string;
+  Relation: string;
+}
+
+export interface HarnessQuotaSummaryDTO {
+  harness_id: string;
+  event_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_micro_usd: number;
+  duration_ms: number;
+  hop_count: number;
+  error_count: number;
+}
+
+export interface HarnessQuotaViewDTO {
+  window: string;
+  since: string;
+  until: string;
+  summaries: HarnessQuotaSummaryDTO[];
+}
+
+export interface DaemonEnvelope {
+  cursor: number;
+  instance_id: string;
+  event_id: string;
+  kind: string;
+  occurred_at: string;
+  payload_version: number;
+  payload: Record<string, unknown>;
+}
+
+export type WSConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+
+export type TaskProvider = 'linear' | 'github' | 'jira' | 'local';
+
+export type TaskStatusKind = 'backlog' | 'in_progress' | 'in_review' | 'done';
+
+export interface ExternalTaskItem {
+  id: string;
+  provider: TaskProvider;
+  key: string;
+  title: string;
+  team: string;
+  project?: string;
+  labels: string[];
+  status: TaskStatusKind;
+  statusLabel: string;
+  priority: 1 | 2 | 3 | 4;
+  assignee: { name: string; initials: string; accent?: string };
+  updatedLabel: string;
+  url: string;
+  linkedThreadId?: string;
+  linkedBranch?: string;
+}
+
+export interface AutomationDTO {
+  id: string;
+  name: string;
+  prompt: string;
+  agent: 'claude' | 'codex' | 'opencode' | 'antigravity';
+  openIn: 'chat' | 'terminal';
+  host: string;
+  target: string;
+  workspaceMode: 'worktree' | 'new_run';
+  sessionMode: 'fresh' | 'reuse';
+  scheduleLabel: string;
+  timeLabel: string;
+  graceLabel: string;
+  enabled: boolean;
+  lastRunStatus?: 'passed' | 'running' | 'failed';
+  lastRunAt?: string;
+}
+
+export interface AutomationRunDTO {
+  id: string;
+  automationId: string;
+  automationName: string;
+  agent: string;
+  status: 'passed' | 'running' | 'failed';
+  durationLabel: string;
+  startedAt: string;
+  summary: string;
+}
+
+export interface ArtifactDTO {
+  id: string;
+  title: string;
+  fileName: string;
+  kind: 'markdown' | 'html' | 'report' | 'image';
+  author: string;
+  projectName: string;
+  threadTitle?: string;
+  sizeLabel: string;
+  updatedAt: string;
+  shared: boolean;
+  content: string;
+}
+
+export interface RegistrySkillItem {
+  id: string;
+  name: string;
+  slashCommand: string;
+  description: string;
+  repoURL: string;
+  author: string;
+  tags: string[];
+  installed: boolean;
+  body: string;
+}

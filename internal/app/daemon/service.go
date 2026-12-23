@@ -18,6 +18,7 @@ import (
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
@@ -53,6 +54,9 @@ var ErrAssistantUnavailable = errors.New("assistant service is not configured")
 
 // ErrThreadsUnavailable reports that the daemon has no configured threads/worktrees service.
 var ErrThreadsUnavailable = errors.New("threads service is not configured")
+
+// ErrWorkbenchUnavailable reports that the daemon has no configured workbench CQRS handlers.
+var ErrWorkbenchUnavailable = errors.New("workbench service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -106,6 +110,9 @@ type BotsService interface {
 	ListGroups(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.BotGroup, error)
 	ListSkills(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.Skill, error)
 	UpdateBotSoul(ctx context.Context, req appbots.UpdateBotSoulRequest) (appbots.UpdateBotSoulResult, error)
+	UpsertUserBot(ctx context.Context, req appbots.UpsertUserBotRequest) (domainbots.EffectiveBotProfile, error)
+	SetBotEnabled(ctx context.Context, botID string, enabled bool, ref appbots.ProjectRef) (domainbots.EffectiveBotProfile, error)
+	DeleteUserBot(ctx context.Context, rawBotID string) error
 	UpsertUserSkill(ctx context.Context, req appbots.UpsertUserSkillRequest) (domainbots.Skill, string, error)
 	ReadBotMemory(ctx context.Context, rawBotID string, scope domainbots.MemoryScope, projectID string) (domainbots.BotMemoryDocument, error)
 	UpdateBotMemory(ctx context.Context, req appbots.UpdateBotMemoryRequest) (appbots.UpdateBotMemoryResult, error)
@@ -191,6 +198,7 @@ type Config struct {
 	Approvals       ApprovalsService
 	Assistant       AssistantService
 	Threads         ThreadsService
+	Workbench       *appworkspace.Workbench
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -210,6 +218,7 @@ type Service struct {
 	approvals       ApprovalsService
 	assistant       AssistantService
 	threads         ThreadsService
+	workbench       *appworkspace.Workbench
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -282,6 +291,7 @@ func New(cfg Config) (*Service, error) {
 		approvals:       cfg.Approvals,
 		assistant:       cfg.Assistant,
 		threads:         cfg.Threads,
+		workbench:       cfg.Workbench,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -401,6 +411,24 @@ func (s *Service) Threads() ThreadsService {
 func (s *Service) SetThreads(t ThreadsService) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.threads = t
+		return nil
+	})
+}
+
+// Workbench returns the daemon's optional CQRS Workbench query/command handlers.
+func (s *Service) Workbench() *appworkspace.Workbench {
+	var w *appworkspace.Workbench
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		w = s.workbench
+		return nil
+	})
+	return w
+}
+
+// SetWorkbench attaches or replaces the CQRS Workbench handlers during initialization.
+func (s *Service) SetWorkbench(w *appworkspace.Workbench) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.workbench = w
 		return nil
 	})
 }

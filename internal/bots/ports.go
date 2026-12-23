@@ -7,6 +7,8 @@ import "context"
 // harness/model mappings under ~/.conduit/.
 type LocalStore interface {
 	LoadUserBots(ctx context.Context) ([]BotProfile, error)
+	WriteUserBotProfile(ctx context.Context, profile BotProfile) (filePath string, err error)
+	DeleteUserBotProfile(ctx context.Context, botID BotID) error
 	LoadUserGroups(ctx context.Context) ([]BotGroup, error)
 	LoadUserSkills(ctx context.Context) ([]Skill, error)
 
