@@ -59,6 +59,12 @@ type BotContextComposer interface {
 	ComposeBotContext(ctx context.Context, req appbots.ComposeContextRequest) (domainbots.RenderedBotContext, domainbots.EffectiveBotProfile, error)
 }
 
+// WorktreeFencer verifies canonical worktree path, git toplevel, branch, and
+// scope before opening a harness session (CON-8 / spec 017).
+type WorktreeFencer interface {
+	FenceWorktreeForRun(ctx context.Context, projectID, threadID, worktreeID string) (canonicalPath string, headSHA string, err error)
+}
+
 // Runner owns the single-turn session lifecycle procedures (spec 003 Slice A):
 // RunTurn and RunMemoryAudit.
 type Runner struct {
@@ -75,6 +81,9 @@ type Runner struct {
 	// composes SOUL.md + 2-layer Bot Memory + SKILL.md and enforces the
 	// .conduit/ repo trust gate on workspace writability and MCP capabilities.
 	Bots BotContextComposer
+	// WorktreeFencer is optional; when wired and RunTurnRequest.WorktreeID is
+	// set, RunTurn enforces canonical path + branch fencing before OpenSession.
+	WorktreeFencer WorktreeFencer
 	// MCPRuntime and MCPBridgeBinary wire per-session capability-scoped MCP
 	// servers into RunTurn when RunTurnRequest.EnableMCP is true (CON-4).
 	MCPRuntime      *appmcp.Runtime
@@ -189,6 +198,23 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 	scopeKind := req.ScopeKind
 	if scopeKind == "" {
 		scopeKind = domainmcp.ScopeProjectThread
+	}
+
+	if r.WorktreeFencer != nil && strings.TrimSpace(req.WorktreeID) != "" && scopeKind != domainmcp.ScopeGlobalHome {
+		canonPath, headSHA, ferr := r.WorktreeFencer.FenceWorktreeForRun(ctx, req.ProjectID, req.ThreadID, req.WorktreeID)
+		if ferr != nil {
+			return RunTurnResult{
+				SessionID:  ids.sessionID,
+				Assignment: ids.assignment,
+				IntentID:   ids.intentID,
+			}, fmt.Errorf("worktree fencing failed: %w", ferr)
+		}
+		if strings.TrimSpace(canonPath) != "" {
+			req.WorkspaceDir = canonPath
+		}
+		if strings.TrimSpace(req.BaseCommit) == "" && strings.TrimSpace(headSHA) != "" {
+			req.BaseCommit = headSHA
+		}
 	}
 
 	var resolvedBot *domainbots.EffectiveBotProfile

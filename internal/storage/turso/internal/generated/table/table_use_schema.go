@@ -41,6 +41,8 @@ func UseSchema(schema string) {
 	TelemetryEvents = TelemetryEvents.FromSchema(schema)
 	ThreadHandovers = ThreadHandovers.FromSchema(schema)
 	ThreadTodos = ThreadTodos.FromSchema(schema)
+	Threads = Threads.FromSchema(schema)
 	VerificationRuns = VerificationRuns.FromSchema(schema)
 	WorktreeCache = WorktreeCache.FromSchema(schema)
+	WorktreeMetadata = WorktreeMetadata.FromSchema(schema)
 }

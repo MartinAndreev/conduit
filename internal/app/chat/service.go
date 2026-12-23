@@ -48,6 +48,7 @@ type Service struct {
 	Blobs             domain.AttachmentBlobStore
 	Bots              BotCatalogPort
 	Projects          bots.ProjectPathResolver
+	Worktrees         WorktreeAllocatorPort
 	Executor          BotTurnExecutor
 	Capabilities      HarnessCapabilityInspector
 	Runtime           *RuntimeController
@@ -1327,7 +1328,7 @@ func (s *Service) AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcpto
 		}, nil
 	}
 
-	replyMsg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, targetProfile, qMsg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, nil)
+	replyMsg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, targetProfile, qMsg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, nil)
 	if err != nil {
 		return mcptools.AskBotResult{
 			MessageID: qMsg.ID,
@@ -1472,6 +1473,14 @@ func (s *Service) dispatchTargetBots(
 		return err == nil && st.Paused
 	}
 
+	parallelWriters := 0
+	for _, targetID := range targets {
+		bp := botsByID[targetID]
+		if bp.WorkspaceWritable && bp.Role != domainmcp.RoleReviewer && bp.Role != domainmcp.RoleArchitect && bp.Role != domainmcp.RoleAssistant {
+			parallelWriters++
+		}
+	}
+
 	type outcome struct {
 		msg domain.Message
 		err error
@@ -1488,7 +1497,7 @@ func (s *Service) dispatchTargetBots(
 				return
 			}
 			defer release()
-			msg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[bid], triggerMsg, attachments, plans[bid], extraSkills, hopDepth, onEvent)
+			msg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[bid], triggerMsg, attachments, plans[bid], extraSkills, hopDepth, parallelWriters, onEvent)
 			results[idx] = outcome{msg: msg, err: err}
 		}(i, targetID)
 	}
@@ -1518,6 +1527,7 @@ func (s *Service) executeSingleBotTurn(
 	attachPlan domain.AttachmentDeliveryDecision,
 	extraSkills []bots.SkillID,
 	hopDepth int,
+	parallelWriters int,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (domain.Message, error) {
 	s.emit(EventChatBotTurnStarted, map[string]any{
@@ -1579,10 +1589,41 @@ func (s *Service) executeSingleBotTurn(
 		eventBridge = func(ev provider.ProviderEvent) { onEvent(botProfile.ID, ev) }
 	}
 
+	effectiveWS := wsDir
+	var worktreeID string
+	var baseCommit string
+	if s.Worktrees != nil && scopeKind == domainmcp.ScopeProjectThread && conv.ProjectID != "" && conv.ThreadID != "" {
+		wtLease, allocated, werr := s.Worktrees.AllocateForBotTurn(
+			ctx,
+			conv.ProjectID,
+			conv.ThreadID,
+			string(botProfile.ID),
+			botProfile.Role,
+			botProfile.WorkspaceWritable,
+			parallelWriters,
+			wsDir,
+		)
+		if werr != nil {
+			return domain.Message{}, werr
+		}
+		if allocated {
+			if wtLease.Release != nil {
+				defer wtLease.Release()
+			}
+			if strings.TrimSpace(wtLease.WorkspaceDir) != "" {
+				effectiveWS = wtLease.WorkspaceDir
+			}
+			worktreeID = wtLease.WorktreeID
+			baseCommit = wtLease.BaseCommit
+		}
+	}
+
 	turnRes, err := s.Executor.RunBotTurn(ctx, BotTurnRequest{
 		Conversation:   conv,
 		Bot:            botProfile,
-		WorkspaceDir:   wsDir,
+		WorkspaceDir:   effectiveWS,
+		WorktreeID:     worktreeID,
+		BaseCommit:     baseCommit,
 		ScopeKind:      scopeKind,
 		HistoryContext: renderedHistory.Text,
 		Prompt:         triggerMsg.Content,
@@ -1776,7 +1817,7 @@ func (s *Service) processBotReplyMentionHops(
 			if stopHopping {
 				return allReplies, autoPaused, pauseReason, pauseMsg, nil
 			}
-			reply, rerr := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[targetID], msg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, onEvent)
+			reply, rerr := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[targetID], msg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, onEvent)
 			release()
 			if rerr != nil {
 				return allReplies, autoPaused, pauseReason, pauseMsg, rerr
@@ -1786,6 +1827,20 @@ func (s *Service) processBotReplyMentionHops(
 		}
 	}
 	return allReplies, autoPaused, pauseReason, pauseMsg, nil
+}
+
+// NotifyThreadSystemMessage posts a durable system message into the thread's
+// shared group chat (used e.g. when a child worktree merge-back hits conflicts).
+func (s *Service) NotifyThreadSystemMessage(ctx context.Context, projectID, threadID, message string) error {
+	if s.Store == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(threadID) == "" || strings.TrimSpace(message) == "" {
+		return nil
+	}
+	conv, err := s.OpenGroupChat(ctx, projectID, threadID)
+	if err != nil {
+		return err
+	}
+	_, err = s.appendSystemMessage(ctx, conv.ID, message)
+	return err
 }
 
 func (s *Service) appendSystemMessage(ctx context.Context, conversationID, content string) (domain.Message, error) {

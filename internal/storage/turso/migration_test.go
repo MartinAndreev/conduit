@@ -15,6 +15,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/sessions"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/rules"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/schema"
+	"github.com/MartinAndreev/conduit/internal/threads"
 	tursogo "turso.tech/database/tursogo"
 )
 
@@ -261,7 +262,7 @@ func TestConcurrentV2MigratorsInOneProcess(t *testing.T) {
 }
 
 func TestRefusesUnsupportedSchemaVersionWithoutMutation(t *testing.T) {
-	for _, version := range []string{"7", "0", "x"} {
+	for _, version := range []string{"8", "0", "x"} {
 		t.Run(version, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "state.db")
@@ -531,6 +532,35 @@ func TestMigrationFromV5ToV6PreservesData(t *testing.T) {
 	conv, found, err := store.Chat().GetConversation(ctx, "chat_v5")
 	if err != nil || !found || conv.ProjectID != "proj-v5" {
 		t.Fatalf("v5 chat_conversations row lost during migration: (%+v, %v, %v)", conv, found, err)
+	}
+}
+
+func TestMigrationFromV6ToV7PreservesData(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v6.db")
+	v6Stmts := append(append(append(append(append(append([]string{}, schema.Version1Statements...), schema.Version2Statements...), schema.Version3Statements...), schema.Version4Statements...), schema.Version5Statements...), schema.Version6Statements...)
+	createDatabase(t, path, "6", v6Stmts)
+
+	raw := openRaw(t, path, 5000)
+	if _, err := raw.ExecContext(ctx, `INSERT INTO notifications
+		(id, project_id, thread_id, kind, severity, title, body, created_at)
+		VALUES ('notif_v6', 'proj-v6', 'thread-v6', 'thread_paused', 'warning', 'Paused', 'Body', '2026-12-22T00:00:00Z')`); err != nil {
+		t.Fatalf("seed v6 row: %v", err)
+	}
+	_ = raw.Close()
+
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open v6 db for migration to v7: %v", err)
+	}
+	defer store.Close()
+
+	if got := schemaVersion(t, store.db); got != schema.Version {
+		t.Fatalf("schema_version = %q, want %q", got, schema.Version)
+	}
+	assertCurrentSchema(t, store.db)
+	if _, err := store.Threads().ListThreads(ctx, threads.ThreadFilter{ProjectID: "proj-v6"}); err != nil {
+		t.Fatalf("threads table unusable after v6->v7 migration: %v", err)
 	}
 }
 

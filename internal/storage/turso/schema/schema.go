@@ -5,12 +5,13 @@
 // migration; Version3Statements are the frozen additive 2 -> 3 migration (CON-3);
 // Version4Statements are the frozen additive 3 -> 4 migration (CON-5);
 // Version5Statements are the frozen additive 4 -> 5 migration (CON-6);
-// Version6Statements are the additive 5 -> 6 migration (CON-7).
+// Version6Statements are the frozen additive 5 -> 6 migration (CON-7);
+// Version7Statements are the additive 6 -> 7 migration (CON-8).
 package schema
 
 import "slices"
 
-const Version = "6"
+const Version = "7"
 
 // Byte bounds of the memory_*, context_* and v3 project-state tables'
 // free-text columns, as their CHECKs state. MaxIdentityBytes and
@@ -741,7 +742,46 @@ var Version6Statements = []string{
 	`CREATE INDEX deferred_chat_tasks_due ON deferred_chat_tasks (trigger_kind, status, run_at)`,
 }
 
+// Version7Statements add first-class threads (free and 1:1 task-linked) and
+// worktree_metadata (bot ownership and merge-back conflict tracking) for CON-8
+// / spec 017. They are strictly additive and do not alter v1-v6 tables.
+var Version7Statements = []string{
+	`CREATE TABLE threads (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		kind TEXT NOT NULL CHECK (kind IN ('free', 'task')),
+		status TEXT NOT NULL CHECK (status IN ('active', 'archived')),
+		title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 512),
+		slug TEXT NOT NULL CHECK (length(CAST(slug AS BLOB)) BETWEEN 1 AND 128),
+		integration_worktree_id TEXT CHECK (length(CAST(integration_worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		base_branch TEXT CHECK (length(CAST(base_branch AS BLOB)) BETWEEN 1 AND 256),
+		linked_task_kind TEXT CHECK (linked_task_kind IN ('kanban_card', 'external_story')),
+		linked_task_id TEXT CHECK (length(CAST(linked_task_id AS BLOB)) BETWEEN 1 AND 256),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		promoted_at TEXT CHECK (length(CAST(promoted_at AS BLOB)) BETWEEN 1 AND 64),
+		archived_at TEXT CHECK (length(CAST(archived_at AS BLOB)) BETWEEN 1 AND 64),
+		UNIQUE (project_id, slug),
+		CHECK ((linked_task_kind IS NULL AND linked_task_id IS NULL) OR (linked_task_kind IS NOT NULL AND linked_task_id IS NOT NULL)),
+		CHECK ((status = 'archived' AND archived_at IS NOT NULL) OR (status <> 'archived' AND archived_at IS NULL))
+	)`,
+	`CREATE INDEX threads_project_status_updated ON threads (project_id, status, updated_at)`,
+	`CREATE UNIQUE INDEX threads_one_per_task ON threads (project_id, linked_task_kind, linked_task_id) WHERE linked_task_kind IS NOT NULL AND linked_task_id IS NOT NULL`,
+	`CREATE TABLE worktree_metadata (
+		worktree_id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		owner_bot_id TEXT CHECK (length(CAST(owner_bot_id AS BLOB)) BETWEEN 1 AND 256),
+		conflict_files_json TEXT CHECK (length(CAST(conflict_files_json AS BLOB)) <= 16384),
+		conflict_message TEXT CHECK (length(CAST(conflict_message AS BLOB)) BETWEEN 1 AND 4096),
+		merged_into_sha TEXT CHECK (length(CAST(merged_into_sha AS BLOB)) BETWEEN 1 AND 256),
+		merged_at TEXT CHECK (length(CAST(merged_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64)
+	)`,
+	`CREATE INDEX worktree_metadata_project ON worktree_metadata (project_id, updated_at)`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. Migrated v1-v5 databases execute the corresponding additive
+// generation. Migrated v1-v6 databases execute the corresponding additive
 // slices in order.
-var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements)
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements, Version7Statements)

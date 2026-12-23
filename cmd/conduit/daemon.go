@@ -19,6 +19,7 @@ import (
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
+	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
@@ -26,12 +27,14 @@ import (
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
+	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
 )
 
 type dataDirLocker struct {
@@ -174,19 +177,36 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			publishLive := func(kind string, payload any) {
 				_, _ = svc.Bus().Publish(kind, payload)
 			}
+			threadsSvc := appthreads.NewService(appthreads.Config{
+				Store:         store.Threads(),
+				WorktreeCache: store.WorktreeCache(),
+				Todos:         store.Todos(),
+				Handovers:     store.Handovers(),
+				CrossLinks:    store.CrossLinks(),
+				Projects:      catalogPathResolver{catalog: projectsSvc},
+				Git:           worktreeinfra.GitAdapter{},
+				DataDir:       paths.DataDir,
+				PublishLive:   publishLive,
+			})
+			chatRunner.WorktreeFencer = threadsSvc
+			chatExec.Runner = chatRunner
 			chatSvc := appchat.NewService(appchat.Service{
 				Store:          store.Chat(),
 				Blobs:          chatinfra.NewAttachmentStore(paths.DataDir),
 				Bots:           botsSvc,
 				Projects:       catalogPathResolver{catalog: projectsSvc},
+				Worktrees:      threadsSvc,
 				Executor:       chatExec,
 				ApprovalsStore: store.Approvals(),
 				DeferredStore:  store.Assistant(),
 				PublishLive:    publishLive,
 			})
+			threadsSvc.SetNotifier(chatSvc)
+			execReg := domainapprovals.NewExecutorRegistry()
+			execReg.Register(domainmcp.ToolWorktreeDelete, threadsSvc.WorktreeDeleteApprovalExecutor())
 			approvalsSvc := &appapprovals.Service{
 				Store:       store.Approvals(),
-				Executor:    domainapprovals.NewExecutorRegistry(),
+				Executor:    execReg,
 				ChatCards:   chatSvc,
 				PublishLive: publishLive,
 			}
@@ -212,9 +232,17 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				_, _ = assistantSvc.OnGlobalResumed(hookCtx)
 			}
 			assistantSvc.StartTimerLoop(2 * time.Second)
+			// Reconcile cached worktrees across registered projects on startup
+			// (best-effort so manually deleted directories transition to missing).
+			if cat, cerr := projectsSvc.ReadCatalog(lockCtx); cerr == nil {
+				for _, entry := range cat.Entries {
+					_, _ = threadsSvc.ReconcileProjectWorktrees(lockCtx, string(entry.Project.ID), entry.Project.CanonicalPath)
+				}
+			}
 			svc.SetChat(chatSvc)
 			svc.SetApprovals(approvalsSvc)
 			svc.SetAssistant(assistantSvc)
+			svc.SetThreads(threadsSvc)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc)
 			return nil
 		},

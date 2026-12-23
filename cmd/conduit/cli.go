@@ -64,6 +64,10 @@ func (c cliDeps) dispatch(ctx context.Context, args []string) int {
 		return c.notificationsCommand(ctx, args[1:])
 	case "assistant":
 		return c.assistantCommand(ctx, args[1:])
+	case "threads":
+		return c.threadsCommand(ctx, args[1:])
+	case "worktrees":
+		return c.worktreesCommand(ctx, args[1:])
 	case "memory":
 		return c.memoryCommand(ctx, args[1:])
 	default:
