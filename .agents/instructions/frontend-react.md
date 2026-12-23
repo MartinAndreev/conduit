@@ -1,27 +1,48 @@
 # Frontend React & UI Architecture Rules
 
-These rules govern all React components, hooks, and UI primitives under `internal/presentation/gui/frontend/`.
+These rules govern all React components, hooks, API clients, and UI primitives under `internal/presentation/gui/frontend/src/`.
 
-## 1. Strict separation of business logic and rendering
-- Keep React components focused on **rendering, layout, and wiring callbacks**.
+## 1. DDD Feature-Sliced Directory Layout (`app → features → shared`)
+Organize the frontend by **DDD bounded contexts** mirroring the Go daemon domains (`bots`, `chat`, `terminal`, `editor`, `inspector`, `usage`, `settings`, `notifications`, `tasks`, `automations`, `skills`, `artifacts`, `workbench`):
+
+```text
+src/
+├── app/                      # Composition root (App.tsx, providers.tsx, main.tsx)
+├── shared/                   # Domain-agnostic infrastructure & UI kit
+│   ├── api/                  # HTTP transport (DaemonTransport), WS stream, bootstrap, shared types
+│   ├── ui/                   # Pure shadcn/ui primitives + ui-kit.stories.tsx
+│   ├── lib/                  # utils.ts, i18n.ts, highlight.ts, query-client.ts
+│   └── test/                 # setup.ts, mock-data.ts
+└── features/<domain>/        # Self-contained bounded-context feature slice
+    ├── model/                # Pure domain DTOs, pure reducers & unit tests (zero React/IO)
+    ├── api/                  # CQRS reads (queries.ts) & writes (commands.ts) + TanStack Query hooks
+    ├── hooks/                # View-state orchestration hooks (use*.ts, zero JSX)
+    ├── components/           # Pure rendering components + colocated *.stories.tsx & *.test.tsx
+    └── index.ts              # Public barrel — the ONLY entry point other modules may import
+```
+
+- **Strict dependency direction:** `app → features → shared`. `shared/` must never import from `features/` or `app/`.
+- **Public barrels only:** Cross-feature imports must go strictly through `@/features/<domain>` (`index.ts`), never reaching into another feature's internal `components/`, `hooks/`, or `api/` paths.
+
+## 2. Strict separation of business logic and rendering
+- Keep React `.tsx` components focused on **rendering, layout, and wiring callbacks**.
 - Never embed complex state transitions, form state machines, filtering pipelines, or imperative `fetch` / `useEffect` data-loading chains inside `.tsx` view components.
-- Move view state logic into dedicated custom hooks (`src/hooks/use*.ts` or co-located `use*.ts` next to the feature) and server data access into TanStack Query hooks (`src/hooks/queries/`).
+- Put pure state transitions and domain DTOs in `model/`, view orchestration in `hooks/`, and server I/O in `api/`.
 
-## 2. Server state & fetching via TanStack React Query (`@tanstack/react-query`)
-- Use `useQuery`, `useQueries`, and `useMutation` for all daemon HTTP reads and writes (never manual `useEffect` + `useState` fetch loops).
-- Centralize query keys in a single typed key factory (`src/hooks/queries/keys.ts`).
-- WebSocket push events (`DaemonEventStream`) invalidate the corresponding query keys via `queryClient.invalidateQueries` rather than duplicating imperative reload logic.
-- Always wrap the app root (`main.tsx`) and Storybook preview (`.storybook/preview.tsx`) with `QueryClientProvider`.
+## 3. CQRS Server State via TanStack React Query (`@tanstack/react-query`)
+- Separate each feature's daemon access into **`api/queries.ts`** (read endpoints, typed query keys, `useQuery` hooks) and **`api/commands.ts`** (mutating endpoints, `useMutation` hooks), all sharing the lightweight `shared/api/http.ts` transport.
+- WebSocket push events (`DaemonEventStream` / Wails bridge) invalidate the corresponding query keys via `queryClient.invalidateQueries` rather than duplicating imperative reload logic.
+- Always wrap `app/main.tsx` and `.storybook/preview.tsx` with `QueryClientProvider`.
 
-## 3. Tabular data via TanStack Table (`@tanstack/react-table`) & `<DataTable />`
-- Render all structured data tables (Linear/GitHub/Jira issues, automation runs, audit logs, etc.) through the shared shadcn/ui [`DataTable`](../../internal/presentation/gui/frontend/src/components/ui/data-table.tsx) primitive backed by `@tanstack/react-table`.
+## 4. Tabular data via TanStack Table (`@tanstack/react-table`) & `<DataTable />`
+- Render all structured data tables (Linear/GitHub/Jira issues, automation runs, audit logs, etc.) through the shared shadcn/ui [`DataTable`](../../internal/presentation/gui/frontend/src/shared/ui/data-table.tsx) primitive backed by `@tanstack/react-table`.
 - Keep column definitions typed (`ColumnDef<TData, TValue>[]`) and separated from row rendering mechanics.
 
-## 4. Custom Hook + `useReducer` threshold (`> 2–3 useState`)
+## 5. Custom Hook + `useReducer` threshold (`> 2–3 useState`)
 - Whenever a component needs **more than 2–3 `useState` hooks** (or coordinates coupled UI/form state transitions), extract that state into a **custom hook powered by `useReducer`**.
-- Define a pure, exported reducer function with typed discriminated-union `Action` types so state transitions are deterministic, readable, and directly unit-testable without rendering DOM.
+- Define a pure, exported reducer function in `model/` (or the hook module) with typed discriminated-union `Action` types so state transitions are deterministic and unit-testable without rendering DOM.
 - Keep simple isolated local toggles (1–2 independent flags or a single input string) lightweight; do not over-abstract trivial components.
 
-## 5. Custom UI primitives & Storybook coverage
-- Never render raw native `<select>` elements — always use the custom Radix-backed [`Select`](../../internal/presentation/gui/frontend/src/components/ui/select.tsx) primitive so triggers, chevrons, icons, and dark popovers remain consistent across macOS WebView and browsers.
-- Every reusable UI primitive (including `<DataTable />` and `<Select />`) and Workbench view must have Storybook stories so the UI kit can be audited in isolation.
+## 6. Custom UI primitives & Storybook coverage
+- Never render raw native `<select>` elements — always use the custom Radix-backed [`Select`](../../internal/presentation/gui/frontend/src/shared/ui/select.tsx) or [`SearchableSelect`](../../internal/presentation/gui/frontend/src/shared/ui/searchable-select.tsx) primitives so triggers, chevrons, icons, and dark popovers remain consistent across macOS WebView and browsers.
+- Every reusable UI primitive in `shared/ui/` and every feature view in `features/*/components/` must have colocated Storybook stories (`*.stories.tsx`) grouped cleanly by domain (`UI Kit / ...`, `Features / <Domain> / ...`).
