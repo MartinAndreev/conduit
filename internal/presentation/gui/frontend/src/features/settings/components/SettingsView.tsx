@@ -28,12 +28,14 @@ import { Button } from '@/shared/ui/button';
 import { Switch } from '@/shared/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { HarnessGlyph } from '@/features/usage';
+import { PluginsPlatformPanel } from '@/features/plugins';
 import {
   SETTINGS_NAV_ITEMS,
   useSettingsState,
   type ConduitLocalPrefs,
 } from '@/features/settings';
 import { cn, formatTokens } from '@/shared/lib/utils';
+import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CatalogEntryDTO,
   EffectiveBotProfile,
@@ -60,6 +62,7 @@ export interface SettingsViewProps {
   quota?: HarnessQuotaViewDTO | null;
   wsState: WSConnectionState;
   wsCursor: number;
+  daemonTransport?: DaemonTransport | null;
   initialSection?: SettingsSectionId;
   onReconnectWS?: () => void;
   onRefreshQuota?: () => void;
@@ -138,6 +141,7 @@ export function SettingsView({
   quota = null,
   wsState,
   wsCursor,
+  daemonTransport = null,
   initialSection,
   onReconnectWS,
   onRefreshQuota,
@@ -740,34 +744,12 @@ export function SettingsView({
 
             {/* ── PLUGINS & INTEGRATIONS ── */}
             {(activeSection === 'plugins' || activeSection === 'integrations') && (
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-medium text-muted-foreground">
-                    {activeSection === 'plugins'
-                      ? '3-Layer Plugin Platform (Spec 020)'
-                      : 'Git Hosts & PM Providers (Spec 020)'}
-                  </h2>
-                  {onNavigateRail && (
-                    <Button size="sm" variant="outline" onClick={() => onNavigateRail('kanban')}>
-                      <Plug className="h-3.5 w-3.5" />
-                      <span>Open Tasks & Integrations</span>
-                    </Button>
-                  )}
-                </div>
-                <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
-                  {[
-                    { name: 'GitHub', role: 'GitHostProvider · PRs, CI & review comments (reuses gh CLI)' },
-                    { name: 'Linear', role: 'PMProvider · Stories, comments & Kanban sync' },
-                    { name: 'Jira', role: 'PMProvider · Workitems & sprint boards' },
-                    { name: 'GitHub Spec Kit', role: 'PMProvider · Local specs/ & tasks.md viewer' },
-                    { name: 'gopls / tsserver LSP', role: 'Editor Layer · Diagnostics & go-to-definition (Spec 018)' },
-                  ].map((p) => (
-                    <SettingRow key={p.name} title={p.name} description={p.role}>
-                      <Badge variant="outline">Spec Ready</Badge>
-                    </SettingRow>
-                  ))}
-                </div>
-              </section>
+              <PluginsPlatformPanel
+                transport={daemonTransport}
+                mode={activeSection}
+                workspaceRoot={activeProject?.project.canonical_path}
+                onOpenTasksHub={onNavigateRail ? () => onNavigateRail('kanban') : undefined}
+              />
             )}
 
             {/* ── REMOTE / TAILSCALE PWA ── */}

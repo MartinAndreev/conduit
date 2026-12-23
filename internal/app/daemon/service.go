@@ -16,8 +16,10 @@ import (
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
+	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
@@ -69,6 +71,12 @@ var ErrLSPUnavailable = errors.New("lsp service is not configured")
 
 // ErrBrowserUnavailable reports that the daemon has no configured embedded CDP browser service.
 var ErrBrowserUnavailable = errors.New("browser service is not configured")
+
+// ErrPluginsUnavailable reports that the daemon has no configured 3-layer plugin platform service.
+var ErrPluginsUnavailable = errors.New("plugin platform service is not configured")
+
+// ErrCredentialsUnavailable reports that the daemon has no configured OS Keychain credentials service.
+var ErrCredentialsUnavailable = errors.New("credentials service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -215,6 +223,8 @@ type Config struct {
 	Terminals       *appterminal.Service
 	LSP             *applsp.Service
 	Browser         *appbrowser.Service
+	Credentials     *appcredentials.Service
+	Plugins         *appplugins.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -238,6 +248,8 @@ type Service struct {
 	terminals       *appterminal.Service
 	lsp             *applsp.Service
 	browser         *appbrowser.Service
+	credentials     *appcredentials.Service
+	plugins         *appplugins.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -314,6 +326,8 @@ func New(cfg Config) (*Service, error) {
 		terminals:       cfg.Terminals,
 		lsp:             cfg.LSP,
 		browser:         cfg.Browser,
+		credentials:     cfg.Credentials,
+		plugins:         cfg.Plugins,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -505,6 +519,42 @@ func (s *Service) Browser() *appbrowser.Service {
 func (s *Service) SetBrowser(b *appbrowser.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.browser = b
+		return nil
+	})
+}
+
+// Credentials returns the daemon's optional OS Keychain credentials service.
+func (s *Service) Credentials() *appcredentials.Service {
+	var c *appcredentials.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		c = s.credentials
+		return nil
+	})
+	return c
+}
+
+// SetCredentials attaches or replaces the OS Keychain credentials service during initialization.
+func (s *Service) SetCredentials(c *appcredentials.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.credentials = c
+		return nil
+	})
+}
+
+// Plugins returns the daemon's optional 3-layer plugin platform service.
+func (s *Service) Plugins() *appplugins.Service {
+	var p *appplugins.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		p = s.plugins
+		return nil
+	})
+	return p
+}
+
+// SetPlugins attaches or replaces the 3-layer plugin platform service during initialization.
+func (s *Service) SetPlugins(p *appplugins.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.plugins = p
 		return nil
 	})
 }
@@ -774,9 +824,14 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		browserDrainErr = b.Shutdown(shutdownCtx)
 	}
 
+	var pluginsDrainErr error
+	if p := s.Plugins(); p != nil {
+		pluginsDrainErr = p.Shutdown(shutdownCtx)
+	}
+
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, browserDrainErr, startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, browserDrainErr, pluginsDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {
