@@ -154,7 +154,7 @@ export function InlineVisualCard({
         <iframe
           key={`${visual.revision}-${reloadKey}`}
           ref={iframeRef}
-          title={displayTitle}
+          aria-label={displayTitle}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={srcDoc}
@@ -206,7 +206,7 @@ export function InlineVisualCard({
               <iframe
                 key={`fs-${visual.revision}-${reloadKey}`}
                 ref={fullscreenIframeRef}
-                title={`${displayTitle} (fullscreen)`}
+                aria-label={`${displayTitle} (fullscreen)`}
                 sandbox="allow-scripts"
                 referrerPolicy="no-referrer"
                 srcDoc={srcDoc}

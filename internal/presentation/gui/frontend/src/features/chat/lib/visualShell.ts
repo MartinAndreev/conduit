@@ -288,13 +288,9 @@ function buildShellScript(channel: string, nonce: string): string {
   function measureHeight() {
     rafPending = false;
     var body = document.body;
-    var docEl = document.documentElement;
-    if (!body || !docEl) return;
-    var h = Math.ceil(Math.max(
-      body.scrollHeight || 0,
-      body.offsetHeight || 0,
-      docEl.scrollHeight || 0
-    ));
+    if (!body) return;
+    var rect = body.getBoundingClientRect();
+    var h = Math.ceil(Math.max(rect ? rect.height : 0, body.offsetHeight || 0));
     if (h > 0 && h !== lastHeight) {
       lastHeight = h;
       window.parent.postMessage({
@@ -363,9 +359,19 @@ export function buildVisualSrcDoc(opts: BuildSrcDocOptions): string {
     `<style id="conduit-visual-theme">${opts.theme.css}</style>`,
     `<style id="conduit-visual-base">
       *, *::before, *::after { box-sizing: border-box; }
-      html, body {
+      html {
+        height: auto !important;
+        min-height: 0 !important;
         margin: 0;
         padding: 0;
+        background: transparent;
+      }
+      body {
+        height: auto !important;
+        min-height: 0 !important;
+        display: flow-root;
+        margin: 0;
+        padding: 14px 16px;
         background: transparent;
         color: var(--foreground, #e6e9f2);
         font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif);
@@ -375,7 +381,6 @@ export function buildVisualSrcDoc(opts: BuildSrcDocOptions): string {
         overflow-y: hidden;
         -webkit-font-smoothing: antialiased;
       }
-      body { padding: 14px 16px; }
       img, svg, canvas, video { max-width: 100%; height: auto; }
       code, pre { font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace); }
       a { color: var(--primary, #8b5cf6); }
@@ -418,6 +423,7 @@ export function createHeightGovernor(): HeightGovernor {
   let updatesInWindow = 0;
   let consecutiveGrows = 0;
   let lastAccepted = VISUAL_DEFAULT_HEIGHT;
+  let lastAcceptedAt = 0;
   let latched = false;
 
   return {
@@ -436,6 +442,9 @@ export function createHeightGovernor(): HeightGovernor {
         return null;
       }
 
+      if (nowMs - lastAcceptedAt > 400) {
+        consecutiveGrows = 0;
+      }
       if (clamped > lastAccepted && clamped - lastAccepted <= 120) {
         consecutiveGrows++;
         if (consecutiveGrows >= 12) {
@@ -447,6 +456,7 @@ export function createHeightGovernor(): HeightGovernor {
       }
 
       lastAccepted = clamped;
+      lastAcceptedAt = nowMs;
       return clamped;
     },
   };
