@@ -1,35 +1,47 @@
 import { useMemo, useReducer } from 'react';
-import type { EffectiveBotProfile, UpsertBotPayload } from '@/lib/types';
+import type { EffectiveBotProfile, HarnessCatalogItemDTO, UpsertBotPayload } from '@/lib/types';
+import { FALLBACK_HARNESS_CATALOG, slugifyHandle } from './useBotSettingsForm';
 
 export interface BotsDirectoryState {
   search: string;
   showCreate: boolean;
+  baseBotId: string;
   newName: string;
   newHandle: string;
   newRole: string;
   newHarness: string;
+  newProviderId: string;
   newModel: string;
   newDesc: string;
   newAvatarImage: string;
+  newSoul: string;
+  newSkills: string[];
+  newWritable: boolean;
 }
 
 export type BotsDirectoryAction =
   | { type: 'set_search'; search: string }
   | { type: 'toggle_create'; open?: boolean }
   | { type: 'set_draft'; patch: Partial<Omit<BotsDirectoryState, 'search' | 'showCreate'>> }
+  | { type: 'apply_base_bot'; bot: EffectiveBotProfile | null }
   | { type: 'reset_draft_and_close' };
 
 export function createInitialBotsDirectoryState(initialShowCreate: boolean): BotsDirectoryState {
   return {
     search: '',
     showCreate: initialShowCreate,
+    baseBotId: '__none__',
     newName: '',
     newHandle: '',
     newRole: 'coder',
     newHarness: 'claude',
-    newModel: 'claude-sonnet-4',
+    newProviderId: 'anthropic',
+    newModel: 'claude-sonnet-4-6',
     newDesc: '',
     newAvatarImage: '',
+    newSoul: '',
+    newSkills: [],
+    newWritable: true,
   };
 }
 
@@ -41,15 +53,32 @@ export function botsDirectoryReducer(state: BotsDirectoryState, action: BotsDire
       return { ...state, showCreate: action.open ?? !state.showCreate };
     case 'set_draft':
       return { ...state, ...action.patch };
-    case 'reset_draft_and_close':
+    case 'apply_base_bot': {
+      if (!action.bot) {
+        return {
+          ...state,
+          baseBotId: '__none__',
+          newSoul: '',
+          newSkills: [],
+        };
+      }
+      const b = action.bot;
       return {
         ...state,
-        showCreate: false,
-        newName: '',
-        newHandle: '',
-        newDesc: '',
-        newAvatarImage: '',
+        baseBotId: b.id,
+        newName: state.newName || `${b.name} Copy`,
+        newRole: b.role,
+        newHarness: b.mapping?.Target?.HarnessID || b.mapping?.harness || state.newHarness,
+        newModel: b.mapping?.Target?.ModelID || b.mapping?.model || state.newModel,
+        newProviderId: b.mapping?.Target?.ProviderID || state.newProviderId,
+        newDesc: b.description ?? '',
+        newSoul: b.soul ?? '',
+        newSkills: [...(b.skills ?? [])],
+        newWritable: b.workspace_writable,
       };
+    }
+    case 'reset_draft_and_close':
+      return createInitialBotsDirectoryState(false);
     default:
       return state;
   }
@@ -59,12 +88,23 @@ export function useBotsDirectory(
   bots: EffectiveBotProfile[],
   initialShowCreate: boolean,
   onCreateBot: (botId: string, payload: UpsertBotPayload) => void,
+  harnessesCatalog?: HarnessCatalogItemDTO[],
 ) {
   const [state, dispatch] = useReducer(
     botsDirectoryReducer,
     initialShowCreate,
     createInitialBotsDirectoryState,
   );
+
+  const effectiveCatalog = useMemo(
+    () => (harnessesCatalog && harnessesCatalog.length > 0 ? harnessesCatalog : FALLBACK_HARNESS_CATALOG),
+    [harnessesCatalog],
+  );
+
+  const modelsForHarness = useMemo(() => {
+    const entry = effectiveCatalog.find((h) => h.id === state.newHarness);
+    return entry?.models ?? [];
+  }, [effectiveCatalog, state.newHarness]);
 
   const filtered = useMemo(() => {
     const q = state.search.trim().toLowerCase();
@@ -90,21 +130,23 @@ export function useBotsDirectory(
   const enabledBuiltinsCount = builtinBots.filter((b) => b.enabled).length;
 
   const submitCreate = () => {
-    const slug = (state.newHandle || state.newName)
-      .toLowerCase()
-      .replace(/^@/, '')
-      .replace(/[^a-z0-9_-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+    const slug = slugifyHandle(state.newHandle || state.newName);
     if (!slug || !state.newName.trim()) return;
+    const baseBot = state.baseBotId !== '__none__' ? bots.find((b) => b.id === state.baseBotId) : undefined;
     onCreateBot(slug, {
       name: state.newName.trim(),
       avatar: state.newName.trim().slice(0, 2).toUpperCase(),
-      avatar_image: state.newAvatarImage || undefined,
-      description: state.newDesc.trim() || 'Custom Conduit bot',
+      avatar_image: state.newAvatarImage || baseBot?.avatar_image || undefined,
+      description: state.newDesc.trim() || baseBot?.description || 'Custom Conduit bot',
       role: state.newRole,
       enabled: true,
-      workspace_writable: state.newRole === 'coder',
+      workspace_writable: state.newWritable,
+      skills: state.newSkills.length > 0 ? state.newSkills : undefined,
+      schedule: baseBot?.schedule,
+      notifications: baseBot?.notifications,
+      soul: state.newSoul.trim() || undefined,
       harness_id: state.newHarness,
+      provider_id: state.newHarness === 'opencode' ? state.newProviderId || 'openai' : state.newProviderId || undefined,
       model_id: state.newModel,
     });
     dispatch({ type: 'reset_draft_and_close' });
@@ -113,6 +155,8 @@ export function useBotsDirectory(
   return {
     state,
     dispatch,
+    effectiveCatalog,
+    modelsForHarness,
     builtinBots,
     customBots,
     allBuiltinsEnabled,

@@ -246,18 +246,21 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			svc.SetApprovals(approvalsSvc)
 			svc.SetAssistant(assistantSvc)
 			svc.SetThreads(threadsSvc)
+			harnessInspector := &workspaceinfra.HarnessInspector{}
 			workbenchSvc := appworkspace.NewWorkbench(appworkspace.Config{
-				Projects:      catalogPathResolver{catalog: projectsSvc},
-				FS:            workspaceinfra.FSAdapter{},
-				Git:           workspaceinfra.GitDiffAdapter{},
-				WorktreeCache: store.WorktreeCache(),
-				Todos:         store.Todos(),
-				Handovers:     store.Handovers(),
-				Notes:         store.Notes(),
-				Verifications: store.Verifications(),
-				Telemetry:     store.Telemetry(),
-				CrossLinks:    store.CrossLinks(),
-				Memory:        store.MemoryReader(),
+				Projects:       catalogPathResolver{catalog: projectsSvc},
+				FS:             workspaceinfra.FSAdapter{},
+				Git:            workspaceinfra.GitDiffAdapter{},
+				WorktreeCache:  store.WorktreeCache(),
+				Todos:          store.Todos(),
+				Handovers:      store.Handovers(),
+				Notes:          store.Notes(),
+				Verifications:  store.Verifications(),
+				Telemetry:      store.Telemetry(),
+				CrossLinks:     store.CrossLinks(),
+				Memory:         store.MemoryReader(),
+				HarnessCatalog: harnessInspector,
+				LocalUsage:     harnessInspector,
 				StateService: projectstatesvc.Service{
 					Todos:         store.Todos(),
 					Handovers:     store.Handovers(),

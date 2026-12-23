@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"flag"
 	"fmt"
 	"net/http"
@@ -23,13 +24,19 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+//go:embed icon.png
+var appIcon []byte
 
 // App exposes only transport-safe presentation operations to JavaScript.
 type App struct {
 	bridge    *bridge.Bridge
 	bootstrap func() views.BootstrapConfig
+	wsBridge  *daemonWSBridge
 }
 
 func (a *App) Start() bridge.State                 { return a.bridge.Start() }
@@ -39,6 +46,17 @@ func (a *App) Cancel()                             { a.bridge.Cancel() }
 func (a *App) Wait() bridge.State                  { return a.bridge.Wait() }
 func (a *App) Exit()                               { a.bridge.Exit() }
 func (a *App) ExitNow()                            { a.bridge.ExitNow() }
+func (a *App) WSState() string {
+	if a.wsBridge != nil {
+		return a.wsBridge.State()
+	}
+	return "disconnected"
+}
+func (a *App) ReconnectWS() {
+	if a.wsBridge != nil {
+		a.wsBridge.TriggerReconnect()
+	}
+}
 func (a *App) DaemonBootstrap() views.BootstrapConfig {
 	if a.bootstrap != nil {
 		return a.bootstrap()
@@ -82,11 +100,14 @@ func main() {
 	}
 
 	if *serveAddr != "" {
-		boot := resolveBoot()
-		boot.Mode = "daemon"
+		serveBoot := func() views.BootstrapConfig {
+			b := resolveBoot()
+			b.Mode = "proxy"
+			return b
+		}
 		srv := &http.Server{
 			Addr:              *serveAddr,
-			Handler:           views.Handler(locale, views.WithBootstrap(boot)),
+			Handler:           views.Handler(locale, views.WithBootstrapFunc(serveBoot)),
 			ReadHeaderTimeout: 5 * time.Second,
 		}
 		sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -97,7 +118,7 @@ func main() {
 			defer cancel()
 			_ = srv.Shutdown(ctx)
 		}()
-		fmt.Fprintf(os.Stdout, "conduit-gui SPA listening on http://%s (daemon=%s)\n", *serveAddr, boot.HTTPURL)
+		fmt.Fprintf(os.Stdout, "conduit-gui SPA listening on http://%s (daemon=%s)\n", *serveAddr, resolveBoot().HTTPURL)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -129,7 +150,8 @@ func main() {
 		forceClose.Store(true)
 		runtime.Quit(appContext)
 	})
-	app := &App{bridge: b, bootstrap: resolveBoot}
+	wsBridge := newDaemonWSBridge(resolveBoot)
+	app := &App{bridge: b, bootstrap: resolveBoot, wsBridge: wsBridge}
 
 	err := wails.Run(&options.App{
 		Title:            "Conduit",
@@ -139,10 +161,28 @@ func main() {
 		MinHeight:        500,
 		BackgroundColour: options.NewRGB(17, 20, 26),
 		AssetServer: &assetserver.Options{
-			Handler: views.Handler(locale, views.WithBootstrap(resolveBoot())),
+			Handler: views.Handler(locale, views.WithBootstrapFunc(resolveBoot)),
 		},
-		Bind:      []interface{}{app},
-		OnStartup: func(ctx context.Context) { appContext = ctx; b.SetContext(ctx) },
+		Bind: []interface{}{app},
+		Mac: &mac.Options{
+			About: &mac.AboutInfo{
+				Title:   "Conduit",
+				Message: "Multi-Agent Local Coding Workbench",
+				Icon:    appIcon,
+			},
+		},
+		Linux: &linux.Options{
+			Icon: appIcon,
+		},
+		OnStartup: func(ctx context.Context) {
+			appContext = ctx
+			b.SetContext(ctx)
+			applyDockIcon(appIcon)
+			wsBridge.Start(ctx)
+		},
+		OnShutdown: func(context.Context) {
+			wsBridge.Stop()
+		},
 		OnBeforeClose: func(context.Context) bool {
 			if forceClose.Load() {
 				return false

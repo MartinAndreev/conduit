@@ -92,3 +92,68 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(139, 152, 172, 0.4);
 }
+
+/* Conduit Tokyo-Night / Orca dark syntax highlighting tokens (highlight.js) */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-name {
+  color: #c084fc;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #60a5fa;
+}
+
+.hljs-title.class_,
+.hljs-type {
+  color: #f5b942;
+}
+
+.hljs-string,
+.hljs-attr,
+.hljs-attribute,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition {
+  color: #6ee7b7;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable.constant_ {
+  color: #fb923c;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: #64748b;
+  font-style: italic;
+}
+
+.hljs-variable,
+.hljs-params,
+.hljs-property {
+  color: #e2e8f0;
+}
+
+.hljs-operator,
+.hljs-punctuation {
+  color: #94a3b8;
+}
+
+.hljs-deletion {
+  color: #fda4af;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+  color: #f8fafc;
+}

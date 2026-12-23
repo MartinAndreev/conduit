@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Columns2, FileCode2, GitCompare, Rows2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Columns2, FileCode2, GitCompare, Rows2, WrapText } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { highlightFileLines, highlightSingleLine } from '@/lib/highlight';
 import { cn } from '@/lib/utils';
 import type { DiffLineDTO, FileContentDTO, FileDiffDTO } from '@/lib/types';
 
@@ -14,7 +15,13 @@ export interface FileDiffViewerProps {
 
 export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false }: FileDiffViewerProps) {
   const [diffLayout, setDiffLayout] = useState<'inline' | 'split'>('inline');
+  const [wordWrap, setWordWrap] = useState(true);
   const activePath = mode === 'diff' ? diff?.path ?? file?.path : file?.path ?? diff?.path;
+
+  const highlightedFileLines = useMemo(() => {
+    if (!file || file.preview !== 'text') return [];
+    return highlightFileLines(file.content ?? '', file.language);
+  }, [file]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -29,6 +36,25 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
           <span className="truncate font-mono text-[11.5px] text-foreground/95">
             {activePath || 'Select a file or change from Inspector'}
           </span>
+          {(file || diff) && (
+            <button
+              type="button"
+              title={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
+              aria-label="Toggle word wrap"
+              aria-pressed={wordWrap}
+              onClick={() => setWordWrap((v) => !v)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10.5px] cursor-pointer transition-colors',
+                wordWrap
+                  ? 'bg-accent text-foreground'
+                  : 'bg-background/70 text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <WrapText className="h-3 w-3" />
+              <span className="hidden sm:inline">Wrap</span>
+            </button>
+          )}
+
           {mode === 'diff' && diff && (
             <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
               <Badge variant="success">+{diff.additions}</Badge>
@@ -66,6 +92,25 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
                 Diff
               </button>
             </div>
+          )}
+
+          {(file || diff) && (
+            <button
+              type="button"
+              title={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
+              aria-label="Toggle word wrap"
+              aria-pressed={wordWrap}
+              onClick={() => setWordWrap((v) => !v)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10.5px] cursor-pointer transition-colors',
+                wordWrap
+                  ? 'bg-accent text-foreground'
+                  : 'bg-background/70 text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <WrapText className="h-3 w-3" />
+              <span className="hidden sm:inline">Wrap</span>
+            </button>
           )}
 
           {mode === 'diff' && diff && (
@@ -111,7 +156,7 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
           ) : diff.hunks.length === 0 ? (
             <div className="p-6 font-sans text-xs text-muted-foreground">No working-tree diff hunks for {diff.path}.</div>
           ) : diffLayout === 'inline' ? (
-            <div className="min-w-max">
+            <div className={wordWrap ? 'w-full' : 'min-w-max'}>
               {diff.hunks.map((hunk, hi) => (
                 <div key={hi}>
                   <div className="bg-sky-500/10 border-y border-border/60 px-3 py-0.5 text-[11px] text-sky-300/90">
@@ -121,7 +166,8 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
                     <div
                       key={li}
                       className={cn(
-                        'flex whitespace-pre',
+                        'flex',
+                        wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
                         line.kind === 'add' && 'bg-emerald-500/12 text-emerald-200',
                         line.kind === 'delete' && 'bg-rose-500/12 text-rose-200',
                         line.kind === 'context' && 'text-foreground/80',
@@ -136,14 +182,17 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
                       <span className="w-5 shrink-0 select-none text-center opacity-75">
                         {line.kind === 'add' ? '+' : line.kind === 'delete' ? '-' : ' '}
                       </span>
-                      <span className="pr-4">{line.content}</span>
+                      <span
+                        className="min-w-0 flex-1 pr-4"
+                        dangerouslySetInnerHTML={{ __html: highlightSingleLine(line.content, diff.language) }}
+                      />
                     </div>
                   ))}
                 </div>
               ))}
             </div>
           ) : (
-            <SplitDiffTable hunks={diff.hunks} />
+            <SplitDiffTable hunks={diff.hunks} language={diff.language} wordWrap={wordWrap} />
           )
         ) : !file ? (
           <div className="p-8 text-center font-sans text-xs text-muted-foreground">
@@ -154,13 +203,22 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
             Preview unavailable ({file.preview}): {file.reason}
           </div>
         ) : (
-          <div className="min-w-max py-2">
-            {(file.content ?? '').split('\n').map((line, idx) => (
-              <div key={idx} className="flex hover:bg-accent/30 whitespace-pre">
+          <div className={cn('py-2', wordWrap ? 'w-full' : 'min-w-max')}>
+            {highlightedFileLines.map((lineHTML, idx) => (
+              <div
+                key={idx}
+                className={cn(
+                  'flex hover:bg-accent/30',
+                  wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
+                )}
+              >
                 <span className="w-12 shrink-0 select-none border-r border-border/40 pr-3 text-right text-[10.5px] text-muted-foreground/50">
                   {idx + 1}
                 </span>
-                <span className="pl-3 pr-6 text-foreground/90">{line}</span>
+                <span
+                  className="min-w-0 flex-1 pl-3 pr-6 text-foreground/90"
+                  dangerouslySetInnerHTML={{ __html: lineHTML || '&nbsp;' }}
+                />
               </div>
             ))}
           </div>
@@ -170,9 +228,17 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
   );
 }
 
-function SplitDiffTable({ hunks }: { hunks: FileDiffDTO['hunks'] }) {
+function SplitDiffTable({
+  hunks,
+  language,
+  wordWrap,
+}: {
+  hunks: FileDiffDTO['hunks'];
+  language?: string;
+  wordWrap: boolean;
+}) {
   return (
-    <div className="min-w-max">
+    <div className={wordWrap ? 'w-full' : 'min-w-max'}>
       {hunks.map((hunk, hi) => {
         const rows: Array<{ left?: DiffLineDTO; right?: DiffLineDTO }> = [];
         for (const line of hunk.lines) {
@@ -195,7 +261,13 @@ function SplitDiffTable({ hunks }: { hunks: FileDiffDTO['hunks'] }) {
               {hunk.header}
             </div>
             {rows.map((row, ri) => (
-              <div key={ri} className="grid grid-cols-2 divide-x divide-border/50 whitespace-pre">
+              <div
+                key={ri}
+                className={cn(
+                  'grid grid-cols-2 divide-x divide-border/50',
+                  wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
+                )}
+              >
                 <div
                   className={cn(
                     'flex min-w-0',
@@ -206,7 +278,12 @@ function SplitDiffTable({ hunks }: { hunks: FileDiffDTO['hunks'] }) {
                   <span className="w-9 shrink-0 select-none px-1.5 text-right text-[10px] text-muted-foreground/50">
                     {row.left?.old_line || ''}
                   </span>
-                  <span className="px-2 truncate">{row.left?.content ?? ''}</span>
+                  <span
+                    className={cn('px-2 min-w-0 flex-1', !wordWrap && 'truncate')}
+                    dangerouslySetInnerHTML={{
+                      __html: row.left ? highlightSingleLine(row.left.content, language) : '',
+                    }}
+                  />
                 </div>
                 <div
                   className={cn(
@@ -218,7 +295,12 @@ function SplitDiffTable({ hunks }: { hunks: FileDiffDTO['hunks'] }) {
                   <span className="w-9 shrink-0 select-none px-1.5 text-right text-[10px] text-muted-foreground/50">
                     {row.right?.new_line || ''}
                   </span>
-                  <span className="px-2 truncate">{row.right?.content ?? ''}</span>
+                  <span
+                    className={cn('px-2 min-w-0 flex-1', !wordWrap && 'truncate')}
+                    dangerouslySetInnerHTML={{
+                      __html: row.right ? highlightSingleLine(row.right.content, language) : '',
+                    }}
+                  />
                 </div>
               </div>
             ))}

@@ -16,6 +16,7 @@ import (
 // override layer in ~/.conduit/bots/<id>/bot.yaml (including builtin bots).
 type UpsertUserBotRequest struct {
 	BotID             string
+	NewID             *string
 	Name              *string
 	Avatar            *string
 	AvatarImage       *string
@@ -36,6 +37,7 @@ type UpsertUserBotRequest struct {
 	HarnessID         *configuration.HarnessID
 	ProviderID        *string
 	ModelID           *string
+	Variant           *string
 	Project           ProjectRef
 }
 
@@ -111,6 +113,31 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 	if err != nil {
 		return domain.EffectiveBotProfile{}, err
 	}
+
+	targetID := bid
+	renaming := false
+	if req.NewID != nil && strings.TrimSpace(*req.NewID) != "" {
+		nextID, validNext := rules.NormalizeBotID(*req.NewID)
+		if !validNext {
+			return domain.EffectiveBotProfile{}, fmt.Errorf("%w: invalid new bot handle %q", domain.ErrInvalidDefinition, *req.NewID)
+		}
+		if nextID != bid {
+			if isBuiltin {
+				return domain.EffectiveBotProfile{}, fmt.Errorf("%w: built-in bot handle %q cannot be renamed", domain.ErrInvalidDefinition, bid)
+			}
+			nextIsBuiltin, berr := s.isBuiltinBot(nextID)
+			if berr != nil {
+				return domain.EffectiveBotProfile{}, berr
+			}
+			if nextIsBuiltin {
+				return domain.EffectiveBotProfile{}, fmt.Errorf("%w: handle %q is reserved by a built-in bot", domain.ErrInvalidDefinition, nextID)
+			}
+			targetID = nextID
+			profile.ID = nextID
+			renaming = true
+		}
+	}
+
 	if !isBuiltin && profile.Role == "" {
 		profile.Role = domainmcp.RoleCoder
 	}
@@ -119,8 +146,14 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 		return domain.EffectiveBotProfile{}, err
 	}
 
+	// Preserve existing SOUL.md when renaming a custom bot unless overwritten.
+	if renaming && (req.Soul == nil || strings.TrimSpace(*req.Soul) == "") {
+		if existingUser.Soul != "" {
+			_, _ = s.UpdateBotSoul(ctx, UpdateBotSoulRequest{BotID: string(targetID), Content: existingUser.Soul})
+		}
+	}
 	if req.Soul != nil && strings.TrimSpace(*req.Soul) != "" {
-		if _, err := s.UpdateBotSoul(ctx, UpdateBotSoulRequest{BotID: string(bid), Content: *req.Soul}); err != nil {
+		if _, err := s.UpdateBotSoul(ctx, UpdateBotSoulRequest{BotID: string(targetID), Content: *req.Soul}); err != nil {
 			return domain.EffectiveBotProfile{}, err
 		}
 	}
@@ -143,14 +176,32 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 		if req.ProviderID != nil {
 			entry.ProviderID = strings.TrimSpace(*req.ProviderID)
 		}
-		cfg.Bots[bid] = entry
+		if req.Variant != nil {
+			entry.Variant = strings.TrimSpace(*req.Variant)
+		}
+		if renaming {
+			delete(cfg.Bots, bid)
+		}
+		cfg.Bots[targetID] = entry
 		if _, err := s.SetLocalMappings(ctx, cfg); err != nil {
 			return domain.EffectiveBotProfile{}, err
 		}
+	} else if renaming {
+		if cfg, _, err := s.Local.ReadLocalMappings(ctx); err == nil && cfg.Bots != nil {
+			if existingMap, ok := cfg.Bots[bid]; ok {
+				delete(cfg.Bots, bid)
+				cfg.Bots[targetID] = existingMap
+				_, _ = s.SetLocalMappings(ctx, cfg)
+			}
+		}
 	}
 
-	s.emit(EventBotsUpdated, map[string]any{"action": "profile_updated", "bot_id": bid})
-	return s.GetBot(ctx, string(bid), req.Project)
+	if renaming {
+		_ = s.Local.DeleteUserBotProfile(ctx, bid)
+	}
+
+	s.emit(EventBotsUpdated, map[string]any{"action": "profile_updated", "bot_id": targetID})
+	return s.GetBot(ctx, string(targetID), req.Project)
 }
 
 // SetBotEnabled toggles a bot's active/enabled flag (works for both builtin

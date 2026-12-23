@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react';
-import type { CenterTab, InspectorTab } from '@/lib/types';
+import type { CenterTab, InspectorTab, SettingsSectionId } from '@/lib/types';
 
 export interface WorkbenchLayoutState {
   sidebarOpen: boolean;
@@ -7,6 +7,7 @@ export interface WorkbenchLayoutState {
   centerTab: CenterTab;
   splitView: boolean;
   inspectorTab: InspectorTab;
+  settingsSection: SettingsSectionId;
 }
 
 export type WorkbenchLayoutAction =
@@ -15,6 +16,7 @@ export type WorkbenchLayoutAction =
   | { type: 'toggle_split_view' }
   | { type: 'set_center_tab'; tab: CenterTab }
   | { type: 'set_inspector_tab'; tab: InspectorTab }
+  | { type: 'set_settings_section'; section: SettingsSectionId }
   | { type: 'open_editor_if_single' }
   | { type: 'apply_responsive_width'; width: number };
 
@@ -33,6 +35,8 @@ export function workbenchLayoutReducer(
       return { ...state, centerTab: action.tab };
     case 'set_inspector_tab':
       return { ...state, inspectorTab: action.tab };
+    case 'set_settings_section':
+      return { ...state, settingsSection: action.section };
     case 'open_editor_if_single':
       return state.splitView ? state : { ...state, centerTab: 'editor' };
     case 'apply_responsive_width': {
@@ -56,6 +60,7 @@ export interface UseWorkbenchLayoutOptions {
   initialCenterTab?: CenterTab;
   initialSplitView?: boolean;
   initialInspectorTab?: InspectorTab;
+  initialSettingsSection?: SettingsSectionId;
 }
 
 export function useWorkbenchLayout(options: UseWorkbenchLayoutOptions) {
@@ -65,6 +70,7 @@ export function useWorkbenchLayout(options: UseWorkbenchLayoutOptions) {
     centerTab: options.initialCenterTab ?? 'chat',
     splitView: options.initialSplitView ?? false,
     inspectorTab: options.initialInspectorTab ?? 'files',
+    settingsSection: options.initialSettingsSection ?? 'general',
   });
 
   useEffect(() => {

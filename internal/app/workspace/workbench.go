@@ -23,11 +23,13 @@ type Config struct {
 	Handovers     projectstate.HandoverStore
 	Notes         projectstate.NoteStore
 	Verifications projectstate.VerificationStore
-	Telemetry     projectstate.TelemetryStore
-	CrossLinks    projectstate.CrossLinkStore
-	Memory        compose.MemoryReader
-	StateService  projectstatesvc.Service
-	Now           func() time.Time
+	Telemetry      projectstate.TelemetryStore
+	CrossLinks     projectstate.CrossLinkStore
+	Memory         compose.MemoryReader
+	StateService   projectstatesvc.Service
+	HarnessCatalog queries.HarnessCatalogPort
+	LocalUsage     queries.LocalHarnessUsagePort
+	Now            func() time.Time
 	PublishLive   func(kind string, payload any)
 }
 
@@ -38,8 +40,9 @@ type Queries struct {
 	Todos   queries.TodosHandler
 	Memory  queries.MemoryHandler
 	Notes   queries.NotesHandler
-	PRs     queries.PRsHandler
-	Quota   queries.QuotaHandler
+	PRs       queries.PRsHandler
+	Quota     queries.QuotaHandler
+	Harnesses queries.HarnessesHandler
 }
 
 // Commands groups all state-mutating Workbench command handlers.
@@ -75,7 +78,11 @@ func NewWorkbench(cfg Config) *Workbench {
 			Quota: queries.QuotaHandler{
 				Telemetry:    cfg.Telemetry,
 				StateService: cfg.StateService,
+				LocalUsage:   cfg.LocalUsage,
 				Now:          cfg.Now,
+			},
+			Harnesses: queries.HarnessesHandler{
+				Catalog: cfg.HarnessCatalog,
 			},
 		},
 		Commands: Commands{

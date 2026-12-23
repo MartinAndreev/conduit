@@ -10,6 +10,7 @@ import (
 )
 
 type upsertBotBodyDTO struct {
+	NewID             *string                             `json:"new_id" validate:"omitempty,min=1,max=64"`
 	Name              *string                             `json:"name" validate:"omitempty,min=1,max=120"`
 	Avatar            *string                             `json:"avatar" validate:"omitempty,max=32"`
 	AvatarImage       *string                             `json:"avatar_image" validate:"omitempty,max=49152"`
@@ -28,6 +29,7 @@ type upsertBotBodyDTO struct {
 	HarnessID         *configuration.HarnessID            `json:"harness_id" validate:"omitempty,max=64"`
 	ProviderID        *string                             `json:"provider_id" validate:"omitempty,max=128"`
 	ModelID           *string                             `json:"model_id" validate:"omitempty,max=128"`
+	Variant           *string                             `json:"variant" validate:"omitempty,oneof=none minimal low medium high xhigh max"`
 }
 
 type setBotEnabledBodyDTO struct {
@@ -59,6 +61,7 @@ func (c botProfileCommandController) upsertBot(w http.ResponseWriter, r *http.Re
 	}
 	req := appbots.UpsertUserBotRequest{
 		BotID:             r.PathValue("botId"),
+		NewID:             body.NewID,
 		Name:              body.Name,
 		Avatar:            body.Avatar,
 		AvatarImage:       body.AvatarImage,
@@ -75,6 +78,7 @@ func (c botProfileCommandController) upsertBot(w http.ResponseWriter, r *http.Re
 		HarnessID:         body.HarnessID,
 		ProviderID:        body.ProviderID,
 		ModelID:           body.ModelID,
+		Variant:           body.Variant,
 		Project:           projectRefFromQuery(r),
 	}
 	if body.Skills != nil {

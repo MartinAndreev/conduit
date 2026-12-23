@@ -1,4 +1,4 @@
-import { Brain, History, MessageSquare, RotateCcw, Save, Settings2, Sparkles, Wand2 } from 'lucide-react';
+import { BookOpen, Brain, History, MessageSquare, RotateCcw, Save, Settings2, Sparkles, Wand2, X } from 'lucide-react';
 import { Avatar } from '@/components/ui/primitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,7 @@ import type {
   CatalogEntryDTO,
   ChatMessageDTO,
   EffectiveBotProfile,
+  HarnessCatalogItemDTO,
   Locale,
   SkillDTO,
   SlashCommandItem,
@@ -31,6 +32,7 @@ export interface BotHomeViewProps {
   memoryScope: 'global' | 'project';
   onChangeMemoryScope: (scope: 'global' | 'project') => void;
   skills: SkillDTO[];
+  harnessesCatalog?: HarnessCatalogItemDTO[];
   onSendMessage: (content: string) => void;
   onSaveSoul?: (content: string) => void;
   onSaveMemory?: (content: string, summary: string) => void;
@@ -52,6 +54,7 @@ export function BotHomeView({
   memoryScope,
   onChangeMemoryScope,
   skills,
+  harnessesCatalog,
   onSendMessage,
   onSaveSoul,
   onSaveMemory,
@@ -62,7 +65,8 @@ export function BotHomeView({
   initialSubTab = 'home_chat',
 }: BotHomeViewProps) {
   const { state, dispatch } = useBotHomeState(bot, memoryDoc, initialSubTab);
-  const { subTab, soulDraft, memoryDraft } = state;
+  const { subTab, soulDraft, memoryDraft, inspectSkillId } = state;
+  const inspectedSkill = inspectSkillId ? skills.find((s) => s.id === inspectSkillId) ?? null : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -146,6 +150,7 @@ export function BotHomeView({
             bot={bot}
             projects={projects}
             skills={skills}
+            harnessesCatalog={harnessesCatalog}
             onSave={(id, payload) => onSaveBotProfile?.(id, payload)}
             onDeleteOrReset={onDeleteOrResetBot}
             onOpenSoulMemory={() => dispatch({ type: 'set_sub_tab', tab: 'profile' })}
@@ -249,24 +254,96 @@ export function BotHomeView({
             </div>
           </section>
 
-          {/* Attached Skills */}
+          {/* Attached Skills — clickable to inspect SKILL.md */}
           <section className="lg:col-span-2 rounded-lg border border-border bg-card p-3.5 space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <Wand2 className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Skills &amp; Capabilities</span>
+            <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
+              <span className="flex items-center gap-1.5">
+                <Wand2 className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Skills &amp; Capabilities</span>
+              </span>
+              <span className="text-[10.5px] font-normal text-muted-foreground">Click a skill to inspect SKILL.md</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {skills.map((sk) => (
-                <div key={sk.id} className="rounded-md border border-border/70 bg-background/60 p-2.5 space-y-1">
+                <button
+                  key={sk.id}
+                  type="button"
+                  onClick={() => dispatch({ type: 'inspect_skill', skillId: sk.id })}
+                  className="text-left rounded-md border border-border/70 bg-background/60 p-2.5 space-y-1 hover:border-primary/50 hover:bg-accent/35 transition-colors cursor-pointer group"
+                >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-medium text-foreground">{sk.name}</span>
+                    <span className="text-xs font-medium text-foreground group-hover:text-violet-200 transition-colors">
+                      {sk.name}
+                    </span>
                     {sk.source && <Badge variant="secondary">{sk.source}</Badge>}
                   </div>
-                  <p className="text-[11px] text-muted-foreground">{sk.description}</p>
-                </div>
+                  {sk.slash_command && (
+                    <div className="font-mono text-[10px] text-sky-300">{sk.slash_command}</div>
+                  )}
+                  <p className="text-[11px] text-muted-foreground line-clamp-2">{sk.description}</p>
+                </button>
               ))}
             </div>
           </section>
+        </div>
+      )}
+
+      {/* SKILL.md Viewer Modal */}
+      {inspectedSkill && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Skill ${inspectedSkill.name}`}
+          onClick={() => dispatch({ type: 'inspect_skill', skillId: null })}
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <BookOpen className="h-4 w-4 text-violet-400 shrink-0" />
+                <span className="text-xs font-semibold text-foreground truncate">{inspectedSkill.name}</span>
+                {inspectedSkill.slash_command && (
+                  <Badge variant="info" className="font-mono text-[10px]">
+                    {inspectedSkill.slash_command}
+                  </Badge>
+                )}
+                {inspectedSkill.source && <Badge variant="secondary">{inspectedSkill.source}</Badge>}
+              </div>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close skill viewer"
+                onClick={() => dispatch({ type: 'inspect_skill', skillId: null })}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {inspectedSkill.description && (
+                <p className="text-xs text-muted-foreground leading-relaxed">{inspectedSkill.description}</p>
+              )}
+              {inspectedSkill.tags && inspectedSkill.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {inspectedSkill.tags.map((tg) => (
+                    <Badge key={tg} variant="outline" className="text-[10px]">
+                      {tg}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              <div className="rounded-xl border border-border bg-background/80 p-3.5">
+                <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  {inspectedSkill.id}/SKILL.md
+                </div>
+                <pre className="font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-foreground/90">
+                  {inspectedSkill.body || 'No SKILL.md instructions body available.'}
+                </pre>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -7,6 +7,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs';
 import { Avatar, Progress, Separator } from './primitives';
 import { Switch } from './switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './select';
+import { SearchableSelect } from './searchable-select';
+import { EffortSlider } from './effort-slider';
 import { DataTable, createDataTableColumnHelper } from './data-table';
 
 const meta: Meta = {
@@ -79,6 +81,7 @@ export const AllPrimitives: StoryObj = {
           <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
             <Switch /> Muted
           </label>
+          <EffortSlider value="high" onChange={() => {}} />
           <div className="w-56 space-y-1">
             <div className="flex justify-between text-[11px] text-muted-foreground">
               <span>Claude quota</span>
@@ -121,6 +124,19 @@ export const AllPrimitives: StoryObj = {
               </SelectItem>
             </SelectContent>
           </Select>
+          <SearchableSelect
+            value="claude-opus-5-6"
+            onValueChange={() => {}}
+            ariaLabel="Sample searchable model select"
+            className="w-full"
+            searchableThreshold={2}
+            options={[
+              { value: 'claude-opus-5-6', label: 'Opus 5.6 (claude-opus-5-6)' },
+              { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6 (claude-sonnet-5-6)' },
+              { value: 'gpt-6.3-astra', label: 'GPT-6.3-Astra' },
+              { value: 'gemini-neon', label: 'Gemini Neon' },
+            ]}
+          />
           <Tabs defaultValue="files">
             <TabsList>
               <TabsTrigger value="files">Files</TabsTrigger>

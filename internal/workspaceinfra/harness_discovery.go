@@ -1,0 +1,799 @@
+package workspaceinfra
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/MartinAndreev/conduit/internal/app/workspace/queries"
+	"github.com/MartinAndreev/conduit/internal/lockscope"
+)
+
+// HarnessInspector discovers installed local CLI harnesses, their real models,
+// supported permission modes, and read-only local session usage telemetry
+// without ever accessing credential files or undocumented host services.
+type HarnessInspector struct {
+	HomeDir func() (string, error)
+	Now     func() time.Time
+
+	mu           sync.Mutex
+	cachedAt     time.Time
+	cachedCatalog []queries.HarnessCatalogItem
+}
+
+func (h *HarnessInspector) home() string {
+	if h.HomeDir != nil {
+		if d, err := h.HomeDir(); err == nil && d != "" {
+			return d
+		}
+	}
+	d, _ := os.UserHomeDir()
+	return d
+}
+
+func (h *HarnessInspector) now() time.Time {
+	if h.Now != nil {
+		return h.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// DiscoverHarnesses returns installed status, real discovered models, and
+// accurate permission modes for Claude, Codex, OpenCode, and Antigravity.
+func (h *HarnessInspector) DiscoverHarnesses(ctx context.Context) ([]queries.HarnessCatalogItem, error) {
+	var cached []queries.HarnessCatalogItem
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if len(h.cachedCatalog) > 0 && h.now().Sub(h.cachedAt) < 45*time.Second {
+			cached = append([]queries.HarnessCatalogItem(nil), h.cachedCatalog...)
+		}
+		return nil
+	})
+	if len(cached) > 0 {
+		return cached, nil
+	}
+
+	home := h.home()
+	items := []queries.HarnessCatalogItem{
+		h.discoverClaude(home),
+		h.discoverCodex(home),
+		h.discoverOpenCode(ctx, home),
+		h.discoverAntigravity(home),
+	}
+
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		h.cachedCatalog = append([]queries.HarnessCatalogItem(nil), items...)
+		h.cachedAt = h.now()
+		return nil
+	})
+	return items, nil
+}
+
+func findExecutable(name string, fallbacks ...string) (string, bool) {
+	if p, err := exec.LookPath(name); err == nil && p != "" {
+		return p, true
+	}
+	for _, candidate := range fallbacks {
+		if candidate == "" {
+			continue
+		}
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogItem {
+	exe, installed := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
+	seen := make(map[string]bool)
+	models := make([]queries.HarnessModelOption, 0, 8)
+	addModel := func(id, label string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		if label == "" {
+			label = id
+		}
+		models = append(models, queries.HarnessModelOption{ID: id, Label: label, ProviderID: "anthropic"})
+	}
+
+	// 1. Read Claude Code's own local model catalog (~/.claude/cache/model-catalog/*-cc.json).
+	if catalogMatches, err := filepath.Glob(filepath.Join(home, ".claude", "cache", "model-catalog", "*-cc.json")); err == nil {
+		sort.Strings(catalogMatches)
+		for _, p := range catalogMatches {
+			raw, rerr := os.ReadFile(p)
+			if rerr != nil || len(raw) > 2*1024*1024 {
+				continue
+			}
+			var doc struct {
+				Catalog struct {
+					Config struct {
+						Models []struct {
+							ID   string `json:"id"`
+							Name string `json:"name"`
+						} `json:"models"`
+					} `json:"config"`
+				} `json:"catalog"`
+			}
+			if json.Unmarshal(raw, &doc) == nil {
+				for _, m := range doc.Catalog.Config.Models {
+					label := m.ID
+					if m.Name != "" && m.Name != m.ID {
+						label = m.Name + " (" + m.ID + ")"
+					}
+					addModel(m.ID, label)
+				}
+			}
+		}
+	}
+
+	// 2. Read configured default model from user-owned ~/.claude/settings.json.
+	if raw, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json")); err == nil && len(raw) < 512*1024 {
+		var cfg struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(raw, &cfg) == nil && cfg.Model != "" {
+			addModel(cfg.Model, cfg.Model+" (configured)")
+		}
+	}
+
+	// 3. Collect recently observed Claude CLI model IDs from local project session logs.
+	for _, m := range scanRecentClaudeModels(home, 8) {
+		addModel(m, m)
+	}
+
+	if len(models) == 0 {
+		for _, fallback := range []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "default"} {
+			addModel(fallback, fallback)
+		}
+	}
+
+	return queries.HarnessCatalogItem{
+		ID:               "claude",
+		Label:            "Claude",
+		Installed:        installed,
+		ExecutablePath:   exe,
+		SupportsReadOnly: false,
+		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
+		PermissionModes: []queries.HarnessPermissionMode{
+			{ID: "plan", Label: "Plan (read-only analysis)", Writable: false},
+			{ID: "acceptEdits", Label: "Accept edits (approval-gated)", Writable: true},
+			{ID: "auto", Label: "Auto (sandboxed tools)", Writable: true},
+		},
+		Models: models,
+	}
+}
+
+func (h *HarnessInspector) discoverCodex(home string) queries.HarnessCatalogItem {
+	exe, installed := findExecutable("codex", filepath.Join(home, ".local", "bin", "codex"))
+	models := make([]queries.HarnessModelOption, 0, 16)
+	seen := make(map[string]bool)
+
+	// Read Codex CLI's own local models_cache.json (public model catalog, zero credentials).
+	if raw, err := os.ReadFile(filepath.Join(home, ".codex", "models_cache.json")); err == nil && len(raw) < 4*1024*1024 {
+		var cache struct {
+			Models []struct {
+				Slug        string `json:"slug"`
+				DisplayName string `json:"display_name"`
+				Visibility  string `json:"visibility"`
+			} `json:"models"`
+		}
+		if json.Unmarshal(raw, &cache) == nil {
+			for _, m := range cache.Models {
+				if m.Slug == "" || seen[m.Slug] {
+					continue
+				}
+				if m.Visibility != "" && m.Visibility != "list" {
+					continue
+				}
+				seen[m.Slug] = true
+				label := m.DisplayName
+				if label == "" {
+					label = m.Slug
+				}
+				models = append(models, queries.HarnessModelOption{
+					ID:         m.Slug,
+					Label:      label,
+					ProviderID: "openai",
+				})
+			}
+		}
+	}
+
+	if len(models) == 0 {
+		for _, fallback := range []string{"gpt-5.3-codex", "gpt-5.2-codex", "o4-mini"} {
+			models = append(models, queries.HarnessModelOption{ID: fallback, Label: fallback, ProviderID: "openai"})
+		}
+	}
+
+	return queries.HarnessCatalogItem{
+		ID:               "codex",
+		Label:            "Codex",
+		Installed:        installed,
+		ExecutablePath:   exe,
+		SupportsReadOnly: true,
+		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
+		PermissionModes: []queries.HarnessPermissionMode{
+			{ID: "read-only", Label: "Read-only sandbox (safe audit)", Writable: false},
+			{ID: "workspace-write", Label: "Workspace write (approval-gated)", Writable: true},
+			{ID: "full-access", Label: "Full access (unrestricted)", Writable: true},
+		},
+		Models: models,
+	}
+}
+
+func (h *HarnessInspector) discoverOpenCode(ctx context.Context, home string) queries.HarnessCatalogItem {
+	exe, installed := findExecutable(
+		"opencode",
+		filepath.Join(home, ".opencode", "bin", "opencode"),
+		filepath.Join(home, ".local", "bin", "opencode"),
+	)
+	models := make([]queries.HarnessModelOption, 0, 160)
+	if installed {
+		runCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		defer cancel()
+		cmd := exec.CommandContext(runCtx, exe, "models")
+		if out, err := cmd.Output(); err == nil {
+			seen := make(map[string]bool)
+			sc := bufio.NewScanner(strings.NewReader(string(out)))
+			for sc.Scan() && len(models) < 500 {
+				line := strings.TrimSpace(sc.Text())
+				if line == "" || strings.HasPrefix(line, "#") || strings.ContainsAny(line, " \t") {
+					continue
+				}
+				if seen[line] {
+					continue
+				}
+				seen[line] = true
+				providerID := ""
+				if parts := strings.SplitN(line, "/", 2); len(parts) == 2 {
+					providerID = parts[0]
+				}
+				models = append(models, queries.HarnessModelOption{
+					ID:         line,
+					Label:      line,
+					ProviderID: providerID,
+				})
+			}
+		}
+	}
+	if len(models) == 0 {
+		models = append(models,
+			queries.HarnessModelOption{ID: "google/gemini-2.5-pro", Label: "google/gemini-2.5-pro", ProviderID: "google"},
+			queries.HarnessModelOption{ID: "deepseek/deepseek-r1", Label: "deepseek/deepseek-r1", ProviderID: "deepseek"},
+		)
+	}
+
+	return queries.HarnessCatalogItem{
+		ID:               "opencode",
+		Label:            "OpenCode",
+		Installed:        installed,
+		ExecutablePath:   exe,
+		SupportsReadOnly: false,
+		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
+		PermissionModes: []queries.HarnessPermissionMode{
+			{ID: "ask", Label: "Ask before write (approval-gated)", Writable: true},
+			{ID: "auto", Label: "Workspace write (auto)", Writable: true},
+		},
+		Models: models,
+	}
+}
+
+func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatalogItem {
+	exe, installed := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
+	models := []queries.HarnessModelOption{
+		{ID: "gemini-neon", Label: "Gemini Neon", ProviderID: "google"},
+		{ID: "gemini-carbon", Label: "Gemini Carbon", ProviderID: "google"},
+		{ID: "gemini-helium", Label: "Gemini Helium", ProviderID: "google"},
+		{ID: "gemini-hydrogen", Label: "Gemini Hydrogen", ProviderID: "google"},
+	}
+	return queries.HarnessCatalogItem{
+		ID:               "antigravity",
+		Label:            "Antigravity",
+		Installed:        installed,
+		ExecutablePath:   exe,
+		SupportsReadOnly: false,
+		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
+		PermissionModes: []queries.HarnessPermissionMode{
+			{ID: "plan", Label: "Plan (read-only)", Writable: false},
+			{ID: "accept-edits", Label: "Accept edits (approval-gated)", Writable: true},
+			{ID: "auto", Label: "Auto (full tools)", Writable: true},
+		},
+		Models: models,
+	}
+}
+
+// ReadLocalHarnessUsage aggregates strictly read-only token usage and rate-limit
+// metadata from user-owned local CLI session logs (~/.claude/projects,
+// ~/.codex/sessions, ~/.local/share/opencode/opencode.db) within [since, until].
+// Never reads auth/credential files or tables.
+func (h *HarnessInspector) ReadLocalHarnessUsage(
+	ctx context.Context,
+	since, until time.Time,
+) ([]queries.HarnessQuotaSummaryView, error) {
+	home := h.home()
+	now := time.Now().UTC()
+	if h.Now != nil {
+		now = h.Now().UTC()
+	}
+	out := make([]queries.HarnessQuotaSummaryView, 0, 4)
+
+	_, claudeInstalled := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
+	if claudeSummary, ok := readClaudeLocalUsage(ctx, home, now, since, until, claudeInstalled); ok {
+		out = append(out, claudeSummary)
+	}
+
+	_, codexInstalled := findExecutable("codex")
+	if codexSummary, ok := readCodexLocalUsage(ctx, home, now, since, until, codexInstalled); ok {
+		out = append(out, codexSummary)
+	}
+
+	_, agyInstalled := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
+	if agyInstalled {
+		ts := now
+		out = append(out, queries.HarnessQuotaSummaryView{
+			HarnessID: "antigravity",
+			Installed: true,
+			Source:    "local_cli",
+			UpdatedAt: &ts,
+		})
+	}
+
+	_, openCodeInstalled := findExecutable("opencode", filepath.Join(home, ".opencode", "bin", "opencode"))
+	if openCodeSummary, ok := readOpenCodeLocalUsage(ctx, home, now, since, until, openCodeInstalled); ok {
+		out = append(out, openCodeSummary)
+	}
+
+	return out, nil
+}
+
+type timedFile struct {
+	path    string
+	modTime time.Time
+}
+
+func collectRecentJSONL(root string, since time.Time, maxFiles int) []string {
+	var files []timedFile
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
+			return nil
+		}
+		info, statErr := d.Info()
+		if statErr != nil {
+			return nil
+		}
+		if !since.IsZero() && info.ModTime().Before(since) {
+			return nil
+		}
+		files = append(files, timedFile{path: p, modTime: info.ModTime()})
+		return nil
+	})
+	sort.Slice(files, func(i, j int) bool { return files[i].modTime.After(files[j].modTime) })
+	if len(files) > maxFiles {
+		files = files[:maxFiles]
+	}
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.path)
+	}
+	return paths
+}
+
+func scanRecentClaudeModels(home string, maxFiles int) []string {
+	paths := collectRecentJSONL(filepath.Join(home, ".claude", "projects"), time.Time{}, maxFiles)
+	seen := make(map[string]bool)
+	var models []string
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			if !strings.Contains(line, `"model"`) {
+				continue
+			}
+			var obj struct {
+				Message struct {
+					Model string `json:"model"`
+				} `json:"message"`
+			}
+			if json.Unmarshal([]byte(line), &obj) == nil {
+				m := strings.TrimSpace(obj.Message.Model)
+				if m != "" && !strings.HasPrefix(m, "<") && !seen[m] {
+					seen[m] = true
+					models = append(models, m)
+				}
+			}
+		}
+		_ = f.Close()
+	}
+	return models
+}
+
+func windowLabelForMinutes(mins int) (string, string) {
+	switch {
+	case mins <= 0:
+		return "primary", "Quota"
+	case mins <= 360:
+		h := mins / 60
+		if h <= 0 {
+			h = 1
+		}
+		return strconv.Itoa(h) + "h", strconv.Itoa(h) + "h"
+	case mins <= 1500:
+		return "24h", "24h"
+	case mins >= 9000 && mins <= 11520:
+		return "weekly", "Weekly"
+	default:
+		days := mins / (60 * 24)
+		if days >= 1 {
+			return strconv.Itoa(days) + "d", strconv.Itoa(days) + "d"
+		}
+		return strconv.Itoa(mins) + "m", strconv.Itoa(mins) + "m"
+	}
+}
+
+func readClaudeLocalUsage(ctx context.Context, home string, now, since, until time.Time, installed bool) (queries.HarnessQuotaSummaryView, bool) {
+	scanSince := since
+	weekAgo := now.Add(-7 * 24 * time.Hour)
+	fiveHoursAgo := now.Add(-5 * time.Hour)
+	if weekAgo.Before(scanSince) {
+		scanSince = weekAgo
+	}
+
+	paths := collectRecentJSONL(filepath.Join(home, ".claude", "projects"), scanSince, 60)
+	tsNow := now
+	summary := queries.HarnessQuotaSummaryView{
+		HarnessID: "claude",
+		Installed: installed,
+		Source:    "local_cli",
+		UpdatedAt: &tsNow,
+	}
+	win5h := queries.HarnessQuotaWindowView{ID: "5h", Label: "5h", WindowMinutes: 300}
+	winWeek := queries.HarnessQuotaWindowView{ID: "weekly", Label: "Weekly", WindowMinutes: 10080}
+
+	for _, p := range paths {
+		if ctx.Err() != nil {
+			break
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			if !strings.Contains(line, `"usage"`) || !strings.Contains(line, `"input_tokens"`) {
+				continue
+			}
+			var obj struct {
+				Timestamp string `json:"timestamp"`
+				Message   struct {
+					Usage *struct {
+						InputTokens              int64 `json:"input_tokens"`
+						OutputTokens             int64 `json:"output_tokens"`
+						CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+						CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+					} `json:"usage"`
+				} `json:"message"`
+			}
+			if json.Unmarshal([]byte(line), &obj) != nil || obj.Message.Usage == nil {
+				continue
+			}
+			u := obj.Message.Usage
+			ts, tsErr := time.Parse(time.RFC3339Nano, obj.Timestamp)
+			if tsErr == nil {
+				if !ts.Before(fiveHoursAgo) && !ts.After(now.Add(time.Minute)) {
+					win5h.EventCount++
+					win5h.InputTokens += u.InputTokens
+					win5h.OutputTokens += u.OutputTokens
+					win5h.CacheTokens += u.CacheReadInputTokens + u.CacheCreationInputTokens
+				}
+				if !ts.Before(weekAgo) && !ts.After(now.Add(time.Minute)) {
+					winWeek.EventCount++
+					winWeek.InputTokens += u.InputTokens
+					winWeek.OutputTokens += u.OutputTokens
+					winWeek.CacheTokens += u.CacheReadInputTokens + u.CacheCreationInputTokens
+				}
+				if ts.Before(since) || ts.After(until) {
+					continue
+				}
+			}
+			summary.EventCount++
+			summary.InputTokens += u.InputTokens
+			summary.OutputTokens += u.OutputTokens
+			summary.CacheReadTokens += u.CacheReadInputTokens
+			summary.CacheWriteTokens += u.CacheCreationInputTokens
+		}
+		_ = f.Close()
+	}
+	summary.Windows = []queries.HarnessQuotaWindowView{win5h, winWeek}
+	return summary, installed || summary.EventCount > 0 || winWeek.EventCount > 0
+}
+
+func readCodexLocalUsage(ctx context.Context, home string, now, since, until time.Time, installed bool) (queries.HarnessQuotaSummaryView, bool) {
+	scanSince := since
+	weekAgo := now.Add(-7 * 24 * time.Hour)
+	fiveHoursAgo := now.Add(-5 * time.Hour)
+	if weekAgo.Before(scanSince) {
+		scanSince = weekAgo
+	}
+
+	paths := collectRecentJSONL(filepath.Join(home, ".codex", "sessions"), scanSince, 50)
+	if len(paths) == 0 {
+		// Fall back to the most recent rollout files just for live rate_limits snapshot.
+		paths = collectRecentJSONL(filepath.Join(home, ".codex", "sessions"), time.Time{}, 3)
+	}
+
+	tsNow := now
+	summary := queries.HarnessQuotaSummaryView{
+		HarnessID: "codex",
+		Installed: installed,
+		Source:    "local_cli",
+		UpdatedAt: &tsNow,
+	}
+
+	type codexBucket struct {
+		UsedPercent   float64 `json:"used_percent"`
+		WindowMinutes int     `json:"window_minutes"`
+		ResetsAt      int64   `json:"resets_at"`
+	}
+
+	var latestRateLimitTS time.Time
+	var latestPrimary *codexBucket
+	var latestSecondary *codexBucket
+	hasRateLimit := false
+
+	win5h := queries.HarnessQuotaWindowView{ID: "5h", Label: "5h", WindowMinutes: 300}
+	winWeek := queries.HarnessQuotaWindowView{ID: "weekly", Label: "Weekly", WindowMinutes: 10080}
+
+	for _, p := range paths {
+		if ctx.Err() != nil {
+			break
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			if !strings.Contains(line, `"token_count"`) {
+				continue
+			}
+			var obj struct {
+				Timestamp string `json:"timestamp"`
+				Type      string `json:"type"`
+				Payload   struct {
+					Type string `json:"type"`
+					Info *struct {
+						LastTokenUsage *struct {
+							InputTokens           int64 `json:"input_tokens"`
+							CachedInputTokens     int64 `json:"cached_input_tokens"`
+							CacheWriteInputTokens int64 `json:"cache_write_input_tokens"`
+							OutputTokens          int64 `json:"output_tokens"`
+						} `json:"last_token_usage"`
+					} `json:"info"`
+					RateLimits *struct {
+						PlanType  string       `json:"plan_type"`
+						Primary   *codexBucket `json:"primary"`
+						Secondary *codexBucket `json:"secondary"`
+						Credits   *struct {
+							HasCredits bool   `json:"has_credits"`
+							Balance    string `json:"balance"`
+						} `json:"credits"`
+					} `json:"rate_limits"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal([]byte(line), &obj) != nil || obj.Payload.Type != "token_count" {
+				continue
+			}
+			ts, tsErr := time.Parse(time.RFC3339Nano, obj.Timestamp)
+			if obj.Payload.RateLimits != nil && (tsErr != nil || ts.After(latestRateLimitTS)) {
+				if tsErr == nil {
+					latestRateLimitTS = ts
+					snapTS := ts.UTC()
+					summary.UpdatedAt = &snapTS
+				}
+				if obj.Payload.RateLimits.PlanType != "" {
+					summary.PlanType = obj.Payload.RateLimits.PlanType
+				}
+				if obj.Payload.RateLimits.Primary != nil {
+					cp := *obj.Payload.RateLimits.Primary
+					latestPrimary = &cp
+					hasRateLimit = true
+				}
+				if obj.Payload.RateLimits.Secondary != nil {
+					cp := *obj.Payload.RateLimits.Secondary
+					latestSecondary = &cp
+					hasRateLimit = true
+				}
+				if obj.Payload.RateLimits.Credits != nil && obj.Payload.RateLimits.Credits.Balance != "" {
+					if bal, perr := strconv.ParseFloat(obj.Payload.RateLimits.Credits.Balance, 64); perr == nil {
+						summary.CreditsBalance = &bal
+					}
+				}
+			}
+			if obj.Payload.Info != nil && obj.Payload.Info.LastTokenUsage != nil {
+				u := obj.Payload.Info.LastTokenUsage
+				if tsErr == nil {
+					if !ts.Before(fiveHoursAgo) && !ts.After(now.Add(time.Minute)) {
+						win5h.EventCount++
+						win5h.InputTokens += u.InputTokens
+						win5h.OutputTokens += u.OutputTokens
+						win5h.CacheTokens += u.CachedInputTokens + u.CacheWriteInputTokens
+					}
+					if !ts.Before(weekAgo) && !ts.After(now.Add(time.Minute)) {
+						winWeek.EventCount++
+						winWeek.InputTokens += u.InputTokens
+						winWeek.OutputTokens += u.OutputTokens
+						winWeek.CacheTokens += u.CachedInputTokens + u.CacheWriteInputTokens
+					}
+				}
+				if tsErr == nil && (ts.Before(since) || ts.After(until)) {
+					continue
+				}
+				summary.EventCount++
+				summary.InputTokens += u.InputTokens
+				summary.OutputTokens += u.OutputTokens
+				summary.CacheReadTokens += u.CachedInputTokens
+				summary.CacheWriteTokens += u.CacheWriteInputTokens
+			}
+		}
+		_ = f.Close()
+	}
+
+	var windows []queries.HarnessQuotaWindowView
+	appendCodexBucket := func(b *codexBucket) {
+		if b == nil {
+			return
+		}
+		id, label := windowLabelForMinutes(b.WindowMinutes)
+		pct := b.UsedPercent
+		w := queries.HarnessQuotaWindowView{
+			ID:            id,
+			Label:         label,
+			WindowMinutes: b.WindowMinutes,
+			UsedPercent:   &pct,
+		}
+		if b.ResetsAt > 0 {
+			rt := time.Unix(b.ResetsAt, 0).UTC()
+			w.ResetsAt = &rt
+		}
+		if id == "5h" {
+			w.EventCount = win5h.EventCount
+			w.InputTokens = win5h.InputTokens
+			w.OutputTokens = win5h.OutputTokens
+			w.CacheTokens = win5h.CacheTokens
+		} else if id == "weekly" {
+			w.EventCount = winWeek.EventCount
+			w.InputTokens = winWeek.InputTokens
+			w.OutputTokens = winWeek.OutputTokens
+			w.CacheTokens = winWeek.CacheTokens
+		}
+		windows = append(windows, w)
+	}
+	appendCodexBucket(latestPrimary)
+	appendCodexBucket(latestSecondary)
+
+	// Prefer the longer (Weekly) bucket as headline summary % when both exist, else Primary.
+	headline := latestPrimary
+	if latestSecondary != nil && (headline == nil || latestSecondary.WindowMinutes > headline.WindowMinutes) {
+		headline = latestSecondary
+	}
+	if headline != nil {
+		pct := headline.UsedPercent
+		summary.UsedPercent = &pct
+		if headline.ResetsAt > 0 {
+			rt := time.Unix(headline.ResetsAt, 0).UTC()
+			summary.PrimaryResetsAt = &rt
+		}
+	}
+	if len(windows) == 0 {
+		windows = []queries.HarnessQuotaWindowView{win5h, winWeek}
+	}
+	summary.Windows = windows
+	return summary, installed || summary.EventCount > 0 || hasRateLimit
+}
+
+func readOpenCodeLocalUsage(ctx context.Context, home string, now, since, until time.Time, installed bool) (queries.HarnessQuotaSummaryView, bool) {
+	tsNow := now
+	summary := queries.HarnessQuotaSummaryView{
+		HarnessID: "opencode",
+		Installed: installed,
+		Source:    "local_cli",
+		UpdatedAt: &tsNow,
+	}
+
+	dbPath := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return summary, installed
+	}
+	sqliteBin, err := exec.LookPath("sqlite3")
+	if err != nil {
+		return summary, installed
+	}
+
+	sinceMS := since.UnixMilli()
+	untilMS := until.UnixMilli()
+	fiveH := now.Add(-5 * time.Hour).UnixMilli()
+	week := now.Add(-7 * 24 * time.Hour).UnixMilli()
+	minMS := sinceMS
+	if week < minMS {
+		minMS = week
+	}
+
+	// Strictly read-only aggregate on session_message token counters; never queries
+	// account, credential, or env_secret tables.
+	sql := "SELECT " +
+		"SUM(CASE WHEN time_created >= " + strconv.FormatInt(sinceMS, 10) + " AND time_created <= " + strconv.FormatInt(untilMS, 10) + " THEN 1 ELSE 0 END) AS ev_win, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(sinceMS, 10) + " AND time_created <= " + strconv.FormatInt(untilMS, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.input') AS INTEGER),0) ELSE 0 END),0) AS in_win, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(sinceMS, 10) + " AND time_created <= " + strconv.FormatInt(untilMS, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.output') AS INTEGER),0) + COALESCE(CAST(json_extract(data,'$.tokens.reasoning') AS INTEGER),0) ELSE 0 END),0) AS out_win, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(sinceMS, 10) + " AND time_created <= " + strconv.FormatInt(untilMS, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.cache.read') AS INTEGER),0) ELSE 0 END),0) AS cr_win, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(sinceMS, 10) + " AND time_created <= " + strconv.FormatInt(untilMS, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.cache.write') AS INTEGER),0) ELSE 0 END),0) AS cw_win, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(sinceMS, 10) + " AND time_created <= " + strconv.FormatInt(untilMS, 10) + " THEN COALESCE(CAST(json_extract(data,'$.cost') AS REAL),0) ELSE 0 END),0) AS cost_usd, " +
+		"SUM(CASE WHEN time_created >= " + strconv.FormatInt(fiveH, 10) + " THEN 1 ELSE 0 END) AS ev_5h, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(fiveH, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.input') AS INTEGER),0) ELSE 0 END),0) AS in_5h, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(fiveH, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.output') AS INTEGER),0) + COALESCE(CAST(json_extract(data,'$.tokens.reasoning') AS INTEGER),0) ELSE 0 END),0) AS out_5h, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(fiveH, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.cache.read') AS INTEGER),0) ELSE 0 END),0) AS c_5h, " +
+		"SUM(CASE WHEN time_created >= " + strconv.FormatInt(week, 10) + " THEN 1 ELSE 0 END) AS ev_wk, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(week, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.input') AS INTEGER),0) ELSE 0 END),0) AS in_wk, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(week, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.output') AS INTEGER),0) + COALESCE(CAST(json_extract(data,'$.tokens.reasoning') AS INTEGER),0) ELSE 0 END),0) AS out_wk, " +
+		"COALESCE(SUM(CASE WHEN time_created >= " + strconv.FormatInt(week, 10) + " THEN COALESCE(CAST(json_extract(data,'$.tokens.cache.read') AS INTEGER),0) ELSE 0 END),0) AS c_wk " +
+		"FROM session_message WHERE time_created >= " + strconv.FormatInt(minMS, 10) + " AND json_extract(data,'$.tokens') IS NOT NULL;"
+
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(qctx, sqliteBin, "-readonly", "-json", dbPath, sql).Output()
+	if err != nil {
+		return summary, installed
+	}
+	var rows []struct {
+		EvWin   int64   `json:"ev_win"`
+		InWin   int64   `json:"in_win"`
+		OutWin  int64   `json:"out_win"`
+		CRWin   int64   `json:"cr_win"`
+		CWWin   int64   `json:"cw_win"`
+		CostUSD float64 `json:"cost_usd"`
+		Ev5h    int64   `json:"ev_5h"`
+		In5h    int64   `json:"in_5h"`
+		Out5h   int64   `json:"out_5h"`
+		C5h     int64   `json:"c_5h"`
+		EvWk    int64   `json:"ev_wk"`
+		InWk    int64   `json:"in_wk"`
+		OutWk   int64   `json:"out_wk"`
+		CWk     int64   `json:"c_wk"`
+	}
+	if json.Unmarshal(out, &rows) == nil && len(rows) > 0 {
+		r := rows[0]
+		summary.EventCount = r.EvWin
+		summary.InputTokens = r.InWin
+		summary.OutputTokens = r.OutWin
+		summary.CacheReadTokens = r.CRWin
+		summary.CacheWriteTokens = r.CWWin
+		summary.CostMicroUSD = int64(r.CostUSD * 1_000_000)
+		summary.Windows = []queries.HarnessQuotaWindowView{
+			{ID: "5h", Label: "5h", WindowMinutes: 300, EventCount: r.Ev5h, InputTokens: r.In5h, OutputTokens: r.Out5h, CacheTokens: r.C5h},
+			{ID: "weekly", Label: "Weekly", WindowMinutes: 10080, EventCount: r.EvWk, InputTokens: r.InWk, OutputTokens: r.OutWk, CacheTokens: r.CWk},
+		}
+	}
+	return summary, installed || summary.EventCount > 0
+}

@@ -7,12 +7,14 @@ export interface BotHomeState {
   subTab: BotHomeSubTab;
   soulDraft: string;
   memoryDraft: string;
+  inspectSkillId: string | null;
 }
 
 export type BotHomeAction =
   | { type: 'set_sub_tab'; tab: BotHomeSubTab }
   | { type: 'set_soul_draft'; value: string }
-  | { type: 'set_memory_draft'; value: string };
+  | { type: 'set_memory_draft'; value: string }
+  | { type: 'inspect_skill'; skillId: string | null };
 
 export function botHomeReducer(state: BotHomeState, action: BotHomeAction): BotHomeState {
   switch (action.type) {
@@ -22,6 +24,8 @@ export function botHomeReducer(state: BotHomeState, action: BotHomeAction): BotH
       return { ...state, soulDraft: action.value };
     case 'set_memory_draft':
       return { ...state, memoryDraft: action.value };
+    case 'inspect_skill':
+      return { ...state, inspectSkillId: action.skillId };
     default:
       return state;
   }
@@ -36,6 +40,7 @@ export function useBotHomeState(
     subTab: initialSubTab,
     soulDraft: bot.soul,
     memoryDraft: memoryDoc?.content ?? '',
+    inspectSkillId: null,
   });
 
   useEffect(() => {

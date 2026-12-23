@@ -14,7 +14,6 @@ import {
 import { Avatar } from '@/components/ui/primitives';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { HarnessQuotaBar } from './HarnessQuotaBar';
 import { useSidebarState } from '@/hooks/useSidebarState';
 import { cn } from '@/lib/utils';
 import { t } from '@/lib/i18n';
@@ -71,10 +70,6 @@ export function Sidebar({
   onSelectBot,
   onCreateThread,
   onManageBots,
-  quota,
-  quotaWindow,
-  onChangeQuotaWindow,
-  onRefreshQuota,
   locale,
 }: SidebarProps) {
   const { state, dispatch, query: q, filteredBots, filteredProjects } = useSidebarState(
@@ -359,15 +354,6 @@ export function Sidebar({
           </div>
         </section>
       </div>
-
-      {/* Footer Harness Quota Bar */}
-      <HarnessQuotaBar
-        quota={quota}
-        windowKind={quotaWindow}
-        onChangeWindow={onChangeQuotaWindow}
-        onRefresh={onRefreshQuota}
-        locale={locale}
-      />
     </aside>
   );
 }

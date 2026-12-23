@@ -78,3 +78,38 @@ func TestEmbeddedReactSPAAndLocalAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestSameOriginDaemonProxyInjectsBearerAndStripsOrigin(t *testing.T) {
+	var gotAuth, gotOrigin string
+	daemonStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotOrigin = r.Header.Get("Origin")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"state":"running"}`))
+	}))
+	defer daemonStub.Close()
+
+	h := Handler(i18n.English, WithBootstrapFunc(func() BootstrapConfig {
+		return BootstrapConfig{
+			HTTPURL:   daemonStub.URL,
+			AuthToken: "secret-loopback-token",
+			Locale:    i18n.English,
+			Mode:      "wails",
+		}
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	req.Header.Set("Origin", "null")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected proxied 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if gotAuth != "Bearer secret-loopback-token" {
+		t.Fatalf("expected injected Bearer header, got %q", gotAuth)
+	}
+	if gotOrigin != "" {
+		t.Fatalf("expected Origin header stripped by local proxy, got %q", gotOrigin)
+	}
+}

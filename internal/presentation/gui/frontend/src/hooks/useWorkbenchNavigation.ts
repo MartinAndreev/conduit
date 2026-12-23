@@ -48,7 +48,7 @@ export const initialWorkbenchNavState: WorkbenchNavState = {
   wsState: 'connecting',
   wsCursor: 0,
   railSection: 'workspace',
-  quotaWindow: 'day',
+  quotaWindow: 'month',
   activeSelection: { kind: 'thread', projectId: '', threadId: '' },
   botSubTab: 'home_chat',
   chatMode: 'group',

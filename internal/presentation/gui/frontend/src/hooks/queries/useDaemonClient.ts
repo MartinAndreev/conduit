@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DaemonClient } from '@/lib/daemon';
 import { DaemonEventStream } from '@/lib/ws';
-import type { DaemonBootstrapConfig, WSConnectionState } from '@/lib/types';
+import type { DaemonBootstrapConfig, DaemonEnvelope, WSConnectionState } from '@/lib/types';
 import { daemonKeys } from './keys';
 
 declare global {
@@ -11,9 +11,14 @@ declare global {
       main?: {
         App?: {
           DaemonBootstrap?: () => Promise<DaemonBootstrapConfig>;
+          WSState?: () => Promise<string>;
+          ReconnectWS?: () => Promise<void>;
           Start?: () => Promise<unknown>;
         };
       };
+    };
+    runtime?: {
+      EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
     };
   }
 }
@@ -61,12 +66,52 @@ export function useDaemonEventSync(
   const queryClient = useQueryClient();
   const streamRef = useRef<DaemonEventStream | null>(null);
 
+  const handleEnvelope = useCallback(
+    (env: DaemonEnvelope) => {
+      if (env.cursor > 0) onCursorChange(env.cursor);
+      if (env.kind === 'stream.resync_required') {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.all });
+        return;
+      }
+      if (env.kind.startsWith('chat.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'bot-home'] });
+      } else if (env.kind.startsWith('approval.') || env.kind.startsWith('notification.')) {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.approvals() });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.notifications() });
+      } else if (env.kind.startsWith('workbench.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
+      } else if (
+        env.kind.startsWith('projects.') ||
+        env.kind.startsWith('thread.') ||
+        env.kind.startsWith('worktree.') ||
+        env.kind.startsWith('bots.')
+      ) {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.bots() });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'threads'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'worktrees'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'prs'] });
+      }
+    },
+    [onCursorChange, queryClient],
+  );
+
+  const hasWailsBridge =
+    typeof window !== 'undefined' &&
+    Boolean(window.runtime?.EventsOn) &&
+    Boolean(window.go?.main?.App?.WSState);
+
   const reconnect = useCallback(() => {
+    if (hasWailsBridge && window.go?.main?.App?.ReconnectWS) {
+      void window.go.main.App.ReconnectWS();
+      return;
+    }
     if (!client) return;
     streamRef.current?.stop();
     const stream = new DaemonEventStream(
       {
-        baseURL: client.baseURL,
+        baseURL: client.wsBaseURL || client.baseURL,
         issueTicket: () => client.commands.issueWSTicket(),
       },
       {
@@ -74,41 +119,43 @@ export function useDaemonEventSync(
         onResyncRequired: () => {
           void queryClient.invalidateQueries({ queryKey: daemonKeys.all });
         },
-        onEvent: (env) => {
-          if (env.cursor > 0) onCursorChange(env.cursor);
-          if (env.kind.startsWith('chat.')) {
-            void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
-            void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'bot-home'] });
-          } else if (env.kind.startsWith('approval.') || env.kind.startsWith('notification.')) {
-            void queryClient.invalidateQueries({ queryKey: daemonKeys.approvals() });
-            void queryClient.invalidateQueries({ queryKey: daemonKeys.notifications() });
-          } else if (env.kind.startsWith('workbench.')) {
-            void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
-          } else if (
-            env.kind.startsWith('projects.') ||
-            env.kind.startsWith('thread.') ||
-            env.kind.startsWith('worktree.') ||
-            env.kind.startsWith('bots.')
-          ) {
-            void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
-            void queryClient.invalidateQueries({ queryKey: daemonKeys.bots() });
-            void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'threads'] });
-            void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'worktrees'] });
-            void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'prs'] });
-          }
-        },
+        onEvent: handleEnvelope,
       },
     );
     streamRef.current = stream;
     stream.start();
-  }, [client, onCursorChange, onStateChange, queryClient]);
+  }, [client, handleEnvelope, hasWailsBridge, onStateChange, queryClient]);
 
   useEffect(() => {
+    if (hasWailsBridge && window.runtime?.EventsOn) {
+      // Subscribe to native Go Wails WS bridge events (bypasses WKWebView WS quirks).
+      const unsubState = window.runtime.EventsOn('daemon:ws_state', (raw: unknown) => {
+        if (raw === 'connected' || raw === 'connecting' || raw === 'reconnecting' || raw === 'disconnected') {
+          onStateChange(raw);
+        }
+      });
+      const unsubEvent = window.runtime.EventsOn('daemon:event', (raw: unknown) => {
+        if (raw && typeof raw === 'object' && 'kind' in raw) {
+          handleEnvelope(raw as DaemonEnvelope);
+        }
+      });
+      // Read current state immediately so we never miss an early "connected" event.
+      void window.go?.main?.App?.WSState?.().then((st) => {
+        if (st === 'connected' || st === 'connecting' || st === 'reconnecting' || st === 'disconnected') {
+          onStateChange(st);
+        }
+      });
+      return () => {
+        unsubState?.();
+        unsubEvent?.();
+      };
+    }
+
     reconnect();
     return () => {
       streamRef.current?.stop();
     };
-  }, [reconnect]);
+  }, [handleEnvelope, hasWailsBridge, onStateChange, reconnect]);
 
   return { reconnect };
 }
