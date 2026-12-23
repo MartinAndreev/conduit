@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/MartinAndreev/conduit/internal/harnesses/codex/rules"
 	"io"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/eventstream"
@@ -284,6 +287,8 @@ type nativeInput struct {
 	Path string `json:"path,omitempty"`
 }
 
+const maxCodexInlineFileBytes = 64 * 1024
+
 func codexInputs(parts []provider.InputPart) ([]nativeInput, error) {
 	result := make([]nativeInput, 0, len(parts))
 	for _, part := range parts {
@@ -291,23 +296,39 @@ func codexInputs(parts []provider.InputPart) ([]nativeInput, error) {
 		case provider.InputInstruction, provider.InputContext:
 			result = append(result, nativeInput{Type: "text", Text: part.Text})
 		case provider.InputArtifactRef:
-			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(part.MediaType)), "image/") {
-				return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text and image/* inputs are supported by codex adapter")
-			}
 			localPath := strings.TrimSpace(part.URI)
 			if strings.HasPrefix(localPath, "file://") {
 				u, err := url.Parse(localPath)
 				if err != nil || u.Path == "" {
-					return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "invalid image attachment file URI")
+					return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "invalid attachment file URI")
 				}
 				localPath = u.Path
 			}
 			if localPath == "" {
-				return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, nil, "image attachment path is empty")
+				return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, nil, "attachment path is empty")
 			}
-			result = append(result, nativeInput{Type: "localImage", Path: localPath})
+			mediaType := strings.ToLower(strings.TrimSpace(part.MediaType))
+			if strings.HasPrefix(mediaType, "image/") {
+				result = append(result, nativeInput{Type: "localImage", Path: localPath})
+				continue
+			}
+			if f, err := os.Open(localPath); err == nil {
+				raw, readErr := io.ReadAll(io.LimitReader(f, maxCodexInlineFileBytes+1))
+				_ = f.Close()
+				if readErr == nil && len(raw) > 0 && len(raw) <= maxCodexInlineFileBytes && utf8.Valid(raw) {
+					result = append(result, nativeInput{
+						Type: "text",
+						Text: fmt.Sprintf("<<<CONDUIT_FILE path=%q media_type=%q>>>\n%s\n<<<END_CONDUIT_FILE>>>", localPath, mediaType, string(raw)),
+					})
+					continue
+				}
+			}
+			result = append(result, nativeInput{
+				Type: "text",
+				Text: fmt.Sprintf("[Attached file: %s (media_type=%s)]", localPath, mediaType),
+			})
 		default:
-			return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and image/* inputs are supported")
+			return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and file/image inputs are supported")
 		}
 	}
 	return result, nil

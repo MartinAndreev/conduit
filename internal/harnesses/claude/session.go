@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/claude/rules"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
@@ -402,7 +404,10 @@ type claudeContentBlock struct {
 	Source *claudeImageSource `json:"source,omitempty"`
 }
 
-const maxClaudeImageBytes = 10 * 1024 * 1024
+const (
+	maxClaudeImageBytes      = 10 * 1024 * 1024
+	maxClaudeInlineFileBytes = 64 * 1024
+)
 
 func (s *session) userMessage(content any, uuid, priority string) nativeUserMessage {
 	message := nativeUserMessage{Type: "user", SessionID: s.nativeSession, UUID: uuid, Priority: priority}
@@ -412,23 +417,24 @@ func (s *session) userMessage(content any, uuid, priority string) nativeUserMess
 }
 
 // messageContent returns a plain string for text-only turns (preserving exact
-// legacy wire shape) and Anthropic content blocks when image attachments are present.
+// legacy wire shape) and Anthropic content blocks when image, PDF, or file
+// attachments are present.
 func messageContent(operation provider.Operation, parts []provider.InputPart) (any, error) {
-	hasImage := false
+	hasArtifact := false
 	for _, part := range parts {
-		if part.Kind == provider.InputArtifactRef && strings.HasPrefix(strings.ToLower(strings.TrimSpace(part.MediaType)), "image/") {
-			hasImage = true
+		if part.Kind == provider.InputArtifactRef {
+			hasArtifact = true
 			break
 		}
 	}
-	if !hasImage {
+	if !hasArtifact {
 		values := make([]string, 0, len(parts))
 		for _, part := range parts {
 			switch part.Kind {
 			case provider.InputInstruction, provider.InputContext:
 				values = append(values, part.Text)
 			default:
-				return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and image/* attachment inputs are supported")
+				return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and file/image attachment inputs are supported")
 			}
 		}
 		return strings.Join(values, "\n\n"), nil
@@ -443,21 +449,55 @@ func messageContent(operation provider.Operation, parts []provider.InputPart) (a
 			}
 		case provider.InputArtifactRef:
 			mediaType := strings.ToLower(strings.TrimSpace(part.MediaType))
-			if !strings.HasPrefix(mediaType, "image/") {
-				return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only image/* artifact references are supported by claude adapter")
+			if semi := strings.IndexByte(mediaType, ';'); semi >= 0 {
+				mediaType = strings.TrimSpace(mediaType[:semi])
 			}
-			raw, err := readLocalImageURI(part.URI, maxClaudeImageBytes)
-			if err != nil {
-				return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "could not read image attachment for claude turn")
+			localPath, pathErr := localPathFromFileURI(part.URI)
+			if pathErr != nil {
+				return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, pathErr, "invalid attachment URI for claude turn")
 			}
-			blocks = append(blocks, claudeContentBlock{
-				Type: "image",
-				Source: &claudeImageSource{
-					Type:      "base64",
-					MediaType: mediaType,
-					Data:      base64.StdEncoding.EncodeToString(raw),
-				},
-			})
+			switch {
+			case strings.HasPrefix(mediaType, "image/"):
+				raw, err := readLocalFileBounded(localPath, maxClaudeImageBytes)
+				if err != nil {
+					return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "could not read image attachment for claude turn")
+				}
+				blocks = append(blocks, claudeContentBlock{
+					Type: "image",
+					Source: &claudeImageSource{
+						Type:      "base64",
+						MediaType: mediaType,
+						Data:      base64.StdEncoding.EncodeToString(raw),
+					},
+				})
+			case mediaType == "application/pdf" || strings.HasSuffix(strings.ToLower(localPath), ".pdf"):
+				raw, err := readLocalFileBounded(localPath, maxClaudeImageBytes)
+				if err != nil {
+					return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "could not read PDF attachment for claude turn")
+				}
+				blocks = append(blocks, claudeContentBlock{
+					Type: "document",
+					Source: &claudeImageSource{
+						Type:      "base64",
+						MediaType: "application/pdf",
+						Data:      base64.StdEncoding.EncodeToString(raw),
+					},
+				})
+			default:
+				// Embed bounded UTF-8 text files (e.g. .md, .txt, .json, code) directly,
+				// and pass a structured file path reference for larger or binary files.
+				if raw, err := readLocalFileBounded(localPath, maxClaudeInlineFileBytes); err == nil && utf8.Valid(raw) {
+					blocks = append(blocks, claudeContentBlock{
+						Type: "text",
+						Text: fmt.Sprintf("<<<CONDUIT_FILE path=%q media_type=%q>>>\n%s\n<<<END_CONDUIT_FILE>>>", localPath, mediaType, string(raw)),
+					})
+				} else {
+					blocks = append(blocks, claudeContentBlock{
+						Type: "text",
+						Text: fmt.Sprintf("[Attached file: %s (media_type=%s)]", localPath, mediaType),
+					})
+				}
+			}
 		default:
 			return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "unsupported input part kind")
 		}
@@ -465,11 +505,7 @@ func messageContent(operation provider.Operation, parts []provider.InputPart) (a
 	return blocks, nil
 }
 
-func readLocalImageURI(rawURI string, maxBytes int64) ([]byte, error) {
-	localPath, err := localPathFromFileURI(rawURI)
-	if err != nil {
-		return nil, err
-	}
+func readLocalFileBounded(localPath string, maxBytes int64) ([]byte, error) {
 	f, err := os.Open(localPath)
 	if err != nil {
 		return nil, err
@@ -480,10 +516,10 @@ func readLocalImageURI(rawURI string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, errors.New("image attachment exceeds 10 MiB limit")
+		return nil, errors.New("attachment exceeds size limit")
 	}
 	if len(data) == 0 {
-		return nil, errors.New("image attachment is empty")
+		return nil, errors.New("attachment is empty")
 	}
 	return data, nil
 }

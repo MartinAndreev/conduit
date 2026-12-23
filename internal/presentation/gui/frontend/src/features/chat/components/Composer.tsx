@@ -289,10 +289,15 @@ export function Composer({
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               className="hidden"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file && onAttachFile) onAttachFile(file);
+                const files = Array.from(e.target.files ?? []);
+                if (onAttachFile) {
+                  for (const file of files) {
+                    onAttachFile(file);
+                  }
+                }
                 e.target.value = '';
               }}
             />

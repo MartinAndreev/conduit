@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
-func TestClaudeImageAttachmentEncoding(t *testing.T) {
+func TestClaudeImagePDFAndMarkdownAttachmentEncoding(t *testing.T) {
 	caps := claudeCapabilities(provider.ModelSelection{}, "", time.Now())
 	if got := caps.SupportFor(provider.CapabilityInputImage); got != provider.SupportSupported {
 		t.Fatalf("expected CapabilityInputImage supported, got %s", got)
@@ -28,31 +29,46 @@ func TestClaudeImageAttachmentEncoding(t *testing.T) {
 		t.Fatalf("expected plain string 'hello', got %T %#v", textOnly, textOnly)
 	}
 
-	// Image attachment produces Anthropic base64 content blocks.
-	imgPath := filepath.Join(t.TempDir(), "shot.png")
-	rawBytes := []byte("\x89PNG\r\n\x1a\nconduit-img")
-	if err := os.WriteFile(imgPath, rawBytes, 0o600); err != nil {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "shot.png")
+	rawImg := []byte("\x89PNG\r\n\x1a\nconduit-img")
+	if err := os.WriteFile(imgPath, rawImg, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	pdfPath := filepath.Join(dir, "spec.pdf")
+	rawPDF := []byte("%PDF-1.4\n%conduit-pdf")
+	if err := os.WriteFile(pdfPath, rawPDF, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mdPath := filepath.Join(dir, "notes.md")
+	if err := os.WriteFile(mdPath, []byte("# Architecture\n\nUse CQRS."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	content, err := messageContent(provider.OperationStartTurn, []provider.InputPart{
-		{Kind: provider.InputInstruction, Text: "inspect button"},
+		{Kind: provider.InputInstruction, Text: "review these attachments"},
 		{Kind: provider.InputArtifactRef, URI: "file://" + imgPath, MediaType: "image/png"},
+		{Kind: provider.InputArtifactRef, URI: "file://" + pdfPath, MediaType: "application/pdf"},
+		{Kind: provider.InputArtifactRef, URI: "file://" + mdPath, MediaType: "text/markdown"},
 	})
 	if err != nil {
-		t.Fatalf("image messageContent: %v", err)
+		t.Fatalf("multimodal messageContent: %v", err)
 	}
 	blocks, ok := content.([]claudeContentBlock)
-	if !ok || len(blocks) != 2 {
-		t.Fatalf("expected 2 claude content blocks, got %T %#v", content, content)
+	if !ok || len(blocks) != 4 {
+		t.Fatalf("expected 4 claude content blocks, got %T %#v", content, content)
 	}
-	if blocks[0].Type != "text" || blocks[0].Text != "inspect button" {
+	if blocks[0].Type != "text" || blocks[0].Text != "review these attachments" {
 		t.Fatalf("unexpected text block: %+v", blocks[0])
 	}
-	if blocks[1].Type != "image" || blocks[1].Source == nil ||
-		blocks[1].Source.Type != "base64" ||
-		blocks[1].Source.MediaType != "image/png" ||
-		blocks[1].Source.Data != base64.StdEncoding.EncodeToString(rawBytes) {
+	if blocks[1].Type != "image" || blocks[1].Source == nil || blocks[1].Source.Data != base64.StdEncoding.EncodeToString(rawImg) {
 		t.Fatalf("unexpected image block: %+v", blocks[1])
+	}
+	if blocks[2].Type != "document" || blocks[2].Source == nil || blocks[2].Source.MediaType != "application/pdf" || blocks[2].Source.Data != base64.StdEncoding.EncodeToString(rawPDF) {
+		t.Fatalf("unexpected pdf document block: %+v", blocks[2])
+	}
+	if blocks[3].Type != "text" || !strings.Contains(blocks[3].Text, "Use CQRS.") {
+		t.Fatalf("unexpected markdown file block: %+v", blocks[3])
 	}
 	if _, err := json.Marshal(blocks); err != nil {
 		t.Fatalf("marshal blocks: %v", err)

@@ -710,9 +710,7 @@ func splitOpenCodeParts(parts []provider.InputPart) (string, []string) {
 	var values []string
 	var files []string
 	for _, part := range parts {
-		if part.Kind == provider.InputArtifactRef &&
-			strings.HasPrefix(strings.ToLower(strings.TrimSpace(part.MediaType)), "image/") &&
-			strings.TrimSpace(part.URI) != "" {
+		if part.Kind == provider.InputArtifactRef && strings.TrimSpace(part.URI) != "" {
 			localPath := strings.TrimSpace(part.URI)
 			if strings.HasPrefix(localPath, "file://") {
 				if u, err := url.Parse(localPath); err == nil && u.Path != "" {
