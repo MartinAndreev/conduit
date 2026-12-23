@@ -1,9 +1,9 @@
 import React from 'react';
 import type { Preview } from '@storybook/react';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { TooltipProvider } from '../src/components/ui/tooltip';
-import { createAppQueryClient } from '../src/lib/query-client';
-import '../src/index.css';
+import { TooltipProvider } from '../src/shared/ui/tooltip';
+import { createAppQueryClient } from '../src/shared/lib/query-client';
+import '../src/app/index.css';
 
 const preview: Preview = {
   parameters: {

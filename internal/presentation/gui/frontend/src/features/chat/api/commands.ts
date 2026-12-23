@@ -1,0 +1,46 @@
+import type { DaemonTransport } from '@/shared/api/http';
+import type { AttachmentDTO, ChatMessageDTO, ConversationDTO, ThreadSettingsDTO } from '@/shared/api/types';
+
+export function createChatCommands(transport: DaemonTransport) {
+  return {
+    openGroupChat: (projectId: string, threadId: string) =>
+      transport.request<ConversationDTO>(
+        'POST',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/group`,
+      ),
+    openThreadDM: (projectId: string, threadId: string, botId: string) =>
+      transport.request<ConversationDTO>(
+        'POST',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/dm/${encodeURIComponent(botId)}`,
+      ),
+    sendMessage: (
+      conversationId: string,
+      payload: { content: string; attachment_ids?: string[]; author_id?: string },
+    ) =>
+      transport.request<{ message: ChatMessageDTO }>(
+        'POST',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+        payload,
+      ),
+    uploadAttachment: (
+      conversationId: string,
+      payload: { file_name: string; media_type: string; data_base64: string },
+    ) =>
+      transport.request<AttachmentDTO>(
+        'POST',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/attachments`,
+        payload,
+      ),
+    pauseThreadChat: (projectId: string, threadId: string, reason = 'user_paused') =>
+      transport.request<unknown>(
+        'POST',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/pause`,
+        { reason },
+      ),
+    resumeThreadChat: (projectId: string, threadId: string) =>
+      transport.request<ThreadSettingsDTO>(
+        'POST',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/resume`,
+      ),
+  };
+}
