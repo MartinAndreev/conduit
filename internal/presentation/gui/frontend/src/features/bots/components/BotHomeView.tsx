@@ -3,7 +3,7 @@ import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Textarea } from '@/shared/ui/input';
-import { ChatPanel, type ActiveBotTurn } from '@/features/chat';
+import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
 import type { DaemonTransport } from '@/shared/api/http';
 import { BotSettingsPanel } from './BotSettingsPanel';
 import { useBotHomeState } from '@/features/bots';
@@ -35,6 +35,9 @@ export interface BotHomeViewProps {
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
   slashCommands: SlashCommandItem[];
+  pendingAttachments?: PendingAttachment[];
+  onAttachFile?: (file: File) => void;
+  onRemoveAttachment?: (id: string) => void;
   memoryDoc: BotMemoryDocument | null;
   memoryRevisions: BotMemoryRevision[];
   memoryScope: 'global' | 'project';
@@ -64,6 +67,9 @@ export function BotHomeView({
   loadingOlderMessages,
   onLoadOlderMessages,
   slashCommands,
+  pendingAttachments = [],
+  onAttachFile,
+  onRemoveAttachment,
   memoryDoc,
   memoryRevisions,
   memoryScope,
@@ -162,6 +168,9 @@ export function BotHomeView({
             onLoadOlderMessages={onLoadOlderMessages}
             bots={allBots}
             slashCommands={slashCommands}
+            pendingAttachments={pendingAttachments}
+            onAttachFile={onAttachFile}
+            onRemoveAttachment={onRemoveAttachment}
             onSendMessage={onSendMessage}
             locale={locale}
           />

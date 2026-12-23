@@ -461,42 +461,49 @@ export function ChatPanel({
                             {/* Collapsible Reasoning / MCP tool calls */}
                             {msg.collapsible && msg.collapsible.length > 0 && (
                               <div className="max-w-3xl space-y-1">
-                                {msg.collapsible.map((entry, idx) => {
-                                  const key = `${msg.id}-${idx}`;
-                                  const isOpen = expandedBlocks[key] ?? !entry.collapsed;
-                                  return (
-                                    <div key={key} className="rounded-md border border-border/70 bg-panel/60 text-[11px]">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleBlock(key)}
-                                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1 text-left text-muted-foreground hover:text-foreground cursor-pointer"
-                                      >
-                                        <span className="flex items-center gap-1.5 min-w-0">
-                                          {isOpen ? (
-                                            <ChevronDown className="h-3 w-3 shrink-0" />
-                                          ) : (
-                                            <ChevronRight className="h-3 w-3 shrink-0" />
+                                  {msg.collapsible.map((entry, idx) => {
+                                    const key = `${msg.id}-${idx}`;
+                                    const hasDetail = Boolean(entry.detail && entry.detail.trim());
+                                    const isOpen = hasDetail && (expandedBlocks[key] ?? !entry.collapsed);
+                                    return (
+                                      <div key={key} className="rounded-md border border-border/70 bg-panel/60 text-[11px]">
+                                        <button
+                                          type="button"
+                                          disabled={!hasDetail}
+                                          onClick={() => hasDetail && toggleBlock(key)}
+                                          className={cn(
+                                            'w-full flex items-center justify-between gap-2 px-2.5 py-1 text-left text-muted-foreground',
+                                            hasDetail ? 'hover:text-foreground cursor-pointer' : 'cursor-default',
                                           )}
-                                          <Wrench className="h-3 w-3 shrink-0 text-violet-400/80" />
-                                          <span className="truncate font-mono text-[11px]">{entry.label}</span>
-                                        </span>
-                                        <span className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
-                                          {entry.duration_ms ? `${(entry.duration_ms / 1000).toFixed(2)}s` : ''}
-                                          {entry.status && (
-                                            <Badge variant={entry.status === 'passed' || entry.status === 'ok' ? 'success' : 'secondary'}>
-                                              {entry.status}
-                                            </Badge>
-                                          )}
-                                        </span>
-                                      </button>
-                                      {isOpen && entry.detail && (
-                                        <pre className="border-t border-border/60 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground overflow-x-auto">
-                                          {entry.detail}
-                                        </pre>
-                                      )}
-                                    </div>
-                                  );
-                                })}
+                                        >
+                                          <span className="flex items-center gap-1.5 min-w-0">
+                                            {hasDetail ? (
+                                              isOpen ? (
+                                                <ChevronDown className="h-3 w-3 shrink-0" />
+                                              ) : (
+                                                <ChevronRight className="h-3 w-3 shrink-0" />
+                                              )
+                                            ) : null}
+                                            <Wrench className="h-3 w-3 shrink-0 text-violet-400/80" />
+                                            <span className="truncate font-mono text-[11px]">{entry.label}</span>
+                                          </span>
+                                          <span className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
+                                            {entry.duration_ms ? `${(entry.duration_ms / 1000).toFixed(2)}s` : ''}
+                                            {entry.status && (
+                                              <Badge variant={entry.status === 'passed' || entry.status === 'ok' || entry.status === 'succeeded' ? 'success' : 'secondary'}>
+                                                {entry.status}
+                                              </Badge>
+                                            )}
+                                          </span>
+                                        </button>
+                                        {isOpen && hasDetail && (
+                                          <pre className="border-t border-border/60 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground overflow-x-auto whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+                                            {entry.detail}
+                                          </pre>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
                               </div>
                             )}
                           </div>

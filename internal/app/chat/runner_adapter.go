@@ -67,6 +67,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	var collapsible []domain.CollapsibleEntry
 	var lastNativeError string
 	toolNames := make(map[provider.NativeToolCallID]string)
+	toolArgs := make(map[provider.NativeToolCallID]string)
 	observe := func(ev provider.ProviderEvent) {
 		switch body := ev.Body().(type) {
 		case provider.ProtocolWarningEvent:
@@ -86,6 +87,9 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			if strings.TrimSpace(body.ToolName) != "" {
 				toolNames[body.ToolCallID] = body.ToolName
 			}
+			if args := strings.TrimSpace(body.Arguments.Text); args != "" {
+				toolArgs[body.ToolCallID] = args
+			}
 		case provider.ToolCompletedEvent:
 			name := toolNames[body.ToolCallID]
 			if name == "" {
@@ -95,10 +99,21 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			if strings.HasPrefix(name, "conduit_") {
 				kind = "mcp_tool_call"
 			}
+			args := toolArgs[body.ToolCallID]
+			out := strings.TrimSpace(body.Output.Text)
+			var detail string
+			switch {
+			case args != "" && out != "":
+				detail = "Input:\n" + args + "\n\nOutput:\n" + out
+			case out != "":
+				detail = out
+			case args != "":
+				detail = "Input:\n" + args
+			}
 			collapsible = append(collapsible, domain.CollapsibleEntry{
 				Kind:      kind,
 				Label:     name,
-				Detail:    body.Output.Text,
+				Detail:    detail,
 				Status:    string(body.Outcome),
 				Collapsed: true,
 			})

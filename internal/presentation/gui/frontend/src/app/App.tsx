@@ -186,17 +186,18 @@ export function App() {
         threadSettings={threadCtx.threadSettings}
         pendingAttachments={nav.pendingAttachments}
         onAttachFile={(file) => {
-          if (!client || !threadCtx.conversation) return;
-          const convId = threadCtx.conversation.id;
+          const convId = activeBotSelection ? botHome.botHomeConv?.id : threadCtx.conversation?.id;
+          if (!client || !convId) return;
           const reader = new FileReader();
           reader.onload = () => {
             const raw = typeof reader.result === 'string' ? reader.result : '';
             const dataBase64 = raw.includes(',') ? raw.split(',')[1] : raw;
+            const mediaType = file.type || 'application/octet-stream';
             mutations.uploadAttachment.mutate(
               {
                 conversationId: convId,
                 fileName: file.name,
-                mediaType: file.type || 'application/octet-stream',
+                mediaType,
                 dataBase64,
               },
               {
@@ -208,6 +209,7 @@ export function App() {
                       fileName: att.file_name,
                       mediaType: att.media_type,
                       sizeBytes: att.size_bytes,
+                      previewUrl: mediaType.startsWith('image/') ? raw : undefined,
                     },
                   }),
               },
@@ -257,7 +259,13 @@ export function App() {
           if (!client || !botHome.botHomeConv) return;
           botActivity.clearErrorForConversation(botHome.botHomeConv.id);
           mutations.sendMessage.reset();
-          mutations.sendMessage.mutate({ conversationId: botHome.botHomeConv.id, content });
+          const attachmentIds = nav.pendingAttachments.map((a) => a.id);
+          dispatch({ type: 'clear_attachments' });
+          mutations.sendMessage.mutate({
+            conversationId: botHome.botHomeConv.id,
+            content,
+            attachmentIds,
+          });
         }}
         onPauseThread={() => {
           if (client && activeThreadSelection) {

@@ -538,6 +538,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       loadingOlderMessages={props.botHomeLoadingOlderMessages}
                       onLoadOlderMessages={props.onLoadOlderBotHomeMessages}
                       slashCommands={props.slashCommands}
+                      pendingAttachments={props.pendingAttachments}
+                      onAttachFile={props.onAttachFile}
+                      onRemoveAttachment={props.onRemoveAttachment}
                       memoryDoc={props.botMemoryDoc}
                       memoryRevisions={props.botMemoryRevisions}
                       memoryScope={props.botMemoryScope}
