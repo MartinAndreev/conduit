@@ -119,18 +119,12 @@ export function App() {
         onToggleAllBuiltins={(enabled) => {
           if (client) mutations.setAllBuiltinsEnabled.mutate({ bots: core.bots, enabled });
         }}
-        onSaveBotProfile={(botId, payload) => {
+        onSaveBotProfile={async (botId, payload) => {
           if (!client) return;
-          mutations.upsertBot.mutate(
-            { botId, payload },
-            {
-              onSuccess: (updated) => {
-                if (updated?.id && updated.id !== botId) {
-                  dispatch({ type: 'select_bot', botId: updated.id, initialTab: 'settings' });
-                }
-              },
-            },
-          );
+          const updated = await mutations.upsertBot.mutateAsync({ botId, payload });
+          if (updated?.id && updated.id !== botId) {
+            dispatch({ type: 'select_bot', botId: updated.id, initialTab: 'settings' });
+          }
         }}
         onCreateBot={(botId, payload) => {
           if (!client) return;

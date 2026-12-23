@@ -107,7 +107,7 @@ export interface WorkbenchShellProps {
   onOpenBotsDirectory?: () => void;
   onToggleBotEnabled?: (botId: string, enabled: boolean) => void;
   onToggleAllBuiltins?: (enabled: boolean) => void;
-  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void;
+  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   onCreateBot?: (botId: string, payload: UpsertBotPayload) => void;
   onCreateThread?: (projectId: string) => void;

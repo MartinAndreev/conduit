@@ -40,7 +40,7 @@ export interface BotHomeViewProps {
   onSaveSoul?: (content: string) => void;
   onSaveMemory?: (content: string, summary: string) => void;
   onRollbackMemory?: (targetVersion: number) => void;
-  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void;
+  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   locale: Locale;
   initialSubTab?: 'home_chat' | 'settings' | 'profile';
