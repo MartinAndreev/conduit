@@ -34,4 +34,7 @@ export const daemonKeys = {
     [...daemonKeys.all, 'memory-suggestions', projectId] as const,
   terminals: (projectId: string, threadId?: string, worktreeId?: string) =>
     [...daemonKeys.all, 'terminals', projectId, threadId ?? '', worktreeId ?? ''] as const,
+  browserTabs: (projectId: string) => [...daemonKeys.all, 'browser-tabs', projectId] as const,
+  nativeBrowserTabs: (projectId: string) => [...daemonKeys.all, 'native-browser-tabs', projectId] as const,
+  browserLogs: (tabId: string) => [...daemonKeys.all, 'browser-logs', tabId] as const,
 };

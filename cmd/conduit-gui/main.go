@@ -39,8 +39,10 @@ type App struct {
 	ctx        context.Context
 	bridge     *bridge.Bridge
 	bootstrap  func() views.BootstrapConfig
-	wsBridge   *daemonWSBridge
-	termBridge *terminalWSBridge
+	wsBridge      *daemonWSBridge
+	termBridge    *terminalWSBridge
+	browserBridge *browserWSBridge
+	nativeWebView *nativeWebViewManager
 }
 
 func (a *App) Start() bridge.State                 { return a.bridge.Start() }
@@ -83,6 +85,86 @@ func (a *App) ResizeTerminal(terminalID string, cols, rows int) error {
 		return a.termBridge.Resize(terminalID, cols, rows)
 	}
 	return fmt.Errorf("terminal bridge unavailable")
+}
+func (a *App) AttachBrowserTab(tabID string) error {
+	if a.browserBridge != nil {
+		return a.browserBridge.Attach(tabID)
+	}
+	return fmt.Errorf("browser bridge unavailable")
+}
+func (a *App) DetachBrowserTab(tabID string) {
+	if a.browserBridge != nil {
+		a.browserBridge.Detach(tabID)
+	}
+}
+func (a *App) SendBrowserInput(tabID string, event map[string]any) error {
+	if a.browserBridge != nil {
+		return a.browserBridge.SendInput(tabID, event)
+	}
+	return fmt.Errorf("browser bridge unavailable")
+}
+func (a *App) ResizeBrowserTab(tabID string, width, height int) error {
+	if a.browserBridge != nil {
+		return a.browserBridge.Resize(tabID, width, height)
+	}
+	return fmt.Errorf("browser bridge unavailable")
+}
+func (a *App) NativeBrowserAvailable() bool {
+	return a.nativeWebView != nil && a.nativeWebView.Available()
+}
+func (a *App) NativeBrowserOpenTab(tabID, rawURL string) error {
+	if a.nativeWebView == nil {
+		return fmt.Errorf("native browser unavailable")
+	}
+	return a.nativeWebView.OpenTab(tabID, rawURL)
+}
+func (a *App) NativeBrowserSetBounds(tabID string, x, y, width, height float64, visible bool) {
+	if a.nativeWebView != nil {
+		a.nativeWebView.SetBounds(tabID, x, y, width, height, visible)
+	}
+}
+func (a *App) NativeBrowserHideAll() {
+	if a.nativeWebView != nil {
+		a.nativeWebView.HideAll()
+	}
+}
+func (a *App) NativeBrowserNavigate(tabID, rawURL string) error {
+	if a.nativeWebView == nil {
+		return fmt.Errorf("native browser unavailable")
+	}
+	return a.nativeWebView.Navigate(tabID, rawURL)
+}
+func (a *App) NativeBrowserBack(tabID string) {
+	if a.nativeWebView != nil {
+		a.nativeWebView.Back(tabID)
+	}
+}
+func (a *App) NativeBrowserForward(tabID string) {
+	if a.nativeWebView != nil {
+		a.nativeWebView.Forward(tabID)
+	}
+}
+func (a *App) NativeBrowserReload(tabID string) {
+	if a.nativeWebView != nil {
+		a.nativeWebView.Reload(tabID)
+	}
+}
+func (a *App) NativeBrowserCloseTab(tabID string) {
+	if a.nativeWebView != nil {
+		a.nativeWebView.CloseTab(tabID)
+	}
+}
+func (a *App) NativeBrowserClearData(tabID string) error {
+	if a.nativeWebView == nil {
+		return fmt.Errorf("native browser unavailable")
+	}
+	return a.nativeWebView.ClearData(tabID)
+}
+func (a *App) NativeBrowserScreenshot(tabID string) (string, error) {
+	if a.nativeWebView == nil {
+		return "", fmt.Errorf("native browser unavailable")
+	}
+	return a.nativeWebView.Screenshot(tabID)
 }
 func (a *App) DaemonBootstrap() views.BootstrapConfig {
 	if a.bootstrap != nil {
@@ -190,7 +272,16 @@ func main() {
 	})
 	wsBridge := newDaemonWSBridge(resolveBoot)
 	termBridge := newTerminalWSBridge(resolveBoot)
-	app := &App{bridge: b, bootstrap: resolveBoot, wsBridge: wsBridge, termBridge: termBridge}
+	browserBridge := newBrowserWSBridge(resolveBoot)
+	nativeWebView := newNativeWebViewManager()
+	app := &App{
+		bridge:        b,
+		bootstrap:     resolveBoot,
+		wsBridge:      wsBridge,
+		termBridge:    termBridge,
+		browserBridge: browserBridge,
+		nativeWebView: nativeWebView,
+	}
 
 	err := wails.Run(&options.App{
 		Title:            "Conduit",
@@ -219,9 +310,13 @@ func main() {
 			b.SetContext(ctx)
 			applyDockIcon(appIcon)
 			termBridge.SetContext(ctx)
+			browserBridge.SetContext(ctx)
+			nativeWebView.SetContext(ctx)
 			wsBridge.Start(ctx)
 		},
 		OnShutdown: func(context.Context) {
+			nativeWebView.CloseAll()
+			browserBridge.StopAll()
 			termBridge.StopAll()
 			wsBridge.Stop()
 		},

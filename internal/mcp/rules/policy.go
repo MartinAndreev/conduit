@@ -75,6 +75,8 @@ const (
 	CapBotUpdateSkill     Capability = "bot.update_skill"
 	CapTerminalRead       Capability = "terminal.read"
 	CapTerminalExec       Capability = "terminal.exec"
+	CapBrowserRead        Capability = "browser.read"
+	CapBrowserControl     Capability = "browser.control"
 	CapThreadSummarize    Capability = "thread.summarize"
 	CapThreadPause        Capability = "thread.pause"
 	CapCollabPingBot      Capability = "collab.ping_bot"
@@ -120,6 +122,14 @@ const (
 	ToolTerminalList       ToolName = "conduit_terminal_list"
 	ToolTerminalRead       ToolName = "conduit_terminal_read"
 	ToolTerminalRun        ToolName = "conduit_terminal_run"
+	ToolBrowserTabs        ToolName = "conduit_browser_tabs"
+	ToolBrowserOpen        ToolName = "conduit_browser_open"
+	ToolBrowserNavigate    ToolName = "conduit_browser_navigate"
+	ToolBrowserClick       ToolName = "conduit_browser_click"
+	ToolBrowserType        ToolName = "conduit_browser_type"
+	ToolBrowserLogs        ToolName = "conduit_browser_logs"
+	ToolBrowserScreenshot  ToolName = "conduit_browser_screenshot"
+	ToolBrowserClose       ToolName = "conduit_browser_close"
 	// ToolPRMerge is never registered and always hard-denied by DecideMCPCall.
 	ToolPRMerge ToolName = "conduit_pr_merge"
 )
@@ -155,6 +165,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapCollabAskBot,
 			CapApprovalRequest,
 			CapTerminalRead,
+			CapBrowserRead,
 		},
 	},
 	RoleCoder: {
@@ -173,6 +184,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapTerminalExec,
+			CapBrowserRead,
+			CapBrowserControl,
 		},
 	},
 	RoleReviewer: {
@@ -188,6 +201,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapCollabAskBot,
 			CapApprovalRequest,
 			CapTerminalRead,
+			CapBrowserRead,
 			CapPRComment,
 		},
 		ApprovalRequired: []Capability{
@@ -209,6 +223,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapTerminalExec,
+			CapBrowserRead,
+			CapBrowserControl,
 		},
 	},
 	RoleAssistant: {
@@ -229,6 +245,8 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapChatDeferTask,
 			CapApprovalRequest,
 			CapTerminalRead,
+			CapBrowserRead,
+			CapBrowserControl,
 			CapPRComment,
 			CapPMWrite,
 			CapWorktreeDelete,

@@ -1,0 +1,375 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
+	domain "github.com/MartinAndreev/conduit/internal/browser"
+	"github.com/MartinAndreev/conduit/internal/mcp"
+)
+
+// BrowserPort is the consumer-side port satisfied by internal/app/browser.Service
+// for agent control of Conduit's embedded multi-tab CDP browser.
+type BrowserPort interface {
+	ListTabs(ctx context.Context, filter appbrowser.ListTabsFilter) []domain.Tab
+	CreateTab(ctx context.Context, req appbrowser.CreateTabRequest) (domain.Tab, error)
+	Navigate(ctx context.Context, scope appbrowser.TabActionScope, rawURL string) (domain.Tab, error)
+	Back(ctx context.Context, scope appbrowser.TabActionScope) (domain.Tab, error)
+	Forward(ctx context.Context, scope appbrowser.TabActionScope) (domain.Tab, error)
+	Reload(ctx context.Context, scope appbrowser.TabActionScope) (domain.Tab, error)
+	Click(ctx context.Context, scope appbrowser.TabActionScope, selector string, x, y *float64) (domain.Tab, error)
+	Type(ctx context.Context, scope appbrowser.TabActionScope, selector, text string, clearFirst, submit bool) (domain.Tab, error)
+	Logs(ctx context.Context, scope appbrowser.TabActionScope, limit int) (domain.LogsSnapshot, error)
+	Screenshot(ctx context.Context, scope appbrowser.TabActionScope, fullPage bool, format string) (domain.ScreenshotResult, error)
+	CloseTab(ctx context.Context, scope appbrowser.TabActionScope) error
+}
+
+func browserTools() []ToolEntry {
+	return []ToolEntry{
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserTabs,
+				Description:        "List active embedded CDP browser tabs shared with bots in the current project.",
+				RequiredCapability: mcp.CapBrowserRead,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"properties": {}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserTabs,
+		},
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserOpen,
+				Description:        "Open a new embedded CDP browser tab at a local dev URL or external HTTPS site.",
+				RequiredCapability: mcp.CapBrowserControl,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"properties": {
+						"url": {"type": "string", "description": "URL to open (e.g. http://localhost:5173 or https://example.com). Defaults to about:blank."},
+						"width": {"type": "integer", "minimum": 320, "maximum": 3840},
+						"height": {"type": "integer", "minimum": 240, "maximum": 2160}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserOpen,
+		},
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserNavigate,
+				Description:        "Navigate an embedded browser tab to a URL, or trigger back/forward/reload.",
+				RequiredCapability: mcp.CapBrowserControl,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"required": ["tab_id"],
+					"properties": {
+						"tab_id": {"type": "string"},
+						"url": {"type": "string", "description": "Target HTTP/HTTPS URL."},
+						"action": {"type": "string", "enum": ["back", "forward", "reload"], "description": "Optional history/reload action instead of navigating to a new URL."}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserNavigate,
+		},
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserClick,
+				Description:        "Click an element in an embedded browser tab by CSS selector or viewport x/y coordinates.",
+				RequiredCapability: mcp.CapBrowserControl,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"required": ["tab_id"],
+					"properties": {
+						"tab_id": {"type": "string"},
+						"selector": {"type": "string", "description": "CSS selector to scroll into view and click."},
+						"x": {"type": "number", "description": "Viewport X coordinate (used when selector is omitted)."},
+						"y": {"type": "number", "description": "Viewport Y coordinate (used when selector is omitted)."}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserClick,
+		},
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserType,
+				Description:        "Type text into an element matching a CSS selector (or the focused element) in an embedded browser tab.",
+				RequiredCapability: mcp.CapBrowserControl,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"required": ["tab_id", "text"],
+					"properties": {
+						"tab_id": {"type": "string"},
+						"selector": {"type": "string", "description": "Optional CSS selector to focus before typing."},
+						"text": {"type": "string"},
+						"clear": {"type": "boolean", "description": "Clear existing input value before typing."},
+						"submit": {"type": "boolean", "description": "Press Enter after typing."}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserType,
+		},
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserLogs,
+				Description:        "Read redacted console messages and network request/response logs from an embedded browser tab.",
+				RequiredCapability: mcp.CapBrowserRead,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"required": ["tab_id"],
+					"properties": {
+						"tab_id": {"type": "string"},
+						"limit": {"type": "integer", "minimum": 1, "maximum": 250}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserLogs,
+		},
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserScreenshot,
+				Description:        "Capture a screenshot of an embedded browser tab (returns base64 JPEG plus URL and viewport metadata).",
+				RequiredCapability: mcp.CapBrowserRead,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"required": ["tab_id"],
+					"properties": {
+						"tab_id": {"type": "string"},
+						"full_page": {"type": "boolean"}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserScreenshot,
+		},
+		{
+			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserClose,
+				Description:        "Close an embedded browser tab.",
+				RequiredCapability: mcp.CapBrowserControl,
+				Scope:              mcp.ToolScopeProject,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"required": ["tab_id"],
+					"properties": {
+						"tab_id": {"type": "string"}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserClose,
+		},
+	}
+}
+
+func execBrowserTabs(ctx context.Context, ports Ports, lease mcp.SessionLease, _ json.RawMessage) (any, error) {
+	tabs := ports.Browser.ListTabs(ctx, appbrowser.ListTabsFilter{
+		ProjectID: lease.ProjectID,
+		Actor:     domain.ActorBot,
+	})
+	return map[string]any{"tabs": tabs, "count": len(tabs)}, nil
+}
+
+func execBrowserOpen(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		URL    string `json:"url"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+	}
+	if len(rawArgs) > 0 {
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+		}
+	}
+	shared := true
+	tab, err := ports.Browser.CreateTab(ctx, appbrowser.CreateTabRequest{
+		ProjectID:      lease.ProjectID,
+		ThreadID:       lease.ThreadID,
+		URL:            args.URL,
+		Width:          args.Width,
+		Height:         args.Height,
+		SharedWithBots: &shared,
+		Actor:          domain.ActorBot,
+	})
+	if err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return map[string]any{"tab": tab}, nil
+}
+
+func execBrowserNavigate(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		TabID  string `json:"tab_id"`
+		URL    string `json:"url"`
+		Action string `json:"action"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	scope := botBrowserScope(lease, args.TabID)
+	if scope.TabID == "" {
+		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
+	}
+	var (
+		tab domain.Tab
+		err error
+	)
+	switch strings.ToLower(strings.TrimSpace(args.Action)) {
+	case "back":
+		tab, err = ports.Browser.Back(ctx, scope)
+	case "forward":
+		tab, err = ports.Browser.Forward(ctx, scope)
+	case "reload":
+		tab, err = ports.Browser.Reload(ctx, scope)
+	default:
+		if strings.TrimSpace(args.URL) == "" {
+			return nil, &ToolError{Code: "invalid_arguments", Message: "url or action is required"}
+		}
+		tab, err = ports.Browser.Navigate(ctx, scope, args.URL)
+	}
+	if err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return map[string]any{"tab": tab}, nil
+}
+
+func execBrowserClick(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		TabID    string   `json:"tab_id"`
+		Selector string   `json:"selector"`
+		X        *float64 `json:"x"`
+		Y        *float64 `json:"y"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	scope := botBrowserScope(lease, args.TabID)
+	if scope.TabID == "" {
+		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
+	}
+	tab, err := ports.Browser.Click(ctx, scope, args.Selector, args.X, args.Y)
+	if err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return map[string]any{"tab": tab}, nil
+}
+
+func execBrowserType(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		TabID    string `json:"tab_id"`
+		Selector string `json:"selector"`
+		Text     string `json:"text"`
+		Clear    bool   `json:"clear"`
+		Submit   bool   `json:"submit"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	scope := botBrowserScope(lease, args.TabID)
+	if scope.TabID == "" {
+		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
+	}
+	tab, err := ports.Browser.Type(ctx, scope, args.Selector, args.Text, args.Clear, args.Submit)
+	if err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return map[string]any{"tab": tab}, nil
+}
+
+func execBrowserLogs(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		TabID string `json:"tab_id"`
+		Limit int    `json:"limit"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	scope := botBrowserScope(lease, args.TabID)
+	if scope.TabID == "" {
+		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
+	}
+	snap, err := ports.Browser.Logs(ctx, scope, args.Limit)
+	if err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return snap, nil
+}
+
+func execBrowserScreenshot(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		TabID    string `json:"tab_id"`
+		FullPage bool   `json:"full_page"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	scope := botBrowserScope(lease, args.TabID)
+	if scope.TabID == "" {
+		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
+	}
+	// Use JPEG for MCP responses to stay well within the 256 KiB MaxResponseBytes cap.
+	shot, err := ports.Browser.Screenshot(ctx, scope, args.FullPage, "jpeg")
+	if err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return shot, nil
+}
+
+func execBrowserClose(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		TabID string `json:"tab_id"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	scope := botBrowserScope(lease, args.TabID)
+	if scope.TabID == "" {
+		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
+	}
+	if err := ports.Browser.CloseTab(ctx, scope); err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return map[string]any{"closed": true, "tab_id": scope.TabID}, nil
+}
+
+func botBrowserScope(lease mcp.SessionLease, tabID string) appbrowser.TabActionScope {
+	return appbrowser.TabActionScope{
+		TabID:     domain.TabID(strings.TrimSpace(tabID)),
+		ProjectID: lease.ProjectID,
+		Actor:     domain.ActorBot,
+	}
+}
+
+func mapBrowserToolErr(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrTabNotFound):
+		return &ToolError{Code: "tab_not_found", Message: err.Error()}
+	case errors.Is(err, domain.ErrInvalidURL):
+		return &ToolError{Code: "invalid_url", Message: err.Error()}
+	case errors.Is(err, domain.ErrPermissionDenied):
+		return &ToolError{Code: "permission_denied", Message: err.Error()}
+	case errors.Is(err, domain.ErrSelectorNotFound):
+		return &ToolError{Code: "selector_not_found", Message: err.Error()}
+	case errors.Is(err, domain.ErrTabLimitReached):
+		return &ToolError{Code: "tab_limit_reached", Message: err.Error()}
+	case errors.Is(err, domain.ErrBrowserNotFound):
+		return &ToolError{Code: "browser_not_found", Message: err.Error()}
+	default:
+		return &ToolError{Code: "browser_error", Message: err.Error()}
+	}
+}

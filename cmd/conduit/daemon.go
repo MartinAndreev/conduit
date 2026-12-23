@@ -14,6 +14,7 @@ import (
 
 	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
+	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
@@ -312,7 +313,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				HomeDir: homeFn,
 			})
 			svc.SetLSP(lspSvc)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc)
+			browserSvc := appbrowser.NewService(appbrowser.Config{
+				DataDir:     paths.DataDir,
+				PublishLive: publishLive,
+			})
+			svc.SetBrowser(browserSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

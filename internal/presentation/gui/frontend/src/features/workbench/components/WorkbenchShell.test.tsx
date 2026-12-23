@@ -126,6 +126,9 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
     fireEvent.click(topBar.getByRole('button', { name: /^memory$/i }));
     expect(screen.getByText(/Project Memory Inspector/i)).toBeInTheDocument();
 
+    fireEvent.click(topBar.getByRole('button', { name: /^browser$/i }));
+    expect(screen.getByLabelText('Embedded CDP Browser')).toBeInTheDocument();
+
     fireEvent.click(topBar.getByRole('button', { name: /chat/i }));
 
     // Toggle Split View on -> both Chat and Diff/Terminal appear together
