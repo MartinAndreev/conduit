@@ -15,12 +15,12 @@ export function createChatCommands(transport: DaemonTransport) {
       ),
     sendMessage: (
       conversationId: string,
-      payload: { content: string; attachment_ids?: string[]; author_id?: string },
+      payload: { content: string; attachment_ids?: string[]; author_id?: string; async?: boolean },
     ) =>
       transport.request<{ message: ChatMessageDTO }>(
         'POST',
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
-        payload,
+        { async: true, ...payload },
       ),
     uploadAttachment: (
       conversationId: string,

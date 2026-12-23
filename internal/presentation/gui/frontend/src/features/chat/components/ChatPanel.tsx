@@ -8,7 +8,6 @@ import {
   Globe,
   Loader2,
   Lock,
-  Paperclip,
   Pause,
   PenLine,
   Play,
@@ -23,8 +22,11 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { Composer, type PendingAttachment } from './Composer';
+import { AttachmentList } from './AttachmentList';
+import { ChatMarkdown } from './ChatMarkdown';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
 import type { ActiveBotTurn } from '../hooks/useBotTurnActivity';
+import type { DaemonTransport } from '@/shared/api/http';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type {
@@ -59,6 +61,7 @@ export interface ChatPanelProps {
   onApproveCard?: (approvalId: string) => void;
   onDismissCard?: (approvalId: string) => void;
   activeBots?: ActiveBotTurn[];
+  transport?: DaemonTransport | null;
   errorBanner?: string | null;
   onDismissError?: () => void;
   sending?: boolean;
@@ -99,6 +102,7 @@ export function ChatPanel({
   onApproveCard,
   onDismissCard,
   activeBots = [],
+  transport = null,
   errorBanner = null,
   onDismissError,
   sending = false,
@@ -408,33 +412,24 @@ export function ChatPanel({
                             {visibleText && (
                               <div
                                 className={cn(
-                                  'inline-block w-fit max-w-[min(68ch,82%)] rounded-xl px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words',
+                                  'inline-block w-fit max-w-[min(68ch,82%)] rounded-xl px-3 py-2 text-[12.5px] leading-relaxed break-words',
                                   isHuman
                                     ? 'bg-primary/14 border border-primary/30 text-foreground'
                                     : 'bg-card border border-border/80 text-foreground/95',
                                 )}
                               >
-                                {visibleText}
+                                <ChatMarkdown content={visibleText} />
                               </div>
                             )}
 
-                            {/* Attachments + optional collapsed browser context pill */}
+                            {/* Attachments (inline image thumbnails + lightbox, file chips) + collapsed browser context */}
                             {((msg.attachments && msg.attachments.length > 0) || browserCtx) && (
                               <div className="space-y-1.5 max-w-3xl">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {msg.attachments?.map((att) => (
-                                    <span
-                                      key={att.id}
-                                      className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] text-muted-foreground"
-                                    >
-                                      <Paperclip className="h-3 w-3" />
-                                      <span className="text-foreground/90">{att.file_name}</span>
-                                      <span className="font-mono text-[10px]">
-                                        {Math.max(1, Math.round(att.size_bytes / 1024))}KB
-                                      </span>
-                                    </span>
-                                  ))}
-                                  {browserCtx && (
+                                {msg.attachments && msg.attachments.length > 0 && (
+                                  <AttachmentList attachments={msg.attachments} transport={transport} />
+                                )}
+                                {browserCtx && (
+                                  <div>
                                     <button
                                       type="button"
                                       onClick={() => toggleBlock(browserCtxKey)}
@@ -453,8 +448,8 @@ export function ChatPanel({
                                         {browserCtx.host}
                                       </span>
                                     </button>
-                                  )}
-                                </div>
+                                  </div>
+                                )}
                                 {browserCtx && browserCtxOpen && (
                                   <pre className="rounded-md border border-border/70 bg-panel/70 px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-muted-foreground overflow-x-auto whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
                                     {browserCtx.raw}

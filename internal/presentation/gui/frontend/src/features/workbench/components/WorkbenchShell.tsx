@@ -531,6 +531,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       projects={projects}
                       messages={props.botHomeMessages ?? []}
                       activeBots={props.botHomeActiveBots}
+                      transport={props.daemonTransport}
                       chatError={props.botHomeChatError}
                       onDismissChatError={props.onDismissBotHomeChatError}
                       hasMoreMessages={props.botHomeHasMoreMessages}
@@ -562,6 +563,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
+                        transport={props.daemonTransport}
                         errorBanner={props.chatError}
                         onDismissError={props.onDismissChatError}
                         hasMoreMessages={props.hasMoreMessages}
@@ -664,6 +666,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
+                        transport={props.daemonTransport}
                         errorBanner={props.chatError}
                         onDismissError={props.onDismissChatError}
                         hasMoreMessages={props.hasMoreMessages}

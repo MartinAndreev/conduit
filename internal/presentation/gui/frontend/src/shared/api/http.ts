@@ -58,6 +58,18 @@ export class DaemonTransport {
     return (await resp.json()) as T;
   }
 
+  async fetchBlob(path: string): Promise<Blob> {
+    const headers: Record<string, string> = {};
+    if (this.authToken) {
+      headers['Authorization'] = `Bearer ${this.authToken}`;
+    }
+    const resp = await fetch(`${this.baseURL}${path}`, { method: 'GET', headers });
+    if (!resp.ok) {
+      throw new DaemonAPIError(resp.status, resp.statusText, `HTTP ${resp.status}`);
+    }
+    return resp.blob();
+  }
+
   issueWSTicket() {
     return this.request<{ ticket: string; expires_at: string }>('POST', '/api/v1/ws-tickets');
   }

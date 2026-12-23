@@ -4,6 +4,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Textarea } from '@/shared/ui/input';
 import { ChatPanel, type ActiveBotTurn } from '@/features/chat';
+import type { DaemonTransport } from '@/shared/api/http';
 import { BotSettingsPanel } from './BotSettingsPanel';
 import { useBotHomeState } from '@/features/bots';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
@@ -27,6 +28,7 @@ export interface BotHomeViewProps {
   projects: CatalogEntryDTO[];
   messages: ChatMessageDTO[];
   activeBots?: ActiveBotTurn[];
+  transport?: DaemonTransport | null;
   chatError?: string | null;
   onDismissChatError?: () => void;
   hasMoreMessages?: boolean;
@@ -55,6 +57,7 @@ export function BotHomeView({
   projects,
   messages,
   activeBots = [],
+  transport = null,
   chatError = null,
   onDismissChatError,
   hasMoreMessages,
@@ -151,6 +154,7 @@ export function BotHomeView({
             activeDMBotId={bot.id}
             messages={messages}
             activeBots={activeBots}
+            transport={transport}
             errorBanner={chatError}
             onDismissError={onDismissChatError}
             hasMoreMessages={hasMoreMessages}

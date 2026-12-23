@@ -321,6 +321,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		ExplicitTargets []string `json:"explicit_targets"`
 		AttachmentIDs   []string `json:"attachment_ids"`
 		WorkspaceDir    string   `json:"workspace_dir"`
+		Async           bool     `json:"async"`
 	}
 	if err := decodeJSONBody(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -333,6 +334,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		ExplicitTargets: body.ExplicitTargets,
 		AttachmentIDs:   body.AttachmentIDs,
 		WorkspaceDir:    body.WorkspaceDir,
+		Async:           body.Async,
 	})
 	if err != nil {
 		writeChatError(w, err)

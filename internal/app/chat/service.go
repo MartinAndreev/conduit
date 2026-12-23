@@ -952,6 +952,7 @@ type SendMessageRequest struct {
 	ExplicitTargets []string
 	AttachmentIDs   []string
 	WorkspaceDir    string
+	Async           bool
 	OnEvent         func(botID bots.BotID, ev provider.ProviderEvent)
 }
 
@@ -1163,6 +1164,19 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	}
 
 	if routingDec.Kind != rules.RoutingDeliver || s.Executor == nil {
+		return res, nil
+	}
+
+	if req.Async {
+		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		go func() {
+			defer cancel()
+			botReplies, derr := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
+			if derr != nil || len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
+				return
+			}
+			_, _, _, _, _ = s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+		}()
 		return res, nil
 	}
 
