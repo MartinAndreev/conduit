@@ -1171,8 +1171,8 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 		go func() {
 			defer cancel()
-			botReplies, derr := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
-			if derr != nil || len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
+			botReplies, _ := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
+			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
 				return
 			}
 			_, _, _, _, _ = s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
@@ -1571,7 +1571,7 @@ func (s *Service) executeSingleBotTurn(
 	hopDepth int,
 	parallelWriters int,
 	onEvent func(bots.BotID, provider.ProviderEvent),
-) (domain.Message, error) {
+) (outMsg domain.Message, retErr error) {
 	s.emit(EventChatBotTurnStarted, map[string]any{
 		"conversation_id": conv.ID,
 		"mode":            conv.Mode,
@@ -1580,6 +1580,25 @@ func (s *Service) executeSingleBotTurn(
 		"bot_id":          botProfile.ID,
 		"hop_depth":       hopDepth,
 	})
+	turnCompleteEmitted := false
+	defer func() {
+		if turnCompleteEmitted {
+			return
+		}
+		errText := "bot turn failed"
+		if retErr != nil {
+			errText = s.redactor().Redact(retErr.Error()).Text
+		}
+		s.emit(EventChatBotTurnComplete, map[string]any{
+			"conversation_id": conv.ID,
+			"bot_id":          botProfile.ID,
+			"status":          "failed",
+			"error":           errText,
+		})
+		if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
+			s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, false, errText)
+		}
+	}()
 
 	// Build strictly isolated conversation history for THIS conversation only.
 	// Load latest compaction checkpoint first so conversations > 500 messages
@@ -1719,16 +1738,6 @@ func (s *Service) executeSingleBotTurn(
 		OnEvent:        eventBridge,
 	})
 	if err != nil {
-		errText := s.redactor().Redact(err.Error()).Text
-		s.emit(EventChatBotTurnComplete, map[string]any{
-			"conversation_id": conv.ID,
-			"bot_id":          botProfile.ID,
-			"status":          "failed",
-			"error":           errText,
-		})
-		if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
-			s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, false, errText)
-		}
 		return domain.Message{}, err
 	}
 
@@ -1772,6 +1781,7 @@ func (s *Service) executeSingleBotTurn(
 	eventMsg := saved
 	eventMsg.Collapsible = nil
 	s.emit(EventChatMessageCreated, eventMsg)
+	turnCompleteEmitted = true
 	s.emit(EventChatBotTurnComplete, map[string]any{
 		"conversation_id": conv.ID,
 		"bot_id":          botProfile.ID,

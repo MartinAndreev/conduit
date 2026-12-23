@@ -429,12 +429,12 @@ export function ChatPanel({
                               </span>
                             </div>
 
-                            {/* Compact, readable message bubble (widens automatically for inline HTML visuals) */}
+                            {/* Compact, readable message bubble (widens automatically for inline visuals & tables) */}
                             {visibleText && (
                               <div
                                 className={cn(
                                   'inline-block rounded-xl px-3 py-2 text-[12.5px] leading-relaxed break-words',
-                                  hasVisualDirective(visibleText)
+                                  hasVisualDirective(visibleText) || /\n\|[\s:|-]+\|/.test(visibleText)
                                     ? 'w-full max-w-[min(920px,94%)]'
                                     : 'w-fit max-w-[min(68ch,82%)]',
                                   isHuman

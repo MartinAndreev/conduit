@@ -81,4 +81,20 @@ describe('ChatMarkdown', () => {
     expect(requestMock).toHaveBeenCalledWith('GET', '/api/v1/visuals/vis_0123456789abcdef');
     expect(screen.getByText('::conduit-visual{id="vis_fedcba9876543210" title="Inside Code Fence"}')).toBeInTheDocument();
   });
+
+  it('renders GFM pipe tables with inline markdown inside cells', () => {
+    const md = [
+      '| Област | Оценка | Защо |',
+      '|---|---:|---|',
+      '| Граници | 8.5 | Чисти правила (`DecideBotHop`) |',
+      '| Go тестове | **8.5** | Пуска се с `-race` |',
+    ].join('\n');
+
+    const { container } = renderWithProviders(<ChatMarkdown content={md} />);
+    expect(container.querySelector('table')).toBeInTheDocument();
+    expect(container.querySelectorAll('thead th')).toHaveLength(3);
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(screen.getByText('DecideBotHop').tagName).toBe('CODE');
+    expect(screen.getByText('-race').tagName).toBe('CODE');
+  });
 });

@@ -141,15 +141,63 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
+type TableAlign = 'left' | 'center' | 'right';
+
 type Block =
   | { kind: 'code'; lang: string; code: string }
   | { kind: 'visual'; id: string; title: string }
+  | { kind: 'table'; headers: string[]; aligns: TableAlign[]; rows: string[][] }
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'quote'; lines: string[] }
   | { kind: 'ul'; items: string[] }
   | { kind: 'ol'; items: string[] }
   | { kind: 'hr' }
   | { kind: 'paragraph'; lines: string[] };
+
+function splitTableRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i++;
+    } else if (trimmed[i] === '|') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += trimmed[i];
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableSeparator(line: string): TableAlign[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return null;
+  const cells = splitTableRow(trimmed);
+  if (cells.length === 0) return null;
+  const aligns: TableAlign[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) return null;
+    if (cell.startsWith(':') && cell.endsWith(':')) aligns.push('center');
+    else if (cell.endsWith(':')) aligns.push('right');
+    else aligns.push('left');
+  }
+  return aligns;
+}
+
+function isTableStart(lines: string[], idx: number): boolean {
+  if (idx + 1 >= lines.length) return false;
+  if (!lines[idx].includes('|')) return false;
+  const aligns = parseTableSeparator(lines[idx + 1]);
+  if (!aligns) return false;
+  const headers = splitTableRow(lines[idx]);
+  return headers.length > 0 && headers.length === aligns.length;
+}
 
 function parseBlocks(markdown: string): Block[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
@@ -190,6 +238,23 @@ function parseBlocks(markdown: string): Block[] {
         i++;
         continue;
       }
+    }
+
+    // GFM Markdown pipe table
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(lines[i]);
+      const aligns = parseTableSeparator(lines[i + 1]) ?? headers.map(() => 'left' as const);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim() !== '' && lines[i].includes('|')) {
+        const rowCells = splitTableRow(lines[i]);
+        // Normalize row cell count to header count.
+        const padded = headers.map((_, cIdx) => rowCells[cIdx] ?? '');
+        rows.push(padded);
+        i++;
+      }
+      blocks.push({ kind: 'table', headers, aligns, rows });
+      continue;
     }
 
     // Horizontal rule
@@ -251,6 +316,7 @@ function parseBlocks(markdown: string): Block[] {
       !/^\s*[-*•]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i]) &&
       !/^(?:---|\*\*\*|___)\s*$/.test(lines[i].trim()) &&
+      !isTableStart(lines, i) &&
       !(visualCount < MAX_VISUALS_PER_MESSAGE && parseVisualDirectiveLine(lines[i]))
     ) {
       paraLines.push(lines[i]);
@@ -292,6 +358,50 @@ export function ChatMarkdown({
                 fallbackTitle={block.title}
                 transport={transport}
               />
+            );
+          case 'table':
+            return (
+              <div
+                key={key}
+                className="my-2 overflow-x-auto rounded-lg border border-border/80 bg-background/55"
+              >
+                <table className="w-full border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-border/80 bg-panel/80">
+                      {block.headers.map((header, hIdx) => {
+                        const align = block.aligns[hIdx] ?? 'left';
+                        return (
+                          <th
+                            key={`${key}-th-${hIdx}`}
+                            className="px-3 py-2 font-semibold text-foreground/95 whitespace-nowrap"
+                            style={{ textAlign: align }}
+                          >
+                            {renderInline(header, `${key}-th-${hIdx}`)}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {block.rows.map((row, rIdx) => (
+                      <tr key={`${key}-tr-${rIdx}`} className="hover:bg-accent/25 transition-colors">
+                        {row.map((cell, cIdx) => {
+                          const align = block.aligns[cIdx] ?? 'left';
+                          return (
+                            <td
+                              key={`${key}-td-${rIdx}-${cIdx}`}
+                              className="px-3 py-2 align-top text-foreground/90"
+                              style={{ textAlign: align }}
+                            >
+                              {renderInline(cell, `${key}-td-${rIdx}-${cIdx}`)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             );
           case 'hr':
             return <hr key={key} className="border-border/60 my-2" />;
