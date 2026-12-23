@@ -65,9 +65,14 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	}
 
 	var collapsible []domain.CollapsibleEntry
+	var lastNativeError string
 	toolNames := make(map[provider.NativeToolCallID]string)
 	observe := func(ev provider.ProviderEvent) {
 		switch body := ev.Body().(type) {
+		case provider.ProtocolWarningEvent:
+			if body.Code == "native_turn_error" && strings.TrimSpace(body.Detail.Text) != "" {
+				lastNativeError = strings.TrimSpace(body.Detail.Text)
+			}
 		case provider.ReasoningSummaryEvent:
 			if strings.TrimSpace(body.Update.Text) != "" {
 				collapsible = append(collapsible, domain.CollapsibleEntry{
@@ -161,12 +166,16 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		}, fmt.Errorf("bot turn dispatch %s: %s", runRes.Dispatch.Kind, runRes.Dispatch.Reason)
 	}
 	if !runRes.Report.Complete() {
+		detail := runRes.Report.Reason
+		if lastNativeError != "" {
+			detail = fmt.Sprintf("%s (%s)", detail, lastNativeError)
+		}
 		return BotTurnResult{
 			SessionID:    string(runRes.SessionID),
 			RunID:        string(runRes.Assignment.RunID),
 			Collapsible:  collapsible,
 			Capabilities: runRes.Capabilities,
-		}, fmt.Errorf("bot turn report %s: %s", runRes.Report.Kind, runRes.Report.Reason)
+		}, fmt.Errorf("bot turn report %s: %s", runRes.Report.Kind, detail)
 	}
 
 	reply := strings.TrimSpace(runRes.Report.Text)
