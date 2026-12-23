@@ -98,10 +98,10 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		memMode = appexec.MemoryModeNone
 	}
 
-	// Enforce Private DM isolation at the MCP lease layer: bots running inside a
-	// Thread Private DM or Global Home Chat must never invoke conduit_ask_bot to
-	// leak DM context into the shared thread group chat or wake sibling bots.
-	var deniedCaps []domainmcp.Capability
+	// Enforce per-bot capability denials and Private DM isolation at the MCP
+	// lease layer: bots running inside a Thread Private DM or Global Home Chat
+	// must never invoke conduit_ask_bot to leak DM context or wake sibling bots.
+	deniedCaps := append([]domainmcp.Capability(nil), req.Bot.DeniedCapabilities...)
 	if req.Conversation.Mode.IsPrivateDM() {
 		deniedCaps = append(deniedCaps, domainmcp.CapCollabAskBot)
 	}

@@ -27,9 +27,11 @@ type UpsertUserBotRequest struct {
 	ExcludedProjects    []string
 	HasExcludedProjects bool
 	AccessPolicy        *string
-	WorkspaceWritable *bool
-	Enabled           *bool
-	Skills            []domain.SkillID
+	WorkspaceWritable     *bool
+	Enabled               *bool
+	DeniedCapabilities    []domainmcp.Capability
+	HasDeniedCapabilities bool
+	Skills                []domain.SkillID
 	HasSkills         bool
 	Groups            []domain.GroupID
 	HasGroups         bool
@@ -110,6 +112,22 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 	if req.Enabled != nil {
 		v := *req.Enabled
 		profile.Enabled = &v
+	}
+	if req.HasDeniedCapabilities {
+		cleaned := make([]domainmcp.Capability, 0, len(req.DeniedCapabilities))
+		seen := make(map[domainmcp.Capability]struct{}, len(req.DeniedCapabilities))
+		for _, c := range req.DeniedCapabilities {
+			capName := domainmcp.Capability(strings.TrimSpace(string(c)))
+			if capName == "" {
+				continue
+			}
+			if _, ok := seen[capName]; ok {
+				continue
+			}
+			seen[capName] = struct{}{}
+			cleaned = append(cleaned, capName)
+		}
+		profile.DeniedCapabilities = cleaned
 	}
 	if req.HasSkills {
 		profile.Skills = append([]domain.SkillID(nil), req.Skills...)

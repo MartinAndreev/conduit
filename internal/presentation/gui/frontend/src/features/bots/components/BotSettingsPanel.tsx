@@ -12,6 +12,7 @@ import {
   Clock,
   FolderGit2,
   Gauge,
+  Globe,
   Hourglass,
   Loader2,
   Lock,
@@ -323,6 +324,25 @@ export function BotSettingsPanel({
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Browser access</div>
+                  <div className="text-[10.5px] text-muted-foreground">
+                    Open and inspect pages in Conduit&apos;s embedded browser
+                  </div>
+                </div>
+              </div>
+              <Switch
+                checked={state.browserAccess}
+                onCheckedChange={(browserAccess) =>
+                  dispatch({ type: 'set_field', patch: { browserAccess } })
+                }
+                aria-label="Browser access"
+              />
             </div>
 
             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">

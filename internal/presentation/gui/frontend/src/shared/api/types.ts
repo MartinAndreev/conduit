@@ -173,6 +173,7 @@ export interface EffectiveBotProfile {
   has_repo_override: boolean;
   enabled: boolean;
   effective_capabilities: string[];
+  denied_capabilities?: string[];
   workspace_writable: boolean;
   schedule?: BotScheduleSettings;
   notifications?: BotNotificationSettings;
@@ -205,6 +206,7 @@ export interface UpsertBotPayload {
   access_policy?: 'only_you' | 'all_threads' | 'mentioned_only';
   workspace_writable?: boolean;
   enabled?: boolean;
+  denied_capabilities?: string[];
   skills?: string[];
   groups?: string[];
   schedule?: BotScheduleSettings;

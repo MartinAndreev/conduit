@@ -20,9 +20,10 @@ type upsertBotBodyDTO struct {
 	ProjectScope      *string                             `json:"project_scope" validate:"omitempty,max=256"`
 	ExcludedProjects  *[]string                           `json:"excluded_projects" validate:"omitempty,max=128,dive,max=256"`
 	AccessPolicy      *string                             `json:"access_policy" validate:"omitempty,oneof=only_you all_threads mentioned_only"`
-	WorkspaceWritable *bool                               `json:"workspace_writable"`
-	Enabled           *bool                               `json:"enabled"`
-	Skills            *[]domainbots.SkillID               `json:"skills"`
+	WorkspaceWritable  *bool                               `json:"workspace_writable"`
+	Enabled            *bool                               `json:"enabled"`
+	DeniedCapabilities *[]domainmcp.Capability             `json:"denied_capabilities" validate:"omitempty,max=64,dive,max=64"`
+	Skills             *[]domainbots.SkillID               `json:"skills"`
 	Groups            *[]domainbots.GroupID               `json:"groups"`
 	Schedule          *domainbots.BotScheduleSettings     `json:"schedule"`
 	Notifications     *domainbots.BotNotificationSettings `json:"notifications"`
@@ -93,6 +94,10 @@ func (c botProfileCommandController) upsertBot(w http.ResponseWriter, r *http.Re
 	if body.ExcludedProjects != nil {
 		req.HasExcludedProjects = true
 		req.ExcludedProjects = *body.ExcludedProjects
+	}
+	if body.DeniedCapabilities != nil {
+		req.HasDeniedCapabilities = true
+		req.DeniedCapabilities = *body.DeniedCapabilities
 	}
 	eff, err := b.UpsertUserBot(r.Context(), req)
 	if err != nil {

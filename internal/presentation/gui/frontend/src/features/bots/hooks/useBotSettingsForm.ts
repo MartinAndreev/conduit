@@ -101,6 +101,7 @@ export interface BotSettingsFormState {
   model: string;
   effort: string;
   workspaceWritable: boolean;
+  browserAccess: boolean;
   projectScope: string;
   excludedProjects: string[];
   accessPolicy: 'only_you' | 'all_threads' | 'mentioned_only';
@@ -164,6 +165,9 @@ export function createInitialBotSettingsState(
     model: mappedModel,
     effort: mappedVariant,
     workspaceWritable: bot.workspace_writable,
+    browserAccess:
+      !(bot.denied_capabilities ?? []).includes('browser.control') &&
+      !(bot.denied_capabilities ?? []).includes('browser.read'),
     projectScope: bot.project_scope ?? '',
     excludedProjects: bot.excluded_projects ?? [],
     accessPolicy: bot.access_policy ?? 'only_you',
@@ -334,6 +338,12 @@ export async function pickNativeImageAvatar(): Promise<string | null> {
 
 export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettingsFormState): UpsertBotPayload {
   const renamed = !bot.is_builtin && state.handleSlug && state.handleSlug !== bot.id ? state.handleSlug : undefined;
+  const nonBrowserDenied = (bot.denied_capabilities ?? []).filter(
+    (c) => c !== 'browser.read' && c !== 'browser.control',
+  );
+  const deniedCapabilities = state.browserAccess
+    ? nonBrowserDenied
+    : [...nonBrowserDenied, 'browser.read', 'browser.control'];
   return {
     new_id: renamed,
     name: state.name.trim() || bot.name,
@@ -342,6 +352,7 @@ export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettin
     description: state.description.trim(),
     enabled: state.enabled,
     workspace_writable: state.workspaceWritable,
+    denied_capabilities: deniedCapabilities,
     project_scope: state.projectScope,
     excluded_projects: state.excludedProjects,
     access_policy: state.accessPolicy,
