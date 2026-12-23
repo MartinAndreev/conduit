@@ -274,7 +274,7 @@ export async function resizeDataURLToAvatar(rawDataUrl: string): Promise<string>
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const size = 160;
+      const size = 128;
       const canvas = document.createElement('canvas');
       canvas.width = size;
       canvas.height = size;
@@ -287,7 +287,12 @@ export async function resizeDataURLToAvatar(rawDataUrl: string): Promise<string>
       const w = img.width * scale;
       const h = img.height * scale;
       ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-      resolve(canvas.toDataURL('image/png'));
+      const png = canvas.toDataURL('image/png');
+      if (png.length <= 44_000) {
+        resolve(png);
+        return;
+      }
+      resolve(canvas.toDataURL('image/jpeg', 0.84));
     };
     img.onerror = () => resolve(rawDataUrl);
     img.src = rawDataUrl;
@@ -310,6 +315,9 @@ export async function pickNativeImageAvatar(): Promise<string | null> {
   if (!picker) return null;
   const raw = await picker();
   if (!raw) return '';
+  if (raw.length <= 64_000) {
+    return raw;
+  }
   return resizeDataURLToAvatar(raw);
 }
 
@@ -414,17 +422,20 @@ export function useBotSettingsForm(
   };
 
   const handlePickPhoto = async (fallbackClick: () => void) => {
+    if (!window.go?.main?.App?.PickImageDataURL) {
+      fallbackClick();
+      return;
+    }
     try {
       const nativeResult = await pickNativeImageAvatar();
-      if (nativeResult === null) {
-        fallbackClick();
-        return;
-      }
       if (nativeResult) {
         dispatch({ type: 'set_uploaded_avatar', dataUrl: nativeResult });
       }
-    } catch {
-      fallbackClick();
+    } catch (err) {
+      dispatch({
+        type: 'save_error',
+        message: err instanceof Error ? err.message : 'Failed to load selected image',
+      });
     }
   };
 

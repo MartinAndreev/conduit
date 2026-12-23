@@ -6,14 +6,12 @@ package main
 import (
 	"context"
 	_ "embed"
-	"encoding/base64"
 	"flag"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -192,56 +190,9 @@ func (a *App) OpenExternalURL(rawURL string) error {
 }
 
 // PickImageDataURL opens a native OS file picker for selecting an avatar image
-// and returns it encoded as a base64 data URL (empty string if cancelled).
+// and returns it encoded as a compact base64 data URL (empty string if cancelled).
 func (a *App) PickImageDataURL() (string, error) {
-	if a.ctx == nil {
-		return "", fmt.Errorf("desktop runtime unavailable")
-	}
-	selected, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Select Bot Photo",
-		Filters: []runtime.FileFilter{
-			{
-				DisplayName: "Images (*.png, *.jpg, *.jpeg, *.webp, *.gif)",
-				Pattern:     "*.png;*.jpg;*.jpeg;*.webp;*.gif",
-			},
-		},
-	})
-	if err != nil {
-		return "", err
-	}
-	selected = strings.TrimSpace(selected)
-	if selected == "" {
-		return "", nil
-	}
-	info, err := os.Stat(selected)
-	if err != nil {
-		return "", err
-	}
-	const maxImageBytes = 10 << 20 // 10 MiB before client-side avatar resize
-	if info.Size() > maxImageBytes {
-		return "", fmt.Errorf("image exceeds 10 MiB limit")
-	}
-	raw, err := os.ReadFile(selected)
-	if err != nil {
-		return "", err
-	}
-	mimeType := http.DetectContentType(raw)
-	switch strings.ToLower(filepath.Ext(selected)) {
-	case ".png":
-		mimeType = "image/png"
-	case ".jpg", ".jpeg":
-		mimeType = "image/jpeg"
-	case ".webp":
-		mimeType = "image/webp"
-	case ".gif":
-		mimeType = "image/gif"
-	case ".svg":
-		mimeType = "image/svg+xml"
-	}
-	if !strings.HasPrefix(mimeType, "image/") {
-		return "", fmt.Errorf("selected file is not a supported image (%s)", mimeType)
-	}
-	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw), nil
+	return pickNativeImageDataURL(a.ctx)
 }
 
 func main() {

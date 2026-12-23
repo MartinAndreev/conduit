@@ -158,19 +158,16 @@ export function BotsDirectoryView({
             <div className="flex items-start gap-3">
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const nativeResult = await pickNativeImageAvatar();
-                    if (nativeResult === null) {
-                      fileRef.current?.click();
-                      return;
-                    }
+                onClick={() => {
+                  if (!window.go?.main?.App?.PickImageDataURL) {
+                    fileRef.current?.click();
+                    return;
+                  }
+                  void pickNativeImageAvatar().then((nativeResult) => {
                     if (nativeResult) {
                       dispatch({ type: 'set_draft', patch: { newAvatarImage: nativeResult } });
                     }
-                  } catch {
-                    fileRef.current?.click();
-                  }
+                  });
                 }}
                 className="relative group rounded-lg cursor-pointer"
                 title="Upload bot photo"

@@ -13,7 +13,7 @@ type upsertBotBodyDTO struct {
 	NewID             *string                             `json:"new_id" validate:"omitempty,min=1,max=64"`
 	Name              *string                             `json:"name" validate:"omitempty,min=1,max=120"`
 	Avatar            *string                             `json:"avatar" validate:"omitempty,max=32"`
-	AvatarImage       *string                             `json:"avatar_image" validate:"omitempty,max=49152"`
+	AvatarImage       *string                             `json:"avatar_image" validate:"omitempty,max=131072"`
 	Description       *string                             `json:"description" validate:"omitempty,max=500"`
 	Role              *domainmcp.Role                     `json:"role" validate:"omitempty,max=64"`
 	RecommendedTier   *domainbots.ModelTier               `json:"recommended_tier" validate:"omitempty,oneof=fast balanced reasoning"`
