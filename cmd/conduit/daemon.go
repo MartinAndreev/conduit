@@ -19,6 +19,7 @@ import (
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
+	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
@@ -42,6 +43,21 @@ import (
 
 type dataDirLocker struct {
 	paths lock.Paths
+}
+
+type terminalProjectResolver struct {
+	resolver catalogPathResolver
+}
+
+func (r terminalProjectResolver) ResolveProjectPath(ctx context.Context, projectID string) (string, error) {
+	p, ok, err := r.resolver.ProjectCanonicalPath(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	return p, nil
 }
 
 func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
@@ -273,7 +289,13 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetWorkbench(workbenchSvc)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc)
+			terminalsSvc := appterminal.NewService(appterminal.Config{
+				Projects:      terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				WorktreeCache: store.WorktreeCache(),
+				PublishLive:   publishLive,
+			})
+			svc.SetTerminals(terminalsSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

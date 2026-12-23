@@ -1,0 +1,618 @@
+import { useState } from 'react';
+import {
+  BookOpen,
+  Brain,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  ExternalLink,
+  File,
+  FileDiff,
+  Folder,
+  FolderOpen,
+  GitPullRequest,
+  ListTodo,
+  Pin,
+  Plus,
+  RefreshCw,
+  StickyNote,
+  Trash2,
+} from 'lucide-react';
+import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/button';
+import { Input, Textarea } from '@/shared/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
+import { useInspectorState } from '@/features/inspector';
+import { cn, formatRelativeTime } from '@/shared/lib/utils';
+import { t } from '@/shared/lib/i18n';
+import type {
+  ChangesSummaryDTO,
+  CrossLinkDTO,
+  FileTreeResponse,
+  HandoverDTO,
+  InspectorTab,
+  Locale,
+  NoteDTO,
+  ProjectMemoryItemDTO,
+  PullRequestDTO,
+  TodoDTO,
+  TreeEntryDTO,
+  VerificationRunDTO,
+} from '@/shared/api/types';
+
+export interface InspectorPanelProps {
+  activeTab: InspectorTab;
+  onSelectTab: (tab: InspectorTab) => void;
+  fileTree: FileTreeResponse | null;
+  selectedFilePath?: string;
+  onSelectFile: (path: string) => void;
+  changes: ChangesSummaryDTO | null;
+  selectedDiffPath?: string;
+  onSelectDiffFile: (path: string) => void;
+  onRefreshFiles?: () => void;
+  todos: TodoDTO[];
+  handovers: HandoverDTO[];
+  memoryRecords: ProjectMemoryItemDTO[];
+  onCreateTodo?: (title: string) => void;
+  onToggleTodo?: (todo: TodoDTO) => void;
+  onDeleteTodo?: (todoId: string) => void;
+  notes: NoteDTO[];
+  onCreateNote?: (title: string, content: string) => void;
+  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void;
+  pullRequests: PullRequestDTO[];
+  verifications: VerificationRunDTO[];
+  crossLinks: CrossLinkDTO[];
+  locale: Locale;
+}
+
+const INSPECTOR_TABS: Array<{ id: InspectorTab; labelKey: string; icon: typeof Folder }> = [
+  { id: 'files', labelKey: 'inspector.files', icon: Folder },
+  { id: 'changes', labelKey: 'inspector.changes', icon: FileDiff },
+  { id: 'todo', labelKey: 'inspector.todo', icon: ListTodo },
+  { id: 'notes', labelKey: 'inspector.notes', icon: StickyNote },
+  { id: 'pr', labelKey: 'inspector.pr', icon: GitPullRequest },
+];
+
+export function InspectorPanel({
+  activeTab,
+  onSelectTab,
+  fileTree,
+  selectedFilePath,
+  onSelectFile,
+  changes,
+  selectedDiffPath,
+  onSelectDiffFile,
+  onRefreshFiles,
+  todos,
+  handovers,
+  memoryRecords,
+  onCreateTodo,
+  onToggleTodo,
+  onDeleteTodo,
+  notes,
+  onCreateNote,
+  onUpdateNote,
+  pullRequests,
+  verifications,
+  crossLinks,
+  locale,
+}: InspectorPanelProps) {
+  const [draft, dispatch] = useInspectorState();
+  const { newTodoTitle, editingNoteId, noteTitle, noteContent, creatingNote } = draft;
+
+  const changeCount = changes?.changes.length ?? 0;
+
+  return (
+    <aside
+      aria-label="Right Inspector"
+      className="flex h-full w-[308px] shrink-0 flex-col border-l border-border bg-panel select-none"
+    >
+      {/* Top Icon Strip */}
+      <div className="flex items-center justify-between border-b border-border px-2 py-1.5 bg-rail/50">
+        <div className="flex items-center gap-0.5">
+          {INSPECTOR_TABS.map(({ id, labelKey, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <Tooltip key={id}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab(id)}
+                    aria-label={t(locale, labelKey)}
+                    className={cn(
+                      'relative flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer',
+                      active
+                        ? 'bg-accent text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {id === 'changes' && changeCount > 0 && (
+                      <span className="rounded-full bg-amber-500/20 px-1 text-[9.5px] font-mono text-amber-300">
+                        {changeCount}
+                      </span>
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{t(locale, labelKey)}</TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </div>
+
+        {(activeTab === 'files' || activeTab === 'changes') && onRefreshFiles && (
+          <Button size="icon-sm" variant="ghost" onClick={onRefreshFiles} aria-label="Refresh worktree">
+            <RefreshCw className="h-3 w-3" />
+          </Button>
+        )}
+      </div>
+
+      {/* Active Section Title */}
+      <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5 text-[11px] font-semibold text-foreground/90">
+        <span>{t(locale, INSPECTOR_TABS.find((item) => item.id === activeTab)?.labelKey ?? 'inspector.files')}</span>
+        {activeTab === 'changes' && changes && (
+          <span className="font-mono text-[10px] space-x-1.5">
+            <span className="text-emerald-400">+{changes.total_additions}</span>
+            <span className="text-rose-400">-{changes.total_deletions}</span>
+          </span>
+        )}
+        {activeTab === 'notes' && onCreateNote && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="New note"
+            onClick={() => dispatch({ type: 'start_create_note' })}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </div>
+
+      {/* Tab Body */}
+      <div className="flex-1 overflow-y-auto px-2 py-2">
+        {activeTab === 'files' && (
+          <div className="space-y-0.5">
+            {!fileTree || fileTree.entries.length === 0 ? (
+              <div className="px-2 py-4 text-center text-xs text-muted-foreground">No files loaded</div>
+            ) : (
+              fileTree.entries.map((entry) => (
+                <FileTreeNode
+                  key={entry.path}
+                  entry={entry}
+                  depth={0}
+                  selectedPath={selectedFilePath}
+                  onSelectFile={onSelectFile}
+                />
+              ))
+            )}
+          </div>
+        )}
+
+        {activeTab === 'changes' && (
+          <div className="space-y-1">
+            {!changes || changes.changes.length === 0 ? (
+              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+                Working tree is clean
+              </div>
+            ) : (
+              changes.changes.map((chg) => {
+                const selected = selectedDiffPath === chg.path;
+                const statusColor =
+                  chg.status === 'A' || chg.status === '?'
+                    ? 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30'
+                    : chg.status === 'D'
+                      ? 'text-rose-400 bg-rose-500/12 border-rose-500/30'
+                      : 'text-amber-300 bg-amber-500/12 border-amber-500/30';
+                return (
+                  <button
+                    key={chg.path}
+                    type="button"
+                    onClick={() => onSelectDiffFile(chg.path)}
+                    className={cn(
+                      'w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
+                      selected ? 'bg-accent text-foreground ring-1 ring-primary/35' : 'hover:bg-accent/50 text-foreground/85',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-semibold',
+                        statusColor,
+                      )}
+                    >
+                      {chg.status}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-[11px]">{chg.path.split('/').pop()}</div>
+                      <div className="truncate font-mono text-[9.5px] text-muted-foreground/75">{chg.path}</div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] space-x-1">
+                      <span className="text-emerald-400">+{chg.additions}</span>
+                      <span className="text-rose-400">-{chg.deletions}</span>
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {activeTab === 'todo' && (
+          <div className="space-y-4 px-1">
+            {/* Thread TODOs */}
+            <section className="space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span>Thread TODOs</span>
+                <span>{todos.filter((item) => item.Status === 'done').length}/{todos.length}</span>
+              </div>
+
+              {onCreateTodo && (
+                <form
+                  className="flex gap-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newTodoTitle.trim()) return;
+                    onCreateTodo(newTodoTitle.trim());
+                    dispatch({ type: 'clear_new_todo_title' });
+                  }}
+                >
+                  <Input
+                    value={newTodoTitle}
+                    onChange={(e) => dispatch({ type: 'set_new_todo_title', title: e.target.value })}
+                    placeholder="Add handover TODO..."
+                    className="h-6 text-[11px]"
+                  />
+                  <Button type="submit" size="icon-sm" variant="secondary" aria-label="Add todo">
+                    <Plus className="h-3 w-3" />
+                  </Button>
+                </form>
+              )}
+
+              <div className="space-y-1">
+                {todos.map((item) => {
+                  const done = item.Status === 'done';
+                  return (
+                    <div
+                      key={item.ID}
+                      className="group flex items-start gap-2 rounded-md border border-border/60 bg-card/70 px-2 py-1.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onToggleTodo?.(item)}
+                        className="mt-0.5 text-muted-foreground hover:text-primary cursor-pointer"
+                        aria-label={`Toggle ${item.Title}`}
+                      >
+                        {done ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Circle className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className={cn('text-[11.5px] leading-snug', done && 'line-through text-muted-foreground')}>
+                          {item.Title}
+                        </div>
+                        {item.OwnerBotID && (
+                          <span className="font-mono text-[10px] text-violet-300/80">@{item.OwnerBotID}</span>
+                        )}
+                      </div>
+                      {onDeleteTodo && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTodo(item.ID)}
+                          className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive cursor-pointer"
+                          aria-label={`Delete ${item.Title}`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Latest Handover Checkpoint */}
+            {handovers.length > 0 && (
+              <section className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Latest Handover
+                </div>
+                <div className="rounded-md border border-border/70 bg-card/80 p-2.5 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <Badge variant="default" className="font-mono text-[9.5px]">
+                      #{handovers[0].Sequence} · @{handovers[0].AuthorID}
+                    </Badge>
+                    <span className="text-[10px] text-muted-foreground">
+                      {formatRelativeTime(handovers[0].CreatedAt)}
+                    </span>
+                  </div>
+                  <p className="text-foreground/95 font-medium">{handovers[0].Summary}</p>
+                  {handovers[0].NextStep && (
+                    <p className="text-muted-foreground">
+                      <span className="text-violet-300">Next:</span> {handovers[0].NextStep}
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Project Memory */}
+            <section className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <Brain className="h-3 w-3 text-violet-400" />
+                <span>Project Memory ({memoryRecords.length})</span>
+              </div>
+              <div className="space-y-1.5">
+                {memoryRecords.length === 0 ? (
+                  <div className="text-[11px] text-muted-foreground/70">No memory records yet</div>
+                ) : (
+                  memoryRecords.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="rounded-md border border-border/60 bg-card/60 p-2 space-y-1 text-[11px]"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="info">{rec.category}</Badge>
+                        {rec.approved && <Badge variant="success">verified</Badge>}
+                      </div>
+                      <p className="text-foreground/90 leading-snug">{rec.content}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'notes' && (
+          <div className="space-y-2 px-1">
+            {(creatingNote || editingNoteId) && (
+              <div className="rounded-md border border-primary/40 bg-card p-2.5 space-y-2">
+                <Input
+                  value={noteTitle}
+                  onChange={(e) => dispatch({ type: 'set_note_title', title: e.target.value })}
+                  placeholder="Note title..."
+                  className="h-7 text-xs font-medium"
+                />
+                <Textarea
+                  rows={5}
+                  value={noteContent}
+                  onChange={(e) => dispatch({ type: 'set_note_content', content: e.target.value })}
+                  placeholder="Write Markdown note..."
+                  className="font-mono text-[11px]"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => dispatch({ type: 'close_note_editor' })}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      if (!noteTitle.trim()) return;
+                      if (creatingNote && onCreateNote) {
+                        onCreateNote(noteTitle.trim(), noteContent);
+                      } else if (editingNoteId && onUpdateNote) {
+                        const target = notes.find((n) => n.ID === editingNoteId);
+                        if (target) onUpdateNote(target, noteTitle.trim(), noteContent);
+                      }
+                      dispatch({ type: 'close_note_editor' });
+                    }}
+                  >
+                    {t(locale, 'action.save')}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {notes.length === 0 && !creatingNote ? (
+              <div className="py-6 text-center text-xs text-muted-foreground">No notes yet</div>
+            ) : (
+              notes.map((note) => (
+                <div
+                  key={note.ID}
+                  className="rounded-md border border-border/70 bg-card/70 p-2.5 space-y-1.5 hover:border-border transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground truncate">
+                      {note.Pinned && <Pin className="h-3 w-3 text-violet-400 shrink-0" />}
+                      <span className="truncate">{note.Title}</span>
+                    </span>
+                    {onUpdateNote && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => dispatch({ type: 'start_edit_note', note })}
+                      >
+                        Edit
+                      </Button>
+                    )}
+                  </div>
+                  <div className="whitespace-pre-wrap text-[11px] text-muted-foreground leading-relaxed line-clamp-6">
+                    {note.Content}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {activeTab === 'pr' && (
+          <div className="space-y-4 px-1">
+            {/* Pull Requests */}
+            <section className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Pull Requests
+              </div>
+              {pullRequests.length === 0 ? (
+                <div className="text-[11px] text-muted-foreground/70">No linked PRs</div>
+              ) : (
+                pullRequests.map((pr) => (
+                  <div key={pr.ID} className="rounded-md border border-border/70 bg-card/80 p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <Badge variant="info" className="font-mono">
+                        #{pr.ExternalID} · {pr.State}
+                      </Badge>
+                      <Badge
+                        variant={
+                          pr.CIStatus === 'passing'
+                            ? 'success'
+                            : pr.CIStatus === 'failing'
+                              ? 'destructive'
+                              : 'warning'
+                        }
+                      >
+                        CI {pr.CIStatus}
+                      </Badge>
+                    </div>
+                    <div className="text-xs font-medium text-foreground leading-snug">{pr.Title}</div>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+                      <span className="truncate">
+                        {pr.HeadBranch} → {pr.BaseBranch}
+                      </span>
+                      {pr.URL && (
+                        <a
+                          href={pr.URL}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-violet-300 hover:underline inline-flex items-center gap-0.5 shrink-0 ml-1"
+                        >
+                          Open <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </section>
+
+            {/* Cross-links / Story */}
+            <section className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <BookOpen className="h-3 w-3" />
+                <span>Linked Stories & Entities</span>
+              </div>
+              {crossLinks.length === 0 ? (
+                <div className="text-[11px] text-muted-foreground/70">No linked stories</div>
+              ) : (
+                <div className="space-y-1">
+                  {crossLinks.map((lnk) => (
+                    <div
+                      key={lnk.ID}
+                      className="flex items-center justify-between rounded border border-border/60 bg-card/60 px-2 py-1 text-[11px]"
+                    >
+                      <span className="font-mono text-violet-300">{lnk.ToID}</span>
+                      <Badge variant="secondary">{lnk.Relation}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Verification Evidence */}
+            <section className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Verification Evidence
+              </div>
+              {verifications.length === 0 ? (
+                <div className="text-[11px] text-muted-foreground/70">No verification runs recorded</div>
+              ) : (
+                verifications.map((ver) => (
+                  <div key={ver.ID} className="rounded-md border border-border/60 bg-card/60 p-2 space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <Badge variant={ver.Status === 'passed' ? 'success' : 'destructive'}>
+                        {ver.Kind} · {ver.Status}
+                      </Badge>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {(ver.DurationMS / 1000).toFixed(1)}s
+                      </span>
+                    </div>
+                    <div className="font-mono text-[10px] text-foreground/85 truncate">{ver.Command}</div>
+                    <div className="text-[10.5px] text-muted-foreground">{ver.Summary}</div>
+                  </div>
+                ))
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function FileTreeNode({
+  entry,
+  depth,
+  selectedPath,
+  onSelectFile,
+}: {
+  entry: TreeEntryDTO;
+  depth: number;
+  selectedPath?: string;
+  onSelectFile: (path: string) => void;
+}) {
+  const [open, setOpen] = useState(depth < 2);
+  const isDir = entry.kind === 'dir';
+  const isSelected = !isDir && selectedPath === entry.path;
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          if (isDir) {
+            setOpen((v) => !v);
+          } else {
+            onSelectFile(entry.path);
+          }
+        }}
+        style={{ paddingLeft: `${depth * 12 + 6}px` }}
+        className={cn(
+          'w-full flex items-center gap-1.5 rounded py-1 pr-2 text-left text-[11.5px] transition-colors cursor-pointer',
+          isSelected
+            ? 'bg-accent text-foreground font-medium'
+            : 'text-foreground/80 hover:bg-accent/50 hover:text-foreground',
+        )}
+      >
+        {isDir ? (
+          <>
+            {open ? (
+              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+            )}
+            {open ? (
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />
+            ) : (
+              <Folder className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />
+            )}
+          </>
+        ) : (
+          <>
+            <span className="w-3 shrink-0" />
+            <File className="h-3.5 w-3.5 shrink-0 text-sky-400/75" />
+          </>
+        )}
+        <span className="truncate font-mono text-[11px]">{entry.name}</span>
+      </button>
+
+      {isDir && open && entry.children && entry.children.length > 0 && (
+        <div>
+          {entry.children.map((child) => (
+            <FileTreeNode
+              key={child.path}
+              entry={child}
+              depth={depth + 1}
+              selectedPath={selectedPath}
+              onSelectFile={onSelectFile}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

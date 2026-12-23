@@ -17,6 +17,7 @@ import (
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
+	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
@@ -57,6 +58,9 @@ var ErrThreadsUnavailable = errors.New("threads service is not configured")
 
 // ErrWorkbenchUnavailable reports that the daemon has no configured workbench CQRS handlers.
 var ErrWorkbenchUnavailable = errors.New("workbench service is not configured")
+
+// ErrTerminalsUnavailable reports that the daemon has no configured PTY terminal service.
+var ErrTerminalsUnavailable = errors.New("terminal service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -199,6 +203,7 @@ type Config struct {
 	Assistant       AssistantService
 	Threads         ThreadsService
 	Workbench       *appworkspace.Workbench
+	Terminals       *appterminal.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -219,6 +224,7 @@ type Service struct {
 	assistant       AssistantService
 	threads         ThreadsService
 	workbench       *appworkspace.Workbench
+	terminals       *appterminal.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -292,6 +298,7 @@ func New(cfg Config) (*Service, error) {
 		assistant:       cfg.Assistant,
 		threads:         cfg.Threads,
 		workbench:       cfg.Workbench,
+		terminals:       cfg.Terminals,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -429,6 +436,24 @@ func (s *Service) Workbench() *appworkspace.Workbench {
 func (s *Service) SetWorkbench(w *appworkspace.Workbench) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.workbench = w
+		return nil
+	})
+}
+
+// Terminals returns the daemon's optional shared PTY terminal service.
+func (s *Service) Terminals() *appterminal.Service {
+	var t *appterminal.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		t = s.terminals
+		return nil
+	})
+	return t
+}
+
+// SetTerminals attaches or replaces the shared PTY terminal service during initialization.
+func (s *Service) SetTerminals(t *appterminal.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.terminals = t
 		return nil
 	})
 }
@@ -683,9 +708,14 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		mcpDrainErr = s.mcp.Shutdown(shutdownCtx)
 	}
 
+	var terminalsDrainErr error
+	if t := s.Terminals(); t != nil {
+		terminalsDrainErr = t.Shutdown(shutdownCtx)
+	}
+
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {

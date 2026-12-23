@@ -61,6 +61,7 @@ const (
 	CapBotMemoryWrite     = rules.CapBotMemoryWrite
 	CapBotUpdateSoul      = rules.CapBotUpdateSoul
 	CapBotUpdateSkill     = rules.CapBotUpdateSkill
+	CapTerminalRead       = rules.CapTerminalRead
 	CapTerminalExec       = rules.CapTerminalExec
 	CapThreadSummarize    = rules.CapThreadSummarize
 	CapThreadPause        = rules.CapThreadPause
@@ -98,6 +99,9 @@ const (
 	ToolPMUpdate           = rules.ToolPMUpdate
 	ToolWorktreeDelete     = rules.ToolWorktreeDelete
 	ToolScheduleEdit       = rules.ToolScheduleEdit
+	ToolTerminalList       = rules.ToolTerminalList
+	ToolTerminalRead       = rules.ToolTerminalRead
+	ToolTerminalRun        = rules.ToolTerminalRun
 	ToolPRMerge            = rules.ToolPRMerge
 )
 

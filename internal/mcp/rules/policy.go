@@ -73,6 +73,7 @@ const (
 	CapBotMemoryWrite     Capability = "bot_memory.write"
 	CapBotUpdateSoul      Capability = "bot.update_soul"
 	CapBotUpdateSkill     Capability = "bot.update_skill"
+	CapTerminalRead       Capability = "terminal.read"
 	CapTerminalExec       Capability = "terminal.exec"
 	CapThreadSummarize    Capability = "thread.summarize"
 	CapThreadPause        Capability = "thread.pause"
@@ -116,6 +117,9 @@ const (
 	ToolPMUpdate           ToolName = "conduit_pm_update"
 	ToolWorktreeDelete     ToolName = "conduit_worktree_delete"
 	ToolScheduleEdit       ToolName = "conduit_schedule_edit"
+	ToolTerminalList       ToolName = "conduit_terminal_list"
+	ToolTerminalRead       ToolName = "conduit_terminal_read"
+	ToolTerminalRun        ToolName = "conduit_terminal_run"
 	// ToolPRMerge is never registered and always hard-denied by DecideMCPCall.
 	ToolPRMerge ToolName = "conduit_pr_merge"
 )
@@ -150,6 +154,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapHandoverWrite,
 			CapCollabAskBot,
 			CapApprovalRequest,
+			CapTerminalRead,
 		},
 	},
 	RoleCoder: {
@@ -166,6 +171,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVerificationRecord,
 			CapCollabAskBot,
 			CapApprovalRequest,
+			CapTerminalRead,
 			CapTerminalExec,
 		},
 	},
@@ -181,6 +187,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVerificationRecord,
 			CapCollabAskBot,
 			CapApprovalRequest,
+			CapTerminalRead,
 			CapPRComment,
 		},
 		ApprovalRequired: []Capability{
@@ -200,6 +207,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVerificationRecord,
 			CapCollabAskBot,
 			CapApprovalRequest,
+			CapTerminalRead,
 			CapTerminalExec,
 		},
 	},
@@ -220,6 +228,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapThreadPause,
 			CapChatDeferTask,
 			CapApprovalRequest,
+			CapTerminalRead,
 			CapPRComment,
 			CapPMWrite,
 			CapWorktreeDelete,

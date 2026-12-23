@@ -228,6 +228,7 @@ func (s *Server) routes() http.Handler {
 	registerTodoControllers(s, mux)
 	registerNoteControllers(s, mux)
 	(inspectorQueryController{server: s}).register(mux)
+	registerTerminalControllers(s, mux)
 	mux.Handle("POST /api/v1/ws-tickets", s.requireBearer(http.HandlerFunc(s.handleIssueWSTicket)))
 	mux.Handle("POST /api/v1/shutdown", s.requireBearer(http.HandlerFunc(s.handleShutdown)))
 	mux.HandleFunc("GET /api/v1/events", s.handleEventsWS)

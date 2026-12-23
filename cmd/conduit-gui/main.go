@@ -37,6 +37,7 @@ type App struct {
 	bridge    *bridge.Bridge
 	bootstrap func() views.BootstrapConfig
 	wsBridge  *daemonWSBridge
+	termBridge *terminalWSBridge
 }
 
 func (a *App) Start() bridge.State                 { return a.bridge.Start() }
@@ -56,6 +57,29 @@ func (a *App) ReconnectWS() {
 	if a.wsBridge != nil {
 		a.wsBridge.TriggerReconnect()
 	}
+}
+func (a *App) AttachTerminal(terminalID string) error {
+	if a.termBridge != nil {
+		return a.termBridge.Attach(terminalID)
+	}
+	return fmt.Errorf("terminal bridge unavailable")
+}
+func (a *App) DetachTerminal(terminalID string) {
+	if a.termBridge != nil {
+		a.termBridge.Detach(terminalID)
+	}
+}
+func (a *App) WriteTerminal(terminalID, data string) error {
+	if a.termBridge != nil {
+		return a.termBridge.Write(terminalID, data)
+	}
+	return fmt.Errorf("terminal bridge unavailable")
+}
+func (a *App) ResizeTerminal(terminalID string, cols, rows int) error {
+	if a.termBridge != nil {
+		return a.termBridge.Resize(terminalID, cols, rows)
+	}
+	return fmt.Errorf("terminal bridge unavailable")
 }
 func (a *App) DaemonBootstrap() views.BootstrapConfig {
 	if a.bootstrap != nil {
@@ -151,7 +175,8 @@ func main() {
 		runtime.Quit(appContext)
 	})
 	wsBridge := newDaemonWSBridge(resolveBoot)
-	app := &App{bridge: b, bootstrap: resolveBoot, wsBridge: wsBridge}
+	termBridge := newTerminalWSBridge(resolveBoot)
+	app := &App{bridge: b, bootstrap: resolveBoot, wsBridge: wsBridge, termBridge: termBridge}
 
 	err := wails.Run(&options.App{
 		Title:            "Conduit",
@@ -178,9 +203,11 @@ func main() {
 			appContext = ctx
 			b.SetContext(ctx)
 			applyDockIcon(appIcon)
+			termBridge.SetContext(ctx)
 			wsBridge.Start(ctx)
 		},
 		OnShutdown: func(context.Context) {
+			termBridge.StopAll()
 			wsBridge.Stop()
 		},
 		OnBeforeClose: func(context.Context) bool {

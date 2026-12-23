@@ -58,6 +58,10 @@ const (
 	KindWorktreeReconciled   = "worktree.reconciled"
 	KindWorkbenchTodoUpdated = "workbench.todo_updated"
 	KindWorkbenchNoteUpdated = "workbench.note_updated"
+	KindTerminalCreated      = "terminal.created"
+	KindTerminalUpdated      = "terminal.updated"
+	KindTerminalExited       = "terminal.exited"
+	KindTerminalClosed       = "terminal.closed"
 )
 
 // EnvelopePayloadVersion is the current wire schema version for daemon envelopes.
