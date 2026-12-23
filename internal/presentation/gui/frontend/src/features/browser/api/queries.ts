@@ -1,5 +1,6 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
+  BrowserElementInspectionDTO,
   BrowserHitTestDTO,
   BrowserLogsSnapshotDTO,
   BrowserScreenshotDTO,
@@ -27,6 +28,11 @@ export function createBrowserQueries(transport: DaemonTransport) {
       transport.request<BrowserHitTestDTO>(
         'GET',
         `/api/v1/browser/tabs/${encodeURIComponent(tabId)}/hit-test?x=${encodeURIComponent(x.toFixed(1))}&y=${encodeURIComponent(y.toFixed(1))}`,
+      ),
+    inspectElement: (tabId: string, x: number, y: number) =>
+      transport.request<BrowserElementInspectionDTO>(
+        'GET',
+        `/api/v1/browser/tabs/${encodeURIComponent(tabId)}/inspect-element?x=${encodeURIComponent(x.toFixed(1))}&y=${encodeURIComponent(y.toFixed(1))}`,
       ),
   };
 }

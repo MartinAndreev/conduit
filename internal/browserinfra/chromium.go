@@ -683,6 +683,96 @@ func (t *CDPTab) HitTest(ctx context.Context, x, y float64) (domain.HitTestResul
 	return out, nil
 }
 
+// InspectElement extracts rich, redacted DOM metadata (stable CSS selector,
+// DOM path, HTML snippet, computed styles, bounding rect) at viewport (x, y)
+// for Annotate Mode / Element Picker (CON-14).
+func (t *CDPTab) InspectElement(ctx context.Context, x, y float64) (domain.ElementInspection, error) {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return domain.ElementInspection{}, domain.ErrTabClosed
+	}
+	vw, vh, curURL, title := t.width, t.height, t.url, t.title
+	t.mu.Unlock()
+
+	expr := fmt.Sprintf(`(() => {
+		const el = document.elementFromPoint(%f, %f);
+		if (!el) return null;
+		const cssEsc = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+		const segFor = (node) => {
+			const tag = (node.tagName || '').toLowerCase();
+			if (node.id) return '#' + cssEsc(node.id);
+			const tidAttr = node.getAttribute ? (node.getAttribute('data-testid') ? 'data-testid' : (node.getAttribute('data-test-id') ? 'data-test-id' : '')) : '';
+			if (tidAttr) {
+				const testId = node.getAttribute(tidAttr);
+				return tag + '[' + tidAttr + '="' + testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
+			}
+			let s = tag;
+			if (typeof node.className === 'string' && node.className.trim()) {
+				const cls = node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2);
+				if (cls.length) s += '.' + cls.map(cssEsc).join('.');
+			}
+			const parent = node.parentElement;
+			if (parent) {
+				const siblings = Array.from(parent.children).filter(c => c.tagName === node.tagName);
+				if (siblings.length > 1) s += ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')';
+			}
+			return s;
+		};
+		const parts = [];
+		let cur = el;
+		while (cur && cur.nodeType === 1 && parts.length < 6) {
+			const seg = segFor(cur);
+			parts.unshift(seg);
+			if (seg.startsWith('#') || seg.includes('data-testid')) break;
+			cur = cur.parentElement;
+		}
+		const r = el.getBoundingClientRect();
+		const cs = window.getComputedStyle(el);
+		const html = (el.outerHTML || '').replace(/\s+/g, ' ').slice(0, 420);
+		return {
+			tag_name: (el.tagName || '').toLowerCase(),
+			selector: parts.join(' > '),
+			dom_path: parts.join(' > '),
+			html_snippet: html,
+			computed_styles: {
+				display: cs.display,
+				position: cs.position,
+				color: cs.color,
+				backgroundColor: cs.backgroundColor,
+				fontSize: cs.fontSize,
+				fontFamily: (cs.fontFamily || '').split(',')[0].trim(),
+				padding: cs.padding,
+				margin: cs.margin,
+			},
+			rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+			pin_x: %f,
+			pin_y: %f,
+			viewport_width: window.innerWidth || %d,
+			viewport_height: window.innerHeight || %d,
+		};
+	})()`, x, y, x, y, vw, vh)
+
+	raw, err := t.evalRaw(ctx, expr)
+	if err != nil {
+		return domain.ElementInspection{}, err
+	}
+	if len(raw) == 0 || string(raw) == "null" {
+		return domain.ElementInspection{}, domain.ErrSelectorNotFound
+	}
+	var out domain.ElementInspection
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return domain.ElementInspection{}, err
+	}
+	cleanURL, n1 := rules.RedactURL(curURL, t.redactor)
+	cleanHTML, n2 := rules.RedactText(out.HTMLSnippet, t.redactor)
+	out.URL = cleanURL
+	out.Title = title
+	out.HTMLSnippet = cleanHTML
+	out.RedactionCount = n1 + n2
+	return out, nil
+}
+
 // Evaluate runs a JavaScript expression in the tab and returns the redacted value.
 func (t *CDPTab) Evaluate(ctx context.Context, expression string) (string, int, error) {
 	raw, err := t.evalRaw(ctx, expression)

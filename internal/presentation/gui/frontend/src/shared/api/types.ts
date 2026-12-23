@@ -926,6 +926,7 @@ export interface BrowserNetworkEntryDTO {
   mime_type?: string;
   failed?: boolean;
   error_text?: string;
+  duration_ms?: number;
   headers?: Record<string, string>;
   redaction_count?: number;
   timestamp: string;
@@ -980,4 +981,147 @@ export interface BrowserHitTestDTO {
   link_url?: string;
   selection_text?: string;
   is_editable?: boolean;
+}
+
+export interface BrowserElementRectDTO {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BrowserElementInspectionDTO {
+  url: string;
+  title?: string;
+  tag_name: string;
+  selector: string;
+  dom_path: string;
+  html_snippet: string;
+  computed_styles?: Record<string, string>;
+  rect: BrowserElementRectDTO;
+  pin_x: number;
+  pin_y: number;
+  viewport_width: number;
+  viewport_height: number;
+  redaction_count?: number;
+}
+
+export interface BrowserContextChatPayload {
+  content: string;
+  screenshotBase64?: string;
+  fileName?: string;
+}
+
+export type PluginTransportKind = 'stdio_jsonrpc' | 'mcp_stdio' | 'builtin';
+export type PluginCapability = 'pm' | 'git_host';
+export type PluginUISlot =
+  | 'story_viewer'
+  | 'comment_thread'
+  | 'kanban_card'
+  | 'pr_panel'
+  | 'settings_badge';
+export type PluginLifecycleState =
+  | 'discovered'
+  | 'ready'
+  | 'starting'
+  | 'running'
+  | 'degraded'
+  | 'crashed'
+  | 'stopped'
+  | 'disabled';
+
+export interface PluginManifestDTO {
+  schema_version: number;
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  homepage?: string;
+  builtin?: boolean;
+  backend?: {
+    transport: PluginTransportKind;
+    command?: string;
+    args?: string[];
+    capabilities?: PluginCapability[];
+    credential_provider?: string;
+    credential_env_var?: string;
+    max_restarts?: number;
+  };
+  ui?: {
+    slots?: PluginUISlot[];
+    sandboxed_panels?: Array<{
+      id: string;
+      title: string;
+      entry: string;
+      csp?: string;
+      permissions?: string[];
+    }>;
+  };
+  editor?: {
+    lsp_profiles?: Array<{
+      language_id: string;
+      command: string;
+      args?: string[];
+      extensions?: string[];
+    }>;
+    codemirror_extensions?: string[];
+  };
+}
+
+export interface PluginRuntimeSnapshotDTO {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  source: 'builtin' | 'user_dir' | 'workspace';
+  manifest_path?: string;
+  builtin: boolean;
+  enabled: boolean;
+  trusted: boolean;
+  state: PluginLifecycleState;
+  layers: {
+    backend: boolean;
+    ui: boolean;
+    editor: boolean;
+  };
+  pid?: number;
+  restart_count: number;
+  max_restarts: number;
+  last_exit_code?: number;
+  last_error?: string;
+  last_health_ms?: number;
+  last_healthy_at?: string;
+  started_at?: string;
+  stderr_tail?: string[];
+  manifest: PluginManifestDTO;
+}
+
+export interface PluginsListResponseDTO {
+  plugins: PluginRuntimeSnapshotDTO[];
+  warnings?: string[];
+}
+
+export type CredentialSource = 'none' | 'os_keychain' | 'cli_session';
+
+export interface CredentialDescriptorDTO {
+  provider: string;
+  label: string;
+  description: string;
+  backend: string;
+  source: CredentialSource;
+  configured: boolean;
+  account?: string;
+  masked_hint?: string;
+  cli_tool?: string;
+  cli_reusable: boolean;
+  cli_account?: string;
+  error?: string;
+  updated_at?: string;
+}
+
+export interface CredentialsListResponseDTO {
+  backend: string;
+  credentials: CredentialDescriptorDTO[];
 }

@@ -205,6 +205,31 @@ export function App() {
             attachmentIds,
           });
         }}
+        onSendBrowserContext={
+          client && threadCtx.conversation
+            ? async ({ content, screenshotBase64, fileName }) => {
+                if (!client || !threadCtx.conversation) {
+                  throw new Error('Open a thread first to send browser context to Thread Chat.');
+                }
+                const convId = threadCtx.conversation.id;
+                const attachmentIds: string[] = [];
+                if (screenshotBase64) {
+                  const att = await mutations.uploadAttachment.mutateAsync({
+                    conversationId: convId,
+                    fileName: fileName || `browser-annotation-${Date.now()}.png`,
+                    mediaType: 'image/png',
+                    dataBase64: screenshotBase64,
+                  });
+                  attachmentIds.push(att.id);
+                }
+                await mutations.sendMessage.mutateAsync({
+                  conversationId: convId,
+                  content,
+                  attachmentIds,
+                });
+              }
+            : undefined
+        }
         onSendBotHomeMessage={(content) => {
           if (!client || !botHome.botHomeConv) return;
           mutations.sendMessage.mutate({ conversationId: botHome.botHomeConv.id, content });

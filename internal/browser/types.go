@@ -85,6 +85,7 @@ type NetworkEntry struct {
 	MimeType       string            `json:"mime_type,omitempty"`
 	Failed         bool              `json:"failed,omitempty"`
 	ErrorText      string            `json:"error_text,omitempty"`
+	DurationMS     int64             `json:"duration_ms,omitempty"`
 	Headers        map[string]string `json:"headers,omitempty"`
 	RedactionCount int               `json:"redaction_count,omitempty"`
 	Timestamp      time.Time         `json:"timestamp"`
@@ -134,6 +135,32 @@ type HitTestResult struct {
 	LinkURL       string `json:"link_url,omitempty"`
 	SelectionText string `json:"selection_text,omitempty"`
 	IsEditable    bool   `json:"is_editable,omitempty"`
+}
+
+// ElementRect holds CSS pixel geometry of a picked DOM element.
+type ElementRect struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// ElementInspection carries redacted DOM, style, and viewport context captured
+// by Annotate Mode / Element Picker (Spec 019 / CON-14).
+type ElementInspection struct {
+	URL            string            `json:"url"`
+	Title          string            `json:"title,omitempty"`
+	TagName        string            `json:"tag_name"`
+	Selector       string            `json:"selector"`
+	DOMPath        string            `json:"dom_path"`
+	HTMLSnippet    string            `json:"html_snippet"`
+	ComputedStyles map[string]string `json:"computed_styles,omitempty"`
+	Rect           ElementRect       `json:"rect"`
+	PinX           float64           `json:"pin_x"`
+	PinY           float64           `json:"pin_y"`
+	ViewportWidth  int               `json:"viewport_width"`
+	ViewportHeight int               `json:"viewport_height"`
+	RedactionCount int               `json:"redaction_count,omitempty"`
 }
 
 // Re-export rule constants and helpers so consumers depend on internal/browser.

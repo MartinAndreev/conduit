@@ -18,19 +18,109 @@ static NSString *const kConduitTelemetryScript =
     @"    return orig.apply(console,args);"
     @"  };"
     @"});"
+    @"const headersToObj=(h)=>{const out={};if(!h)return out;try{if(typeof h.forEach==='function'){h.forEach((v,k)=>{out[String(k)]=String(v).slice(0,300);});}else if(Array.isArray(h)){h.forEach(([k,v])=>{out[String(k)]=String(v).slice(0,300);});}else if(typeof h==='object'){Object.keys(h).forEach(k=>{out[String(k)]=String(h[k]).slice(0,300);});}}catch(e){}return out;};"
     @"const origFetch=window.fetch;"
     @"if(origFetch){window.fetch=function(input,init){"
+    @"  const t0=performance.now();"
     @"  const url=typeof input==='string'?input:(input&&input.url?input.url:String(input));"
-    @"  const method=(init&&init.method)||(input&&input.method)||'GET';"
+    @"  const method=String((init&&init.method)||(input&&input.method)||'GET').toUpperCase();"
+    @"  const reqHeaders=headersToObj((init&&init.headers)||(input&&input.headers));"
     @"  return origFetch.apply(this,arguments).then(res=>{"
-    @"    post({kind:'network',method:String(method).toUpperCase(),url:String(url),status:res.status});"
+    @"    const respHeaders=headersToObj(res&&res.headers);"
+    @"    const headers={};Object.keys(reqHeaders).forEach(k=>headers['req:'+k]=reqHeaders[k]);Object.keys(respHeaders).forEach(k=>headers['resp:'+k]=respHeaders[k]);"
+    @"    post({kind:'network',resource_type:'fetch',method,url:String(url),status:res.status,status_text:res.statusText||'',mime_type:respHeaders['content-type']||'',duration_ms:Math.round(performance.now()-t0),headers});"
     @"    return res;"
     @"  }).catch(err=>{"
-    @"    post({kind:'network',method:String(method).toUpperCase(),url:String(url),failed:true,error:String(err)});"
+    @"    post({kind:'network',resource_type:'fetch',method,url:String(url),failed:true,error:String(err),duration_ms:Math.round(performance.now()-t0),headers:reqHeaders});"
     @"    throw err;"
     @"  });"
     @"};}"
+    @"if(window.XMLHttpRequest){"
+    @"  const origOpen=XMLHttpRequest.prototype.open;"
+    @"  const origSend=XMLHttpRequest.prototype.send;"
+    @"  const origSetHeader=XMLHttpRequest.prototype.setRequestHeader;"
+    @"  XMLHttpRequest.prototype.open=function(method,url){this.__cnd={method:String(method||'GET').toUpperCase(),url:String(url||''),headers:{}};"
+    @"    return origOpen.apply(this,arguments);};"
+    @"  XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(this.__cnd)this.__cnd.headers['req:'+String(k)]=String(v).slice(0,300);return origSetHeader.apply(this,arguments);};"
+    @"  XMLHttpRequest.prototype.send=function(){"
+    @"    const meta=this.__cnd;const t0=performance.now();"
+    @"    if(meta){this.addEventListener('loadend',()=>{"
+    @"      const headers=Object.assign({},meta.headers);"
+    @"      try{const raw=this.getAllResponseHeaders()||'';raw.trim().split(/[\\r\\n]+/).forEach(line=>{const idx=line.indexOf(':');if(idx>0){headers['resp:'+line.slice(0,idx).trim()]=line.slice(idx+1).trim().slice(0,300);}});}catch(e){}"
+    @"      post({kind:'network',resource_type:'xhr',method:meta.method,url:this.responseURL||meta.url,status:this.status||0,status_text:this.statusText||'',mime_type:headers['resp:content-type']||'',failed:this.status===0,duration_ms:Math.round(performance.now()-t0),headers});"
+    @"    });}"
+    @"    return origSend.apply(this,arguments);"
+    @"  };"
+    @"}"
+    @"try{const seenRes=new Set();const emitRes=(entry)=>{"
+    @"  if(!entry||!entry.name||entry.initiatorType==='fetch'||entry.initiatorType==='xmlhttprequest')return;"
+    @"  const key=entry.name+'@'+Math.round(entry.startTime);if(seenRes.has(key))return;seenRes.add(key);"
+    @"  post({kind:'network',resource_type:entry.initiatorType||'resource',method:'GET',url:entry.name,status:entry.responseStatus||200,duration_ms:Math.round(entry.duration||0)});"
+    @"};"
+    @"if(typeof PerformanceObserver!=='undefined'){new PerformanceObserver((list)=>{list.getEntries().forEach(emitRes);}).observe({type:'resource',buffered:true});}"
+    @"}catch(e){}"
     @"})();";
+
+static NSString *const kConduitAnnotatePickerJS =
+    @"(function(enable){"
+    @"const ID='__conduit_annotate_overlay__';"
+    @"const BADGE_ID='__conduit_annotate_badge__';"
+    @"const cleanup=()=>{"
+    @"  const st=window.__conduitAnnotateState;if(!st)return;"
+    @"  document.removeEventListener('mousemove',st.onMove,true);"
+    @"  document.removeEventListener('click',st.onClick,true);"
+    @"  document.removeEventListener('mousedown',st.onBlock,true);"
+    @"  document.removeEventListener('mouseup',st.onBlock,true);"
+    @"  document.removeEventListener('pointerdown',st.onBlock,true);"
+    @"  document.removeEventListener('keydown',st.onKey,true);"
+    @"  if(st.box)st.box.remove();if(st.badge)st.badge.remove();"
+    @"  document.documentElement.style.cursor=st.prevCursor||'';"
+    @"  window.__conduitAnnotateState=null;"
+    @"};"
+    @"if(!enable){cleanup();return;}"
+    @"cleanup();"
+    @"const cssEsc=(s)=>(window.CSS&&CSS.escape)?CSS.escape(s):String(s).replace(/([^a-zA-Z0-9_-])/g,'\\\\$1');"
+    @"const segFor=(node)=>{"
+    @"  const tag=(node.tagName||'').toLowerCase();"
+    @"  if(node.id)return '#'+cssEsc(node.id);"
+    @"  const tidAttr=node.getAttribute?(node.getAttribute('data-testid')?'data-testid':(node.getAttribute('data-test-id')?'data-test-id':'')):'';"
+    @"  if(tidAttr){const tid=node.getAttribute(tidAttr);return tag+'['+tidAttr+'=\"'+tid.replace(/\\\\/g,'\\\\\\\\').replace(/\"/g,'\\\\\"')+'\"]';}"
+    @"  let s=tag;"
+    @"  if(typeof node.className==='string'&&node.className.trim()){const cls=node.className.trim().split(/\\s+/).filter(Boolean).slice(0,2);if(cls.length)s+='.'+cls.map(cssEsc).join('.');}"
+    @"  const p=node.parentElement;if(p){const sibs=Array.from(p.children).filter(c=>c.tagName===node.tagName);if(sibs.length>1)s+=':nth-of-type('+(sibs.indexOf(node)+1)+')';}"
+    @"  return s;"
+    @"};"
+    @"const buildSel=(el)=>{const parts=[];let cur=el;while(cur&&cur.nodeType===1&&parts.length<6){const seg=segFor(cur);parts.unshift(seg);if(seg.startsWith('#')||seg.includes('data-testid'))break;cur=cur.parentElement;}return parts.join(' > ');};"
+    @"const box=document.createElement('div');box.id=ID;"
+    @"box.style.cssText='position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #8b52f5;background:rgba(139,82,245,0.14);border-radius:4px;box-shadow:0 0 0 1px rgba(255,255,255,0.25);transition:all 40ms ease;display:none;';"
+    @"const badge=document.createElement('div');badge.id=BADGE_ID;"
+    @"badge.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;background:#161b24;color:#e9d5ff;border:1px solid #8b52f5;border-radius:5px;padding:2px 7px;font:600 11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;box-shadow:0 6px 20px rgba(0,0,0,0.45);display:none;max-width:360px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';"
+    @"document.documentElement.appendChild(box);document.documentElement.appendChild(badge);"
+    @"const prevCursor=document.documentElement.style.cursor;document.documentElement.style.cursor='crosshair';"
+    @"let hovered=null;"
+    @"const onMove=(e)=>{"
+    @"  const el=document.elementFromPoint(e.clientX,e.clientY);"
+    @"  if(!el||el===box||el===badge)return;hovered=el;"
+    @"  const r=el.getBoundingClientRect();"
+    @"  box.style.display='block';box.style.left=r.left+'px';box.style.top=r.top+'px';box.style.width=r.width+'px';box.style.height=r.height+'px';"
+    @"  badge.style.display='block';badge.textContent=buildSel(el)+' · '+Math.round(r.width)+'×'+Math.round(r.height);"
+    @"  badge.style.left=Math.max(6,Math.min(r.left,window.innerWidth-260))+'px';"
+    @"  badge.style.top=(r.top>28?r.top-26:r.bottom+6)+'px';"
+    @"};"
+    @"const onBlock=(e)=>{e.preventDefault();e.stopPropagation();};"
+    @"const onClick=(e)=>{"
+    @"  e.preventDefault();e.stopPropagation();"
+    @"  const el=hovered||document.elementFromPoint(e.clientX,e.clientY);"
+    @"  cleanup();"
+    @"  if(!el)return;"
+    @"  const r=el.getBoundingClientRect();const cs=window.getComputedStyle(el);const sel=buildSel(el);"
+    @"  const payload={kind:'element_picked',url:location.href,title:document.title||'',tag_name:(el.tagName||'').toLowerCase(),selector:sel,dom_path:sel,html_snippet:(el.outerHTML||'').replace(/\\s+/g,' ').slice(0,420),computed_styles:{display:cs.display,position:cs.position,color:cs.color,backgroundColor:cs.backgroundColor,fontSize:cs.fontSize,fontFamily:(cs.fontFamily||'').split(',')[0].trim(),padding:cs.padding,margin:cs.margin},rect:{x:r.left,y:r.top,width:r.width,height:r.height},pin_x:e.clientX,pin_y:e.clientY,viewport_width:window.innerWidth,viewport_height:window.innerHeight};"
+    @"  requestAnimationFrame(()=>requestAnimationFrame(()=>{try{window.webkit.messageHandlers.conduitBrowser.postMessage(JSON.stringify(payload));}catch(err){}}));"
+    @"};"
+    @"const onKey=(e)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cleanup();try{window.webkit.messageHandlers.conduitBrowser.postMessage(JSON.stringify({kind:'annotate_cancelled'}));}catch(err){}}};"
+    @"document.addEventListener('mousemove',onMove,true);document.addEventListener('pointerdown',onBlock,true);document.addEventListener('mousedown',onBlock,true);document.addEventListener('mouseup',onBlock,true);document.addEventListener('click',onClick,true);document.addEventListener('keydown',onKey,true);"
+    @"window.__conduitAnnotateState={onMove,onClick,onBlock,onKey,box,badge,prevCursor};"
+    @"})";
 
 static char *dupCString(NSString *s) {
     if (s == nil) {
@@ -46,6 +136,7 @@ static char *dupCString(NSString *s) {
 @interface ConduitWebViewTab : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property (nonatomic, copy) NSString *tabID;
 @property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, assign) BOOL annotating;
 @end
 
 @implementation ConduitWebViewTab
@@ -77,6 +168,12 @@ static char *dupCString(NSString *s) {
 }
 
 - (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
+    if (self.annotating) {
+        self.annotating = NO;
+        char *tid = dupCString(self.tabID);
+        goNativeWebViewAnnotateCancelled(tid);
+        free(tid);
+    }
     [self emitState];
 }
 
@@ -108,8 +205,53 @@ static char *dupCString(NSString *s) {
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![message.body isKindOfClass:[NSString class]]) return;
+    NSString *bodyStr = (NSString *)message.body;
+    NSData *jsonData = [bodyStr dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *parsed = jsonData ? [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
+    id rawKind = [parsed isKindOfClass:[NSDictionary class]] ? parsed[@"kind"] : nil;
+    if (![rawKind isKindOfClass:[NSString class]]) return;
+    NSString *kind = (NSString *)rawKind;
+
+    if ([kind isEqualToString:@"annotate_cancelled"]) {
+        if (!self.annotating) return;
+        self.annotating = NO;
+        char *tid = dupCString(self.tabID);
+        goNativeWebViewAnnotateCancelled(tid);
+        free(tid);
+        return;
+    }
+
+    if ([kind isEqualToString:@"element_picked"]) {
+        if (!self.annotating) return;
+        self.annotating = NO;
+        NSString *tabIDCopy = [self.tabID copy];
+        NSString *payloadCopy = [bodyStr copy];
+        WKWebView *wv = self.webView;
+        if (wv == nil) return;
+        WKSnapshotConfiguration *cfg = [[WKSnapshotConfiguration alloc] init];
+        [wv takeSnapshotWithConfiguration:cfg completionHandler:^(NSImage *snapshotImage, NSError *error) {
+            NSString *b64 = @"";
+            if (error == nil && snapshotImage != nil) {
+                NSData *tiffData = [snapshotImage TIFFRepresentation];
+                NSBitmapImageRep *rep = tiffData ? [NSBitmapImageRep imageRepWithData:tiffData] : nil;
+                NSData *pngData = rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
+                if (pngData != nil) {
+                    b64 = [pngData base64EncodedStringWithOptions:0];
+                }
+            }
+            char *tid = dupCString(tabIDCopy);
+            char *pl = dupCString(payloadCopy);
+            char *img = dupCString(b64);
+            goNativeWebViewElementPicked(tid, pl, img);
+            free(tid);
+            free(pl);
+            free(img);
+        }];
+        return;
+    }
+
     char *tid = dupCString(self.tabID);
-    char *payload = dupCString((NSString *)message.body);
+    char *payload = dupCString(bodyStr);
     goNativeWebViewLogMessage(tid, payload);
     free(tid);
     free(payload);
@@ -359,6 +501,19 @@ void conduitWebViewClearData(const char *tabID) {
                     [strongTab.webView reload];
                 }
             }];
+        }
+    });
+}
+
+void conduitWebViewSetAnnotateMode(const char *tabID, bool enabled) {
+    NSString *tid = tabID ? [NSString stringWithUTF8String:tabID] : @"";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            ConduitWebViewTab *tab = tabsMap()[tid];
+            if (tab == nil || tab.webView == nil) return;
+            tab.annotating = enabled ? YES : NO;
+            NSString *js = [NSString stringWithFormat:@"%@(%@);", kConduitAnnotatePickerJS, enabled ? @"true" : @"false"];
+            [tab.webView evaluateJavaScript:js completionHandler:nil];
         }
     });
 }

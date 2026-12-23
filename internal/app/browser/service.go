@@ -389,6 +389,16 @@ func (s *Service) HitTest(ctx context.Context, scope TabActionScope, x, y float6
 	return mt.handle.HitTest(ctx, x, y)
 }
 
+// InspectElement extracts full redacted DOM/style/geometry context at (x, y)
+// for Annotate Mode / Element Picker (CON-14).
+func (s *Service) InspectElement(ctx context.Context, scope TabActionScope, x, y float64) (domain.ElementInspection, error) {
+	mt, err := s.resolveTab(scope)
+	if err != nil {
+		return domain.ElementInspection{}, err
+	}
+	return mt.handle.InspectElement(ctx, x, y)
+}
+
 // Screenshot captures a PNG or JPEG screenshot of the tab.
 func (s *Service) Screenshot(ctx context.Context, scope TabActionScope, fullPage bool, format string) (domain.ScreenshotResult, error) {
 	mt, err := s.resolveTab(scope)

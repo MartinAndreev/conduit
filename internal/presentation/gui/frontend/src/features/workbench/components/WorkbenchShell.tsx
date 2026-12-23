@@ -43,6 +43,7 @@ import type {
   BotGroupDTO,
   BotMemoryDocument,
   BotMemoryRevision,
+  BrowserContextChatPayload,
   CatalogEntryDTO,
   CenterTab,
   ChangesSummaryDTO,
@@ -127,6 +128,7 @@ export interface WorkbenchShellProps {
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
   onSendMessage: (content: string) => void;
+  onSendBrowserContext?: (payload: BrowserContextChatPayload) => void | Promise<void>;
   onSendBotHomeMessage?: (content: string) => void;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
@@ -350,6 +352,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             quota={props.quota}
             wsState={wsState}
             wsCursor={props.wsCursor}
+            daemonTransport={props.daemonTransport ?? null}
             initialSection={settingsSection}
             onReconnectWS={props.onReconnectWS}
             onRefreshQuota={props.onRefreshQuota}
@@ -591,6 +594,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           transport={props.daemonTransport}
                           projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
                           threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                          bots={bots}
+                          groups={props.groups}
+                          onSendBrowserContext={props.onSendBrowserContext}
                         />
                       ) : centerTab === 'notes' ? (
                         <NotesEditorView
@@ -718,6 +724,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         transport={props.daemonTransport}
                         projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
                         threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                        bots={bots}
+                        groups={props.groups}
+                        onSendBrowserContext={props.onSendBrowserContext}
                       />
                     )}
                     {centerTab === 'terminal' && (

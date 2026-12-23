@@ -22,4 +22,5 @@ func (m *nativeWebViewManager) Reload(string)                                   
 func (m *nativeWebViewManager) CloseTab(string)                                        {}
 func (m *nativeWebViewManager) CloseAll()                                              {}
 func (m *nativeWebViewManager) ClearData(string) error                                 { return errors.New("native webview unavailable") }
+func (m *nativeWebViewManager) SetAnnotateMode(string, bool)                           {}
 func (m *nativeWebViewManager) Screenshot(string) (string, error)                      { return "", errors.New("native webview unavailable") }
