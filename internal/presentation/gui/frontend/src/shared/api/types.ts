@@ -885,3 +885,99 @@ export interface RegistrySkillItem {
   installed: boolean;
   body: string;
 }
+
+export interface BrowserTabDTO {
+  id: string;
+  project_id: string;
+  thread_id?: string;
+  profile_key: string;
+  title: string;
+  url: string;
+  status: 'starting' | 'ready' | 'closed' | 'error';
+  loading: boolean;
+  can_go_back: boolean;
+  can_go_forward: boolean;
+  viewport_width: number;
+  viewport_height: number;
+  shared_with_bots: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BrowserConsoleEntryDTO {
+  seq: number;
+  level: string;
+  text: string;
+  source?: string;
+  url?: string;
+  line_number?: number;
+  redaction_count?: number;
+  timestamp: string;
+}
+
+export interface BrowserNetworkEntryDTO {
+  seq: number;
+  request_id: string;
+  method: string;
+  url: string;
+  resource_type?: string;
+  status?: number;
+  status_text?: string;
+  mime_type?: string;
+  failed?: boolean;
+  error_text?: string;
+  headers?: Record<string, string>;
+  redaction_count?: number;
+  timestamp: string;
+}
+
+export interface BrowserLogsSnapshotDTO {
+  tab_id: string;
+  url: string;
+  console: BrowserConsoleEntryDTO[];
+  network: BrowserNetworkEntryDTO[];
+  total_redactions: number;
+}
+
+export interface BrowserScreenshotDTO {
+  tab_id: string;
+  url: string;
+  title: string;
+  mime_type: string;
+  data_base64: string;
+  viewport_width: number;
+  viewport_height: number;
+  captured_at: string;
+}
+
+export interface BrowserFrameDTO {
+  type: 'frame' | 'closed';
+  tab_id: string;
+  seq?: number;
+  mime_type?: string;
+  data?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface BrowserInputEventDTO {
+  kind: 'mouse_move' | 'mouse_down' | 'mouse_up' | 'wheel' | 'key_down' | 'key_up' | 'text';
+  x?: number;
+  y?: number;
+  button?: 'left' | 'middle' | 'right';
+  click_count?: number;
+  delta_x?: number;
+  delta_y?: number;
+  key?: string;
+  code?: string;
+  text?: string;
+  modifiers?: number;
+}
+
+export interface BrowserHitTestDTO {
+  tag_name?: string;
+  selector?: string;
+  link_url?: string;
+  selection_text?: string;
+  is_editable?: boolean;
+}

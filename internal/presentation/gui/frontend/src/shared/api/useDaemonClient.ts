@@ -18,6 +18,28 @@ declare global {
           DetachTerminal?: (terminalID: string) => Promise<void>;
           WriteTerminal?: (terminalID: string, data: string) => Promise<void>;
           ResizeTerminal?: (terminalID: string, cols: number, rows: number) => Promise<void>;
+          AttachBrowserTab?: (tabID: string) => Promise<void>;
+          DetachBrowserTab?: (tabID: string) => Promise<void>;
+          SendBrowserInput?: (tabID: string, event: Record<string, unknown>) => Promise<void>;
+          ResizeBrowserTab?: (tabID: string, width: number, height: number) => Promise<void>;
+          NativeBrowserAvailable?: () => Promise<boolean>;
+          NativeBrowserOpenTab?: (tabID: string, url: string) => Promise<void>;
+          NativeBrowserSetBounds?: (
+            tabID: string,
+            x: number,
+            y: number,
+            width: number,
+            height: number,
+            visible: boolean,
+          ) => Promise<void>;
+          NativeBrowserHideAll?: () => Promise<void>;
+          NativeBrowserNavigate?: (tabID: string, url: string) => Promise<void>;
+          NativeBrowserBack?: (tabID: string) => Promise<void>;
+          NativeBrowserForward?: (tabID: string) => Promise<void>;
+          NativeBrowserReload?: (tabID: string) => Promise<void>;
+          NativeBrowserCloseTab?: (tabID: string) => Promise<void>;
+          NativeBrowserClearData?: (tabID: string) => Promise<void>;
+          NativeBrowserScreenshot?: (tabID: string) => Promise<string>;
           OpenExternalURL?: (url: string) => Promise<void>;
         };
       };
@@ -88,6 +110,9 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: daemonKeys.notifications() });
       } else if (env.kind.startsWith('terminal.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'terminals'] });
+      } else if (env.kind.startsWith('browser.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'browser-tabs'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'browser-logs'] });
       } else if (env.kind.startsWith('workbench.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'note-links'] });

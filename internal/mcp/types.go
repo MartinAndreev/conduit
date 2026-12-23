@@ -63,6 +63,8 @@ const (
 	CapBotUpdateSkill     = rules.CapBotUpdateSkill
 	CapTerminalRead       = rules.CapTerminalRead
 	CapTerminalExec       = rules.CapTerminalExec
+	CapBrowserRead        = rules.CapBrowserRead
+	CapBrowserControl     = rules.CapBrowserControl
 	CapThreadSummarize    = rules.CapThreadSummarize
 	CapThreadPause        = rules.CapThreadPause
 	CapCollabPingBot      = rules.CapCollabPingBot
@@ -102,6 +104,14 @@ const (
 	ToolTerminalList       = rules.ToolTerminalList
 	ToolTerminalRead       = rules.ToolTerminalRead
 	ToolTerminalRun        = rules.ToolTerminalRun
+	ToolBrowserTabs        = rules.ToolBrowserTabs
+	ToolBrowserOpen        = rules.ToolBrowserOpen
+	ToolBrowserNavigate    = rules.ToolBrowserNavigate
+	ToolBrowserClick       = rules.ToolBrowserClick
+	ToolBrowserType        = rules.ToolBrowserType
+	ToolBrowserLogs        = rules.ToolBrowserLogs
+	ToolBrowserScreenshot  = rules.ToolBrowserScreenshot
+	ToolBrowserClose       = rules.ToolBrowserClose
 	ToolPRMerge            = rules.ToolPRMerge
 )
 

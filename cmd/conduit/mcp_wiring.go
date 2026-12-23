@@ -8,6 +8,7 @@ import (
 	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
@@ -162,6 +163,7 @@ func wireDaemonMCPStorePorts(
 	approvalsSvc *appapprovals.Service,
 	assistantSvc *appassistant.Service,
 	terminalsSvc *appterminal.Service,
+	browserSvc *appbrowser.Service,
 ) {
 	if rt == nil || store == nil {
 		return
@@ -204,6 +206,9 @@ func wireDaemonMCPStorePorts(
 		}
 		if terminalsSvc != nil {
 			p.Terminals = terminalsSvc
+		}
+		if browserSvc != nil {
+			p.Browser = browserSvc
 		}
 	})
 }

@@ -28,9 +28,10 @@ import { AutomationsView } from '@/features/automations';
 import { ArtifactsView } from '@/features/artifacts';
 import { SkillsCatalogView } from '@/features/skills';
 import { TerminalPanel } from '@/features/terminal';
+import { BrowserPanel } from '@/features/browser';
 import { NotesEditorView } from '@/features/notes';
 import { ProjectMemoryInspectorView } from '@/features/memory';
-import { BrowserPlaceholder, RailSectionPlaceholder } from './PlaceholderViews';
+import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
@@ -585,6 +586,12 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           branch={activeWorktree?.worktree.BranchName}
                           rootPath={activeWorktree?.worktree.CanonicalPath || activeProject?.canonical_path}
                         />
+                      ) : centerTab === 'browser' ? (
+                        <BrowserPanel
+                          transport={props.daemonTransport}
+                          projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                          threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                        />
                       ) : centerTab === 'notes' ? (
                         <NotesEditorView
                           transport={props.daemonTransport}
@@ -706,7 +713,13 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onOpenFile={handleOpenFile}
                       />
                     )}
-                    {centerTab === 'browser' && <BrowserPlaceholder />}
+                    {centerTab === 'browser' && (
+                      <BrowserPanel
+                        transport={props.daemonTransport}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                      />
+                    )}
                     {centerTab === 'terminal' && (
                       <TerminalPanel
                         transport={props.daemonTransport}

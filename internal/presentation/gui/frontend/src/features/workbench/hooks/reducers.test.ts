@@ -8,6 +8,7 @@ import { skillsCatalogReducer } from '@/features/skills';
 import { usagePopoverReducer, formatResetCountdown } from '@/features/usage';
 import { DEFAULT_LOCAL_PREFS, settingsReducer } from '@/features/settings';
 import { initialTerminalTabsUIState, terminalTabsReducer } from '@/features/terminal';
+import { browserWorkspaceReducer, initialBrowserWorkspaceUIState } from '@/features/browser';
 import { codeEditorReducer, initialCodeEditorState } from '@/features/editor';
 import {
   filterSlashCommands,
@@ -269,5 +270,45 @@ describe('Workbench pure reducers', () => {
     expect(state.confirmDeleteId).toBe('mem_1');
     state = projectMemoryReducer(state, { type: 'set_preview_query', query: 'CQRS' });
     expect(state.previewQuery).toBe('CQRS');
+  });
+
+  it('manages multi-tab CDP Browser UI state, URL focus sync, screencast frames, and DevTools drawer', () => {
+    let state = browserWorkspaceReducer(initialBrowserWorkspaceUIState, {
+      type: 'select_tab',
+      id: 'btab_1',
+      url: 'http://localhost:5173',
+    });
+    expect(state.activeTabId).toBe('btab_1');
+    expect(state.urlDraft).toBe('http://localhost:5173');
+    expect(state.streamState).toBe('connecting');
+
+    state = browserWorkspaceReducer(state, {
+      type: 'receive_frame',
+      src: 'data:image/jpeg;base64,AAAA',
+      width: 1280,
+      height: 800,
+    });
+    expect(state.streamState).toBe('live');
+    expect(state.lastFrameSrc).toContain('base64,AAAA');
+
+    // Does not overwrite URL draft while user is typing in address bar
+    state = browserWorkspaceReducer(state, { type: 'set_url_focused', focused: true });
+    state = browserWorkspaceReducer(state, { type: 'set_url_draft', url: 'https://github.com' });
+    state = browserWorkspaceReducer(state, { type: 'sync_url_from_tab', url: 'http://localhost:5173' });
+    expect(state.urlDraft).toBe('https://github.com');
+
+    state = browserWorkspaceReducer(state, { type: 'set_drawer_tab', tab: 'network' });
+    expect(state.drawerOpen).toBe(true);
+    expect(state.drawerTab).toBe('network');
+
+    state = browserWorkspaceReducer(state, { type: 'open_context_menu', x: 120, y: 80 });
+    expect(state.contextMenu?.x).toBe(120);
+    state = browserWorkspaceReducer(state, {
+      type: 'update_context_hit',
+      hit: { link_url: 'https://github.com', tag_name: 'a', selector: 'a.nav-link' },
+    });
+    expect(state.contextMenu?.hit?.link_url).toBe('https://github.com');
+    state = browserWorkspaceReducer(state, { type: 'close_context_menu' });
+    expect(state.contextMenu).toBeNull();
   });
 });
