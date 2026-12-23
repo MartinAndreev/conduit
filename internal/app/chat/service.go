@@ -293,6 +293,32 @@ func (s *Service) ListMessages(ctx context.Context, conversationID string, after
 	return s.Store.ListMessages(ctx, conversationID, afterSeq, limit)
 }
 
+// ListMessagesPage returns up to limit messages ending before beforeSeq (or the
+// newest tail window when beforeSeq <= 0) in canonical ascending order, along
+// with hasMore indicating whether older messages remain.
+func (s *Service) ListMessagesPage(ctx context.Context, conversationID string, beforeSeq int64, limit int) ([]domain.Message, bool, error) {
+	if _, err := s.GetConversation(ctx, conversationID); err != nil {
+		return nil, false, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	msgs, err := s.Store.ListMessagesBefore(ctx, conversationID, beforeSeq, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := false
+	if len(msgs) > limit {
+		hasMore = true
+		// msgs is ascending; drop the oldest extra probe item at index 0.
+		msgs = msgs[len(msgs)-limit:]
+	}
+	return msgs, hasMore, nil
+}
+
 // ListGlobalHomeConversations lists all Global Bot Home Chat conversations.
 func (s *Service) ListGlobalHomeConversations(ctx context.Context) ([]domain.Conversation, error) {
 	if s.Store == nil {

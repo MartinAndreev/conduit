@@ -63,7 +63,8 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
       content: string;
       attachmentIds?: string[];
     }) => client!.commands.sendMessage(conversationId, { content, attachment_ids: attachmentIds }),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: daemonKeys.chatMessages(variables.conversationId) });
       invalidateThread();
       invalidateBotHome();
     },

@@ -140,6 +140,7 @@ type ChatService interface {
 	OpenGlobalHomeChat(ctx context.Context, rawBotID string) (domainchat.Conversation, error)
 	GetConversation(ctx context.Context, conversationID string) (domainchat.Conversation, error)
 	ListMessages(ctx context.Context, conversationID string, afterSeq int64, limit int) ([]domainchat.Message, error)
+	ListMessagesPage(ctx context.Context, conversationID string, beforeSeq int64, limit int) ([]domainchat.Message, bool, error)
 	ListGlobalHomeConversations(ctx context.Context) ([]domainchat.Conversation, error)
 	GetThreadSettings(ctx context.Context, projectID, threadID string) (domainchat.ThreadSettings, error)
 	UpdateThreadSettings(ctx context.Context, req appchat.UpdateThreadSettingsRequest) (domainchat.ThreadSettings, error)

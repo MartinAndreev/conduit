@@ -80,6 +80,7 @@ export function useDaemonEventSync(
         return;
       }
       if (env.kind.startsWith('chat.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'chat-messages'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'bot-home'] });
       } else if (env.kind.startsWith('approval.') || env.kind.startsWith('notification.')) {

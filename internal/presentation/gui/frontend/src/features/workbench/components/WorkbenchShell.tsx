@@ -109,7 +109,13 @@ export interface WorkbenchShellProps {
   activeDMBotId?: string;
   onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
   messages: ChatMessageDTO[];
+  hasMoreMessages?: boolean;
+  loadingOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
   botHomeMessages?: ChatMessageDTO[];
+  botHomeHasMoreMessages?: boolean;
+  botHomeLoadingOlderMessages?: boolean;
+  onLoadOlderBotHomeMessages?: () => void;
   slashCommands: SlashCommandItem[];
   threadSettings: ThreadSettingsDTO | null;
   pendingAttachments?: PendingAttachment[];
@@ -508,6 +514,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       allBots={bots}
                       projects={projects}
                       messages={props.botHomeMessages ?? []}
+                      hasMoreMessages={props.botHomeHasMoreMessages}
+                      loadingOlderMessages={props.botHomeLoadingOlderMessages}
+                      onLoadOlderMessages={props.onLoadOlderBotHomeMessages}
                       slashCommands={props.slashCommands}
                       memoryDoc={props.botMemoryDoc}
                       memoryRevisions={props.botMemoryRevisions}
@@ -533,6 +542,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        hasMoreMessages={props.hasMoreMessages}
+                        loadingOlderMessages={props.loadingOlderMessages}
+                        onLoadOlderMessages={props.onLoadOlderMessages}
                         approvals={approvals.filter(
                           (a) =>
                             activeSelection.kind === 'thread' &&
@@ -597,6 +609,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        hasMoreMessages={props.hasMoreMessages}
+                        loadingOlderMessages={props.loadingOlderMessages}
+                        onLoadOlderMessages={props.onLoadOlderMessages}
                         approvals={approvals.filter(
                           (a) =>
                             activeSelection.kind === 'thread' &&

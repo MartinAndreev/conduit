@@ -154,7 +154,13 @@ export function App() {
         activeDMBotId={nav.activeDMBotId}
         onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
         messages={threadCtx.messages}
+        hasMoreMessages={threadCtx.hasMoreMessages}
+        loadingOlderMessages={threadCtx.loadingOlderMessages}
+        onLoadOlderMessages={threadCtx.loadOlderMessages}
         botHomeMessages={botHome.botHomeMessages}
+        botHomeHasMoreMessages={botHome.botHomeHasMoreMessages}
+        botHomeLoadingOlderMessages={botHome.botHomeLoadingOlderMessages}
+        onLoadOlderBotHomeMessages={botHome.loadOlderBotHomeMessages}
         slashCommands={activeBotSelection ? botHome.botSlashCommands : threadCtx.slashCommands}
         threadSettings={threadCtx.threadSettings}
         pendingAttachments={nav.pendingAttachments}

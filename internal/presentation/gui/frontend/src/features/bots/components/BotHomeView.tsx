@@ -26,6 +26,9 @@ export interface BotHomeViewProps {
   allBots: EffectiveBotProfile[];
   projects: CatalogEntryDTO[];
   messages: ChatMessageDTO[];
+  hasMoreMessages?: boolean;
+  loadingOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
   slashCommands: SlashCommandItem[];
   memoryDoc: BotMemoryDocument | null;
   memoryRevisions: BotMemoryRevision[];
@@ -48,6 +51,9 @@ export function BotHomeView({
   allBots,
   projects,
   messages,
+  hasMoreMessages,
+  loadingOlderMessages,
+  onLoadOlderMessages,
   slashCommands,
   memoryDoc,
   memoryRevisions,
@@ -138,6 +144,9 @@ export function BotHomeView({
             mode="global_home"
             activeDMBotId={bot.id}
             messages={messages}
+            hasMoreMessages={hasMoreMessages}
+            loadingOlderMessages={loadingOlderMessages}
+            onLoadOlderMessages={onLoadOlderMessages}
             bots={allBots}
             slashCommands={slashCommands}
             onSendMessage={onSendMessage}
