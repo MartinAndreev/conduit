@@ -516,6 +516,7 @@ func (t *CDPTab) DispatchInput(ctx context.Context, ev domain.InputEvent) error 
 			"x":          ev.X,
 			"y":          ev.Y,
 			"button":     btn,
+			"buttons":    1,
 			"clickCount": clicks,
 			"modifiers":  ev.Modifiers,
 		})
@@ -573,7 +574,8 @@ func (t *CDPTab) DispatchInput(ctx context.Context, ev domain.InputEvent) error 
 }
 
 // ClickSelector scrolls the first matching CSS selector into view and clicks it
-// using real CDP mouse events.
+// using real CDP mouse events, falling back to DOM el.click() only if the
+// headless compositor drops the synthetic mouse event.
 func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
 	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	selJSON, _ := json.Marshal(selector)
@@ -582,6 +584,8 @@ func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
 		if (!el) return null;
 		el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
 		const r = el.getBoundingClientRect();
+		window.__conduitLastClickHit = false;
+		el.addEventListener('click', () => { window.__conduitLastClickHit = true; }, { once: true, capture: true });
 		return { x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName };
 	})()`, string(selJSON))
 
@@ -603,7 +607,19 @@ func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
 	if err := t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_down", X: pt.X, Y: pt.Y, Button: "left", ClickCount: 1}); err != nil {
 		return err
 	}
-	return t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_up", X: pt.X, Y: pt.Y, Button: "left", ClickCount: 1})
+	if err := t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_up", X: pt.X, Y: pt.Y, Button: "left", ClickCount: 1}); err != nil {
+		return err
+	}
+	// If the headless compositor dropped the mouse event (e.g. unfocused Linux headless tab),
+	// fall back to a single DOM click without double-firing.
+	fallbackExpr := fmt.Sprintf(`(() => {
+		if (window.__conduitLastClickHit) return true;
+		const el = document.querySelector(%s);
+		if (el && typeof el.click === 'function') { el.click(); return true; }
+		return false;
+	})()`, string(selJSON))
+	_, _ = t.evalRaw(ctx, fallbackExpr)
+	return nil
 }
 
 // TypeSelector focuses an input/editable element matching selector (or types

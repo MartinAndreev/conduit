@@ -299,7 +299,7 @@ export function KanbanCardModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-muted-foreground">
+              <label className="block text-[11px] font-medium text-muted-foreground">
                 Labels (comma-separated)
               </label>
               <Input
@@ -311,7 +311,7 @@ export function KanbanCardModal({
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Assignee</label>
+              <label className="block text-[11px] font-medium text-muted-foreground">Assignee</label>
               <SearchableSelect
                 value={assignee}
                 onValueChange={setAssignee}
@@ -321,6 +321,7 @@ export function KanbanCardModal({
                 emptyLabel="No matching bots or assignees"
                 countNoun="assignees"
                 ariaLabel="Card assignee"
+                triggerClassName="h-8 bg-background"
                 searchableThreshold={4}
               />
             </div>

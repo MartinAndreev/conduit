@@ -19,6 +19,7 @@ export interface SearchableSelectProps {
   ariaLabel?: string;
   disabled?: boolean;
   className?: string;
+  triggerClassName?: string;
   searchableThreshold?: number;
 }
 
@@ -66,6 +67,7 @@ export function SearchableSelect({
   ariaLabel,
   disabled = false,
   className,
+  triggerClassName,
   searchableThreshold = 6,
 }: SearchableSelectProps) {
   const [state, dispatch] = useReducer(reducer, { open: false, query: '', activeIndex: 0 });
@@ -132,6 +134,7 @@ export function SearchableSelect({
           'hover:border-border/90 hover:bg-accent/30',
           'focus:outline-none focus:ring-1 focus:ring-ring',
           'disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer',
+          triggerClassName,
         )}
       >
         <span className="truncate text-left font-mono text-[11px]">
