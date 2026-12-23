@@ -1,4 +1,19 @@
-import { BookOpen, Brain, History, MessageSquare, RotateCcw, Save, Settings2, Sparkles, Wand2, X } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  Brain,
+  Check,
+  History,
+  Loader2,
+  MessageSquare,
+  RotateCcw,
+  Save,
+  Settings2,
+  Sparkles,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -8,6 +23,7 @@ import type { DaemonTransport } from '@/shared/api/http';
 import { BotSettingsPanel } from './BotSettingsPanel';
 import { useBotHomeState } from '@/features/bots';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
+import { useActionFeedback } from '@/shared/lib/useActionFeedback';
 import { t } from '@/shared/lib/i18n';
 import type {
   BotMemoryDocument,
@@ -45,9 +61,9 @@ export interface BotHomeViewProps {
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
   onSendMessage: (content: string) => void;
-  onSaveSoul?: (content: string) => void;
-  onSaveMemory?: (content: string, summary: string) => void;
-  onRollbackMemory?: (targetVersion: number) => void;
+  onSaveSoul?: (content: string) => void | Promise<unknown>;
+  onSaveMemory?: (content: string, summary: string) => void | Promise<unknown>;
+  onRollbackMemory?: (targetVersion: number) => void | Promise<unknown>;
   onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   locale: Locale;
@@ -88,6 +104,11 @@ export function BotHomeView({
   const { state, dispatch } = useBotHomeState(bot, memoryDoc, initialSubTab);
   const { subTab, soulDraft, memoryDraft, inspectSkillId } = state;
   const inspectedSkill = inspectSkillId ? skills.find((s) => s.id === inspectSkillId) ?? null : null;
+  const soulFeedback = useActionFeedback();
+  const memoryFeedback = useActionFeedback();
+  const [rollingBackVersion, setRollingBackVersion] = useState<number | null>(null);
+  const soulDirty = soulDraft !== bot.soul;
+  const memoryDirty = memoryDraft !== (memoryDoc?.content ?? '');
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -191,19 +212,52 @@ export function BotHomeView({
         <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* SOUL.md Editor */}
           <section className="rounded-lg border border-border bg-card p-3.5 space-y-2.5 flex flex-col">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold">
                 <Sparkles className="h-3.5 w-3.5 text-violet-400" />
                 <span>SOUL.md</span>
                 <Badge variant="secondary">{bot.primary_source}</Badge>
+                {soulDirty && soulFeedback.status !== 'saving' && (
+                  <span className="text-[10px] font-medium text-amber-300">· Unsaved</span>
+                )}
               </div>
               {onSaveSoul && (
-                <Button size="sm" onClick={() => onSaveSoul(soulDraft)}>
-                  <Save className="h-3 w-3" />
-                  <span>{t(locale, 'action.save')}</span>
-                </Button>
+                <div className="flex items-center gap-2">
+                  {soulFeedback.status === 'saved' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+                      <Check className="h-3 w-3" />
+                      Saved
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={soulFeedback.status === 'saving'}
+                    onClick={() => void soulFeedback.run(() => onSaveSoul(soulDraft))}
+                  >
+                    {soulFeedback.status === 'saving' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : soulFeedback.status === 'saved' ? (
+                      <Check className="h-3 w-3" />
+                    ) : (
+                      <Save className="h-3 w-3" />
+                    )}
+                    <span>
+                      {soulFeedback.status === 'saving'
+                        ? 'Saving…'
+                        : soulFeedback.status === 'saved'
+                          ? 'Saved'
+                          : t(locale, 'action.save')}
+                    </span>
+                  </Button>
+                </div>
               )}
             </div>
+            {soulFeedback.status === 'error' && soulFeedback.error && (
+              <div className="flex items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{soulFeedback.error}</span>
+              </div>
+            )}
             <Textarea
               rows={9}
               value={soulDraft}
@@ -240,14 +294,49 @@ export function BotHomeView({
                     Project
                   </button>
                 </div>
+                {memoryDirty && memoryFeedback.status !== 'saving' && (
+                  <span className="text-[10px] font-medium text-amber-300">· Unsaved</span>
+                )}
               </div>
               {onSaveMemory && (
-                <Button size="sm" onClick={() => onSaveMemory(memoryDraft, 'Updated from Workbench UI')}>
-                  <Save className="h-3 w-3" />
-                  <span>{t(locale, 'action.save')}</span>
-                </Button>
+                <div className="flex items-center gap-2">
+                  {memoryFeedback.status === 'saved' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+                      <Check className="h-3 w-3" />
+                      Saved
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={memoryFeedback.status === 'saving'}
+                    onClick={() =>
+                      void memoryFeedback.run(() => onSaveMemory(memoryDraft, 'Updated from Workbench UI'))
+                    }
+                  >
+                    {memoryFeedback.status === 'saving' ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : memoryFeedback.status === 'saved' ? (
+                      <Check className="h-3 w-3" />
+                    ) : (
+                      <Save className="h-3 w-3" />
+                    )}
+                    <span>
+                      {memoryFeedback.status === 'saving'
+                        ? 'Saving…'
+                        : memoryFeedback.status === 'saved'
+                          ? 'Saved'
+                          : t(locale, 'action.save')}
+                    </span>
+                  </Button>
+                </div>
               )}
             </div>
+            {memoryFeedback.status === 'error' && memoryFeedback.error && (
+              <div className="flex items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{memoryFeedback.error}</span>
+              </div>
+            )}
             <Textarea
               rows={6}
               value={memoryDraft}
@@ -275,8 +364,22 @@ export function BotHomeView({
                       </span>
                     </div>
                     {onRollbackMemory && (
-                      <Button size="sm" variant="ghost" onClick={() => onRollbackMemory(rev.version)}>
-                        <RotateCcw className="h-3 w-3" />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={rollingBackVersion !== null}
+                        title={`Rollback to v${rev.version}`}
+                        onClick={async () => {
+                          setRollingBackVersion(rev.version);
+                          await memoryFeedback.run(() => onRollbackMemory(rev.version));
+                          setRollingBackVersion(null);
+                        }}
+                      >
+                        {rollingBackVersion === rev.version ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <RotateCcw className="h-3 w-3" />
+                        )}
                       </Button>
                     )}
                   </div>

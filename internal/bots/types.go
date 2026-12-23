@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/bots/rules"
@@ -159,6 +161,7 @@ type BotProfile struct {
 	Role               domainmcp.Role           `yaml:"role,omitempty" json:"role"`
 	RecommendedTier    ModelTier                `yaml:"recommended_tier,omitempty" json:"recommended_tier,omitempty"`
 	ProjectScope       string                   `yaml:"project_scope,omitempty" json:"project_scope,omitempty"`
+	ExcludedProjects   []string                 `yaml:"excluded_projects,omitempty" json:"excluded_projects,omitempty"`
 	AccessPolicy       string                   `yaml:"access_policy,omitempty" json:"access_policy,omitempty"`
 	Skills             []SkillID                `yaml:"skills,omitempty" json:"skills,omitempty"`
 	Groups             []GroupID                `yaml:"groups,omitempty" json:"groups,omitempty"`
@@ -185,6 +188,7 @@ type EffectiveBotProfile struct {
 	Role                  domainmcp.Role          `json:"role"`
 	RecommendedTier       ModelTier               `json:"recommended_tier,omitempty"`
 	ProjectScope          string                  `json:"project_scope,omitempty"`
+	ExcludedProjects      []string                `json:"excluded_projects,omitempty"`
 	AccessPolicy          string                  `json:"access_policy"`
 	Skills                []SkillID               `json:"skills,omitempty"`
 	Groups                []GroupID               `json:"groups,omitempty"`
@@ -203,6 +207,23 @@ type EffectiveBotProfile struct {
 	Notifications         BotNotificationSettings `json:"notifications"`
 	Trust                 RepoTrustDecision       `json:"trust"`
 	Mapping               MappingDecision         `json:"mapping"`
+}
+
+// EnabledForProject reports whether this effective bot is active for projectID,
+// honoring global enabled state, single-project scope, and per-project exclusions.
+func (e EffectiveBotProfile) EnabledForProject(projectID string) bool {
+	if !e.Enabled {
+		return false
+	}
+	pid := strings.TrimSpace(projectID)
+	if pid == "" {
+		return true
+	}
+	scope := strings.TrimSpace(e.ProjectScope)
+	if scope != "" && scope != "all" && scope != pid {
+		return false
+	}
+	return !slices.Contains(e.ExcludedProjects, pid)
 }
 
 // BotGroup groups bots under an @-addressable team handle (e.g. @dev-squad).

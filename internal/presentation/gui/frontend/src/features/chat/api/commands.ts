@@ -1,5 +1,11 @@
 import type { DaemonTransport } from '@/shared/api/http';
-import type { AttachmentDTO, ChatMessageDTO, ConversationDTO, ThreadSettingsDTO } from '@/shared/api/types';
+import type {
+  AttachmentDTO,
+  ChatMessageDTO,
+  ConversationDTO,
+  ThreadSettingsDTO,
+  UpdateThreadSettingsPayload,
+} from '@/shared/api/types';
 
 export function createChatCommands(transport: DaemonTransport) {
   return {
@@ -41,6 +47,12 @@ export function createChatCommands(transport: DaemonTransport) {
       transport.request<ThreadSettingsDTO>(
         'POST',
         `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/resume`,
+      ),
+    updateThreadSettings: (projectId: string, threadId: string, payload: UpdateThreadSettingsPayload) =>
+      transport.request<ThreadSettingsDTO>(
+        'PUT',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/settings`,
+        payload,
       ),
   };
 }

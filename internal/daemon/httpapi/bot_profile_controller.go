@@ -18,6 +18,7 @@ type upsertBotBodyDTO struct {
 	Role              *domainmcp.Role                     `json:"role" validate:"omitempty,max=64"`
 	RecommendedTier   *domainbots.ModelTier               `json:"recommended_tier" validate:"omitempty,oneof=fast balanced reasoning"`
 	ProjectScope      *string                             `json:"project_scope" validate:"omitempty,max=256"`
+	ExcludedProjects  *[]string                           `json:"excluded_projects" validate:"omitempty,max=128,dive,max=256"`
 	AccessPolicy      *string                             `json:"access_policy" validate:"omitempty,oneof=only_you all_threads mentioned_only"`
 	WorkspaceWritable *bool                               `json:"workspace_writable"`
 	Enabled           *bool                               `json:"enabled"`
@@ -88,6 +89,10 @@ func (c botProfileCommandController) upsertBot(w http.ResponseWriter, r *http.Re
 	if body.Groups != nil {
 		req.HasGroups = true
 		req.Groups = *body.Groups
+	}
+	if body.ExcludedProjects != nil {
+		req.HasExcludedProjects = true
+		req.ExcludedProjects = *body.ExcludedProjects
 	}
 	eff, err := b.UpsertUserBot(r.Context(), req)
 	if err != nil {

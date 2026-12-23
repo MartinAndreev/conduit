@@ -102,6 +102,7 @@ export interface BotSettingsFormState {
   effort: string;
   workspaceWritable: boolean;
   projectScope: string;
+  excludedProjects: string[];
   accessPolicy: 'only_you' | 'all_threads' | 'mentioned_only';
   selectedSkills: string[];
   schedule: BotScheduleSettings;
@@ -123,6 +124,7 @@ export type BotSettingsFormAction =
   | { type: 'select_preset_avatar'; emoji: string }
   | { type: 'set_uploaded_avatar'; dataUrl: string }
   | { type: 'toggle_skill'; skillId: string }
+  | { type: 'toggle_excluded_project'; projectId: string }
   | { type: 'patch_schedule'; patch: Partial<BotScheduleSettings> }
   | { type: 'patch_notifications'; patch: Partial<BotNotificationSettings> }
   | { type: 'toggle_avatar_picker' }
@@ -163,6 +165,7 @@ export function createInitialBotSettingsState(
     effort: mappedVariant,
     workspaceWritable: bot.workspace_writable,
     projectScope: bot.project_scope ?? '',
+    excludedProjects: bot.excluded_projects ?? [],
     accessPolicy: bot.access_policy ?? 'only_you',
     selectedSkills: bot.skills ?? [],
     schedule: {
@@ -249,6 +252,14 @@ export function botSettingsFormReducer(
           ? state.selectedSkills.filter((id) => id !== action.skillId)
           : [...state.selectedSkills, action.skillId],
       };
+    case 'toggle_excluded_project':
+      return {
+        ...state,
+        ...clearFeedback(state),
+        excludedProjects: state.excludedProjects.includes(action.projectId)
+          ? state.excludedProjects.filter((id) => id !== action.projectId)
+          : [...state.excludedProjects, action.projectId],
+      };
     case 'patch_schedule':
       return { ...state, ...clearFeedback(state), schedule: { ...state.schedule, ...action.patch } };
     case 'patch_notifications':
@@ -332,6 +343,7 @@ export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettin
     enabled: state.enabled,
     workspace_writable: state.workspaceWritable,
     project_scope: state.projectScope,
+    excluded_projects: state.excludedProjects,
     access_policy: state.accessPolicy,
     skills: state.selectedSkills,
     schedule: state.schedule,

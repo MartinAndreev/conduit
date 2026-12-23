@@ -602,6 +602,9 @@ func assembleEffectiveBot(
 		if strings.TrimSpace(p.ProjectScope) != "" {
 			eff.ProjectScope = strings.TrimSpace(p.ProjectScope)
 		}
+		if len(p.ExcludedProjects) > 0 {
+			eff.ExcludedProjects = slices.Clone(p.ExcludedProjects)
+		}
 		if strings.TrimSpace(p.AccessPolicy) != "" {
 			eff.AccessPolicy = strings.TrimSpace(p.AccessPolicy)
 		}

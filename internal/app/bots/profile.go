@@ -22,9 +22,11 @@ type UpsertUserBotRequest struct {
 	AvatarImage       *string
 	Description       *string
 	Role              *domainmcp.Role
-	RecommendedTier   *domain.ModelTier
-	ProjectScope      *string
-	AccessPolicy      *string
+	RecommendedTier     *domain.ModelTier
+	ProjectScope        *string
+	ExcludedProjects    []string
+	HasExcludedProjects bool
+	AccessPolicy        *string
 	WorkspaceWritable *bool
 	Enabled           *bool
 	Skills            []domain.SkillID
@@ -81,6 +83,22 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 	}
 	if req.ProjectScope != nil {
 		profile.ProjectScope = strings.TrimSpace(*req.ProjectScope)
+	}
+	if req.HasExcludedProjects {
+		cleaned := make([]string, 0, len(req.ExcludedProjects))
+		seen := make(map[string]struct{}, len(req.ExcludedProjects))
+		for _, pid := range req.ExcludedProjects {
+			p := strings.TrimSpace(pid)
+			if p == "" {
+				continue
+			}
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			cleaned = append(cleaned, p)
+		}
+		profile.ExcludedProjects = cleaned
 	}
 	if req.AccessPolicy != nil && strings.TrimSpace(*req.AccessPolicy) != "" {
 		profile.AccessPolicy = strings.TrimSpace(*req.AccessPolicy)

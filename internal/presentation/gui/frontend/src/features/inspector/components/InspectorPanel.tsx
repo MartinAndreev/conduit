@@ -27,6 +27,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useInspectorState } from '@/features/inspector';
 import { MarkdownPreview } from '@/features/notes';
 import { openExternalURL } from '@/shared/lib/openExternal';
+import { useActionFeedback } from '@/shared/lib/useActionFeedback';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type {
@@ -61,8 +62,8 @@ export interface InspectorPanelProps {
   onToggleTodo?: (todo: TodoDTO) => void;
   onDeleteTodo?: (todoId: string) => void;
   notes: NoteDTO[];
-  onCreateNote?: (title: string, content: string) => void;
-  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void;
+  onCreateNote?: (title: string, content: string) => void | Promise<unknown>;
+  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void | Promise<unknown>;
   onOpenNotesEditor?: (noteId?: string) => void;
   onOpenMemoryInspector?: () => void;
   pullRequests: PullRequestDTO[];
@@ -106,6 +107,7 @@ export function InspectorPanel({
   locale,
 }: InspectorPanelProps) {
   const [draft, dispatch] = useInspectorState();
+  const noteFeedback = useActionFeedback();
   const { newTodoTitle, editingNoteId, noteTitle, noteContent, creatingNote } = draft;
 
   const changeCount = changes?.changes.length ?? 0;
@@ -423,26 +425,40 @@ export function InspectorPanel({
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => dispatch({ type: 'close_note_editor' })}
+                    disabled={noteFeedback.status === 'saving'}
+                    onClick={() => {
+                      noteFeedback.reset();
+                      dispatch({ type: 'close_note_editor' });
+                    }}
                   >
                     Cancel
                   </Button>
                   <Button
                     size="sm"
-                    onClick={() => {
+                    disabled={noteFeedback.status === 'saving' || !noteTitle.trim()}
+                    onClick={async () => {
                       if (!noteTitle.trim()) return;
-                      if (creatingNote && onCreateNote) {
-                        onCreateNote(noteTitle.trim(), noteContent);
-                      } else if (editingNoteId && onUpdateNote) {
-                        const target = notes.find((n) => n.ID === editingNoteId);
-                        if (target) onUpdateNote(target, noteTitle.trim(), noteContent);
+                      const ok = await noteFeedback.run(async () => {
+                        if (creatingNote && onCreateNote) {
+                          await onCreateNote(noteTitle.trim(), noteContent);
+                        } else if (editingNoteId && onUpdateNote) {
+                          const target = notes.find((n) => n.ID === editingNoteId);
+                          if (target) await onUpdateNote(target, noteTitle.trim(), noteContent);
+                        }
+                      });
+                      if (ok) {
+                        dispatch({ type: 'close_note_editor' });
                       }
-                      dispatch({ type: 'close_note_editor' });
                     }}
                   >
-                    {t(locale, 'action.save')}
+                    {noteFeedback.status === 'saving' ? 'Saving…' : t(locale, 'action.save')}
                   </Button>
                 </div>
+                {noteFeedback.status === 'error' && noteFeedback.error && (
+                  <div className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[10.5px] text-destructive">
+                    {noteFeedback.error}
+                  </div>
+                )}
               </div>
             )}
 

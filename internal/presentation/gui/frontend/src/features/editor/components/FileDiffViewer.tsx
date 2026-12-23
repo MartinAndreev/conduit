@@ -2,10 +2,12 @@ import { useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
   Columns2,
   Cpu,
   FileCode2,
   GitCompare,
+  Loader2,
   Rows2,
   Save,
   Search,
@@ -188,8 +190,20 @@ export function FileDiffViewer({
                 onClick={handleSave}
                 className="h-6 px-2 text-[10.5px]"
               >
-                <Save className="h-3 w-3" />
-                <span>{isSaving ? 'Saving...' : 'Save'}</span>
+                {isSaving ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : !dirty && statusMessage?.toLowerCase().includes('saved') ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Save className="h-3 w-3" />
+                )}
+                <span>
+                  {isSaving
+                    ? 'Saving…'
+                    : !dirty && statusMessage?.toLowerCase().includes('saved')
+                      ? 'Saved'
+                      : 'Save'}
+                </span>
               </Button>
             </HintTooltip>
           )}

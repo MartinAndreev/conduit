@@ -113,6 +113,11 @@ func ValidateBotProfile(p BotProfile) error {
 	if containsControlChars(p.Name) || containsControlChars(p.Description) || containsControlChars(p.Avatar) || containsControlChars(p.AvatarImage) {
 		return fmt.Errorf("%w: bot metadata contains control characters", ErrInvalidDefinition)
 	}
+	for _, pid := range p.ExcludedProjects {
+		if containsControlChars(pid) {
+			return fmt.Errorf("%w: excluded_projects contains control characters", ErrInvalidDefinition)
+		}
+	}
 	if len(p.AvatarImage) > 128*1024 {
 		return fmt.Errorf("%w: avatar_image exceeds 128 KiB limit", ErrSizeExceeded)
 	}

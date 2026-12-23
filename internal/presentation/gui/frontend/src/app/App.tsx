@@ -283,6 +283,32 @@ export function App() {
             });
           }
         }}
+        onUpdateThreadSettings={async (payload) => {
+          if (!client || !activeThreadSelection) return;
+          await mutations.updateThreadSettings.mutateAsync({
+            projectId: activeThreadSelection.projectId,
+            threadId: activeThreadSelection.threadId,
+            payload,
+          });
+        }}
+        onToggleBotInProject={async (bot, projectId, include) => {
+          if (!client) return;
+          const current = bot.excluded_projects ?? [];
+          const nextExcluded = include
+            ? current.filter((id) => id !== projectId)
+            : Array.from(new Set([...current, projectId]));
+          const resetScope =
+            include && bot.project_scope && bot.project_scope !== 'all' && bot.project_scope !== projectId
+              ? ''
+              : undefined;
+          await mutations.upsertBot.mutateAsync({
+            botId: bot.id,
+            payload: {
+              excluded_projects: nextExcluded,
+              ...(resetScope !== undefined ? { project_scope: resetScope } : {}),
+            },
+          });
+        }}
         approvals={core.approvals}
         notifications={core.notifications}
         onApproveCard={(id) => {
@@ -301,31 +327,28 @@ export function App() {
         botMemoryRevisions={botHome.botMemoryRevisions}
         botMemoryScope={nav.botMemoryScope}
         onChangeBotMemoryScope={(scope) => dispatch({ type: 'set_bot_memory_scope', scope })}
-        onSaveBotSoul={(content) => {
-          if (client && activeBotSelection) {
-            mutations.updateBotSoul.mutate({ botId: activeBotSelection.botId, content });
-          }
+        onSaveBotSoul={async (content) => {
+          if (!client || !activeBotSelection) return;
+          await mutations.updateBotSoul.mutateAsync({ botId: activeBotSelection.botId, content });
         }}
-        onSaveBotMemory={(content, summary) => {
-          if (client && activeBotSelection) {
-            mutations.updateBotMemory.mutate({
-              botId: activeBotSelection.botId,
-              scope: nav.botMemoryScope,
-              projectId: core.projects[0]?.project.id,
-              content,
-              summary,
-            });
-          }
+        onSaveBotMemory={async (content, summary) => {
+          if (!client || !activeBotSelection) return;
+          await mutations.updateBotMemory.mutateAsync({
+            botId: activeBotSelection.botId,
+            scope: nav.botMemoryScope,
+            projectId: core.projects[0]?.project.id,
+            content,
+            summary,
+          });
         }}
-        onRollbackBotMemory={(version) => {
-          if (client && activeBotSelection) {
-            mutations.rollbackBotMemory.mutate({
-              botId: activeBotSelection.botId,
-              scope: nav.botMemoryScope,
-              projectId: core.projects[0]?.project.id,
-              version,
-            });
-          }
+        onRollbackBotMemory={async (version) => {
+          if (!client || !activeBotSelection) return;
+          await mutations.rollbackBotMemory.mutateAsync({
+            botId: activeBotSelection.botId,
+            scope: nav.botMemoryScope,
+            projectId: core.projects[0]?.project.id,
+            version,
+          });
         }}
         fileTree={threadCtx.fileTree}
         selectedFilePath={nav.selectedFilePath}
@@ -372,25 +395,23 @@ export function App() {
           }
         }}
         notes={threadCtx.notes}
-        onCreateNote={(title, content) => {
-          if (client && activeThreadSelection) {
-            mutations.createNote.mutate({
-              projectId: activeThreadSelection.projectId,
-              threadId: activeThreadSelection.threadId,
-              title,
-              content,
-            });
-          }
+        onCreateNote={async (title, content) => {
+          if (!client || !activeThreadSelection) return;
+          await mutations.createNote.mutateAsync({
+            projectId: activeThreadSelection.projectId,
+            threadId: activeThreadSelection.threadId,
+            title,
+            content,
+          });
         }}
-        onUpdateNote={(note, title, content) => {
-          if (client && activeThreadSelection) {
-            mutations.updateNote.mutate({
-              projectId: activeThreadSelection.projectId,
-              note,
-              title,
-              content,
-            });
-          }
+        onUpdateNote={async (note, title, content) => {
+          if (!client || !activeThreadSelection) return;
+          await mutations.updateNote.mutateAsync({
+            projectId: activeThreadSelection.projectId,
+            note,
+            title,
+            content,
+          });
         }}
         verifications={threadCtx.verifications}
         crossLinks={threadCtx.crossLinks}

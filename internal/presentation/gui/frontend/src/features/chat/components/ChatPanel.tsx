@@ -25,24 +25,29 @@ import { Composer, type PendingAttachment } from './Composer';
 import { ActivityTraceGroup } from './ActivityTraceGroup';
 import { AttachmentList } from './AttachmentList';
 import { ChatMarkdown } from './ChatMarkdown';
+import { ChatMembersPopover } from './ChatMembersPopover';
 import { hasVisualDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
 import type { ActiveBotTurn } from '../hooks/useBotTurnActivity';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
-import type {
-  ApprovalCardDTO,
-  BotGroupDTO,
-  ChatMessageDTO,
-  EffectiveBotProfile,
-  Locale,
-  SlashCommandItem,
-  ThreadSettingsDTO,
+import {
+  isBotEnabledForProject,
+  type ApprovalCardDTO,
+  type BotGroupDTO,
+  type ChatMessageDTO,
+  type EffectiveBotProfile,
+  type Locale,
+  type SlashCommandItem,
+  type ThreadSettingsDTO,
+  type UpdateThreadSettingsPayload,
 } from '@/shared/api/types';
 
 export interface ChatPanelProps {
   mode: 'group' | 'thread_dm' | 'global_home';
+  projectId?: string;
+  projectName?: string;
   activeDMBotId?: string;
   onSelectMode?: (mode: 'group' | 'thread_dm', botId?: string) => void;
   messages: ChatMessageDTO[];
@@ -54,6 +59,8 @@ export interface ChatPanelProps {
   groups?: BotGroupDTO[];
   slashCommands: SlashCommandItem[];
   threadSettings?: ThreadSettingsDTO | null;
+  onUpdateThreadSettings?: (payload: UpdateThreadSettingsPayload) => void | Promise<unknown>;
+  onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
   pendingAttachments?: PendingAttachment[];
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
@@ -84,6 +91,8 @@ type TimelineRow =
 
 export function ChatPanel({
   mode,
+  projectId,
+  projectName,
   activeDMBotId,
   onSelectMode,
   messages,
@@ -95,6 +104,8 @@ export function ChatPanel({
   groups = [],
   slashCommands,
   threadSettings,
+  onUpdateThreadSettings,
+  onToggleBotInProject,
   pendingAttachments = [],
   onAttachFile,
   onRemoveAttachment,
@@ -119,6 +130,10 @@ export function ChatPanel({
   const prevLastIdRef = useRef<string | undefined>(undefined);
 
   const botById = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b])), [bots]);
+  const projectVisibleBots = useMemo(
+    () => (mode === 'global_home' ? bots : bots.filter((b) => isBotEnabledForProject(b, projectId))),
+    [bots, mode, projectId],
+  );
   const isPaused = threadSettings?.paused ?? false;
 
   const pendingApprovals = useMemo(
@@ -291,7 +306,7 @@ export function ChatPanel({
 
             <span className="mx-1 h-3.5 w-[1px] bg-border" />
 
-            {bots.map((bot) => {
+            {projectVisibleBots.map((bot) => {
               const active = mode === 'thread_dm' && activeDMBotId === bot.id;
               return (
                 <button
@@ -313,6 +328,14 @@ export function ChatPanel({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <ChatMembersPopover
+              projectId={projectId}
+              projectName={projectName}
+              bots={bots}
+              threadSettings={threadSettings}
+              onUpdateThreadSettings={onUpdateThreadSettings}
+              onToggleBotInProject={onToggleBotInProject}
+            />
             {isPaused ? (
               <Button size="sm" variant="success" onClick={onResumeThread}>
                 <Play className="h-3 w-3" />
@@ -616,7 +639,7 @@ export function ChatPanel({
 
       {/* Rich Composer */}
       <Composer
-        bots={bots}
+        bots={projectVisibleBots}
         groups={groups}
         slashCommands={slashCommands}
         attachments={pendingAttachments}

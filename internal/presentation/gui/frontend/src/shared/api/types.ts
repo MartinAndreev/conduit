@@ -162,6 +162,7 @@ export interface EffectiveBotProfile {
   role: string;
   recommended_tier?: string;
   project_scope?: string;
+  excluded_projects?: string[];
   access_policy?: 'only_you' | 'all_threads' | 'mentioned_only';
   skills?: string[];
   groups?: string[];
@@ -200,6 +201,7 @@ export interface UpsertBotPayload {
   role?: string;
   recommended_tier?: 'fast' | 'balanced' | 'reasoning';
   project_scope?: string;
+  excluded_projects?: string[];
   access_policy?: 'only_you' | 'all_threads' | 'mentioned_only';
   workspace_writable?: boolean;
   enabled?: boolean;
@@ -328,6 +330,24 @@ export interface ThreadSettingsDTO {
   max_bot_hops: number;
   paused: boolean;
   pause_reason?: string;
+}
+
+export interface UpdateThreadSettingsPayload {
+  default_addressing?: 'all' | 'default_bot';
+  default_bot_id?: string;
+  active_bots?: string[];
+  replace_active_bots?: boolean;
+  max_bot_hops?: number;
+  max_concurrent_bots?: number;
+}
+
+export function isBotEnabledForProject(bot: EffectiveBotProfile, projectId?: string): boolean {
+  if (!bot.enabled) return false;
+  const pid = (projectId ?? '').trim();
+  if (!pid) return true;
+  const scope = (bot.project_scope ?? '').trim();
+  if (scope && scope !== 'all' && scope !== pid) return false;
+  return !(bot.excluded_projects ?? []).includes(pid);
 }
 
 export interface SlashCommandItem {

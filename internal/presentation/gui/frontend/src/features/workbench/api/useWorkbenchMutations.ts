@@ -101,6 +101,19 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     onSuccess: invalidateThread,
   });
 
+  const updateThreadSettings = useMutation({
+    mutationFn: ({
+      projectId,
+      threadId,
+      payload,
+    }: {
+      projectId: string;
+      threadId: string;
+      payload: import('@/shared/api/types').UpdateThreadSettingsPayload;
+    }) => client!.commands.updateThreadSettings(projectId, threadId, payload),
+    onSuccess: invalidateThread,
+  });
+
   const approveCard = useMutation({
     mutationFn: (id: string) => client!.commands.approveCard(id),
     onSuccess: invalidateCore,
@@ -237,6 +250,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     uploadAttachment,
     pauseThread,
     resumeThread,
+    updateThreadSettings,
     approveCard,
     dismissCard,
     markNotificationRead,

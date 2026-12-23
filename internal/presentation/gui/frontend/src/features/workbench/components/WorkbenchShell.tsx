@@ -73,6 +73,7 @@ import type {
   ThreadDTO,
   ThreadSettingsDTO,
   TodoDTO,
+  UpdateThreadSettingsPayload,
   UpsertBotPayload,
   VerificationRunDTO,
   WSConnectionState,
@@ -138,6 +139,8 @@ export interface WorkbenchShellProps {
   onSendBotHomeMessage?: (content: string) => void;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
+  onUpdateThreadSettings?: (payload: UpdateThreadSettingsPayload) => void | Promise<unknown>;
+  onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
   approvals: ApprovalCardDTO[];
   notifications: NotificationDTO[];
   onApproveCard: (id: string) => void;
@@ -148,9 +151,9 @@ export interface WorkbenchShellProps {
   botMemoryRevisions: BotMemoryRevision[];
   botMemoryScope: 'global' | 'project';
   onChangeBotMemoryScope: (scope: 'global' | 'project') => void;
-  onSaveBotSoul?: (content: string) => void;
-  onSaveBotMemory?: (content: string, summary: string) => void;
-  onRollbackBotMemory?: (version: number) => void;
+  onSaveBotSoul?: (content: string) => void | Promise<unknown>;
+  onSaveBotMemory?: (content: string, summary: string) => void | Promise<unknown>;
+  onRollbackBotMemory?: (version: number) => void | Promise<unknown>;
   fileTree: FileTreeResponse | null;
   selectedFilePath?: string;
   openFileTabs?: string[];
@@ -172,8 +175,8 @@ export interface WorkbenchShellProps {
   onToggleTodo?: (todo: TodoDTO) => void;
   onDeleteTodo?: (todoId: string) => void;
   notes: NoteDTO[];
-  onCreateNote?: (title: string, content: string) => void;
-  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void;
+  onCreateNote?: (title: string, content: string) => void | Promise<unknown>;
+  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void | Promise<unknown>;
   verifications: VerificationRunDTO[];
   crossLinks: CrossLinkDTO[];
   quota: HarnessQuotaViewDTO | null;
@@ -571,6 +574,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     <div className="min-w-0 min-h-0 h-full">
                       <ChatPanel
                         mode={props.chatMode}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        projectName={activeProject?.name}
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
@@ -590,6 +595,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         groups={props.groups}
                         slashCommands={props.slashCommands}
                         threadSettings={props.threadSettings}
+                        onUpdateThreadSettings={props.onUpdateThreadSettings}
+                        onToggleBotInProject={props.onToggleBotInProject}
                         pendingAttachments={props.pendingAttachments}
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}
@@ -674,6 +681,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     {centerTab === 'chat' && (
                       <ChatPanel
                         mode={props.chatMode}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        projectName={activeProject?.name}
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
@@ -693,6 +702,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         groups={props.groups}
                         slashCommands={props.slashCommands}
                         threadSettings={props.threadSettings}
+                        onUpdateThreadSettings={props.onUpdateThreadSettings}
+                        onToggleBotInProject={props.onToggleBotInProject}
                         pendingAttachments={props.pendingAttachments}
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}

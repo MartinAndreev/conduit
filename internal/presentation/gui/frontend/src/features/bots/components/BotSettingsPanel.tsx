@@ -338,29 +338,70 @@ export function BotSettingsPanel({
             </div>
           </div>
 
-          <div className="rounded-xl border border-border bg-card px-3.5 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
-              <FolderGit2 className="h-4 w-4 text-muted-foreground" />
-              <span>Project</span>
+          <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
+                <FolderGit2 className="h-4 w-4 text-muted-foreground" />
+                <span>Project Scope</span>
+              </div>
+              <Select
+                value={state.projectScope || '__all__'}
+                onValueChange={(v) =>
+                  dispatch({ type: 'set_field', patch: { projectScope: v === '__all__' ? '' : v } })
+                }
+              >
+                <SelectTrigger size="sm" aria-label="Project scope" className="w-[196px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">All projects (default)</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.project.id} value={p.project.id}>
+                      Only: {p.project.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-            <Select
-              value={state.projectScope || '__standalone__'}
-              onValueChange={(v) =>
-                dispatch({ type: 'set_field', patch: { projectScope: v === '__standalone__' ? '' : v } })
-              }
-            >
-              <SelectTrigger size="sm" aria-label="Project scope" className="w-[180px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__standalone__">None (standalone)</SelectItem>
-                {projects.map((p) => (
-                  <SelectItem key={p.project.id} value={p.project.id}>
-                    {p.project.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+
+            {(!state.projectScope || state.projectScope === 'all') && projects.length > 0 && (
+              <div className="px-3.5 py-2.5 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span>Active in projects</span>
+                  <span>
+                    {projects.filter((p) => !state.excludedProjects.includes(p.project.id)).length}/{projects.length} enabled
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {projects.map((p) => {
+                    const excluded = state.excludedProjects.includes(p.project.id);
+                    return (
+                      <button
+                        key={p.project.id}
+                        type="button"
+                        onClick={() =>
+                          dispatch({ type: 'toggle_excluded_project', projectId: p.project.id })
+                        }
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                          excluded
+                            ? 'border-border/60 bg-background/40 text-muted-foreground/70 line-through hover:text-foreground'
+                            : 'border-primary/45 bg-primary/15 text-foreground hover:bg-primary/25',
+                        )}
+                        title={
+                          excluded
+                            ? `Click to re-enable bot in ${p.project.name}`
+                            : `Click to remove bot from ${p.project.name}`
+                        }
+                      >
+                        {!excluded && <Check className="h-2.5 w-2.5 text-emerald-400" />}
+                        <span>{p.project.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 

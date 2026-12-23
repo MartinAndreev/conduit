@@ -361,7 +361,7 @@ func (s *Service) defaultActiveThreadBots(ctx context.Context, projectID string)
 	}
 	out := make([]bots.BotID, 0, len(all))
 	for _, b := range all {
-		if b.Enabled {
+		if b.EnabledForProject(projectID) {
 			out = append(out, b.ID)
 		}
 	}
@@ -1997,7 +1997,7 @@ func (s *Service) loadRoutingCatalog(ctx context.Context, ref appbots.ProjectRef
 	}
 	for _, b := range allBots {
 		botsByID[b.ID] = b
-		knownInfo[b.ID] = rules.BotRoutingInfo{Enabled: b.Enabled}
+		knownInfo[b.ID] = rules.BotRoutingInfo{Enabled: b.EnabledForProject(ref.ProjectID)}
 	}
 	allGroups, err := s.Bots.ListGroups(ctx, ref)
 	if err != nil {
