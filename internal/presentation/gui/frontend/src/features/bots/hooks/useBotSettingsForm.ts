@@ -270,33 +270,47 @@ export function botSettingsFormReducer(
   }
 }
 
+export async function resizeDataURLToAvatar(rawDataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 160;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      const scale = Math.max(size / img.width, size / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
 export async function resizeImageToDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image'));
     reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const size = 128;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        const scale = Math.max(size / img.width, size / img.height);
-        const w = img.width * scale;
-        const h = img.height * scale;
-        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-        resolve(canvas.toDataURL('image/webp', 0.85));
-      };
-      img.onerror = () => resolve(String(reader.result));
-      img.src = String(reader.result);
+      void resizeDataURLToAvatar(String(reader.result)).then(resolve);
     };
     reader.readAsDataURL(file);
   });
+}
+
+export async function pickNativeImageAvatar(): Promise<string | null> {
+  const picker = window.go?.main?.App?.PickImageDataURL;
+  if (!picker) return null;
+  const raw = await picker();
+  if (!raw) return '';
+  return resizeDataURLToAvatar(raw);
 }
 
 export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettingsFormState): UpsertBotPayload {
@@ -399,6 +413,21 @@ export function useBotSettingsForm(
     }
   };
 
+  const handlePickPhoto = async (fallbackClick: () => void) => {
+    try {
+      const nativeResult = await pickNativeImageAvatar();
+      if (nativeResult === null) {
+        fallbackClick();
+        return;
+      }
+      if (nativeResult) {
+        dispatch({ type: 'set_uploaded_avatar', dataUrl: nativeResult });
+      }
+    } catch {
+      fallbackClick();
+    }
+  };
+
   return {
     state,
     dispatch,
@@ -408,5 +437,6 @@ export function useBotSettingsForm(
     isDirty,
     handleSave,
     handleUploadFile,
+    handlePickPhoto,
   };
 }

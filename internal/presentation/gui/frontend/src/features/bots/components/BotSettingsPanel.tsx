@@ -81,6 +81,7 @@ export function BotSettingsPanel({
     isDirty,
     handleSave,
     handleUploadFile,
+    handlePickPhoto,
   } = useBotSettingsForm(bot, onSave, harnessesCatalog);
   const isSaving = saving || state.saveStatus === 'saving';
 
@@ -120,7 +121,7 @@ export function BotSettingsPanel({
                 ref={fileRef}
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                className="hidden"
+                className="sr-only"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (file) await handleUploadFile(file);
@@ -193,7 +194,7 @@ export function BotSettingsPanel({
 
           {state.showAvatarPicker && (
             <div className="rounded-lg border border-border/80 bg-background/80 p-2.5 flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
+              <Button size="sm" variant="secondary" onClick={() => void handlePickPhoto(() => fileRef.current?.click())}>
                 <Camera className="h-3 w-3" /> Upload photo
               </Button>
               {state.avatarImage && (
