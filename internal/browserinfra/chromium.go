@@ -844,6 +844,9 @@ func (t *CDPTab) Screenshot(ctx context.Context, fullPage bool, format string) (
 	if fullPage {
 		params["captureBeyondViewport"] = true
 	}
+	// Ensure background tabs activate their compositor surface before capture
+	// (prevents Page.captureScreenshot from stalling under --headless=new).
+	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	raw, err := t.cdp.Call(ctx, t.sessionID, "Page.captureScreenshot", params)
 	if err != nil {
 		return domain.ScreenshotResult{}, err
@@ -950,6 +953,7 @@ func (t *CDPTab) SubscribeFrames(ctx context.Context) (<-chan domain.Frame, func
 }
 
 func (t *CDPTab) startScreencast(ctx context.Context, width, height int) error {
+	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	// Stream high-quality 2x JPEG during active motion/resize for low latency,
 	// paired with lossless PNG settle frames on load/resize completion.
 	_, err := t.cdp.Call(ctx, t.sessionID, "Page.startScreencast", map[string]any{
