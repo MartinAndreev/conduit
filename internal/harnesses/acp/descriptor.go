@@ -47,6 +47,10 @@ type Descriptor struct {
 	// are applied after session/new and model selection; a setting the agent
 	// cannot honour fails OpenSession.
 	SessionSettings []ConfigSetting
+	// ReadOnlySessionSettings are session config values applied instead of
+	// SessionSettings when OpenSession is requested with a read-only workspace
+	// (Workspace.Writable == false). Empty means read-only mode is unsupported.
+	ReadOnlySessionSettings []ConfigSetting
 	// CapabilityOverrides replaces baseline observations by capability. It
 	// receives the agent's initialize facts, or zero facts during Inspect.
 	CapabilityOverrides func(AgentFacts) []provider.CapabilityObservation
@@ -88,13 +92,15 @@ type ConfigSetting struct {
 // AgentFacts are the native observations from the initialize response that a
 // descriptor may interpret. Meta is agentCapabilities._meta, unparsed.
 type AgentFacts struct {
-	Observed        bool
-	ProtocolVersion int
-	AgentName       string
-	AgentVersion    string
-	LoadSession     bool
-	CloseSupported  bool
-	Meta            json.RawMessage
+	Observed              bool
+	ProtocolVersion       int
+	AgentName             string
+	AgentVersion          string
+	LoadSession           bool
+	CloseSupported        bool
+	PromptImage           bool
+	PromptEmbeddedContext bool
+	Meta                  json.RawMessage
 }
 
 // Config contains launch and bounding policy common to ACP harnesses.

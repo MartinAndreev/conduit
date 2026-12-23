@@ -249,13 +249,17 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 		return provider.StartTurnResult{}, err
 	}
 
+	effort := strings.TrimSpace(s.model.Variant)
+	if effort == "" || strings.EqualFold(effort, "default") {
+		effort = string(s.config.Reasoning)
+	}
 	params := struct {
 		ThreadID     string          `json:"threadId"`
 		Input        []nativeInput   `json:"input"`
 		Model        string          `json:"model,omitempty"`
 		Effort       string          `json:"effort,omitempty"`
 		OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
-	}{ThreadID: threadID, Input: inputs, Model: s.model.ModelID, Effort: string(s.config.Reasoning)}
+	}{ThreadID: threadID, Input: inputs, Model: s.model.ModelID, Effort: effort}
 	if actual == provider.SchemaNative {
 		params.OutputSchema = request.ResultContract.Schema
 	}

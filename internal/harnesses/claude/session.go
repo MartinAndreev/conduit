@@ -59,6 +59,7 @@ type sessionBinding struct {
 	ref           provider.SessionRef
 	nativeSession string
 	workspace     string
+	writable      bool
 	assignment    provider.AssignmentRef
 	model         provider.ModelSelection
 	contract      provider.ResultContractNegotiation
@@ -70,6 +71,7 @@ type session struct {
 	ref           provider.SessionRef
 	nativeSession string
 	workspace     string
+	writable      bool
 	model         provider.ModelSelection
 	mcpEnabled    bool
 	// capabilities is replaced by initialize before the session is returned
@@ -131,9 +133,10 @@ func newSession(config Config, binding sessionBinding, proc processruntime.Proce
 		ref:           binding.ref,
 		nativeSession: binding.nativeSession,
 		workspace:     binding.workspace,
+		writable:      binding.writable,
 		model:         binding.model,
 		mcpEnabled:    binding.mcpEnabled,
-		capabilities:  claudeCapabilitiesForLaunch(binding.model, "", config.Now(), binding.mcpEnabled),
+		capabilities:  claudeCapabilitiesForSession(binding.model, "", config.Now(), binding.mcpEnabled, binding.writable),
 		process:       proc,
 		transport:     newTransport(proc, config.MaxLineBytes, config.StderrTailBytes),
 		broker:        eventstream.New(config.EventBuffer),
@@ -213,7 +216,11 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 	if authentication.Kind == rules.AuthenticationUnknown {
 		s.emit(provider.ProtocolWarningEvent{Code: "account_unknown", Detail: provider.BoundedText{Text: authentication.Reason}, OffendingNativeKind: "control_response/initialize"})
 	}
-	if response.CurrentPermissionMode != "" && response.CurrentPermissionMode != permissionModeArgument {
+	expectedPermMode := permissionModeArgument
+	if !s.writable {
+		expectedPermMode = readOnlyPermissionModeArgument
+	}
+	if response.CurrentPermissionMode != "" && response.CurrentPermissionMode != expectedPermMode {
 		s.emit(provider.ProtocolWarningEvent{
 			Code: "permission_mode_differs", Detail: boundedtext.String("claude reports permission mode "+response.CurrentPermissionMode, maxNativeErrorBytes),
 			OffendingNativeKind: "control_response/initialize",
@@ -244,7 +251,7 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 }
 
 func (s *session) recordInitializeEvidence(model provider.ModelSelection, response initializeResponse) {
-	s.capabilities = claudeCapabilitiesForLaunch(model, response.ClaudeCodeVersion, s.config.Now(), s.mcpEnabled)
+	s.capabilities = claudeCapabilitiesForSession(model, response.ClaudeCodeVersion, s.config.Now(), s.mcpEnabled, s.writable)
 }
 
 func modelListed(model string, response initializeResponse) bool {
@@ -457,7 +464,7 @@ func messageContent(operation provider.Operation, parts []provider.InputPart) (a
 				return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, pathErr, "invalid attachment URI for claude turn")
 			}
 			switch {
-			case strings.HasPrefix(mediaType, "image/"):
+			case isAnthropicImageMediaType(mediaType):
 				raw, err := readLocalFileBounded(localPath, maxClaudeImageBytes)
 				if err != nil {
 					return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "could not read image attachment for claude turn")
@@ -503,6 +510,15 @@ func messageContent(operation provider.Operation, parts []provider.InputPart) (a
 		}
 	}
 	return blocks, nil
+}
+
+func isAnthropicImageMediaType(mediaType string) bool {
+	switch mediaType {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
 }
 
 func readLocalFileBounded(localPath string, maxBytes int64) ([]byte, error) {

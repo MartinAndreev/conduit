@@ -24,10 +24,13 @@ import (
 // the sandbox alone the agent can still read ~/.conduit. The value is a literal
 // so its key order, and therefore the launch hash, is deterministic.
 const (
-	permissionModeArgument  = "acceptEdits"
-	disallowedToolsArgument = "WebFetch,WebSearch"
-	settingSourcesArgument  = "project,local"
-	launchSettingsArgument  = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
+	permissionModeArgument          = "acceptEdits"
+	readOnlyPermissionModeArgument  = "dontAsk"
+	disallowedToolsArgument         = "WebFetch,WebSearch"
+	readOnlyDisallowedToolsArgument = "Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch"
+	settingSourcesArgument          = "project,local"
+	launchSettingsArgument          = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
+	readOnlyLaunchSettingsArgument  = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":false,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Edit","Write","NotebookEdit","Bash","Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
 )
 
 // launchProtocolArguments are the fixed arguments selecting the stream protocol.
@@ -69,15 +72,28 @@ func launchArguments(nativeSessionID, model string, schema json.RawMessage) []st
 // --allowedTools, and extends --settings denyRead/permissions.deny to hide the
 // shared MCP runtime root from sibling sessions.
 func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessage, mcpServers []provider.MCPServerConfig) []string {
+	return launchArgumentsForSession(nativeSessionID, model, "", schema, mcpServers, true)
+}
+
+func launchArgumentsForSession(nativeSessionID, model, effort string, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool) []string {
 	args := launchProtocolArguments()
 	args = append(args, "--session-id", nativeSessionID, "--model", model)
+	if trimmedEffort := strings.TrimSpace(effort); trimmedEffort != "" && !strings.EqualFold(trimmedEffort, "default") {
+		args = append(args, "--effort", trimmedEffort)
+	}
 	if len(schema) != 0 {
 		args = append(args, "--json-schema", string(schema))
 	}
-	if len(mcpServers) == 0 {
+	if writable && len(mcpServers) == 0 {
 		return append(args, launchPolicyArguments()...)
 	}
-	settingsArg := launchSettingsWithMCP(mcpServers)
+	permMode := permissionModeArgument
+	disallowedTools := disallowedToolsArgument
+	settingsArg := launchSettingsWithMCP(mcpServers, writable)
+	if !writable {
+		permMode = readOnlyPermissionModeArgument
+		disallowedTools = readOnlyDisallowedToolsArgument
+	}
 	args = append(args,
 		"--setting-sources", settingSourcesArgument,
 		"--strict-mcp-config",
@@ -95,17 +111,23 @@ func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessag
 		args = append(args, "--allowedTools", strings.Join(allowedTools, ","))
 	}
 	args = append(args,
-		"--permission-mode", permissionModeArgument,
+		"--permission-mode", permMode,
 		"--settings", settingsArg,
-		"--disallowedTools", disallowedToolsArgument,
+		"--disallowedTools", disallowedTools,
 	)
 	return args
 }
 
-func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig) string {
+func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool) string {
+	if !writable && len(mcpServers) == 0 {
+		return readOnlyLaunchSettingsArgument
+	}
 	denyRead := []string{"~/.conduit"}
 	allowRead := []string{}
 	denyPerm := []string{"Read(~/.conduit/**)"}
+	if !writable {
+		denyPerm = []string{"Edit", "Write", "NotebookEdit", "Bash", "Read(~/.conduit/**)"}
+	}
 	allowPerm := []string{}
 	seenRoots := make(map[string]struct{})
 	seenDirs := make(map[string]struct{})
@@ -140,7 +162,7 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig) string {
 	payload := map[string]any{
 		"sandbox": map[string]any{
 			"enabled":                  true,
-			"autoAllowBashIfSandboxed": true,
+			"autoAllowBashIfSandboxed": writable,
 			"filesystem":               fsSettings,
 		},
 		"permissions":       permSettings,
@@ -148,6 +170,9 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig) string {
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
+		if !writable {
+			return readOnlyLaunchSettingsArgument
+		}
 		return launchSettingsArgument
 	}
 	return string(encoded)
@@ -166,17 +191,37 @@ func launchConfigHash() string {
 // distinct placeholder-normalized hash when MCP injection is enabled so
 // ProtectedPaths stays honestly unverified until live MCP evidence is recorded.
 func launchConfigHashFor(mcpEnabled bool) string {
-	if !mcpEnabled {
+	return launchConfigHashForSession(mcpEnabled, true)
+}
+
+func launchConfigHashForSession(mcpEnabled, writable bool) string {
+	if writable && !mcpEnabled {
 		return hashLaunchArguments(append(launchProtocolArguments(), launchPolicyArguments()...))
+	}
+	permMode := permissionModeArgument
+	disallowedTools := disallowedToolsArgument
+	settingsPlaceholder := "<mcp-settings>"
+	if !writable {
+		permMode = readOnlyPermissionModeArgument
+		disallowedTools = readOnlyDisallowedToolsArgument
+		if !mcpEnabled {
+			settingsPlaceholder = readOnlyLaunchSettingsArgument
+		}
 	}
 	args := append(launchProtocolArguments(),
 		"--setting-sources", settingSourcesArgument,
 		"--strict-mcp-config",
-		"--mcp-config", "<mcp-config>",
-		"--allowedTools", "<mcp-allowed-tools>",
-		"--permission-mode", permissionModeArgument,
-		"--settings", "<mcp-settings>",
-		"--disallowedTools", disallowedToolsArgument,
+	)
+	if mcpEnabled {
+		args = append(args,
+			"--mcp-config", "<mcp-config>",
+			"--allowedTools", "<mcp-allowed-tools>",
+		)
+	}
+	args = append(args,
+		"--permission-mode", permMode,
+		"--settings", settingsPlaceholder,
+		"--disallowedTools", disallowedTools,
 	)
 	return hashLaunchArguments(args)
 }

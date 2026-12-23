@@ -30,6 +30,20 @@ var workspacePermissionRules = []struct{ action, effect string }{
 	{"question", "deny"},
 }
 
+// readOnlyPermissionRules denies file mutations and shell execution in addition
+// to the baseline workspace denials when Workspace.Writable is false.
+var readOnlyPermissionRules = []struct{ action, effect string }{
+	{"*", "allow"},
+	{"edit", "deny"},
+	{"write", "deny"},
+	{"patch", "deny"},
+	{"bash", "deny"},
+	{"external_directory", "deny"},
+	{"webfetch", "deny"},
+	{"websearch", "deny"},
+	{"question", "deny"},
+}
+
 type cliControl struct {
 	executable string
 	launcher   processruntime.Launcher
@@ -59,7 +73,11 @@ func (c *cliControl) CreateSession(ctx context.Context, request CreateSessionReq
 	}{Title: request.Title}
 	payload.Model.ProviderID, payload.Model.ID, payload.Model.Variant = request.Model.ProviderID, request.Model.ModelID, request.Model.Variant
 	payload.Location.Directory = request.Directory
-	for _, rule := range workspacePermissionRules {
+	permRules := workspacePermissionRules
+	if request.ReadOnly {
+		permRules = readOnlyPermissionRules
+	}
+	for _, rule := range permRules {
 		payload.Permissions = append(payload.Permissions, struct {
 			Action   string `json:"action"`
 			Resource string `json:"resource"`

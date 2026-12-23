@@ -58,7 +58,8 @@ func Descriptor() acp.Descriptor {
 		// (workspace edits and safe commands approved automatically; default
 		// mode would turn edits and commands into auto-rejected permission
 		// requests).
-		SessionSettings:       []acp.ConfigSetting{{ConfigID: "mode", Value: "auto"}},
+		SessionSettings:         []acp.ConfigSetting{{ConfigID: "mode", Value: "auto"}},
+		ReadOnlySessionSettings: []acp.ConfigSetting{{ConfigID: "mode", Value: "plan"}},
 		CapabilityOverrides:   capabilityOverrides,
 		NativeContextEvidence: rules.NativeContextEvidence(),
 		PlanLaunch: func(execPath, workspaceDir string) acp.LaunchPlan {

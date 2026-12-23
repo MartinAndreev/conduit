@@ -50,8 +50,8 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Workspace.Path == "" || request.Model.ModelID == "" {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, nil, "workspace path and explicit model ID are required")
 	}
-	if request.PermissionMode != provider.PermissionDeny || !request.Workspace.Writable {
-		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "Claude adapter supports only a writable workspace with deny permission mode")
+	if request.PermissionMode != provider.PermissionDeny {
+		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "Claude adapter supports deny permission mode only")
 	}
 	actual, err := negotiateResultContract(request.ResultContract)
 	if err != nil {
@@ -75,9 +75,10 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		}
 	}
 	mcpEnabled := len(request.MCPServers) > 0
+	writable := request.Workspace.Writable
 	proc, err := a.config.Launcher.Start(processruntime.Spec{
 		Path:       a.config.ExecutablePath,
-		Args:       launchArgumentsWithMCP(nativeSessionID, request.Model.ModelID, schema, request.MCPServers),
+		Args:       launchArgumentsForSession(nativeSessionID, request.Model.ModelID, request.Model.Variant, schema, request.MCPServers, writable),
 		Dir:        request.Workspace.Path,
 		Env:        launchEnvironment(a.config.Environ()),
 		ReplaceEnv: true,
@@ -96,6 +97,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		ref:           provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)},
 		nativeSession: nativeSessionID,
 		workspace:     request.Workspace.Path,
+		writable:      writable,
 		assignment:    request.Assignment,
 		model:         request.Model,
 		contract:      provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
@@ -137,6 +139,10 @@ func claudeCapabilities(model provider.ModelSelection, harnessVersion string, ob
 }
 
 func claudeCapabilitiesForLaunch(model provider.ModelSelection, harnessVersion string, observedAt time.Time, mcpEnabled bool) provider.CapabilitySnapshot {
+	return claudeCapabilitiesForSession(model, harnessVersion, observedAt, mcpEnabled, true)
+}
+
+func claudeCapabilitiesForSession(model provider.ModelSelection, harnessVersion string, observedAt time.Time, mcpEnabled, writable bool) provider.CapabilitySnapshot {
 	const fixtureOnly = "synthesized fixture shapes; not observed live with a logged-in claude"
 	items := []provider.CapabilityObservation{
 		{Capability: provider.CapabilityEventText, Support: provider.SupportUnknown, Evidence: provider.EvidenceFixtureVerified, Detail: fixtureOnly},
@@ -153,12 +159,12 @@ func claudeCapabilitiesForLaunch(model provider.ModelSelection, harnessVersion s
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnknown, Evidence: provider.EvidenceFixtureVerified, Detail: "--json-schema structured_output was not observed live"},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
-		{Capability: provider.CapabilityInputImage, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "claude stream-json encodes image/* InputArtifactRef parts as Anthropic base64 image content blocks"},
+		{Capability: provider.CapabilityInputImage, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "claude stream-json encodes supported image/* InputArtifactRef parts as Anthropic base64 image content blocks"},
 	}
 	return provider.CapabilitySnapshot{
 		ProviderName: providerName, AdapterVersion: adapterVersion, HarnessVersion: harnessVersion,
 		ProtocolVersion: protocolVersion, Model: model, ObservedAt: observedAt, Items: items,
-		NativeContext: nativeContextReportForLaunch(harnessVersion, runtime.GOOS, mcpEnabled),
+		NativeContext: nativeContextReportForSession(harnessVersion, runtime.GOOS, mcpEnabled, writable),
 	}
 }
 
@@ -167,11 +173,15 @@ func claudeCapabilitiesForLaunch(model provider.ModelSelection, harnessVersion s
 // empty version, as in Inspect or before initialize, matches no evidence.
 // platform is the host GOOS; protected paths evidence binds to it.
 func nativeContextReport(harnessVersion, platform string) provider.NativeContextReport {
-	return nativeContextReportForLaunch(harnessVersion, platform, false)
+	return nativeContextReportForSession(harnessVersion, platform, false, true)
 }
 
 func nativeContextReportForLaunch(harnessVersion, platform string, mcpEnabled bool) provider.NativeContextReport {
-	configHash := launchConfigHashFor(mcpEnabled)
+	return nativeContextReportForSession(harnessVersion, platform, mcpEnabled, true)
+}
+
+func nativeContextReportForSession(harnessVersion, platform string, mcpEnabled, writable bool) provider.NativeContextReport {
+	configHash := launchConfigHashForSession(mcpEnabled, writable)
 	evidence := rules.NativeContextEvidence()
 	return provider.NewNativeContextReport(
 		func(source provider.NativeContextSource) provider.NativeContextDecision {

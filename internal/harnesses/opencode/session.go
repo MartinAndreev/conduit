@@ -185,7 +185,11 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 		turn = provider.TurnRef{AdapterTurnID: provider.AdapterTurnID(turnID)}
 		text, imageFiles := splitOpenCodeParts(request.Input)
 		// "--" ends flag parsing so prompt text starting with "-" stays the message.
-		args := []string{"--session", string(s.nativeSession), "--format", "json", "--model", s.model.ProviderID + "/" + s.model.ModelID}
+		modelArg := s.model.ProviderID + "/" + s.model.ModelID
+		if variant := strings.TrimSpace(s.model.Variant); variant != "" && !strings.EqualFold(variant, "default") {
+			modelArg += "#" + variant
+		}
+		args := []string{"--session", string(s.nativeSession), "--format", "json", "--model", modelArg}
 		for _, imgPath := range imageFiles {
 			args = append(args, "--file", imgPath)
 		}

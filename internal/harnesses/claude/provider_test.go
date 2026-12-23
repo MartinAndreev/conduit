@@ -155,20 +155,44 @@ func TestOpenSessionRefusesMissingLoginAndReapsProcess(t *testing.T) {
 func TestOpenSessionValidatesBeforeLaunch(t *testing.T) {
 	fake := newFakeClaude(t)
 	adapter := New(testConfig(fake))
-	readOnly := openRequest(t, noneContract)
-	readOnly.Workspace.Writable = false
 	ask := openRequest(t, noneContract)
 	ask.PermissionMode = provider.PermissionAsk
 	noModel := openRequest(t, noneContract)
 	noModel.Model.ModelID = ""
 	nativeOnly := openRequest(t, provider.ResultContractRef{Requested: provider.SchemaNative})
-	for name, request := range map[string]provider.OpenSessionRequest{"read-only": readOnly, "ask": ask, "no model": noModel, "native without schema": nativeOnly} {
+	for name, request := range map[string]provider.OpenSessionRequest{"ask": ask, "no model": noModel, "native without schema": nativeOnly} {
 		if _, err := adapter.OpenSession(context.Background(), request); err == nil {
 			t.Fatalf("%s: open succeeded", name)
 		}
 	}
 	if _, starts := fake.launchSpec(); starts != 0 {
 		t.Fatalf("validation failure launched %d processes", starts)
+	}
+}
+
+func TestOpenSessionReadOnlyWorkspaceEnforcesDontAskAndEffort(t *testing.T) {
+	fake := newFakeClaude(t)
+	req := openRequest(t, noneContract)
+	req.Workspace.Writable = false
+	req.Model.Variant = "high"
+	opened, err := New(testConfig(fake)).OpenSession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("read-only OpenSession failed: %v", err)
+	}
+	defer opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+	spec, _ := fake.launchSpec()
+	args := spec.Args
+	permIdx := slices.Index(args, "--permission-mode")
+	if permIdx < 0 || permIdx+1 >= len(args) || args[permIdx+1] != readOnlyPermissionModeArgument {
+		t.Fatalf("expected --permission-mode %s, got args %q", readOnlyPermissionModeArgument, args)
+	}
+	disallowedIdx := slices.Index(args, "--disallowedTools")
+	if disallowedIdx < 0 || disallowedIdx+1 >= len(args) || args[disallowedIdx+1] != readOnlyDisallowedToolsArgument {
+		t.Fatalf("expected --disallowedTools %s, got args %q", readOnlyDisallowedToolsArgument, args)
+	}
+	effortIdx := slices.Index(args, "--effort")
+	if effortIdx < 0 || effortIdx+1 >= len(args) || args[effortIdx+1] != "high" {
+		t.Fatalf("expected --effort high, got args %q", args)
 	}
 }
 
