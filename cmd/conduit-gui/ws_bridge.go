@@ -198,6 +198,9 @@ func (b *daemonWSBridge) connectOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Raise read limit well above coder/websocket's 32 KiB default so large
+	// chat/workbench event envelopes never poison the replay loop.
+	conn.SetReadLimit(4 * 1024 * 1024)
 	defer conn.CloseNow()
 
 	b.setState("connected")

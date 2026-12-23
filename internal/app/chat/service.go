@@ -1766,7 +1766,12 @@ func (s *Service) executeSingleBotTurn(
 		return domain.Message{}, err
 	}
 
-	s.emit(EventChatMessageCreated, saved)
+	// Broadcast a lightweight notification envelope (omitting bulky Collapsible
+	// tool traces which clients load via HTTP pagination) so WebSocket frames
+	// stay small and never trigger frame-size drops on reconnect replay.
+	eventMsg := saved
+	eventMsg.Collapsible = nil
+	s.emit(EventChatMessageCreated, eventMsg)
 	s.emit(EventChatBotTurnComplete, map[string]any{
 		"conversation_id": conv.ID,
 		"bot_id":          botProfile.ID,
@@ -1947,7 +1952,12 @@ func (s *Service) appendSystemMessage(ctx context.Context, conversationID, conte
 	if err != nil {
 		return domain.Message{}, err
 	}
-	s.emit(EventChatMessageCreated, saved)
+	// Broadcast a lightweight notification envelope (omitting bulky Collapsible
+	// tool traces which clients load via HTTP pagination) so WebSocket frames
+	// stay small and never trigger frame-size drops on reconnect replay.
+	eventMsg := saved
+	eventMsg.Collapsible = nil
+	s.emit(EventChatMessageCreated, eventMsg)
 	return saved, nil
 }
 

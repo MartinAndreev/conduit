@@ -111,6 +111,7 @@ export function ChatPanel({
   locale,
 }: ChatPanelProps) {
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const prependAnchorRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
@@ -125,6 +126,14 @@ export function ChatPanel({
     [approvals],
   );
 
+  // Tick every second while any bot is active so the live activity bubble shows elapsed time.
+  useEffect(() => {
+    if (activeBots.length === 0) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeBots.length]);
+
   const rows = useMemo<TimelineRow[]>(() => {
     const out: TimelineRow[] = messages.map((msg) => ({
       kind: 'message',
@@ -135,7 +144,17 @@ export function ChatPanel({
       out.push({ kind: 'approval', key: `apr:${card.id}`, card });
     }
     for (const turn of activeBots) {
-      out.push({ kind: 'bot_activity', key: `act:${turn.botId}`, turn });
+      // Defensive guard: hide stale activity bubble if a reply from this bot
+      // already arrived after turn.startedAt.
+      const alreadyReplied = messages.some(
+        (m) =>
+          m.author_kind === 'bot' &&
+          m.author_id === turn.botId &&
+          Date.parse(m.created_at) >= turn.startedAt - 2000,
+      );
+      if (!alreadyReplied) {
+        out.push({ kind: 'bot_activity', key: `act:${turn.botId}`, turn });
+      }
     }
     return out;
   }, [messages, pendingApprovals, activeBots]);
@@ -514,6 +533,16 @@ export function ChatPanel({
                                 <Sparkles className="h-3.5 w-3.5 text-violet-400 animate-pulse" />
                               )}
                               <span className="text-foreground/90 font-medium">{statusLabel}</span>
+                              {(() => {
+                                const elapsedSec = Math.max(0, Math.floor((nowTick - turn.startedAt) / 1000));
+                                return elapsedSec >= 2 ? (
+                                  <span className="font-mono text-[10px] text-muted-foreground/80">
+                                    {elapsedSec >= 60
+                                      ? `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s`
+                                      : `${elapsedSec}s`}
+                                  </span>
+                                ) : null;
+                              })()}
                               <span className="inline-flex items-center gap-0.5 pt-0.5" aria-hidden="true">
                                 <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce [animation-delay:-0.3s]" />
                                 <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce [animation-delay:-0.15s]" />
