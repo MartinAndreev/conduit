@@ -78,7 +78,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	writable := request.Workspace.Writable
 	proc, err := a.config.Launcher.Start(processruntime.Spec{
 		Path:       a.config.ExecutablePath,
-		Args:       launchArgumentsForSession(nativeSessionID, request.Model.ModelID, request.Model.Variant, schema, request.MCPServers, writable),
+		Args:       launchArgumentsForSession(nativeSessionID, request.Model.ModelID, request.Model.Variant, schema, request.MCPServers, writable, request.Workspace.Path),
 		Dir:        request.Workspace.Path,
 		Env:        launchEnvironment(a.config.Environ()),
 		ReplaceEnv: true,

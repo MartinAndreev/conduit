@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -72,10 +74,10 @@ func launchArguments(nativeSessionID, model string, schema json.RawMessage) []st
 // --allowedTools, and extends --settings denyRead/permissions.deny to hide the
 // shared MCP runtime root from sibling sessions.
 func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessage, mcpServers []provider.MCPServerConfig) []string {
-	return launchArgumentsForSession(nativeSessionID, model, "", schema, mcpServers, true)
+	return launchArgumentsForSession(nativeSessionID, model, "", schema, mcpServers, true, "")
 }
 
-func launchArgumentsForSession(nativeSessionID, model, effort string, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool) []string {
+func launchArgumentsForSession(nativeSessionID, model, effort string, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) []string {
 	args := launchProtocolArguments()
 	args = append(args, "--session-id", nativeSessionID, "--model", model)
 	if trimmedEffort := strings.TrimSpace(effort); trimmedEffort != "" && !strings.EqualFold(trimmedEffort, "default") {
@@ -84,12 +86,13 @@ func launchArgumentsForSession(nativeSessionID, model, effort string, schema jso
 	if len(schema) != 0 {
 		args = append(args, "--json-schema", string(schema))
 	}
-	if writable && len(mcpServers) == 0 {
+	inConduitDir := isInsideConduitStateDir(workspacePath)
+	if writable && len(mcpServers) == 0 && !inConduitDir {
 		return append(args, launchPolicyArguments()...)
 	}
 	permMode := permissionModeArgument
 	disallowedTools := disallowedToolsArgument
-	settingsArg := launchSettingsWithMCP(mcpServers, writable)
+	settingsArg := launchSettingsWithMCP(mcpServers, writable, workspacePath)
 	if !writable {
 		permMode = readOnlyPermissionModeArgument
 		disallowedTools = readOnlyDisallowedToolsArgument
@@ -125,15 +128,66 @@ func launchArgumentsForSession(nativeSessionID, model, effort string, schema jso
 	return args
 }
 
-func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool) string {
-	if !writable && len(mcpServers) == 0 {
+func isInsideConduitStateDir(workspacePath string) bool {
+	trimmed := strings.TrimSpace(workspacePath)
+	if trimmed == "" {
+		return false
+	}
+	cleaned := filepath.Clean(trimmed)
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		conduitDir := filepath.Clean(filepath.Join(home, ".conduit"))
+		if rel, rerr := filepath.Rel(conduitDir, cleaned); rerr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	// Fallback when tests or custom HOME paths place .conduit elsewhere.
+	slash := filepath.ToSlash(cleaned)
+	return strings.Contains(slash, "/.conduit/")
+}
+
+func conduitStateTargetedDenyPermissions(workspacePath string) []string {
+	denies := []string{
+		"Read(~/.conduit/*.db*)",
+		"Read(~/.conduit/*.yaml)",
+		"Read(~/.conduit/*.yml)",
+		"Read(~/.conduit/*.json)",
+		"Read(~/.conduit/*.lock)",
+		"Read(~/.conduit/*.sock)",
+		"Read(~/.conduit/attachments/**)",
+		"Read(~/.conduit/bots/**)",
+		"Read(~/.conduit/browser-profiles/**)",
+		"Read(~/.conduit/mcp/**)",
+		"Read(~/.conduit/plugins/**)",
+		"Read(~/.conduit/visuals/**)",
+	}
+	slash := filepath.ToSlash(filepath.Clean(strings.TrimSpace(workspacePath)))
+	if !strings.Contains(slash, "/.conduit/home-workspace") {
+		denies = append(denies, "Read(~/.conduit/home-workspace/**)")
+	}
+	return denies
+}
+
+func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) string {
+	inConduitDir := isInsideConduitStateDir(workspacePath)
+	if !writable && len(mcpServers) == 0 && !inConduitDir {
 		return readOnlyLaunchSettingsArgument
 	}
 	denyRead := []string{"~/.conduit"}
 	allowRead := []string{}
-	denyPerm := []string{"Read(~/.conduit/**)"}
+	var denyPerm []string
 	if !writable {
-		denyPerm = []string{"Edit", "Write", "NotebookEdit", "Bash", "Read(~/.conduit/**)"}
+		denyPerm = append(denyPerm, "Edit", "Write", "NotebookEdit", "Bash")
+	}
+	if inConduitDir {
+		// Thread worktrees live under ~/.conduit/worktrees/<project>/<branch>.
+		// Carve out ONLY this workspace in sandbox allowRead and protect every
+		// sensitive Conduit state file/subdir explicitly so Claude's built-in
+		// Read/Glob/Grep tools can inspect the worktree without accessing DBs,
+		// daemon tokens, bot configs, or sibling MCP runtime files.
+		allowRead = append(allowRead, filepath.Clean(workspacePath))
+		denyPerm = append(denyPerm, conduitStateTargetedDenyPermissions(workspacePath)...)
+	} else {
+		denyPerm = append(denyPerm, "Read(~/.conduit/**)")
 	}
 	allowPerm := []string{}
 	seenRoots := make(map[string]struct{})
