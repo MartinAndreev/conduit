@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Image as ImageIcon, Maximize2, Paperclip, X } from 'lucide-react';
 import type { DaemonTransport } from '@/shared/api/http';
@@ -128,45 +129,48 @@ export function AttachmentList({ attachments, transport }: AttachmentListProps) 
         </div>
       )}
 
-      {lightbox && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightbox.att.file_name}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6"
-          onClick={() => setLightbox(null)}
-        >
+      {lightbox &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="relative flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={lightbox.att.file_name}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-6"
+            onClick={() => setLightbox(null)}
           >
-            <div className="flex items-center justify-between gap-4 border-b border-border/80 px-3.5 py-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <ImageIcon className="h-3.5 w-3.5 text-violet-400 shrink-0" />
-                <span className="truncate font-medium text-foreground">{lightbox.att.file_name}</span>
-                <span className="font-mono text-[10.5px] text-muted-foreground shrink-0">
-                  {Math.max(1, Math.round(lightbox.att.size_bytes / 1024))}KB
-                </span>
+            <div
+              className="relative flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-center justify-between gap-4 border-b border-border/80 px-3.5 py-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ImageIcon className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                  <span className="truncate font-medium text-foreground">{lightbox.att.file_name}</span>
+                  <span className="font-mono text-[10.5px] text-muted-foreground shrink-0">
+                    {Math.max(1, Math.round(lightbox.att.size_bytes / 1024))}KB
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLightbox(null)}
+                  aria-label="Close image preview"
+                  className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setLightbox(null)}
-                aria-label="Close image preview"
-                className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="min-h-0 flex-1 overflow-auto bg-black/50 p-4 flex items-center justify-center">
+                <img
+                  src={lightbox.src}
+                  alt={lightbox.att.file_name}
+                  className="block max-h-[78vh] max-w-[84vw] w-auto h-auto object-contain rounded"
+                />
+              </div>
             </div>
-            <div className="overflow-auto bg-black/40 p-3 flex items-center justify-center">
-              <img
-                src={lightbox.src}
-                alt={lightbox.att.file_name}
-                className="max-h-[78vh] max-w-[84vw] object-contain rounded"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }
