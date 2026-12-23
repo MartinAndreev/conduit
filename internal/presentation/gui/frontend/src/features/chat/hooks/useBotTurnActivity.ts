@@ -11,13 +11,29 @@ export interface ActiveBotTurn {
   startedAt: number;
 }
 
-export type BotTurnActivityState = Record<string, ActiveBotTurn[]>;
+export interface BotTurnFailure {
+  conversationId: string;
+  botId: string;
+  error: string;
+  at: number;
+}
+
+export interface BotTurnActivityState {
+  active: Record<string, ActiveBotTurn[]>;
+  lastError: Record<string, BotTurnFailure>;
+}
 
 export type BotTurnActivityAction =
   | { type: 'started'; conversationId: string; botId: string; now: number }
   | { type: 'activity'; conversationId: string; botId: string; phase: BotTurnPhase; detail?: string; now: number }
-  | { type: 'completed'; conversationId: string; botId: string }
+  | { type: 'completed'; conversationId: string; botId: string; failedError?: string; now?: number }
+  | { type: 'clear_error'; conversationId: string }
   | { type: 'clear_all' };
+
+export const INITIAL_BOT_TURN_ACTIVITY_STATE: BotTurnActivityState = {
+  active: {},
+  lastError: {},
+};
 
 function normalizePhase(raw: unknown): BotTurnPhase {
   if (raw === 'writing' || raw === 'tool' || raw === 'thinking') {
@@ -32,7 +48,7 @@ export function botTurnActivityReducer(
 ): BotTurnActivityState {
   switch (action.type) {
     case 'started': {
-      const existing = state[action.conversationId] ?? [];
+      const existing = state.active[action.conversationId] ?? [];
       const nextList = [
         ...existing.filter((item) => item.botId !== action.botId),
         {
@@ -42,10 +58,15 @@ export function botTurnActivityReducer(
           startedAt: action.now,
         },
       ];
-      return { ...state, [action.conversationId]: nextList };
+      const nextErrors = { ...state.lastError };
+      delete nextErrors[action.conversationId];
+      return {
+        active: { ...state.active, [action.conversationId]: nextList },
+        lastError: nextErrors,
+      };
     }
     case 'activity': {
-      const existing = state[action.conversationId] ?? [];
+      const existing = state.active[action.conversationId] ?? [];
       const prev = existing.find((item) => item.botId === action.botId);
       const updated: ActiveBotTurn = {
         conversationId: action.conversationId,
@@ -57,29 +78,57 @@ export function botTurnActivityReducer(
       const nextList = prev
         ? existing.map((item) => (item.botId === action.botId ? updated : item))
         : [...existing, updated];
-      return { ...state, [action.conversationId]: nextList };
+      return {
+        ...state,
+        active: { ...state.active, [action.conversationId]: nextList },
+      };
     }
     case 'completed': {
-      const existing = state[action.conversationId];
-      if (!existing || existing.length === 0) return state;
-      const filtered = existing.filter((item) => item.botId !== action.botId);
-      if (filtered.length === existing.length) return state;
-      if (filtered.length === 0) {
-        const rest = { ...state };
-        delete rest[action.conversationId];
-        return rest;
+      const existing = state.active[action.conversationId];
+      let nextActive = state.active;
+      if (existing && existing.length > 0) {
+        const filtered = existing.filter((item) => item.botId !== action.botId);
+        if (filtered.length !== existing.length) {
+          nextActive = { ...state.active };
+          if (filtered.length === 0) {
+            delete nextActive[action.conversationId];
+          } else {
+            nextActive[action.conversationId] = filtered;
+          }
+        }
       }
-      return { ...state, [action.conversationId]: filtered };
+      let nextErrors = state.lastError;
+      if (action.failedError) {
+        nextErrors = {
+          ...state.lastError,
+          [action.conversationId]: {
+            conversationId: action.conversationId,
+            botId: action.botId,
+            error: action.failedError,
+            at: action.now ?? Date.now(),
+          },
+        };
+      }
+      if (nextActive === state.active && nextErrors === state.lastError) {
+        return state;
+      }
+      return { active: nextActive, lastError: nextErrors };
+    }
+    case 'clear_error': {
+      if (!state.lastError[action.conversationId]) return state;
+      const nextErrors = { ...state.lastError };
+      delete nextErrors[action.conversationId];
+      return { ...state, lastError: nextErrors };
     }
     case 'clear_all':
-      return {};
+      return INITIAL_BOT_TURN_ACTIVITY_STATE;
     default:
       return state;
   }
 }
 
 export function useBotTurnActivity() {
-  const [byConversation, dispatch] = useReducer(botTurnActivityReducer, {});
+  const [state, dispatch] = useReducer(botTurnActivityReducer, INITIAL_BOT_TURN_ACTIVITY_STATE);
 
   const handleDaemonEvent = useCallback((env: DaemonEnvelope) => {
     if (env.kind === 'stream.resync_required') {
@@ -106,7 +155,11 @@ export function useBotTurnActivity() {
       return;
     }
     if (env.kind === 'chat.bot_turn_completed' && conversationId && botId) {
-      dispatch({ type: 'completed', conversationId, botId });
+      const failedError =
+        payload.status === 'failed' && typeof payload.error === 'string' && payload.error.trim()
+          ? payload.error.trim()
+          : undefined;
+      dispatch({ type: 'completed', conversationId, botId, failedError, now: Date.now() });
       return;
     }
     if (
@@ -123,14 +176,31 @@ export function useBotTurnActivity() {
   const getActiveForConversation = useCallback(
     (conversationId?: string): ActiveBotTurn[] => {
       if (!conversationId) return [];
-      return byConversation[conversationId] ?? [];
+      return state.active[conversationId] ?? [];
     },
-    [byConversation],
+    [state.active],
   );
 
+  const getErrorForConversation = useCallback(
+    (conversationId?: string): string | null => {
+      if (!conversationId) return null;
+      const failure = state.lastError[conversationId];
+      if (!failure) return null;
+      return `@${failure.botId}: ${failure.error}`;
+    },
+    [state.lastError],
+  );
+
+  const clearErrorForConversation = useCallback((conversationId?: string) => {
+    if (!conversationId) return;
+    dispatch({ type: 'clear_error', conversationId });
+  }, []);
+
   return {
-    byConversation,
+    byConversation: state.active,
     handleDaemonEvent,
     getActiveForConversation,
+    getErrorForConversation,
+    clearErrorForConversation,
   };
 }

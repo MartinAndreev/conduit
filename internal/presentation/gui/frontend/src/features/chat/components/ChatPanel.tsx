@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   ChevronRight,
@@ -58,6 +59,8 @@ export interface ChatPanelProps {
   onApproveCard?: (approvalId: string) => void;
   onDismissCard?: (approvalId: string) => void;
   activeBots?: ActiveBotTurn[];
+  errorBanner?: string | null;
+  onDismissError?: () => void;
   sending?: boolean;
   locale: Locale;
 }
@@ -96,6 +99,8 @@ export function ChatPanel({
   onApproveCard,
   onDismissCard,
   activeBots = [],
+  errorBanner = null,
+  onDismissError,
   sending = false,
   locale,
 }: ChatPanelProps) {
@@ -164,10 +169,26 @@ export function ChatPanel({
     }
   }, [hasMoreMessages, loadingOlderMessages, onLoadOlderMessages, triggerLoadOlder]);
 
-  // Preserve scroll position when older messages are prepended, and auto-scroll
-  // to bottom when opening a conversation, receiving new tail messages, or showing live bot activity.
+  // Preserve scroll position when older messages are prepended, and reliably
+  // auto-scroll to the bottom whenever new messages, live bot bubbles, or
+  // asynchronously measured virtual row heights grow the timeline.
   const firstMsgId = messages[0]?.id;
   const lastRowKey = rows[rows.length - 1]?.key;
+  const totalSize = virtualizer.getTotalSize();
+
+  const scrollToBottom = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    if (rows.length > 0) {
+      try {
+        virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+      } catch {
+        // fallback below
+      }
+    }
+    scroller.scrollTop = scroller.scrollHeight;
+  }, [rows.length, virtualizer]);
+
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -184,13 +205,34 @@ export function ChatPanel({
         scroller.scrollTop = prevScrollTop + delta;
       }
       prependAnchorRef.current = null;
-    } else if (lastRowKey !== prevLastIdRef.current && stickToBottomRef.current && rows.length > 0) {
-      scroller.scrollTop = scroller.scrollHeight;
+    } else if (stickToBottomRef.current && rows.length > 0) {
+      scrollToBottom();
+      const raf = window.requestAnimationFrame(() => {
+        if (stickToBottomRef.current && scrollRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      });
+      prevFirstIdRef.current = firstMsgId;
+      prevLastIdRef.current = lastRowKey;
+      return () => window.cancelAnimationFrame(raf);
     }
 
     prevFirstIdRef.current = firstMsgId;
     prevLastIdRef.current = lastRowKey;
-  }, [firstMsgId, lastRowKey, rows.length]);
+  }, [firstMsgId, lastRowKey, rows.length, totalSize, scrollToBottom]);
+
+  const handleSendFromComposer = useCallback(
+    (content: string) => {
+      stickToBottomRef.current = true;
+      onSendMessage(content);
+      window.requestAnimationFrame(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      });
+    },
+    [onSendMessage],
+  );
 
   // Reset scroll stickiness when switching chat target/mode.
   useEffect(() => {
@@ -557,6 +599,29 @@ export function ChatPanel({
         )}
       </div>
 
+      {/* Surface bot turn / send errors visibly instead of failing silently */}
+      {errorBanner && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-2 border-t border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-[11.5px] text-rose-200"
+        >
+          <span className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-rose-400" />
+            <span className="break-words">{errorBanner}</span>
+          </span>
+          {onDismissError && (
+            <button
+              type="button"
+              onClick={onDismissError}
+              aria-label="Dismiss error"
+              className="rounded p-0.5 text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-100 cursor-pointer shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Rich Composer */}
       <Composer
         bots={bots}
@@ -565,7 +630,7 @@ export function ChatPanel({
         attachments={pendingAttachments}
         onAttachFile={onAttachFile}
         onRemoveAttachment={onRemoveAttachment}
-        onSend={onSendMessage}
+        onSend={handleSendFromComposer}
         sending={sending}
         disabled={isPaused}
         locale={locale}

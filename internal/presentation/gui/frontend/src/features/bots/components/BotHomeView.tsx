@@ -27,6 +27,8 @@ export interface BotHomeViewProps {
   projects: CatalogEntryDTO[];
   messages: ChatMessageDTO[];
   activeBots?: ActiveBotTurn[];
+  chatError?: string | null;
+  onDismissChatError?: () => void;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
@@ -53,6 +55,8 @@ export function BotHomeView({
   projects,
   messages,
   activeBots = [],
+  chatError = null,
+  onDismissChatError,
   hasMoreMessages,
   loadingOlderMessages,
   onLoadOlderMessages,
@@ -147,6 +151,8 @@ export function BotHomeView({
             activeDMBotId={bot.id}
             messages={messages}
             activeBots={activeBots}
+            errorBanner={chatError}
+            onDismissError={onDismissChatError}
             hasMoreMessages={hasMoreMessages}
             loadingOlderMessages={loadingOlderMessages}
             onLoadOlderMessages={onLoadOlderMessages}

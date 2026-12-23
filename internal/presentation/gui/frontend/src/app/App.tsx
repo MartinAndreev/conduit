@@ -91,6 +91,14 @@ export function App() {
 
   const activeThreadSelection = nav.activeSelection.kind === 'thread' ? nav.activeSelection : null;
   const activeBotSelection = nav.activeSelection.kind === 'bot' ? nav.activeSelection : null;
+  const sendMutationError =
+    mutations.sendMessage.error instanceof Error ? mutations.sendMessage.error.message : null;
+  const threadChatError =
+    botActivity.getErrorForConversation(threadCtx.conversation?.id) ??
+    (activeThreadSelection ? sendMutationError : null);
+  const botHomeChatError =
+    botActivity.getErrorForConversation(botHome.botHomeConv?.id) ??
+    (activeBotSelection ? sendMutationError : null);
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -156,11 +164,21 @@ export function App() {
         onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
         messages={threadCtx.messages}
         activeBots={botActivity.getActiveForConversation(threadCtx.conversation?.id)}
+        chatError={threadChatError}
+        onDismissChatError={() => {
+          botActivity.clearErrorForConversation(threadCtx.conversation?.id);
+          mutations.sendMessage.reset();
+        }}
         hasMoreMessages={threadCtx.hasMoreMessages}
         loadingOlderMessages={threadCtx.loadingOlderMessages}
         onLoadOlderMessages={threadCtx.loadOlderMessages}
         botHomeMessages={botHome.botHomeMessages}
         botHomeActiveBots={botActivity.getActiveForConversation(botHome.botHomeConv?.id)}
+        botHomeChatError={botHomeChatError}
+        onDismissBotHomeChatError={() => {
+          botActivity.clearErrorForConversation(botHome.botHomeConv?.id);
+          mutations.sendMessage.reset();
+        }}
         botHomeHasMoreMessages={botHome.botHomeHasMoreMessages}
         botHomeLoadingOlderMessages={botHome.botHomeLoadingOlderMessages}
         onLoadOlderBotHomeMessages={botHome.loadOlderBotHomeMessages}
@@ -200,6 +218,8 @@ export function App() {
         onRemoveAttachment={(id) => dispatch({ type: 'remove_attachment', id })}
         onSendMessage={(content) => {
           if (!client || !threadCtx.conversation) return;
+          botActivity.clearErrorForConversation(threadCtx.conversation.id);
+          mutations.sendMessage.reset();
           const attachmentIds = nav.pendingAttachments.map((a) => a.id);
           dispatch({ type: 'clear_attachments' });
           mutations.sendMessage.mutate({
@@ -235,6 +255,8 @@ export function App() {
         }
         onSendBotHomeMessage={(content) => {
           if (!client || !botHome.botHomeConv) return;
+          botActivity.clearErrorForConversation(botHome.botHomeConv.id);
+          mutations.sendMessage.reset();
           mutations.sendMessage.mutate({ conversationId: botHome.botHomeConv.id, content });
         }}
         onPauseThread={() => {

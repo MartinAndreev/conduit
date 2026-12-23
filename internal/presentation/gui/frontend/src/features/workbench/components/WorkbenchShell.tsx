@@ -116,11 +116,15 @@ export interface WorkbenchShellProps {
   onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
   messages: ChatMessageDTO[];
   activeBots?: ActiveBotTurn[];
+  chatError?: string | null;
+  onDismissChatError?: () => void;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
   botHomeMessages?: ChatMessageDTO[];
   botHomeActiveBots?: ActiveBotTurn[];
+  botHomeChatError?: string | null;
+  onDismissBotHomeChatError?: () => void;
   botHomeHasMoreMessages?: boolean;
   botHomeLoadingOlderMessages?: boolean;
   onLoadOlderBotHomeMessages?: () => void;
@@ -527,6 +531,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       projects={projects}
                       messages={props.botHomeMessages ?? []}
                       activeBots={props.botHomeActiveBots}
+                      chatError={props.botHomeChatError}
+                      onDismissChatError={props.onDismissBotHomeChatError}
                       hasMoreMessages={props.botHomeHasMoreMessages}
                       loadingOlderMessages={props.botHomeLoadingOlderMessages}
                       onLoadOlderMessages={props.onLoadOlderBotHomeMessages}
@@ -556,6 +562,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
+                        errorBanner={props.chatError}
+                        onDismissError={props.onDismissChatError}
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}
@@ -656,6 +664,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
+                        errorBanner={props.chatError}
+                        onDismissError={props.onDismissChatError}
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}
