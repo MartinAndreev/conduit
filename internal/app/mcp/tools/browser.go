@@ -32,9 +32,9 @@ func browserTools() []ToolEntry {
 		{
 			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolBrowserTabs,
-				Description:        "List active embedded CDP browser tabs shared with bots in the current project.",
+				Description:        "List active embedded CDP browser tabs shared with bots.",
 				RequiredCapability: mcp.CapBrowserRead,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"properties": {}
@@ -48,7 +48,7 @@ func browserTools() []ToolEntry {
 				Name:               mcp.ToolBrowserOpen,
 				Description:        "Open a new embedded CDP browser tab at a local dev URL or external HTTPS site.",
 				RequiredCapability: mcp.CapBrowserControl,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"properties": {
@@ -66,7 +66,7 @@ func browserTools() []ToolEntry {
 				Name:               mcp.ToolBrowserNavigate,
 				Description:        "Navigate an embedded browser tab to a URL, or trigger back/forward/reload.",
 				RequiredCapability: mcp.CapBrowserControl,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"required": ["tab_id"],
@@ -85,7 +85,7 @@ func browserTools() []ToolEntry {
 				Name:               mcp.ToolBrowserClick,
 				Description:        "Click an element in an embedded browser tab by CSS selector or viewport x/y coordinates.",
 				RequiredCapability: mcp.CapBrowserControl,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"required": ["tab_id"],
@@ -105,7 +105,7 @@ func browserTools() []ToolEntry {
 				Name:               mcp.ToolBrowserType,
 				Description:        "Type text into an element matching a CSS selector (or the focused element) in an embedded browser tab.",
 				RequiredCapability: mcp.CapBrowserControl,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"required": ["tab_id", "text"],
@@ -126,7 +126,7 @@ func browserTools() []ToolEntry {
 				Name:               mcp.ToolBrowserLogs,
 				Description:        "Read redacted console messages and network request/response logs from an embedded browser tab.",
 				RequiredCapability: mcp.CapBrowserRead,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"required": ["tab_id"],
@@ -144,7 +144,7 @@ func browserTools() []ToolEntry {
 				Name:               mcp.ToolBrowserScreenshot,
 				Description:        "Capture a screenshot of an embedded browser tab (returns base64 JPEG plus URL and viewport metadata).",
 				RequiredCapability: mcp.CapBrowserRead,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"required": ["tab_id"],
@@ -162,7 +162,7 @@ func browserTools() []ToolEntry {
 				Name:               mcp.ToolBrowserClose,
 				Description:        "Close an embedded browser tab.",
 				RequiredCapability: mcp.CapBrowserControl,
-				Scope:              mcp.ToolScopeProject,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"required": ["tab_id"],
@@ -179,7 +179,7 @@ func browserTools() []ToolEntry {
 
 func execBrowserTabs(ctx context.Context, ports Ports, lease mcp.SessionLease, _ json.RawMessage) (any, error) {
 	tabs := ports.Browser.ListTabs(ctx, appbrowser.ListTabsFilter{
-		ProjectID: lease.ProjectID,
+		ProjectID: browserProjectID(lease),
 		Actor:     domain.ActorBot,
 	})
 	return map[string]any{"tabs": tabs, "count": len(tabs)}, nil
@@ -198,7 +198,7 @@ func execBrowserOpen(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 	}
 	shared := true
 	tab, err := ports.Browser.CreateTab(ctx, appbrowser.CreateTabRequest{
-		ProjectID:      lease.ProjectID,
+		ProjectID:      browserProjectID(lease),
 		ThreadID:       lease.ThreadID,
 		URL:            args.URL,
 		Width:          args.Width,
@@ -347,10 +347,17 @@ func execBrowserClose(ctx context.Context, ports Ports, lease mcp.SessionLease, 
 	return map[string]any{"closed": true, "tab_id": scope.TabID}, nil
 }
 
+func browserProjectID(lease mcp.SessionLease) string {
+	if pid := strings.TrimSpace(lease.ProjectID); pid != "" {
+		return pid
+	}
+	return "__global__"
+}
+
 func botBrowserScope(lease mcp.SessionLease, tabID string) appbrowser.TabActionScope {
 	return appbrowser.TabActionScope{
 		TabID:     domain.TabID(strings.TrimSpace(tabID)),
-		ProjectID: lease.ProjectID,
+		ProjectID: browserProjectID(lease),
 		Actor:     domain.ActorBot,
 	}
 }

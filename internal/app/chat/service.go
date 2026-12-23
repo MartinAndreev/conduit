@@ -1647,13 +1647,40 @@ func (s *Service) executeSingleBotTurn(
 	if err != nil {
 		return domain.Message{}, err
 	}
+	var activeParticipants []string
+	if conv.Mode == domain.ModeGroup && s.Bots != nil {
+		if catalog, berr := s.Bots.ListBots(ctx, appbots.ProjectRef{
+			ProjectID: conv.ProjectID,
+			RepoRoot:  wsDir,
+		}); berr == nil {
+			settings, _ := s.GetThreadSettings(ctx, conv.ProjectID, conv.ThreadID)
+			var allowedSet map[bots.BotID]bool
+			if len(settings.ActiveBots) > 0 {
+				allowedSet = make(map[bots.BotID]bool, len(settings.ActiveBots))
+				for _, id := range settings.ActiveBots {
+					allowedSet[id] = true
+				}
+			}
+			for _, b := range catalog {
+				if !b.Enabled || !b.EnabledForProject(conv.ProjectID) {
+					continue
+				}
+				if allowedSet != nil && !allowedSet[b.ID] {
+					continue
+				}
+				activeParticipants = append(activeParticipants, fmt.Sprintf("%s (%s, %s)", b.Handle, b.Name, b.Role))
+			}
+		}
+	}
+
 	renderedHistory, err := domain.RenderConversationContext(domain.RenderHistoryRequest{
-		Conversation:     conv,
-		RecipientBotID:   botProfile.ID,
-		Compaction:       latestCP,
-		Messages:         historyMsgs,
-		Marker:           marker,
-		ExcludeMessageID: triggerMsg.ID,
+		Conversation:       conv,
+		RecipientBotID:     botProfile.ID,
+		Compaction:         latestCP,
+		Messages:           historyMsgs,
+		Marker:             marker,
+		ExcludeMessageID:   triggerMsg.ID,
+		ActiveParticipants: activeParticipants,
 	})
 	if err != nil {
 		return domain.Message{}, err

@@ -40,7 +40,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-const MENTION_RE = /((?:^|(?<=\s))@[a-zA-Z0-9_-]+)/g;
+const MENTION_RE = /((?:^|(?<=[\s([{"'„«]))@[a-zA-Z0-9_-]+)/g;
 
 function highlightMentions(nodes: ReactNode): ReactNode {
   return Children.map(nodes, (child, idx) => {

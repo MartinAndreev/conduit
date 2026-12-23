@@ -20,6 +20,10 @@ type RenderHistoryRequest struct {
 	// ExcludeMessageID optionally skips a message already passed as the primary
 	// user instruction part to avoid duplication.
 	ExcludeMessageID string
+	// ActiveParticipants optionally lists the active bot participants in a group
+	// conversation (e.g. "@kyle (Kyle, reviewer)") so bots know who else is in
+	// the room.
+	ActiveParticipants []string
 }
 
 // RenderedHistory is the bounded, boundary-marked conversation history block
@@ -96,7 +100,7 @@ func RenderConversationContext(req RenderHistoryRequest) (RenderedHistory, error
 		filtered = append(filtered, m)
 	}
 
-	if !hasCompaction && len(filtered) == 0 {
+	if !hasCompaction && len(filtered) == 0 && len(req.ActiveParticipants) == 0 {
 		return RenderedHistory{}, nil
 	}
 
@@ -106,6 +110,17 @@ func RenderConversationContext(req RenderHistoryRequest) (RenderedHistory, error
 	switch req.Conversation.Mode {
 	case ModeGroup:
 		fmt.Fprintf(&b, "Conversation: Thread Group Chat (project=%s, thread=%s)\n", sanitize(req.Conversation.ProjectID), sanitize(req.Conversation.ThreadID))
+		if len(req.ActiveParticipants) > 0 {
+			clean := make([]string, 0, len(req.ActiveParticipants))
+			for _, p := range req.ActiveParticipants {
+				if trimmed := strings.TrimSpace(p); trimmed != "" {
+					clean = append(clean, sanitize(trimmed))
+				}
+			}
+			if len(clean) > 0 {
+				fmt.Fprintf(&b, "Active bot participants in this chat: %s\n", strings.Join(clean, ", "))
+			}
+		}
 	case ModeThreadDM:
 		fmt.Fprintf(&b, "Conversation: Thread Private DM with @%s (project=%s, thread=%s — strictly private, not shared with other bots)\n",
 			req.Conversation.DMBotID, sanitize(req.Conversation.ProjectID), sanitize(req.Conversation.ThreadID))
