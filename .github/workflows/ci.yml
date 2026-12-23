@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feature/go-migration
+  push:
+    branches:
+      - main
+      - feature/go-migration
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend (Vitest, Build & Storybook)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: internal/presentation/gui/frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: internal/presentation/gui/frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check DDD import boundaries
+        run: |
+          ! grep -rnE "from ['\"]@/(features|app)" src/shared/
+
+      - name: Run unit tests (Vitest)
+        run: pnpm test
+
+      - name: Typecheck and build frontend
+        run: pnpm build
+
+      - name: Build Storybook
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: "1"
+        run: pnpm build-storybook
+
+  go-test:
+    name: Go Tests, Vet & Cross-Compile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go vet
+        run: go vet ./cmd/conduit ./internal/...
+
+      - name: Run Go test suite with race detector
+        run: go test -race -count=1 ./cmd/conduit ./internal/...
+
+      - name: Verify cross-platform OS Keychain adapters
+        run: |
+          GOOS=windows GOARCH=amd64 go build ./internal/credentialsinfra/...
+          GOOS=linux GOARCH=amd64 go build ./internal/credentialsinfra/...
+
+      - name: Build conduit CLI & daemon binary
+        run: go build ./cmd/conduit
+
+  gui-macos:
+    name: macOS Desktop GUI (Wails + WKWebView + Keychain)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go vet desktop GUI
+        run: go vet -tags desktop,production ./cmd/conduit-gui
+
+      - name: Run macOS keychain & plugin process tests
+        run: go test -race -count=1 ./internal/credentialsinfra/... ./internal/pluginsinfra/...
+
+      - name: Build conduit-gui desktop binary
+        run: go build -tags desktop,production ./cmd/conduit-gui
