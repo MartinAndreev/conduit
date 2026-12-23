@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Globe,
   Loader2,
   Lock,
   Paperclip,
@@ -19,6 +20,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { Composer, type PendingAttachment } from './Composer';
+import { splitBrowserContext } from '../lib/parseBrowserContext';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type {
@@ -325,6 +327,11 @@ export function ChatPanel({
                       const isHuman = msg.author_kind === 'human';
                       const bot = !isHuman ? botById[msg.author_id] : undefined;
                       const displayName = isHuman ? 'You' : bot?.name ?? `@${msg.author_id}`;
+                      const parsed = isHuman ? splitBrowserContext(msg.content) : null;
+                      const visibleText = parsed ? parsed.note : msg.content;
+                      const browserCtx = parsed?.browserContext ?? null;
+                      const browserCtxKey = `${msg.id}-browser-ctx`;
+                      const browserCtxOpen = Boolean(expandedBlocks[browserCtxKey]);
                       return (
                         <div className="group flex items-start gap-2.5">
                           <Avatar
@@ -347,32 +354,61 @@ export function ChatPanel({
                             </div>
 
                             {/* Compact, readable message bubble (fits content up to ~68ch / 82%) */}
-                            <div
-                              className={cn(
-                                'inline-block w-fit max-w-[min(68ch,82%)] rounded-xl px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words',
-                                isHuman
-                                  ? 'bg-primary/14 border border-primary/30 text-foreground'
-                                  : 'bg-card border border-border/80 text-foreground/95',
-                              )}
-                            >
-                              {msg.content}
-                            </div>
+                            {visibleText && (
+                              <div
+                                className={cn(
+                                  'inline-block w-fit max-w-[min(68ch,82%)] rounded-xl px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words',
+                                  isHuman
+                                    ? 'bg-primary/14 border border-primary/30 text-foreground'
+                                    : 'bg-card border border-border/80 text-foreground/95',
+                                )}
+                              >
+                                {visibleText}
+                              </div>
+                            )}
 
-                            {/* Attachments */}
-                            {msg.attachments && msg.attachments.length > 0 && (
-                              <div className="flex max-w-3xl flex-wrap gap-1.5">
-                                {msg.attachments.map((att) => (
-                                  <span
-                                    key={att.id}
-                                    className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] text-muted-foreground"
-                                  >
-                                    <Paperclip className="h-3 w-3" />
-                                    <span className="text-foreground/90">{att.file_name}</span>
-                                    <span className="font-mono text-[10px]">
-                                      {Math.max(1, Math.round(att.size_bytes / 1024))}KB
+                            {/* Attachments + optional collapsed browser context pill */}
+                            {((msg.attachments && msg.attachments.length > 0) || browserCtx) && (
+                              <div className="space-y-1.5 max-w-3xl">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {msg.attachments?.map((att) => (
+                                    <span
+                                      key={att.id}
+                                      className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] text-muted-foreground"
+                                    >
+                                      <Paperclip className="h-3 w-3" />
+                                      <span className="text-foreground/90">{att.file_name}</span>
+                                      <span className="font-mono text-[10px]">
+                                        {Math.max(1, Math.round(att.size_bytes / 1024))}KB
+                                      </span>
                                     </span>
-                                  </span>
-                                ))}
+                                  ))}
+                                  {browserCtx && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleBlock(browserCtxKey)}
+                                      className="inline-flex items-center gap-1.5 rounded border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:border-primary/45 transition-colors cursor-pointer"
+                                    >
+                                      {browserCtxOpen ? (
+                                        <ChevronDown className="h-3 w-3 text-violet-400" />
+                                      ) : (
+                                        <ChevronRight className="h-3 w-3 text-violet-400" />
+                                      )}
+                                      <Globe className="h-3 w-3 text-violet-400/90" />
+                                      <span className="text-foreground/90">
+                                        {browserCtx.kind === 'annotation' ? 'Element context' : 'Page context'}
+                                      </span>
+                                      <span className="font-mono text-[10px] text-muted-foreground">
+                                        {browserCtx.host}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
+                                {browserCtx && browserCtxOpen && (
+                                  <pre className="rounded-md border border-border/70 bg-panel/70 px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-muted-foreground overflow-x-auto whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+                                    {browserCtx.raw}
+                                  </pre>
+                                )}
                               </div>
                             )}
 
