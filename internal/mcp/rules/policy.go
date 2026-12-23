@@ -77,6 +77,7 @@ const (
 	CapTerminalExec       Capability = "terminal.exec"
 	CapBrowserRead        Capability = "browser.read"
 	CapBrowserControl     Capability = "browser.control"
+	CapVisualRender       Capability = "visual.render"
 	CapThreadSummarize    Capability = "thread.summarize"
 	CapThreadPause        Capability = "thread.pause"
 	CapCollabPingBot      Capability = "collab.ping_bot"
@@ -130,6 +131,7 @@ const (
 	ToolBrowserLogs        ToolName = "conduit_browser_logs"
 	ToolBrowserScreenshot  ToolName = "conduit_browser_screenshot"
 	ToolBrowserClose       ToolName = "conduit_browser_close"
+	ToolRenderVisual       ToolName = "conduit_render_visual"
 	// ToolPRMerge is never registered and always hard-denied by DecideMCPCall.
 	ToolPRMerge ToolName = "conduit_pr_merge"
 )
@@ -166,6 +168,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapBrowserRead,
+			CapVisualRender,
 		},
 	},
 	RoleCoder: {
@@ -186,6 +189,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapTerminalExec,
 			CapBrowserRead,
 			CapBrowserControl,
+			CapVisualRender,
 		},
 	},
 	RoleReviewer: {
@@ -202,6 +206,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapBrowserRead,
+			CapVisualRender,
 			CapPRComment,
 		},
 		ApprovalRequired: []Capability{
@@ -225,6 +230,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapTerminalExec,
 			CapBrowserRead,
 			CapBrowserControl,
+			CapVisualRender,
 		},
 	},
 	RoleAssistant: {
@@ -247,6 +253,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapTerminalRead,
 			CapBrowserRead,
 			CapBrowserControl,
+			CapVisualRender,
 			CapPRComment,
 			CapPMWrite,
 			CapWorktreeDelete,

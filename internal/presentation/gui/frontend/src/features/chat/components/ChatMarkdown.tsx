@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
+import type { DaemonTransport } from '@/shared/api/http';
 import { openExternalURL } from '@/shared/lib/openExternal';
+import { MAX_VISUALS_PER_MESSAGE, parseVisualDirectiveLine } from '../lib/visualShell';
+import { InlineVisualCard } from './InlineVisualCard';
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
@@ -140,6 +143,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 
 type Block =
   | { kind: 'code'; lang: string; code: string }
+  | { kind: 'visual'; id: string; title: string }
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'quote'; lines: string[] }
   | { kind: 'ul'; items: string[] }
@@ -150,6 +154,7 @@ type Block =
 function parseBlocks(markdown: string): Block[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const blocks: Block[] = [];
+  let visualCount = 0;
   let i = 0;
 
   while (i < lines.length) {
@@ -174,6 +179,17 @@ function parseBlocks(markdown: string): Block[] {
       if (i < lines.length) i++;
       blocks.push({ kind: 'code', lang, code: codeLines.join('\n') });
       continue;
+    }
+
+    // Standalone inline visual directive (capped per message)
+    if (visualCount < MAX_VISUALS_PER_MESSAGE) {
+      const directive = parseVisualDirectiveLine(line);
+      if (directive) {
+        visualCount++;
+        blocks.push({ kind: 'visual', id: directive.id, title: directive.title });
+        i++;
+        continue;
+      }
     }
 
     // Horizontal rule
@@ -234,7 +250,8 @@ function parseBlocks(markdown: string): Block[] {
       !/^\s*>\s?/.test(lines[i]) &&
       !/^\s*[-*•]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i]) &&
-      !/^(?:---|\*\*\*|___)\s*$/.test(lines[i].trim())
+      !/^(?:---|\*\*\*|___)\s*$/.test(lines[i].trim()) &&
+      !(visualCount < MAX_VISUALS_PER_MESSAGE && parseVisualDirectiveLine(lines[i]))
     ) {
       paraLines.push(lines[i]);
       i++;
@@ -247,7 +264,13 @@ function parseBlocks(markdown: string): Block[] {
   return blocks;
 }
 
-export function ChatMarkdown({ content }: { content: string }) {
+export function ChatMarkdown({
+  content,
+  transport = null,
+}: {
+  content: string;
+  transport?: DaemonTransport | null;
+}) {
   const blocks = parseBlocks(content);
   if (blocks.length === 0) return null;
 
@@ -261,6 +284,15 @@ export function ChatMarkdown({ content }: { content: string }) {
         switch (block.kind) {
           case 'code':
             return <CodeBlock key={key} lang={block.lang} code={block.code} />;
+          case 'visual':
+            return (
+              <InlineVisualCard
+                key={`${key}-${block.id}`}
+                visualId={block.id}
+                fallbackTitle={block.title}
+                transport={transport}
+              />
+            );
           case 'hr':
             return <hr key={key} className="border-border/60 my-2" />;
           case 'heading': {

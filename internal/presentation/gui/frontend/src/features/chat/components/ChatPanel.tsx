@@ -24,6 +24,7 @@ import { HintTooltip } from '@/shared/ui/tooltip';
 import { Composer, type PendingAttachment } from './Composer';
 import { AttachmentList } from './AttachmentList';
 import { ChatMarkdown } from './ChatMarkdown';
+import { hasVisualDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
 import type { ActiveBotTurn } from '../hooks/useBotTurnActivity';
 import type { DaemonTransport } from '@/shared/api/http';
@@ -408,17 +409,20 @@ export function ChatPanel({
                               </span>
                             </div>
 
-                            {/* Compact, readable message bubble (fits content up to ~68ch / 82%) */}
+                            {/* Compact, readable message bubble (widens automatically for inline HTML visuals) */}
                             {visibleText && (
                               <div
                                 className={cn(
-                                  'inline-block w-fit max-w-[min(68ch,82%)] rounded-xl px-3 py-2 text-[12.5px] leading-relaxed break-words',
+                                  'inline-block rounded-xl px-3 py-2 text-[12.5px] leading-relaxed break-words',
+                                  hasVisualDirective(visibleText)
+                                    ? 'w-full max-w-[min(920px,94%)]'
+                                    : 'w-fit max-w-[min(68ch,82%)]',
                                   isHuman
                                     ? 'bg-primary/14 border border-primary/30 text-foreground'
                                     : 'bg-card border border-border/80 text-foreground/95',
                                 )}
                               >
-                                <ChatMarkdown content={visibleText} />
+                                <ChatMarkdown content={visibleText} transport={transport} />
                               </div>
                             )}
 

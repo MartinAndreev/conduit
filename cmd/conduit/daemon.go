@@ -25,6 +25,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
@@ -334,7 +335,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				AutoRestart:    true,
 			})
 			svc.SetPlugins(pluginsSvc)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc)
+			visualsSvc := appvisuals.NewService(appvisuals.Config{
+				DataDir:     paths.DataDir,
+				PublishLive: publishLive,
+			})
+			svc.SetVisuals(visualsSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

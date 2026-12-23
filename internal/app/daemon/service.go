@@ -23,6 +23,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
@@ -77,6 +78,9 @@ var ErrPluginsUnavailable = errors.New("plugin platform service is not configure
 
 // ErrCredentialsUnavailable reports that the daemon has no configured OS Keychain credentials service.
 var ErrCredentialsUnavailable = errors.New("credentials service is not configured")
+
+// ErrVisualsUnavailable reports that the daemon has no configured inline chat visuals service.
+var ErrVisualsUnavailable = errors.New("visuals service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -225,6 +229,7 @@ type Config struct {
 	Browser         *appbrowser.Service
 	Credentials     *appcredentials.Service
 	Plugins         *appplugins.Service
+	Visuals         *appvisuals.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -250,6 +255,7 @@ type Service struct {
 	browser         *appbrowser.Service
 	credentials     *appcredentials.Service
 	plugins         *appplugins.Service
+	visuals         *appvisuals.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -328,6 +334,7 @@ func New(cfg Config) (*Service, error) {
 		browser:         cfg.Browser,
 		credentials:     cfg.Credentials,
 		plugins:         cfg.Plugins,
+		visuals:         cfg.Visuals,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -555,6 +562,24 @@ func (s *Service) Plugins() *appplugins.Service {
 func (s *Service) SetPlugins(p *appplugins.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.plugins = p
+		return nil
+	})
+}
+
+// Visuals returns the daemon's optional inline chat visuals service.
+func (s *Service) Visuals() *appvisuals.Service {
+	var v *appvisuals.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		v = s.visuals
+		return nil
+	})
+	return v
+}
+
+// SetVisuals attaches or replaces the inline chat visuals service during initialization.
+func (s *Service) SetVisuals(v *appvisuals.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.visuals = v
 		return nil
 	})
 }

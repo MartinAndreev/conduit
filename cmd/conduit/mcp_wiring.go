@@ -15,6 +15,7 @@ import (
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
+	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
@@ -65,6 +66,7 @@ func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string
 		ProjectWriter:     pSvc,
 		ApprovalGate:      approvalsSvc,
 		Assistant:         assistantSvc,
+		Visuals:           appvisuals.NewService(appvisuals.Config{DataDir: filepath.Join(homeDir, ".conduit")}),
 		Redactor:          redaction.Policy{},
 	}
 	if botsSvc != nil {
@@ -164,6 +166,7 @@ func wireDaemonMCPStorePorts(
 	assistantSvc *appassistant.Service,
 	terminalsSvc *appterminal.Service,
 	browserSvc *appbrowser.Service,
+	visualsSvc *appvisuals.Service,
 ) {
 	if rt == nil || store == nil {
 		return
@@ -209,6 +212,9 @@ func wireDaemonMCPStorePorts(
 		}
 		if browserSvc != nil {
 			p.Browser = browserSvc
+		}
+		if visualsSvc != nil {
+			p.Visuals = visualsSvc
 		}
 	})
 }

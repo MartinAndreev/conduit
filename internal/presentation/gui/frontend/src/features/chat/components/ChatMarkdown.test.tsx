@@ -1,6 +1,18 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { DaemonTransport } from '@/shared/api/http';
+import { TooltipProvider } from '@/shared/ui/tooltip';
 import { ChatMarkdown } from './ChatMarkdown';
+
+function renderWithProviders(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>{ui}</TooltipProvider>
+    </QueryClientProvider>,
+  );
+}
 
 describe('ChatMarkdown', () => {
   it('renders headings, bold, inline code, blockquotes, lists, mentions, and fenced code blocks', () => {
@@ -19,7 +31,7 @@ describe('ChatMarkdown', () => {
       '```',
     ].join('\n');
 
-    const { container } = render(<ChatMarkdown content={md} />);
+    const { container } = renderWithProviders(<ChatMarkdown content={md} />);
     expect(screen.getByText('Summary')).toBeInTheDocument();
     expect(screen.getByText('@architect')).toBeInTheDocument();
     expect(screen.getByText('fakturirane.bg').tagName).toBe('STRONG');
@@ -27,5 +39,46 @@ describe('ChatMarkdown', () => {
     expect(container.querySelector('blockquote')).toBeInTheDocument();
     expect(container.querySelectorAll('li')).toHaveLength(2);
     expect(screen.getByText('const ok = true;')).toBeInTheDocument();
+  });
+
+  it('embeds ::conduit-visual directives inside sandboxed iframes and ignores fenced directives', async () => {
+    const requestMock = vi.fn().mockResolvedValue({
+      id: 'vis_0123456789abcdef',
+      revision: 'rev-1',
+      title: 'Architecture Diagram',
+      kind: 'diagram',
+      html: '<div class="diagram">Hello visual</div>',
+      has_local_images: false,
+      size_bytes: 42,
+      created_at: new Date().toISOString(),
+    });
+    const transport = {
+      request: requestMock,
+    } as unknown as DaemonTransport;
+
+    const md = [
+      'Here is the visual:',
+      '::conduit-visual{id="vis_0123456789abcdef" title="Architecture Diagram"}',
+      '',
+      '```text',
+      '::conduit-visual{id="vis_fedcba9876543210" title="Inside Code Fence"}',
+      '```',
+    ].join('\n');
+
+    const { container } = renderWithProviders(<ChatMarkdown content={md} transport={transport} />);
+    expect(screen.getByText('Architecture Diagram')).toBeInTheDocument();
+
+    await waitFor(() => {
+      const iframe = container.querySelector('iframe');
+      expect(iframe).toBeInTheDocument();
+      expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer');
+      expect(iframe?.getAttribute('srcdoc')).toContain('Hello visual');
+    });
+
+    // Directive inside fenced code block stays literal code, never fetched.
+    expect(requestMock).toHaveBeenCalledTimes(1);
+    expect(requestMock).toHaveBeenCalledWith('GET', '/api/v1/visuals/vis_0123456789abcdef');
+    expect(screen.getByText('::conduit-visual{id="vis_fedcba9876543210" title="Inside Code Fence"}')).toBeInTheDocument();
   });
 });
