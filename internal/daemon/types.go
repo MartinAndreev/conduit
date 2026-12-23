@@ -46,6 +46,16 @@ const (
 	KindNotificationUpdated  = "notification.updated"
 	KindDeferredTaskCreated  = "assistant.deferred_task_created"
 	KindDeferredTaskUpdated  = "assistant.deferred_task_updated"
+	KindThreadCreated        = "thread.created"
+	KindThreadUpdated        = "thread.updated"
+	KindThreadPromoted       = "thread.promoted"
+	KindThreadArchived       = "thread.archived"
+	KindWorktreeCreated      = "worktree.created"
+	KindWorktreeUpdated      = "worktree.updated"
+	KindWorktreeMerged       = "worktree.merged"
+	KindWorktreeConflict     = "worktree.conflict"
+	KindWorktreeDeleted      = "worktree.deleted"
+	KindWorktreeReconciled   = "worktree.reconciled"
 )
 
 // EnvelopePayloadVersion is the current wire schema version for daemon envelopes.

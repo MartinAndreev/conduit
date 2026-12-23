@@ -13,10 +13,16 @@ import (
 	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	"github.com/MartinAndreev/conduit/internal/app/projects"
+	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
+	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
+	"github.com/MartinAndreev/conduit/internal/projectinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
+	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
 )
 
 func (c cliDeps) openLocalOrchestratorServices(ctx context.Context) (*appapprovals.Service, *appassistant.Service, *turso.Store, error) {
@@ -40,9 +46,31 @@ func (c cliDeps) openLocalOrchestratorServices(ctx context.Context) (*appapprova
 		ApprovalsStore: store.Approvals(),
 		DeferredStore:  store.Assistant(),
 	})
+	homeFn := func() (string, error) { return home, nil }
+	var projectsResolver catalogPathResolver
+	if catPath, cerr := projectinfra.ResolveCatalogPath(ctx, homeFn); cerr == nil {
+		projectsResolver = catalogPathResolver{
+			catalog: projects.Service{
+				Repository:  catalog.Store{Path: catPath},
+				Directories: projectinfra.Directories{},
+			},
+		}
+	}
+	threadsSvc := appthreads.NewService(appthreads.Config{
+		Store:         store.Threads(),
+		WorktreeCache: store.WorktreeCache(),
+		Todos:         store.Todos(),
+		Handovers:     store.Handovers(),
+		CrossLinks:    store.CrossLinks(),
+		Projects:      projectsResolver,
+		Git:           worktreeinfra.GitAdapter{},
+		DataDir:       dataDir,
+	})
+	execReg := domainapprovals.NewExecutorRegistry()
+	execReg.Register(domainmcp.ToolWorktreeDelete, threadsSvc.WorktreeDeleteApprovalExecutor())
 	approvalsSvc := &appapprovals.Service{
 		Store:     store.Approvals(),
-		Executor:  domainapprovals.NewExecutorRegistry(),
+		Executor:  execReg,
 		ChatCards: chatSvc,
 	}
 	assistantSvc := appassistant.NewService(appassistant.Config{

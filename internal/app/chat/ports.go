@@ -21,12 +21,28 @@ type BotCatalogPort interface {
 	ListSkills(ctx context.Context, ref appbots.ProjectRef) ([]bots.Skill, error)
 }
 
+// WorktreeTurnLease is the optional fenced worktree assignment for one bot turn.
+type WorktreeTurnLease struct {
+	WorktreeID    string
+	WorkspaceDir  string
+	BaseCommit    string
+	Release       func()
+}
+
+// WorktreeAllocatorPort allocates hybrid integration/child worktrees for bot
+// turns inside a project thread (CON-8 / spec 017).
+type WorktreeAllocatorPort interface {
+	AllocateForBotTurn(ctx context.Context, projectID, threadID, botID string, role domainmcp.Role, writable bool, parallelWriterCount int, repoOverride string) (WorktreeTurnLease, bool, error)
+}
+
 // BotTurnRequest supplies all isolated inputs for executing one bot turn in a
 // group chat, Thread Private DM, or Global Bot Home Chat.
 type BotTurnRequest struct {
 	Conversation   domain.Conversation
 	Bot            bots.EffectiveBotProfile
 	WorkspaceDir   string
+	WorktreeID     string
+	BaseCommit     string
 	ScopeKind      domainmcp.ScopeKind
 	HistoryContext string
 	Prompt         string

@@ -35,6 +35,8 @@ func main() {
 		fmt.Fprintln(out, "       conduit approvals <list|show|approve|dismiss> [flags]")
 		fmt.Fprintln(out, "       conduit notifications <list|read|dismiss> [flags]")
 		fmt.Fprintln(out, "       conduit assistant <summary|defer|deferred|cancel> [flags]")
+		fmt.Fprintln(out, "       conduit threads <list|create|show|promote|archive> [flags]")
+		fmt.Fprintln(out, "       conduit worktrees <list|create|merge-back|delete|reconcile> [flags]")
 		fmt.Fprintln(out, "       conduit memory <preview|audit> [flags]")
 		fmt.Fprintln(out, "Run without flags to open the terminal application.")
 		flag.PrintDefaults()

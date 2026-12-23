@@ -17,6 +17,7 @@ import (
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
+	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
@@ -27,6 +28,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/id"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	projectdomain "github.com/MartinAndreev/conduit/internal/projects"
+	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
 )
 
 const (
@@ -48,6 +50,9 @@ var ErrApprovalsUnavailable = errors.New("approvals service is not configured")
 
 // ErrAssistantUnavailable reports that the daemon has no configured assistant service.
 var ErrAssistantUnavailable = errors.New("assistant service is not configured")
+
+// ErrThreadsUnavailable reports that the daemon has no configured threads/worktrees service.
+var ErrThreadsUnavailable = errors.New("threads service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -159,6 +164,22 @@ type AssistantService interface {
 	Shutdown(ctx context.Context) error
 }
 
+// ThreadsService matches the subset of internal/app/threads.Service exposed by the daemon.
+type ThreadsService interface {
+	CreateThread(ctx context.Context, req appthreads.CreateThreadRequest) (appthreads.ThreadDetail, error)
+	GetThread(ctx context.Context, projectID, threadID string) (appthreads.ThreadDetail, error)
+	ListThreads(ctx context.Context, filter domainthreads.ThreadFilter) ([]domainthreads.Thread, error)
+	PromoteThread(ctx context.Context, req appthreads.PromoteThreadRequest) (appthreads.PromoteThreadResult, error)
+	ArchiveThread(ctx context.Context, projectID, threadID string) (domainthreads.Thread, error)
+	ListThreadWorktrees(ctx context.Context, projectID, threadID string) ([]domainthreads.WorktreeView, error)
+	EnsureIntegrationWorktree(ctx context.Context, req appthreads.EnsureIntegrationWorktreeRequest) (domainthreads.WorktreeView, error)
+	CreateChildWorktree(ctx context.Context, req appthreads.CreateChildWorktreeRequest) (domainthreads.WorktreeView, error)
+	MergeBackChildWorktree(ctx context.Context, req appthreads.MergeBackRequest) (appthreads.MergeBackResult, error)
+	DeleteWorktree(ctx context.Context, req appthreads.DeleteWorktreeRequest) (appthreads.DeleteWorktreeResult, error)
+	ReconcileProjectWorktrees(ctx context.Context, projectID, repoRootOverride string) (appthreads.ReconcileReport, error)
+	SetProjectWorktreePolicy(projectID string, policy domainthreads.ProjectWorktreePolicy) error
+}
+
 // Config injects ports and bounds for one daemon instance.
 type Config struct {
 	Locker          LockAcquirer
@@ -169,6 +190,7 @@ type Config struct {
 	Chat            ChatService
 	Approvals       ApprovalsService
 	Assistant       AssistantService
+	Threads         ThreadsService
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -187,6 +209,7 @@ type Service struct {
 	chat            ChatService
 	approvals       ApprovalsService
 	assistant       AssistantService
+	threads         ThreadsService
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -258,6 +281,7 @@ func New(cfg Config) (*Service, error) {
 		chat:            cfg.Chat,
 		approvals:       cfg.Approvals,
 		assistant:       cfg.Assistant,
+		threads:         cfg.Threads,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -359,6 +383,24 @@ func (s *Service) Assistant() AssistantService {
 func (s *Service) SetAssistant(a AssistantService) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.assistant = a
+		return nil
+	})
+}
+
+// Threads returns the daemon's optional threads & hybrid worktrees service.
+func (s *Service) Threads() ThreadsService {
+	var t ThreadsService
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		t = s.threads
+		return nil
+	})
+	return t
+}
+
+// SetThreads attaches or replaces the threads service during initialization.
+func (s *Service) SetThreads(t ThreadsService) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.threads = t
 		return nil
 	})
 }
