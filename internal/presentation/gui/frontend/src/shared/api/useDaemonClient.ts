@@ -90,6 +90,10 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'terminals'] });
       } else if (env.kind.startsWith('workbench.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'note-links'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-records'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-proposals'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-suggestions'] });
       } else if (
         env.kind.startsWith('projects.') ||
         env.kind.startsWith('thread.') ||

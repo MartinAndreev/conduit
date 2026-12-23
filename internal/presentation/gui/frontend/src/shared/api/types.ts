@@ -12,7 +12,7 @@ export type RailSection =
   | 'remote'
   | 'settings';
 
-export type CenterTab = 'chat' | 'editor' | 'browser' | 'terminal';
+export type CenterTab = 'chat' | 'editor' | 'notes' | 'memory' | 'browser' | 'terminal';
 
 export type InspectorTab = 'files' | 'changes' | 'todo' | 'notes' | 'pr';
 
@@ -479,15 +479,85 @@ export interface HandoverDTO {
   CreatedAt: string;
 }
 
+export interface MemorySourceDTO {
+  kind: 'spec' | 'file' | 'event' | 'assignment' | string;
+  path?: string;
+  ref?: string;
+  blob_hash?: string;
+}
+
 export interface ProjectMemoryItemDTO {
   id: string;
+  version_id?: string;
+  content_hash?: string;
   category: string;
   status: string;
   trust: string;
+  visibility?: string;
   content: string;
   version: number;
   updated_at: string;
   approved: boolean;
+  sources?: MemorySourceDTO[];
+}
+
+export interface ProposalQueueItemDTO {
+  record_id: string;
+  version_id: string;
+  content_hash: string;
+  version: number;
+  category: string;
+  status: string;
+  trust: string;
+  visibility: string;
+  content: string;
+  created_at: string;
+  no_source: boolean;
+  duplicates?: string[];
+  merge_hints?: string[];
+  sources?: MemorySourceDTO[];
+}
+
+export interface AuditSuggestionDTO {
+  review_id: string;
+  record_id: string;
+  version_id: string;
+  content_hash: string;
+  record_version: number;
+  category: string;
+  status: string;
+  action: 'archive' | 'delete' | string;
+  reason: string;
+  reviewer: string;
+  reviewed_at: string;
+}
+
+export interface MemoryPreviewItemDTO {
+  record_id: string;
+  version_id: string;
+  mandatory: boolean;
+  trust: string;
+  mode: string;
+  tokens: number;
+  labels?: string[];
+}
+
+export interface MemoryPreviewExclusionDTO {
+  record_id: string;
+  stage: string;
+  kind: string;
+  reason: string;
+}
+
+export interface MemoryPreviewResultDTO {
+  kind: string;
+  reason?: string;
+  tokens: number;
+  memory_budget: number;
+  search_status: string;
+  rendered_text: string;
+  items: MemoryPreviewItemDTO[];
+  exclusions: MemoryPreviewExclusionDTO[];
 }
 
 export interface NoteDTO {

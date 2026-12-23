@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/shared/ui/tooltip';
@@ -115,10 +115,18 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Usage across all agents' })).not.toBeInTheDocument();
 
-    // Switch to Terminal center tab -> renders Shared Worktree Terminal panel, then return to Chat
-    fireEvent.click(screen.getByRole('button', { name: /terminal/i }));
+    // Switch to Terminal center tab -> renders Shared Worktree Terminal panel, then Notes & Memory, then return to Chat
+    const topBar = within(screen.getByRole('banner'));
+    fireEvent.click(topBar.getByRole('button', { name: /terminal/i }));
     expect(screen.getByLabelText('Shared Worktree Terminal')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /chat/i }));
+
+    fireEvent.click(topBar.getByRole('button', { name: /^notes$/i }));
+    expect(screen.getByPlaceholderText('Search notes...')).toBeInTheDocument();
+
+    fireEvent.click(topBar.getByRole('button', { name: /^memory$/i }));
+    expect(screen.getByText(/Project Memory Inspector/i)).toBeInTheDocument();
+
+    fireEvent.click(topBar.getByRole('button', { name: /chat/i }));
 
     // Toggle Split View on -> both Chat and Diff/Terminal appear together
     const splitBtn = screen.getByRole('button', { name: /split/i });

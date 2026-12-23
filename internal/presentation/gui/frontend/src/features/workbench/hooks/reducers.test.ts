@@ -9,7 +9,15 @@ import { usagePopoverReducer, formatResetCountdown } from '@/features/usage';
 import { DEFAULT_LOCAL_PREFS, settingsReducer } from '@/features/settings';
 import { initialTerminalTabsUIState, terminalTabsReducer } from '@/features/terminal';
 import { codeEditorReducer, initialCodeEditorState } from '@/features/editor';
-import { mockBots } from '@/shared/test/mock-data';
+import {
+  filterSlashCommands,
+  initialNotesWorkspaceState,
+  initialNotionEditorUIState,
+  notesWorkspaceReducer,
+  notionEditorUIReducer,
+} from '@/features/notes';
+import { initialProjectMemoryUIState, projectMemoryReducer } from '@/features/memory';
+import { mockBots, mockNotes } from '@/shared/test/mock-data';
 
 describe('Workbench pure reducers', () => {
   it('handles workbench navigation transitions and resets file/diff paths on thread change', () => {
@@ -57,7 +65,14 @@ describe('Workbench pure reducers', () => {
       splitView: true,
       inspectorTab: 'files' as const,
       settingsSection: 'general' as const,
+      activeNoteId: null,
     };
+    const withNote = workbenchLayoutReducer(initial, { type: 'open_notes', noteId: 'note_1' });
+    expect(withNote.centerTab).toBe('notes');
+    expect(withNote.activeNoteId).toBe('note_1');
+    const withMemory = workbenchLayoutReducer(withNote, { type: 'open_memory' });
+    expect(withMemory.centerTab).toBe('memory');
+
     const narrow = workbenchLayoutReducer(initial, { type: 'apply_responsive_width', width: 700 });
     expect(narrow.inspectorOpen).toBe(false);
     expect(narrow.splitView).toBe(false);
@@ -169,5 +184,90 @@ describe('Workbench pure reducers', () => {
 
     edState = codeEditorReducer(edState, { type: 'evict_buffer', path: 'main.go' });
     expect(edState.buffersByPath['main.go']).toBeUndefined();
+  });
+
+  it('manages Markdown Notes workspace draft, pin, save, and cross-link form transitions', () => {
+    const sample = mockNotes[0];
+    let state = notesWorkspaceReducer(initialNotesWorkspaceState, { type: 'select_note', note: sample });
+    expect(state.selectedNoteId).toBe(sample.ID);
+    expect(state.draftTitle).toBe(sample.Title);
+    expect(state.dirty).toBe(false);
+
+    state = notesWorkspaceReducer(state, { type: 'set_draft_content', content: '# Updated\n\n[[file:go.mod]]' });
+    state = notesWorkspaceReducer(state, { type: 'toggle_draft_pinned' });
+    expect(state.dirty).toBe(true);
+    expect(state.draftPinned).toBe(!sample.Pinned);
+
+    state = notesWorkspaceReducer(state, {
+      type: 'mark_saved',
+      note: { ...sample, Content: '# Updated\n\n[[file:go.mod]]', Pinned: !sample.Pinned },
+    });
+    expect(state.dirty).toBe(false);
+    expect(state.statusMessage).toContain('Turso');
+
+    state = notesWorkspaceReducer(state, { type: 'set_link_kind', kind: 'file' });
+    state = notesWorkspaceReducer(state, { type: 'set_link_target', target: 'go.mod' });
+    expect(state.linkTarget).toBe('go.mod');
+    state = notesWorkspaceReducer(state, { type: 'reset_link_form' });
+    expect(state.linkTarget).toBe('');
+
+    state = notesWorkspaceReducer(state, { type: 'start_create', defaultScope: 'project' });
+    expect(state.creating).toBe(true);
+    expect(state.createScope).toBe('project');
+    expect(state.selectedNoteId).toBeNull();
+    expect(state.viewMode).toBe('rich');
+
+    // Notion slash command filtering & keyboard navigation reducer
+    expect(filterSlashCommands('todo').map((c) => c.id)).toContain('taskList');
+    expect(filterSlashCommands('code').map((c) => c.id)).toContain('codeBlock');
+    let notionState = notionEditorUIReducer(initialNotionEditorUIState, {
+      type: 'open_slash',
+      query: 'h',
+      rangeFrom: 4,
+      coords: { top: 80, left: 24 },
+    });
+    expect(notionState.slashOpen).toBe(true);
+    notionState = notionEditorUIReducer(notionState, { type: 'move_selection', delta: 1, max: 3 });
+    expect(notionState.selectedIndex).toBe(1);
+    notionState = notionEditorUIReducer(notionState, { type: 'move_selection', delta: -2, max: 3 });
+    expect(notionState.selectedIndex).toBe(2);
+    notionState = notionEditorUIReducer(notionState, { type: 'open_link_popover', initialUrl: 'https://conduit.dev' });
+    expect(notionState.linkPopoverOpen).toBe(true);
+    expect(notionState.linkDraft).toBe('https://conduit.dev');
+    notionState = notionEditorUIReducer(notionState, { type: 'close_slash' });
+    expect(notionState.slashOpen).toBe(false);
+  });
+
+  it('manages Project Memory Inspector tabs, create form, proposal merge selection, and preview state', () => {
+    let state = projectMemoryReducer(initialProjectMemoryUIState, { type: 'set_tab', tab: 'proposals' });
+    expect(state.activeTab).toBe('proposals');
+
+    state = projectMemoryReducer(state, { type: 'toggle_merge_select', recordId: 'mem_1' });
+    state = projectMemoryReducer(state, { type: 'toggle_merge_select', recordId: 'mem_2' });
+    expect(state.selectedMergeIds).toEqual(['mem_1', 'mem_2']);
+
+    state = projectMemoryReducer(state, {
+      type: 'open_merge_modal',
+      initialContent: 'Merged constraint',
+      initialCategory: 'constraint',
+    });
+    expect(state.mergeOpen).toBe(true);
+    expect(state.mergeCategory).toBe('constraint');
+
+    state = projectMemoryReducer(state, { type: 'close_merge_modal' });
+    expect(state.mergeOpen).toBe(false);
+    expect(state.selectedMergeIds).toEqual([]);
+
+    state = projectMemoryReducer(state, { type: 'toggle_create', open: true });
+    state = projectMemoryReducer(state, { type: 'set_new_category', category: 'gotcha' });
+    state = projectMemoryReducer(state, { type: 'set_new_content', content: 'Always pass -race' });
+    state = projectMemoryReducer(state, { type: 'reset_create' });
+    expect(state.createOpen).toBe(false);
+    expect(state.newContent).toBe('');
+
+    state = projectMemoryReducer(state, { type: 'set_confirm_delete', recordId: 'mem_1' });
+    expect(state.confirmDeleteId).toBe('mem_1');
+    state = projectMemoryReducer(state, { type: 'set_preview_query', query: 'CQRS' });
+    expect(state.previewQuery).toBe('CQRS');
   });
 });

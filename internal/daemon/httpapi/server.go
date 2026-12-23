@@ -228,6 +228,7 @@ func (s *Server) routes() http.Handler {
 	(filesCommandController{server: s}).register(mux)
 	registerTodoControllers(s, mux)
 	registerNoteControllers(s, mux)
+	registerMemoryControllers(s, mux)
 	(inspectorQueryController{server: s}).register(mux)
 	registerTerminalControllers(s, mux)
 	registerLSPControllers(s, mux)

@@ -13,6 +13,7 @@ import {
   FolderOpen,
   GitPullRequest,
   ListTodo,
+  Maximize2,
   Pin,
   Plus,
   RefreshCw,
@@ -24,6 +25,8 @@ import { Button } from '@/shared/ui/button';
 import { Input, Textarea } from '@/shared/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useInspectorState } from '@/features/inspector';
+import { MarkdownPreview } from '@/features/notes';
+import { openExternalURL } from '@/shared/lib/openExternal';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type {
@@ -60,6 +63,8 @@ export interface InspectorPanelProps {
   notes: NoteDTO[];
   onCreateNote?: (title: string, content: string) => void;
   onUpdateNote?: (note: NoteDTO, title: string, content: string) => void;
+  onOpenNotesEditor?: (noteId?: string) => void;
+  onOpenMemoryInspector?: () => void;
   pullRequests: PullRequestDTO[];
   verifications: VerificationRunDTO[];
   crossLinks: CrossLinkDTO[];
@@ -93,6 +98,8 @@ export function InspectorPanel({
   notes,
   onCreateNote,
   onUpdateNote,
+  onOpenNotesEditor,
+  onOpenMemoryInspector,
   pullRequests,
   verifications,
   crossLinks,
@@ -157,15 +164,34 @@ export function InspectorPanel({
             <span className="text-rose-400">-{changes.total_deletions}</span>
           </span>
         )}
-        {activeTab === 'notes' && onCreateNote && (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="New note"
-            onClick={() => dispatch({ type: 'start_create_note' })}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </Button>
+        {activeTab === 'notes' && (
+          <div className="flex items-center gap-1">
+            {onOpenNotesEditor && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Open full Notes editor"
+                    onClick={() => onOpenNotesEditor()}
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Open full Markdown Notes editor</TooltipContent>
+              </Tooltip>
+            )}
+            {onCreateNote && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="New note"
+                onClick={() => dispatch({ type: 'start_create_note' })}
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
@@ -339,9 +365,20 @@ export function InspectorPanel({
 
             {/* Project Memory */}
             <section className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <Brain className="h-3 w-3 text-violet-400" />
-                <span>Project Memory ({memoryRecords.length})</span>
+              <div className="flex items-center justify-between gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span className="flex items-center gap-1.5">
+                  <Brain className="h-3 w-3 text-violet-400" />
+                  <span>Project Memory ({memoryRecords.length})</span>
+                </span>
+                {onOpenMemoryInspector && (
+                  <button
+                    type="button"
+                    onClick={onOpenMemoryInspector}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium normal-case tracking-normal text-violet-300 hover:bg-violet-500/15 transition-colors cursor-pointer"
+                  >
+                    Inspect →
+                  </button>
+                )}
               </div>
               <div className="space-y-1.5">
                 {memoryRecords.length === 0 ? (
@@ -418,22 +455,46 @@ export function InspectorPanel({
                   className="rounded-md border border-border/70 bg-card/70 p-2.5 space-y-1.5 hover:border-border transition-colors"
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground truncate">
+                    <button
+                      type="button"
+                      onClick={() => onOpenNotesEditor?.(note.ID)}
+                      className={cn(
+                        'flex items-center gap-1.5 text-xs font-semibold text-foreground truncate text-left',
+                        onOpenNotesEditor && 'hover:text-violet-300 transition-colors cursor-pointer',
+                      )}
+                    >
                       {note.Pinned && <Pin className="h-3 w-3 text-violet-400 shrink-0" />}
                       <span className="truncate">{note.Title}</span>
-                    </span>
-                    {onUpdateNote && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => dispatch({ type: 'start_edit_note', note })}
-                      >
-                        Edit
-                      </Button>
-                    )}
+                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {onOpenNotesEditor && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-1.5 text-[10.5px]"
+                          onClick={() => onOpenNotesEditor(note.ID)}
+                        >
+                          Open
+                        </Button>
+                      )}
+                      {onUpdateNote && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-1.5 text-[10.5px]"
+                          onClick={() => dispatch({ type: 'start_edit_note', note })}
+                        >
+                          Edit
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <div className="whitespace-pre-wrap text-[11px] text-muted-foreground leading-relaxed line-clamp-6">
-                    {note.Content}
+                  <div className="max-h-32 overflow-hidden">
+                    <MarkdownPreview
+                      content={note.Content}
+                      onOpenFile={onSelectFile}
+                      className="text-[11px] space-y-1.5"
+                    />
                   </div>
                 </div>
               ))
@@ -475,14 +536,13 @@ export function InspectorPanel({
                         {pr.HeadBranch} → {pr.BaseBranch}
                       </span>
                       {pr.URL && (
-                        <a
-                          href={pr.URL}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-violet-300 hover:underline inline-flex items-center gap-0.5 shrink-0 ml-1"
+                        <button
+                          type="button"
+                          onClick={() => openExternalURL(pr.URL)}
+                          className="text-violet-300 hover:underline inline-flex items-center gap-0.5 shrink-0 ml-1 cursor-pointer"
                         >
                           Open <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
+                        </button>
                       )}
                     </div>
                   </div>

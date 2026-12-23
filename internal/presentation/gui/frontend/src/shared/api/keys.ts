@@ -24,6 +24,14 @@ export const daemonKeys = {
     [...daemonKeys.all, 'bot-home', botId, scope, projectId ?? ''] as const,
   chatMessages: (conversationId: string) =>
     [...daemonKeys.all, 'chat-messages', conversationId] as const,
+  noteLinks: (projectId: string, noteId: string) =>
+    [...daemonKeys.all, 'note-links', projectId, noteId] as const,
+  memoryRecords: (projectId: string, query?: string) =>
+    [...daemonKeys.all, 'memory-records', projectId, query ?? ''] as const,
+  memoryProposals: (projectId: string) =>
+    [...daemonKeys.all, 'memory-proposals', projectId] as const,
+  memorySuggestions: (projectId: string) =>
+    [...daemonKeys.all, 'memory-suggestions', projectId] as const,
   terminals: (projectId: string, threadId?: string, worktreeId?: string) =>
     [...daemonKeys.all, 'terminals', projectId, threadId ?? '', worktreeId ?? ''] as const,
 };
