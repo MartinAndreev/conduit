@@ -15,6 +15,7 @@ import type {
 } from '@/shared/api/types';
 import { createBrowserQueries } from '../api/queries';
 import { createBrowserCommands } from '../api/commands';
+import type { NormalizedCropRect } from '../lib/annotationPacket';
 
 export type BrowserDrawerTab = 'console' | 'network';
 export type BrowserViewportPreset = 'responsive' | 'desktop' | 'tablet' | 'mobile';
@@ -42,6 +43,7 @@ export interface BrowserAnnotationDraft {
   viewportHeight: number;
   screenshotBase64: string;
   inspection?: BrowserElementInspectionDTO | null;
+  initialCropRect?: NormalizedCropRect | null;
 }
 
 export interface BrowserWorkspaceUIState {
@@ -575,11 +577,28 @@ export function useBrowserWorkspace({
     const unsubPicked = wailsEvents('native-browser:element-picked', (raw: unknown) => {
       if (!raw || typeof raw !== 'object') return;
       const ev = raw as BrowserElementInspectionDTO & {
+        kind?: 'element_picked' | 'region_picked';
         tab_id?: string;
         screenshot_base64?: string;
+        crop_rect?: NormalizedCropRect;
       };
       // Ignore picks emitted from a background tab so logs/context stay matched to the active tab.
       if (ev.tab_id && activeTabIdRef.current && ev.tab_id !== activeTabIdRef.current) {
+        return;
+      }
+      if (ev.kind === 'region_picked' && ev.crop_rect) {
+        dispatch({
+          type: 'open_annotation_draft',
+          draft: {
+            mode: 'screenshot',
+            url: ev.url || '',
+            viewportWidth: ev.viewport_width || 1280,
+            viewportHeight: ev.viewport_height || 800,
+            screenshotBase64: ev.screenshot_base64 || '',
+            inspection: null,
+            initialCropRect: ev.crop_rect,
+          },
+        });
         return;
       }
       dispatch({
@@ -1015,6 +1034,40 @@ export function useBrowserWorkspace({
     [activeTab, api],
   );
 
+  const handleAnnotateRegion = useCallback(
+    async (cropRect: NormalizedCropRect) => {
+      if (!api || !activeTab) return;
+      try {
+        const [shot, freshLogs] = await Promise.all([
+          api.queries.getScreenshot(activeTab.id, false),
+          api.queries.getLogs(activeTab.id, 150).catch(() => null),
+        ]);
+        if (freshLogs) {
+          queryClient.setQueryData(daemonKeys.browserLogs(activeTab.id), freshLogs);
+        }
+        dispatch({
+          type: 'open_annotation_draft',
+          draft: {
+            mode: 'screenshot',
+            url: shot.url || activeTab.url,
+            viewportWidth: shot.viewport_width || state.frameWidth,
+            viewportHeight: shot.viewport_height || state.frameHeight,
+            screenshotBase64: shot.data_base64,
+            inspection: null,
+            initialCropRect: cropRect,
+          },
+        });
+      } catch (err) {
+        dispatch({ type: 'set_annotate_mode', enabled: false });
+        dispatch({
+          type: 'set_error',
+          message: err instanceof Error ? err.message : 'Failed to capture region screenshot',
+        });
+      }
+    },
+    [activeTab, api, queryClient, state.frameHeight, state.frameWidth],
+  );
+
   const handleClearLogs = useCallback(() => {
     if (!activeTab) return;
     queryClient.setQueryData<BrowserLogsSnapshotDTO>(daemonKeys.browserLogs(activeTab.id), {
@@ -1051,6 +1104,7 @@ export function useBrowserWorkspace({
     handleToggleAnnotateMode,
     handleCancelAnnotateMode,
     handleInspectAndAnnotateAt,
+    handleAnnotateRegion,
     handleClearLogs,
     handleHitTest,
     sendInput,

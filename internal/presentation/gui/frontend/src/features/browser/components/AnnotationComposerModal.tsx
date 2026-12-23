@@ -27,6 +27,7 @@ import {
   computeElementCropRect,
   formatAnnotationChatMessage,
   renderAnnotatedScreenshotPNG,
+  type NormalizedCropRect,
 } from '../lib/annotationPacket';
 import {
   applyInlineMentionAtCursor,
@@ -40,6 +41,7 @@ export interface AnnotationComposerModalProps {
   viewportHeight: number;
   screenshotBase64: string;
   inspection?: BrowserElementInspectionDTO | null;
+  initialCropRect?: NormalizedCropRect | null;
   consoleEntries?: BrowserConsoleEntryDTO[];
   networkEntries?: BrowserNetworkEntryDTO[];
   bots: EffectiveBotProfile[];
@@ -56,6 +58,7 @@ export function AnnotationComposerModal({
   viewportHeight,
   screenshotBase64,
   inspection,
+  initialCropRect,
   consoleEntries = [],
   networkEntries = [],
   bots,
@@ -64,7 +67,12 @@ export function AnnotationComposerModal({
   onSendToChat,
   onClose,
 }: AnnotationComposerModalProps) {
-  const { state, dispatch, mentionCandidates } = useAnnotationComposer(bots, groups);
+  const { state, dispatch, mentionCandidates } = useAnnotationComposer(
+    bots,
+    groups,
+    '',
+    initialCropRect,
+  );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imgContainerRef = useRef<HTMLDivElement | null>(null);
   const mentionListRef = useRef<HTMLDivElement | null>(null);

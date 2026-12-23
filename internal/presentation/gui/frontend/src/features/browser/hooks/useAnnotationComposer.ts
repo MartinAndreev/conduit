@@ -172,11 +172,17 @@ export function useAnnotationComposer(
   bots: EffectiveBotProfile[],
   groups: BotGroupDTO[],
   initialNote = '',
+  initialCropRect?: NormalizedCropRect | null,
 ) {
+  const hasInitialRegion = Boolean(
+    initialCropRect && initialCropRect.width > 0.02 && initialCropRect.height > 0.02,
+  );
   const [state, dispatch] = useReducer(annotationComposerReducer, {
     ...initialAnnotationComposerState,
     noteText: initialNote,
     cursorPos: initialNote.length,
+    cropMode: hasInitialRegion ? 'region' : 'full',
+    cropRect: hasInitialRegion ? (initialCropRect ?? null) : null,
   });
 
   const mentionCandidates = useMemo(

@@ -126,6 +126,7 @@ export function BrowserPanel({
     handleToggleAnnotateMode,
     handleCancelAnnotateMode,
     handleInspectAndAnnotateAt,
+    handleAnnotateRegion,
     handleClearLogs,
     handleHitTest,
     sendInput,
@@ -663,7 +664,7 @@ export function BrowserPanel({
           <span className="flex items-center gap-1.5">
             <Crosshair className="h-3.5 w-3.5 text-violet-300" />
             <span>
-              <strong>Annotate Mode:</strong> Click any element on the page to place a pin and tag <code className="font-mono text-violet-200">@bot</code>
+              <strong>Annotate Mode:</strong> Click an element to pin, or hold &amp; drag to select a region and tag <code className="font-mono text-violet-200">@bot</code>
             </span>
           </span>
           <Button size="sm" variant="ghost" className="h-5 px-2 text-[10.5px]" onClick={handleCancelAnnotateMode}>
@@ -806,7 +807,28 @@ export function BrowserPanel({
               const pt = mapPointerToViewport(e.clientX, e.clientY);
               if (pt && state.annotateMode) {
                 e.preventDefault();
-                void handleInspectAndAnnotateAt(pt.x, pt.y);
+                const startX = e.clientX;
+                const startY = e.clientY;
+                const imgEl = imgRef.current;
+                const onUp = (upEvent: MouseEvent) => {
+                  window.removeEventListener('mouseup', onUp);
+                  const dist = Math.hypot(upEvent.clientX - startX, upEvent.clientY - startY);
+                  if (dist >= 8 && imgEl) {
+                    const rect = imgEl.getBoundingClientRect();
+                    if (rect.width > 0 && rect.height > 0) {
+                      const x0 = Math.max(0, Math.min(1, (Math.min(startX, upEvent.clientX) - rect.left) / rect.width));
+                      const y0 = Math.max(0, Math.min(1, (Math.min(startY, upEvent.clientY) - rect.top) / rect.height));
+                      const x1 = Math.max(0, Math.min(1, (Math.max(startX, upEvent.clientX) - rect.left) / rect.width));
+                      const y1 = Math.max(0, Math.min(1, (Math.max(startY, upEvent.clientY) - rect.top) / rect.height));
+                      if (x1 - x0 > 0.02 && y1 - y0 > 0.02) {
+                        void handleAnnotateRegion({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+                        return;
+                      }
+                    }
+                  }
+                  void handleInspectAndAnnotateAt(pt.x, pt.y);
+                };
+                window.addEventListener('mouseup', onUp);
                 return;
               }
               if (pt) {
@@ -1262,6 +1284,7 @@ export function BrowserPanel({
           viewportHeight={state.annotationDraft.viewportHeight}
           screenshotBase64={state.annotationDraft.screenshotBase64}
           inspection={state.annotationDraft.inspection}
+          initialCropRect={state.annotationDraft.initialCropRect}
           consoleEntries={logs?.console}
           networkEntries={logs?.network}
           bots={bots}
