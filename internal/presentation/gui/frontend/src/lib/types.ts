@@ -176,14 +176,23 @@ export interface EffectiveBotProfile {
   schedule?: BotScheduleSettings;
   notifications?: BotNotificationSettings;
   mapping?: {
-    kind: string;
+    kind?: string;
+    Kind?: string;
     harness?: string;
     model?: string;
+    variant?: string;
     reason?: string;
+    Target?: {
+      HarnessID?: string;
+      ProviderID?: string;
+      ModelID?: string;
+      Variant?: string;
+    };
   };
 }
 
 export interface UpsertBotPayload {
+  new_id?: string;
   name?: string;
   avatar?: string;
   avatar_image?: string;
@@ -202,6 +211,7 @@ export interface UpsertBotPayload {
   harness_id?: string;
   provider_id?: string;
   model_id?: string;
+  variant?: string;
 }
 
 export interface BotGroupDTO {
@@ -215,8 +225,34 @@ export interface SkillDTO {
   id: string;
   name: string;
   description?: string;
+  slash_command?: string;
+  roles?: string[];
+  tags?: string[];
   body?: string;
   source?: string;
+}
+
+export interface HarnessModelOptionDTO {
+  id: string;
+  label: string;
+  provider_id?: string;
+}
+
+export interface HarnessPermissionModeDTO {
+  id: string;
+  label: string;
+  writable: boolean;
+}
+
+export interface HarnessCatalogItemDTO {
+  id: string;
+  label: string;
+  installed: boolean;
+  executable_path?: string;
+  supports_read_only: boolean;
+  permission_modes: HarnessPermissionModeDTO[];
+  effort_levels?: string[];
+  models: HarnessModelOptionDTO[];
 }
 
 export interface BotMemoryDocument {
@@ -503,8 +539,21 @@ export interface CrossLinkDTO {
   Relation: string;
 }
 
+export interface HarnessQuotaWindowDTO {
+  id: string;
+  label: string;
+  window_minutes?: number;
+  used_percent?: number;
+  resets_at?: string;
+  event_count?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_tokens?: number;
+}
+
 export interface HarnessQuotaSummaryDTO {
   harness_id: string;
+  installed?: boolean;
   event_count: number;
   input_tokens: number;
   output_tokens: number;
@@ -514,7 +563,33 @@ export interface HarnessQuotaSummaryDTO {
   duration_ms: number;
   hop_count: number;
   error_count: number;
+  source?: string;
+  plan_type?: string;
+  used_percent?: number;
+  primary_resets_at?: string;
+  credits_balance?: number;
+  updated_at?: string;
+  windows?: HarnessQuotaWindowDTO[];
 }
+
+export type SettingsSectionId =
+  | 'general'
+  | 'plugins'
+  | 'agents'
+  | 'accounts'
+  | 'bots'
+  | 'orchestration'
+  | 'automations'
+  | 'skills_mcp'
+  | 'integrations'
+  | 'remote'
+  | 'terminal'
+  | 'git_review'
+  | 'appearance'
+  | 'notifications'
+  | 'shortcuts'
+  | 'privacy'
+  | 'project';
 
 export interface HarnessQuotaViewDTO {
   window: string;

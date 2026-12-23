@@ -86,7 +86,15 @@ export function HarnessQuotaBar({
             };
             const cap = windowKind === 'month' ? meta.tokenCap * 20 : meta.tokenCap;
             const totalTok = item.input_tokens + item.output_tokens;
-            const pct = Math.min(100, Math.round((totalTok / cap) * 100));
+            const hasRateLimit = typeof item.used_percent === 'number';
+            const pct = hasRateLimit
+              ? Math.min(100, Math.max(0, Math.round(item.used_percent!)))
+              : Math.min(100, Math.round((totalTok / cap) * 100));
+            const rightLabel = hasRateLimit
+              ? `${Math.round(item.used_percent!)}%${item.plan_type ? ` · ${item.plan_type}` : ''}`
+              : item.cost_micro_usd > 0
+                ? `${formatTokens(totalTok)} · ${formatCostUSD(item.cost_micro_usd)}`
+                : `${formatTokens(totalTok)} tok`;
             return (
               <Tooltip key={item.harness_id}>
                 <TooltipTrigger asChild>
@@ -96,21 +104,22 @@ export function HarnessQuotaBar({
                         <span className={cn('h-1.5 w-1.5 rounded-full', meta.dot)} />
                         {meta.label}
                       </span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {formatTokens(totalTok)} · {formatCostUSD(item.cost_micro_usd)}
-                      </span>
+                      <span className="font-mono text-[10px] text-muted-foreground">{rightLabel}</span>
                     </div>
                     <Progress value={pct} className="h-1" indicatorClassName={meta.barColor} />
                   </div>
                 </TooltipTrigger>
                 <TooltipContent side="right" className="font-mono text-[10px] space-y-0.5">
                   <div>
-                    {meta.label}: {item.event_count} events ({item.hop_count} hops)
+                    {meta.label}: {item.event_count} turns ({item.source === 'local_cli' ? 'local CLI' : 'conduit'})
                   </div>
                   <div>
                     in {formatTokens(item.input_tokens)} / out {formatTokens(item.output_tokens)}
                   </div>
                   <div>cache read {formatTokens(item.cache_read_tokens)}</div>
+                  {typeof item.credits_balance === 'number' && (
+                    <div>credits balance: ${item.credits_balance.toFixed(2)}</div>
+                  )}
                 </TooltipContent>
               </Tooltip>
             );

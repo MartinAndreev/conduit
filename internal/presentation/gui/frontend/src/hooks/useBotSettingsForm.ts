@@ -1,28 +1,103 @@
-import { useEffect, useReducer } from 'react';
+import { useEffect, useMemo, useReducer } from 'react';
 import type {
   BotNotificationSettings,
   BotScheduleSettings,
   EffectiveBotProfile,
+  HarnessCatalogItemDTO,
+  HarnessModelOptionDTO,
   UpsertBotPayload,
 } from '@/lib/types';
 
-export const HARNESS_MODELS: Record<string, string[]> = {
-  claude: ['claude-sonnet-4', 'claude-opus-4', 'claude-haiku-4'],
-  codex: ['gpt-5.3-codex', 'gpt-5.2-codex', 'o4-mini'],
-  opencode: ['gemini-2.5-pro', 'deepseek-r1', 'qwen3-coder'],
-  antigravity: ['gemini-neon-high', 'gemini-carbon-medium'],
-};
+export const FALLBACK_HARNESS_CATALOG: HarnessCatalogItemDTO[] = [
+  {
+    id: 'claude',
+    label: 'Claude',
+    installed: true,
+    supports_read_only: false,
+    permission_modes: [
+      { id: 'plan', label: 'Plan (read-only analysis)', writable: false },
+      { id: 'acceptEdits', label: 'Accept edits (approval-gated)', writable: true },
+      { id: 'auto', label: 'Auto (sandboxed tools)', writable: true },
+    ],
+    models: [
+      { id: 'claude-opus-4-6', label: 'claude-opus-4-6', provider_id: 'anthropic' },
+      { id: 'claude-sonnet-4-6', label: 'claude-sonnet-4-6', provider_id: 'anthropic' },
+      { id: 'claude-haiku-4-5', label: 'claude-haiku-4-5', provider_id: 'anthropic' },
+    ],
+  },
+  {
+    id: 'codex',
+    label: 'Codex',
+    installed: true,
+    supports_read_only: true,
+    permission_modes: [
+      { id: 'read-only', label: 'Read-only sandbox (safe audit)', writable: false },
+      { id: 'workspace-write', label: 'Workspace write (approval-gated)', writable: true },
+      { id: 'full-access', label: 'Full access (unrestricted)', writable: true },
+    ],
+    models: [
+      { id: 'gpt-5.3-codex', label: 'gpt-5.3-codex', provider_id: 'openai' },
+      { id: 'gpt-5.2-codex', label: 'gpt-5.2-codex', provider_id: 'openai' },
+      { id: 'o4-mini', label: 'o4-mini', provider_id: 'openai' },
+    ],
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode',
+    installed: true,
+    supports_read_only: false,
+    permission_modes: [
+      { id: 'ask', label: 'Ask before write (approval-gated)', writable: true },
+      { id: 'auto', label: 'Workspace write (auto)', writable: true },
+    ],
+    models: [
+      { id: 'gemini-2.5-pro', label: 'google/gemini-2.5-pro', provider_id: 'google' },
+      { id: 'deepseek-r1', label: 'deepseek/deepseek-r1', provider_id: 'deepseek' },
+    ],
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    installed: true,
+    supports_read_only: false,
+    permission_modes: [
+      { id: 'plan', label: 'Plan (read-only)', writable: false },
+      { id: 'accept-edits', label: 'Accept edits (approval-gated)', writable: true },
+      { id: 'auto', label: 'Auto (full tools)', writable: true },
+    ],
+    models: [
+      { id: 'gemini-neon', label: 'Gemini Neon', provider_id: 'google' },
+      { id: 'gemini-carbon', label: 'Gemini Carbon', provider_id: 'google' },
+      { id: 'gemini-helium', label: 'Gemini Helium', provider_id: 'google' },
+      { id: 'gemini-hydrogen', label: 'Gemini Hydrogen', provider_id: 'google' },
+    ],
+    effort_levels: ['low', 'medium', 'high', 'xhigh'],
+  },
+];
 
 export const PRESET_AVATARS = ['🤖', '🦊', '🦉', '⚡', '🛡️', '🧪', '🎨', '🧠'];
 
+export function slugifyHandle(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/^@+/, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
 export interface BotSettingsFormState {
   name: string;
+  handleSlug: string;
+  handleManuallyEdited: boolean;
   avatar: string;
   avatarImage: string;
   description: string;
   enabled: boolean;
   harness: string;
+  providerId: string;
   model: string;
+  effort: string;
   workspaceWritable: boolean;
   projectScope: string;
   accessPolicy: 'only_you' | 'all_threads' | 'mentioned_only';
@@ -34,9 +109,12 @@ export interface BotSettingsFormState {
 }
 
 export type BotSettingsFormAction =
-  | { type: 'reset_from_bot'; bot: EffectiveBotProfile }
+  | { type: 'reset_from_bot'; bot: EffectiveBotProfile; catalog: HarnessCatalogItemDTO[] }
+  | { type: 'set_name'; name: string; isBuiltin: boolean }
+  | { type: 'set_handle_slug'; value: string }
   | { type: 'set_field'; patch: Partial<BotSettingsFormState> }
-  | { type: 'set_harness'; harness: string }
+  | { type: 'set_harness'; harness: string; catalog?: HarnessCatalogItemDTO[] }
+  | { type: 'set_model'; model: string; providerId?: string }
   | { type: 'select_preset_avatar'; emoji: string }
   | { type: 'set_uploaded_avatar'; dataUrl: string }
   | { type: 'toggle_skill'; skillId: string }
@@ -45,16 +123,35 @@ export type BotSettingsFormAction =
   | { type: 'toggle_avatar_picker' }
   | { type: 'toggle_tools_detail' };
 
-export function createInitialBotSettingsState(bot: EffectiveBotProfile): BotSettingsFormState {
-  const harness = bot.mapping?.harness ?? 'claude';
+function firstModelFor(harness: string, catalog: HarnessCatalogItemDTO[]): HarnessModelOptionDTO {
+  const entry = catalog.find((h) => h.id === harness);
+  if (entry && entry.models.length > 0) return entry.models[0];
+  const fb = FALLBACK_HARNESS_CATALOG.find((h) => h.id === harness);
+  if (fb && fb.models.length > 0) return fb.models[0];
+  return { id: 'default', label: 'default' };
+}
+
+export function createInitialBotSettingsState(
+  bot: EffectiveBotProfile,
+  catalog: HarnessCatalogItemDTO[] = FALLBACK_HARNESS_CATALOG,
+): BotSettingsFormState {
+  const harness = bot.mapping?.Target?.HarnessID || bot.mapping?.harness || 'claude';
+  const defaultModel = firstModelFor(harness, catalog);
+  const mappedModel = bot.mapping?.Target?.ModelID || bot.mapping?.model || defaultModel.id;
+  const mappedProvider = bot.mapping?.Target?.ProviderID || defaultModel.provider_id || '';
+  const mappedVariant = bot.mapping?.Target?.Variant || bot.mapping?.variant || 'medium';
   return {
     name: bot.name,
+    handleSlug: bot.id,
+    handleManuallyEdited: false,
     avatar: bot.avatar ?? bot.name.slice(0, 2).toUpperCase(),
     avatarImage: bot.avatar_image ?? '',
     description: bot.description ?? '',
     enabled: bot.enabled,
     harness,
-    model: bot.mapping?.model ?? HARNESS_MODELS[harness]?.[0] ?? 'claude-sonnet-4',
+    providerId: mappedProvider,
+    model: mappedModel,
+    effort: mappedVariant,
     workspaceWritable: bot.workspace_writable,
     projectScope: bot.project_scope ?? '',
     accessPolicy: bot.access_policy ?? 'only_you',
@@ -83,14 +180,38 @@ export function botSettingsFormReducer(
 ): BotSettingsFormState {
   switch (action.type) {
     case 'reset_from_bot':
-      return createInitialBotSettingsState(action.bot);
+      return createInitialBotSettingsState(action.bot, action.catalog);
+    case 'set_name': {
+      const next: BotSettingsFormState = { ...state, name: action.name };
+      if (!action.isBuiltin && !state.handleManuallyEdited) {
+        const derived = slugifyHandle(action.name);
+        if (derived) next.handleSlug = derived;
+      }
+      return next;
+    }
+    case 'set_handle_slug':
+      return {
+        ...state,
+        handleSlug: slugifyHandle(action.value),
+        handleManuallyEdited: true,
+      };
     case 'set_field':
       return { ...state, ...action.patch };
-    case 'set_harness':
+    case 'set_harness': {
+      const cat = action.catalog && action.catalog.length > 0 ? action.catalog : FALLBACK_HARNESS_CATALOG;
+      const first = firstModelFor(action.harness, cat);
       return {
         ...state,
         harness: action.harness,
-        model: HARNESS_MODELS[action.harness]?.[0] ?? 'default',
+        model: first.id,
+        providerId: first.provider_id ?? '',
+      };
+    }
+    case 'set_model':
+      return {
+        ...state,
+        model: action.model,
+        providerId: action.providerId ?? state.providerId,
       };
     case 'select_preset_avatar':
       return { ...state, avatarImage: '', avatar: action.emoji };
@@ -146,7 +267,9 @@ export async function resizeImageToDataURL(file: File): Promise<string> {
 }
 
 export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettingsFormState): UpsertBotPayload {
+  const renamed = !bot.is_builtin && state.handleSlug && state.handleSlug !== bot.id ? state.handleSlug : undefined;
   return {
+    new_id: renamed,
     name: state.name.trim() || bot.name,
     avatar: state.avatar.trim(),
     avatar_image: state.avatarImage,
@@ -159,23 +282,45 @@ export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettin
     schedule: state.schedule,
     notifications: state.notifications,
     harness_id: state.harness,
-    provider_id: state.harness === 'opencode' ? 'google' : undefined,
+    provider_id: state.harness === 'opencode' ? state.providerId || 'openai' : state.providerId || undefined,
     model_id: state.model,
+    variant: state.effort || undefined,
   };
 }
 
 export function useBotSettingsForm(
   bot: EffectiveBotProfile,
   onSave: (botId: string, payload: UpsertBotPayload) => void,
+  harnessesCatalog?: HarnessCatalogItemDTO[],
 ) {
-  const [state, dispatch] = useReducer(botSettingsFormReducer, bot, createInitialBotSettingsState);
+  const effectiveCatalog = useMemo(
+    () => (harnessesCatalog && harnessesCatalog.length > 0 ? harnessesCatalog : FALLBACK_HARNESS_CATALOG),
+    [harnessesCatalog],
+  );
+
+  const [state, dispatch] = useReducer(
+    botSettingsFormReducer,
+    { bot, catalog: effectiveCatalog },
+    ({ bot: b, catalog }) => createInitialBotSettingsState(b, catalog),
+  );
 
   useEffect(() => {
-    dispatch({ type: 'reset_from_bot', bot });
+    dispatch({ type: 'reset_from_bot', bot, catalog: effectiveCatalog });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id]);
 
-  const modelsForHarness = HARNESS_MODELS[state.harness] ?? [state.model];
+  const activeHarness = useMemo(
+    () => effectiveCatalog.find((h) => h.id === state.harness) ?? effectiveCatalog[0],
+    [effectiveCatalog, state.harness],
+  );
+
+  const modelsForHarness = useMemo(() => {
+    const base = activeHarness?.models ?? [];
+    if (state.model && !base.some((m) => m.id === state.model)) {
+      return [{ id: state.model, label: state.model, provider_id: state.providerId }, ...base];
+    }
+    return base;
+  }, [activeHarness, state.model, state.providerId]);
 
   const handleSave = () => {
     onSave(bot.id, buildUpsertBotPayload(bot, state));
@@ -193,6 +338,8 @@ export function useBotSettingsForm(
   return {
     state,
     dispatch,
+    effectiveCatalog,
+    activeHarness,
     modelsForHarness,
     handleSave,
     handleUploadFile,

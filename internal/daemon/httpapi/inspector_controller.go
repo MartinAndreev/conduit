@@ -28,6 +28,7 @@ func (c inspectorQueryController) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/projects/{projectId}/threads/{threadId}/verifications", s.requireBearer(http.HandlerFunc(c.listVerifications)))
 	mux.Handle("GET /api/v1/projects/{projectId}/threads/{threadId}/links", s.requireBearer(http.HandlerFunc(c.listLinks)))
 	mux.Handle("GET /api/v1/telemetry/quota", s.requireBearer(http.HandlerFunc(c.summarizeQuota)))
+	mux.Handle("GET /api/v1/harnesses/catalog", s.requireBearer(http.HandlerFunc(c.listHarnessesCatalog)))
 }
 
 func (c inspectorQueryController) listMemory(w http.ResponseWriter, r *http.Request) {
@@ -133,4 +134,18 @@ func (c inspectorQueryController) summarizeQuota(w http.ResponseWriter, r *http.
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (c inspectorQueryController) listHarnessesCatalog(w http.ResponseWriter, r *http.Request) {
+	wb := c.server.service.Workbench()
+	if wb == nil {
+		writeError(w, http.StatusServiceUnavailable, "workbench_unavailable", appdaemon.ErrWorkbenchUnavailable.Error())
+		return
+	}
+	items, err := wb.Queries.Harnesses.ListHarnesses(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "harness_catalog_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"harnesses": items})
 }

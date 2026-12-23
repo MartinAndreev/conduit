@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import { SettingsView } from './SettingsView';
-import { mockBots, mockStartupState } from '@/lib/mock-data';
+import { mockBots, mockProjects, mockQuota, mockSkills, mockStartupState } from '@/lib/mock-data';
 
 const meta: Meta<typeof SettingsView> = {
   title: 'Workbench / SettingsView',
@@ -18,10 +18,15 @@ const meta: Meta<typeof SettingsView> = {
     },
     startup: mockStartupState,
     bots: mockBots,
+    projects: mockProjects,
+    skills: mockSkills,
+    quota: mockQuota,
     wsState: 'connected',
     wsCursor: 42,
     onChangeLocale: () => {},
     onReconnectWS: () => {},
+    onRefreshQuota: () => {},
+    onBackToApp: () => {},
   },
 };
 

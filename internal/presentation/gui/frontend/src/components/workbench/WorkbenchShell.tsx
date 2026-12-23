@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   Columns2,
   FileCode2,
@@ -13,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { useWorkbenchLayout } from '@/hooks/useWorkbenchLayout';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
+import { UsageStatusBar } from './UsageStatusBar';
 import { ChatPanel } from './ChatPanel';
 import { FileDiffViewer } from './FileDiffViewer';
 import { InspectorPanel } from './InspectorPanel';
@@ -47,6 +49,7 @@ import type {
   FileDiffDTO,
   FileTreeResponse,
   HandoverDTO,
+  HarnessCatalogItemDTO,
   HarnessQuotaViewDTO,
   HealthStatus,
   InspectorTab,
@@ -57,6 +60,7 @@ import type {
   PullRequestDTO,
   RailSection,
   RegistrySkillItem,
+  SettingsSectionId,
   SkillDTO,
   SlashCommandItem,
   StartupState,
@@ -86,6 +90,7 @@ export interface WorkbenchShellProps {
   bots: EffectiveBotProfile[];
   groups: BotGroupDTO[];
   skills: SkillDTO[];
+  harnessesCatalog?: HarnessCatalogItemDTO[];
   activeSelection:
     | { kind: 'thread'; projectId: string; threadId: string; worktreeId?: string }
     | { kind: 'bot'; botId: string }
@@ -205,7 +210,33 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     initialSplitView: props.initialSplitView,
     initialInspectorTab: props.initialInspectorTab,
   });
-  const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab } = layout;
+  const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection } = layout;
+
+  const handleOpenSettings = (section: SettingsSectionId = 'general') => {
+    layoutDispatch({ type: 'set_settings_section', section });
+    props.onSelectRailSection('settings');
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        layoutDispatch({ type: 'set_settings_section', section: 'general' });
+        props.onSelectRailSection('settings');
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        layoutDispatch({ type: 'toggle_split_view' });
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b' && !e.shiftKey) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+          layoutDispatch({ type: 'toggle_sidebar' });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [layoutDispatch, props.onSelectRailSection]);
 
   const pendingApprovalsCount = approvals.filter((a) => a.status === 'pending').length;
   const unreadNotifsCount = notifications.filter((n) => !n.read_at && !n.dismissed_at).length;
@@ -242,11 +273,14 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Zone 1: Thin Activity Rail (~44px) */}
       <ActivityRail
         activeSection={railSection}
         onSelectSection={props.onSelectRailSection}
+        onOpenSettingsSection={handleOpenSettings}
+        onReconnectWS={props.onReconnectWS}
         unreadNotifications={unreadNotifsCount}
         pendingApprovals={pendingApprovalsCount}
         wsState={wsState}
@@ -293,9 +327,21 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             health={props.health}
             startup={props.startup}
             bots={bots}
+            projects={projects}
+            skills={props.skills}
+            harnessesCatalog={props.harnessesCatalog}
+            quota={props.quota}
             wsState={wsState}
             wsCursor={props.wsCursor}
+            initialSection={settingsSection}
             onReconnectWS={props.onReconnectWS}
+            onRefreshQuota={props.onRefreshQuota}
+            onBackToApp={() => props.onSelectRailSection('workspace')}
+            onNavigateRail={props.onSelectRailSection}
+            onOpenBotsDirectory={() => {
+              props.onSelectRailSection('workspace');
+              props.onOpenBotsDirectory?.();
+            }}
           />
         ) : railSection === 'kanban' ? (
           <TasksIntegrationsView
@@ -443,6 +489,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                   <div className="flex-1 min-w-0 h-full">
                     <BotsDirectoryView
                       bots={bots}
+                      harnessesCatalog={props.harnessesCatalog}
                       onToggleBotEnabled={(id, en) => props.onToggleBotEnabled?.(id, en)}
                       onToggleAllBuiltins={props.onToggleAllBuiltins}
                       onOpenBotSettings={(id) => props.onSelectBot(id, 'settings')}
@@ -463,6 +510,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       memoryScope={props.botMemoryScope}
                       onChangeMemoryScope={props.onChangeBotMemoryScope}
                       skills={props.skills}
+                      harnessesCatalog={props.harnessesCatalog}
                       onSendMessage={(content) => props.onSendBotHomeMessage?.(content)}
                       onSaveSoul={props.onSaveBotSoul}
                       onSaveMemory={props.onSaveBotMemory}
@@ -594,6 +642,19 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           </>
         )}
       </div>
+      </div>
+
+      {/* Global Orca-style Bottom Usage Bar + Two-Pane Popover */}
+      <UsageStatusBar
+        quota={props.quota}
+        windowKind={props.quotaWindow}
+        onChangeWindow={props.onChangeQuotaWindow}
+        onRefresh={props.onRefreshQuota}
+        wsState={wsState}
+        wsCursor={props.wsCursor}
+        activeBranch={activeWorktree?.worktree.BranchName}
+        onOpenSettings={handleOpenSettings}
+      />
     </div>
   );
 }

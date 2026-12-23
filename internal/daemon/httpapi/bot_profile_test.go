@@ -138,10 +138,29 @@ func TestBotProfileSettingsAndDefaultToggleHTTPAPI(t *testing.T) {
 		t.Fatalf("expected 400 for invalid access_policy, got %d", bad.StatusCode)
 	}
 
-	// 4. Delete custom bot kyle.
-	del := doReq(http.MethodDelete, "/api/v1/bots/kyle", nil)
+	// 4. Built-in bot handle rename is rejected (400), while custom bot handle rename succeeds.
+	badRename := doReq(http.MethodPut, "/api/v1/bots/reviewer", map[string]any{"new_id": "custom-rev"})
+	badRename.Body.Close()
+	if badRename.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for built-in handle rename, got %d", badRename.StatusCode)
+	}
+	rename := doReq(http.MethodPut, "/api/v1/bots/kyle", map[string]any{"new_id": "kyle-pro", "name": "Kyle Pro"})
+	defer rename.Body.Close()
+	if rename.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for custom bot rename, got %d", rename.StatusCode)
+	}
+	var renamed domainbots.EffectiveBotProfile
+	if err := json.NewDecoder(rename.Body).Decode(&renamed); err != nil {
+		t.Fatal(err)
+	}
+	if renamed.ID != "kyle-pro" || renamed.Handle != "@kyle-pro" || renamed.Name != "Kyle Pro" {
+		t.Fatalf("unexpected renamed bot: %+v", renamed)
+	}
+
+	// 5. Delete renamed custom bot kyle-pro.
+	del := doReq(http.MethodDelete, "/api/v1/bots/kyle-pro", nil)
 	del.Body.Close()
 	if del.StatusCode != http.StatusOK {
-		t.Fatalf("DELETE /api/v1/bots/kyle status %d", del.StatusCode)
+		t.Fatalf("DELETE /api/v1/bots/kyle-pro status %d", del.StatusCode)
 	}
 }

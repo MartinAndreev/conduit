@@ -66,6 +66,13 @@ export function useCoreSnapshotQuery(client: DaemonClient | null, quotaWindow: '
     enabled,
   });
 
+  const harnessesCatalogQuery = useQuery({
+    queryKey: daemonKeys.harnessesCatalog(),
+    queryFn: async () => (await client!.queries.listHarnessesCatalog()).harnesses ?? [],
+    enabled,
+    staleTime: 60_000,
+  });
+
   const projects = projectsQuery.data ?? [];
 
   const threadQueries = useQueries({
@@ -129,6 +136,7 @@ export function useCoreSnapshotQuery(client: DaemonClient | null, quotaWindow: '
     approvals: approvalsQuery.data ?? [],
     notifications: notificationsQuery.data ?? [],
     quota: quotaQuery.data ?? null,
+    harnessesCatalog: harnessesCatalogQuery.data ?? [],
     refetchQuota: quotaQuery.refetch,
   };
 }

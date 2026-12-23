@@ -5,6 +5,8 @@ import { botSettingsFormReducer, createInitialBotSettingsState } from './useBotS
 import { automationsReducer, createInitialAutomationsState } from './useAutomationsState';
 import { tasksHubReducer } from './useTasksHub';
 import { skillsCatalogReducer } from './useSkillsCatalog';
+import { usagePopoverReducer, formatResetCountdown } from './useUsagePopoverState';
+import { DEFAULT_LOCAL_PREFS, settingsReducer } from './useSettingsState';
 import { mockBots } from '@/lib/mock-data';
 
 describe('Workbench pure reducers', () => {
@@ -36,6 +38,7 @@ describe('Workbench pure reducers', () => {
       centerTab: 'chat' as const,
       splitView: true,
       inspectorTab: 'files' as const,
+      settingsSection: 'general' as const,
     };
     const narrow = workbenchLayoutReducer(initial, { type: 'apply_responsive_width', width: 700 });
     expect(narrow.inspectorOpen).toBe(false);
@@ -81,5 +84,28 @@ describe('Workbench pure reducers', () => {
       { type: 'mark_installed', skillId: 'playwright-visual-audit' },
     );
     expect(skillsState.installedOverride['playwright-visual-audit']).toBe(true);
+  });
+
+  it('handles usage popover toggling, display mode switching, and settings section/pref updates', () => {
+    let usage = usagePopoverReducer(
+      { open: false, selectedHarnessId: null, displayMode: 'used', filterOpen: false, hiddenHarnesses: [] },
+      { type: 'toggle_open' },
+    );
+    expect(usage.open).toBe(true);
+    usage = usagePopoverReducer(usage, { type: 'toggle_display_mode' });
+    expect(usage.displayMode).toBe('left');
+    usage = usagePopoverReducer(usage, { type: 'toggle_harness_visibility', harnessId: 'opencode' });
+    expect(usage.hiddenHarnesses).toEqual(['opencode']);
+
+    const future = new Date(Date.now() + (2 * 86400 + 5 * 3600 + 60) * 1000).toISOString();
+    expect(formatResetCountdown(future)).toMatch(/^2d 5h$/);
+
+    let settings = settingsReducer(
+      { activeSection: 'general', selectedProjectId: null, searchQuery: '', prefs: DEFAULT_LOCAL_PREFS },
+      { type: 'select_section', section: 'accounts' },
+    );
+    expect(settings.activeSection).toBe('accounts');
+    settings = settingsReducer(settings, { type: 'update_pref', patch: { pauseAllAutomations: true } });
+    expect(settings.prefs.pauseAllAutomations).toBe(true);
   });
 });

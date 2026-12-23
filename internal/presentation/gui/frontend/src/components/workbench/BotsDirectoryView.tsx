@@ -1,17 +1,19 @@
 import { useRef } from 'react';
-import { Bot, Camera, MessageSquare, Plus, Search, Settings2, Sparkles } from 'lucide-react';
+import { Bot, Camera, Copy, MessageSquare, Plus, Search, Settings2, Sparkles } from 'lucide-react';
 import { Avatar } from '@/components/ui/primitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useBotsDirectory } from '@/hooks/useBotsDirectory';
 import { cn } from '@/lib/utils';
-import type { EffectiveBotProfile, UpsertBotPayload } from '@/lib/types';
+import type { EffectiveBotProfile, HarnessCatalogItemDTO, UpsertBotPayload } from '@/lib/types';
 
 export interface BotsDirectoryViewProps {
   bots: EffectiveBotProfile[];
+  harnessesCatalog?: HarnessCatalogItemDTO[];
   onToggleBotEnabled: (botId: string, enabled: boolean) => void;
   onToggleAllBuiltins?: (enabled: boolean) => void;
   onOpenBotSettings: (botId: string) => void;
@@ -29,6 +31,7 @@ const BOT_ACCENTS: Record<string, string> = {
 
 export function BotsDirectoryView({
   bots,
+  harnessesCatalog,
   onToggleBotEnabled,
   onToggleAllBuiltins,
   onOpenBotSettings,
@@ -40,12 +43,14 @@ export function BotsDirectoryView({
   const {
     state,
     dispatch,
+    effectiveCatalog,
+    modelsForHarness,
     builtinBots,
     customBots,
     allBuiltinsEnabled,
     enabledBuiltinsCount,
     submitCreate,
-  } = useBotsDirectory(bots, initialShowCreate, onCreateBot);
+  } = useBotsDirectory(bots, initialShowCreate, onCreateBot, harnessesCatalog);
 
   const renderRow = (bot: EffectiveBotProfile) => (
     <div
@@ -177,6 +182,35 @@ export function BotsDirectoryView({
               />
 
               <div className="grid flex-1 grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* Clone / Base on existing bot selector */}
+                <div className="sm:col-span-2 flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground shrink-0">
+                    <Copy className="h-3 w-3 text-violet-400" />
+                    Base on existing bot:
+                  </span>
+                  <Select
+                    value={state.baseBotId}
+                    onValueChange={(id) => {
+                      const base = id === '__none__' ? null : bots.find((b) => b.id === id) ?? null;
+                      dispatch({ type: 'apply_base_bot', bot: base });
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label="Base on existing bot" className="max-w-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Blank custom bot</SelectItem>
+                      {bots.map((b) => (
+                        <SelectItem key={b.id} value={b.id}>
+                          <span>{b.name}</span>
+                          <span className="font-mono text-[10px] text-violet-300">{b.handle}</span>
+                          <span className="text-[10px] text-muted-foreground">({b.role})</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
                 <Input
                   value={state.newName}
                   onChange={(e) => dispatch({ type: 'set_draft', patch: { newName: e.target.value } })}
@@ -189,7 +223,9 @@ export function BotsDirectoryView({
                 />
                 <Select
                   value={state.newRole}
-                  onValueChange={(newRole) => dispatch({ type: 'set_draft', patch: { newRole } })}
+                  onValueChange={(newRole) =>
+                    dispatch({ type: 'set_draft', patch: { newRole, newWritable: newRole === 'coder' } })
+                  }
                 >
                   <SelectTrigger size="sm" aria-label="Bot role">
                     <SelectValue />
@@ -205,22 +241,47 @@ export function BotsDirectoryView({
                 <div className="flex gap-1.5">
                   <Select
                     value={state.newHarness}
-                    onValueChange={(newHarness) => dispatch({ type: 'set_draft', patch: { newHarness } })}
+                    onValueChange={(newHarness) => {
+                      const entry = effectiveCatalog.find((h) => h.id === newHarness);
+                      const first = entry?.models[0];
+                      dispatch({
+                        type: 'set_draft',
+                        patch: {
+                          newHarness,
+                          newModel: first?.id ?? state.newModel,
+                          newProviderId: first?.provider_id ?? '',
+                        },
+                      });
+                    }}
                   >
-                    <SelectTrigger size="sm" aria-label="Bot harness" className="w-[116px] shrink-0">
+                    <SelectTrigger size="sm" aria-label="Bot harness" className="w-[122px] shrink-0">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="claude">Claude</SelectItem>
-                      <SelectItem value="codex">Codex</SelectItem>
-                      <SelectItem value="opencode">OpenCode</SelectItem>
+                      {effectiveCatalog.map((h) => (
+                        <SelectItem key={h.id} value={h.id}>
+                          {h.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
-                  <Input
+                  <SearchableSelect
                     value={state.newModel}
-                    onChange={(e) => dispatch({ type: 'set_draft', patch: { newModel: e.target.value } })}
-                    placeholder="Model ID"
-                    className="font-mono text-[11px]"
+                    ariaLabel="Bot model"
+                    className="flex-1 min-w-0"
+                    searchPlaceholder="Search models..."
+                    options={modelsForHarness.map((m) => ({
+                      value: m.id,
+                      label: m.label,
+                      sublabel: m.provider_id,
+                    }))}
+                    onValueChange={(newModel) => {
+                      const found = modelsForHarness.find((m) => m.id === newModel);
+                      dispatch({
+                        type: 'set_draft',
+                        patch: { newModel, newProviderId: found?.provider_id ?? state.newProviderId },
+                      });
+                    }}
                   />
                 </div>
                 <Input

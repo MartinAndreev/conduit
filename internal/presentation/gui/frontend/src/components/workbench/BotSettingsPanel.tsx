@@ -9,7 +9,9 @@ import {
   ChevronRight,
   Clock,
   FolderGit2,
+  Gauge,
   Hourglass,
+  Lock,
   Moon,
   RotateCcw,
   Save,
@@ -22,14 +24,18 @@ import {
 import { Avatar } from '@/components/ui/primitives';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { EffortSlider } from '@/components/ui/effort-slider';
+import { Textarea } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PRESET_AVATARS, useBotSettingsForm } from '@/hooks/useBotSettingsForm';
 import { cn } from '@/lib/utils';
 import type {
   CatalogEntryDTO,
   EffectiveBotProfile,
+  HarnessCatalogItemDTO,
   SkillDTO,
   UpsertBotPayload,
 } from '@/lib/types';
@@ -38,35 +44,59 @@ export interface BotSettingsPanelProps {
   bot: EffectiveBotProfile;
   projects: CatalogEntryDTO[];
   skills: SkillDTO[];
+  harnessesCatalog?: HarnessCatalogItemDTO[];
   onSave: (botId: string, payload: UpsertBotPayload) => void;
   onDeleteOrReset?: (botId: string, isBuiltin: boolean) => void;
   onOpenSoulMemory?: () => void;
   saving?: boolean;
 }
 
+const HARNESS_DOT: Record<string, string> = {
+  claude: 'bg-amber-400',
+  codex: 'bg-emerald-400',
+  opencode: 'bg-sky-400',
+  antigravity: 'bg-violet-400',
+};
+
 export function BotSettingsPanel({
   bot,
   projects,
   skills,
+  harnessesCatalog,
   onSave,
   onDeleteOrReset,
   onOpenSoulMemory,
   saving = false,
 }: BotSettingsPanelProps) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const { state, dispatch, modelsForHarness, handleSave, handleUploadFile } = useBotSettingsForm(bot, onSave);
+  const {
+    state,
+    dispatch,
+    effectiveCatalog,
+    activeHarness,
+    modelsForHarness,
+    handleSave,
+    handleUploadFile,
+  } = useBotSettingsForm(bot, onSave, harnessesCatalog);
+
+  const permissionModes = activeHarness?.permission_modes ?? [
+    { id: 'writable', label: 'Workspace write (approval-gated)', writable: true },
+    { id: 'readonly', label: 'Read-only (safe audit)', writable: false },
+  ];
+  const currentPermissionValue =
+    permissionModes.find((m) => m.writable === state.workspaceWritable)?.id ?? permissionModes[0]?.id ?? 'writable';
 
   return (
     <div className="h-full overflow-y-auto bg-background">
       <div className="mx-auto max-w-2xl px-5 py-4 space-y-5">
-        {/* Top Identity Card */}
-        <section className="rounded-xl border border-border bg-card p-3.5 space-y-3">
-          <div className="flex items-start gap-3">
-            <div className="relative group">
+        {/* Polished Orca-style Identity Card */}
+        <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
+          <div className="flex items-start gap-3.5">
+            <div className="relative group shrink-0 mt-0.5">
               <button
                 type="button"
                 onClick={() => dispatch({ type: 'toggle_avatar_picker' })}
-                className="relative block rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="relative block rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 title="Change bot photo or icon"
                 aria-label="Change bot photo"
               >
@@ -95,33 +125,68 @@ export function BotSettingsPanel({
 
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex items-center gap-2">
-                <Input
+                <input
                   value={state.name}
-                  onChange={(e) => dispatch({ type: 'set_field', patch: { name: e.target.value } })}
+                  onChange={(e) =>
+                    dispatch({ type: 'set_name', name: e.target.value, isBuiltin: Boolean(bot.is_builtin) })
+                  }
                   aria-label="Bot name"
                   placeholder="Bot display name"
-                  className="h-7 text-sm font-semibold bg-background/80"
+                  className="h-8 w-full min-w-0 flex-1 rounded-md border border-border/70 bg-background/50 px-2.5 text-sm font-semibold text-foreground hover:border-border focus:border-input focus:bg-background focus:outline-none focus:ring-1 focus:ring-ring transition-colors"
                 />
                 <Badge variant={bot.is_builtin ? 'secondary' : 'default'} className="shrink-0">
                   {bot.is_builtin ? 'Built-in' : 'Custom'}
                 </Badge>
+                <Button size="sm" onClick={handleSave} disabled={saving} className="h-8 shrink-0">
+                  <Save className="h-3.5 w-3.5" />
+                  <span>Save</span>
+                </Button>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] text-violet-300 shrink-0">{bot.handle}</span>
-                <Input
-                  value={state.description}
-                  onChange={(e) => dispatch({ type: 'set_field', patch: { description: e.target.value } })}
-                  aria-label="Bot description"
-                  placeholder="Short role description..."
-                  className="h-6 text-[11.5px] text-muted-foreground bg-background/50"
-                />
+
+              {/* Handle: immutable pill for built-in bots; auto-synced & editable for custom bots */}
+              <div className="flex items-center gap-1.5">
+                {bot.is_builtin ? (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="inline-flex items-center gap-1 rounded bg-background/70 border border-border/70 px-1.5 py-0.5 font-mono text-[11px] text-violet-300">
+                        {bot.handle}
+                        <Lock className="h-2.5 w-2.5 text-muted-foreground/70" />
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">
+                      Built-in handle stays fixed so system workflows and @mentions never break
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  <div className="inline-flex items-center rounded-md border border-input/80 bg-background/70 px-1.5 h-6 focus-within:ring-1 focus-within:ring-ring">
+                    <span className="font-mono text-[11px] text-violet-300">@</span>
+                    <input
+                      value={state.handleSlug}
+                      onChange={(e) => dispatch({ type: 'set_handle_slug', value: e.target.value })}
+                      aria-label="Bot handle"
+                      placeholder="bot-handle"
+                      className="w-36 bg-transparent font-mono text-[11px] text-violet-200 focus:outline-none"
+                    />
+                  </div>
+                )}
+                <span className="text-[10.5px] text-muted-foreground/80">· {bot.role}</span>
               </div>
             </div>
+          </div>
 
-            <Button size="sm" onClick={handleSave} disabled={saving} className="shrink-0">
-              <Save className="h-3.5 w-3.5" />
-              <span>Save</span>
-            </Button>
+          {/* Full-width description field so long text never clips */}
+          <div className="space-y-1">
+            <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Description
+            </label>
+            <Textarea
+              rows={2}
+              value={state.description}
+              onChange={(e) => dispatch({ type: 'set_field', patch: { description: e.target.value } })}
+              aria-label="Bot description"
+              placeholder="Describe what this bot owns and when to mention it..."
+              className="text-xs leading-relaxed text-foreground/90 bg-background/60 resize-none"
+            />
           </div>
 
           {state.showAvatarPicker && (
@@ -160,7 +225,7 @@ export function BotSettingsPanel({
           )}
         </section>
 
-        {/* AGENT SECTION */}
+        {/* AGENT SECTION — live harness & model catalog */}
         <section className="space-y-1.5">
           <div className="px-1 text-[11px] font-medium text-muted-foreground">Agent</div>
           <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
@@ -172,46 +237,59 @@ export function BotSettingsPanel({
               <div className="flex items-center gap-1.5">
                 <Select
                   value={state.harness}
-                  onValueChange={(harness) => dispatch({ type: 'set_harness', harness })}
+                  onValueChange={(harness) =>
+                    dispatch({ type: 'set_harness', harness, catalog: effectiveCatalog })
+                  }
                 >
-                  <SelectTrigger size="sm" aria-label="Harness" className="w-[120px]">
+                  <SelectTrigger size="sm" aria-label="Harness" className="w-[132px]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="claude">
-                      <span className="h-2 w-2 rounded-full bg-amber-400" />
-                      Claude
-                    </SelectItem>
-                    <SelectItem value="codex">
-                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                      Codex
-                    </SelectItem>
-                    <SelectItem value="opencode">
-                      <span className="h-2 w-2 rounded-full bg-sky-400" />
-                      OpenCode
-                    </SelectItem>
-                    <SelectItem value="antigravity">
-                      <span className="h-2 w-2 rounded-full bg-violet-400" />
-                      Antigravity
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <Select
-                  value={state.model}
-                  onValueChange={(model) => dispatch({ type: 'set_field', patch: { model } })}
-                >
-                  <SelectTrigger size="sm" aria-label="Model" className="w-[168px] font-mono text-[11px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {modelsForHarness.map((m) => (
-                      <SelectItem key={m} value={m} className="font-mono text-[11px]">
-                        {m}
+                    {effectiveCatalog.map((h) => (
+                      <SelectItem key={h.id} value={h.id}>
+                        <span
+                          className={cn(
+                            'h-2 w-2 rounded-full',
+                            h.installed ? (HARNESS_DOT[h.id] ?? 'bg-primary') : 'bg-muted-foreground/40',
+                          )}
+                        />
+                        <span>{h.label}</span>
+                        {!h.installed && (
+                          <span className="ml-1 text-[9.5px] text-muted-foreground">(not installed)</span>
+                        )}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                <SearchableSelect
+                  value={state.model}
+                  ariaLabel="Model"
+                  className="w-[228px]"
+                  searchPlaceholder={`Search ${activeHarness?.label ?? 'models'}...`}
+                  options={modelsForHarness.map((m) => ({
+                    value: m.id,
+                    label: m.label,
+                    sublabel: m.provider_id,
+                  }))}
+                  onValueChange={(modelId) => {
+                    const found = modelsForHarness.find((m) => m.id === modelId);
+                    dispatch({ type: 'set_model', model: modelId, providerId: found?.provider_id });
+                  }}
+                />
               </div>
+            </div>
+
+            {/* Reasoning Effort Slider */}
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
+                <Gauge className="h-4 w-4 text-muted-foreground" />
+                <span>Reasoning effort</span>
+              </div>
+              <EffortSlider
+                value={state.effort}
+                levels={activeHarness?.effort_levels}
+                onChange={(effort) => dispatch({ type: 'set_field', patch: { effort } })}
+              />
             </div>
 
             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
@@ -222,17 +300,23 @@ export function BotSettingsPanel({
               <div className="flex items-center gap-2">
                 <Badge variant="outline">{bot.role}</Badge>
                 <Select
-                  value={state.workspaceWritable ? 'writable' : 'readonly'}
-                  onValueChange={(v) =>
-                    dispatch({ type: 'set_field', patch: { workspaceWritable: v === 'writable' } })
-                  }
+                  value={currentPermissionValue}
+                  onValueChange={(modeId) => {
+                    const mode = permissionModes.find((m) => m.id === modeId);
+                    if (mode) {
+                      dispatch({ type: 'set_field', patch: { workspaceWritable: mode.writable } });
+                    }
+                  }}
                 >
-                  <SelectTrigger size="sm" aria-label="Permissions" className="w-[228px]">
+                  <SelectTrigger size="sm" aria-label="Permissions" className="w-[238px]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="writable">Workspace write (Approval-gated)</SelectItem>
-                    <SelectItem value="readonly">Read-only (Safe audit)</SelectItem>
+                    {permissionModes.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -439,7 +523,7 @@ export function BotSettingsPanel({
               >
                 <span className="flex items-center gap-2.5">
                   <Wrench className="h-4 w-4 text-muted-foreground" />
-                  <span>Tools & MCP Capabilities</span>
+                  <span>Tools &amp; MCP Capabilities</span>
                 </span>
                 <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                   <span>{bot.effective_capabilities.length}</span>

@@ -475,8 +475,17 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer sub.Close()
 
+	// Validate Origin explicitly before upgrading: allow empty origin (CLI),
+	// "null" (macOS WKWebView custom wails:// scheme, already authenticated by
+	// single-use Bearer-minted WS ticket above), and configured loopback/Wails
+	// origins; reject any foreign web origin.
+	if rawOrigin := strings.TrimSpace(r.Header.Get("Origin")); rawOrigin != "" && rawOrigin != "null" && !s.isAllowedOrigin(rawOrigin) {
+		writeError(w, http.StatusForbidden, "origin_not_allowed", "websocket origin is not allowed")
+		return
+	}
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: s.originPatterns,
+		InsecureSkipVerify: true,
 	})
 	if err != nil {
 		return

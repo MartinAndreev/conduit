@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"path"
 	"strings"
 
@@ -29,19 +31,30 @@ type BootstrapConfig struct {
 type Option func(*handlerConfig)
 
 type handlerConfig struct {
-	bootstrap *BootstrapConfig
+	bootstrapFn func() BootstrapConfig
 }
 
-// WithBootstrap exposes GET /api/v1/bootstrap for standalone browser/PWA preview.
+// WithBootstrap exposes a static BootstrapConfig at GET /api/v1/bootstrap and
+// proxies /api/v1/* HTTP requests to the configured local daemon.
 func WithBootstrap(cfg BootstrapConfig) Option {
+	copyCfg := cfg
 	return func(c *handlerConfig) {
-		copyCfg := cfg
-		c.bootstrap = &copyCfg
+		c.bootstrapFn = func() BootstrapConfig { return copyCfg }
+	}
+}
+
+// WithBootstrapFunc dynamically resolves BootstrapConfig on every request so
+// Wails and --serve always pick up daemon restarts or late daemon startup.
+func WithBootstrapFunc(fn func() BootstrapConfig) Option {
+	return func(c *handlerConfig) {
+		c.bootstrapFn = fn
 	}
 }
 
 // Handler returns an http.Handler serving the embedded React SPA and its local
-// Vite assets with a strict local Content-Security-Policy.
+// Vite assets with a strict local Content-Security-Policy, plus a same-origin
+// reverse proxy for /api/v1/* to the local Conduit daemon (avoiding WKWebView
+// custom-scheme CORS/Origin:null issues).
 func Handler(locale i18n.Locale, opts ...Option) http.Handler {
 	cfg := handlerConfig{}
 	for _, opt := range opts {
@@ -61,26 +74,38 @@ func Handler(locale i18n.Locale, opts ...Option) http.Handler {
 
 	normalizedLocale := i18n.Normalize(string(locale))
 
+	resolveBoot := func() BootstrapConfig {
+		boot := BootstrapConfig{
+			Locale: normalizedLocale,
+			Mode:   "proxy",
+		}
+		if cfg.bootstrapFn != nil {
+			boot = cfg.bootstrapFn()
+			if boot.Locale == "" {
+				boot.Locale = normalizedLocale
+			}
+		}
+		return boot
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(
 			"Content-Security-Policy",
-			"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*",
+			"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wails://wails.localhost http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*",
 		)
 
 		if r.URL.Path == "/api/v1/bootstrap" {
-			boot := BootstrapConfig{
-				Locale: normalizedLocale,
-				Mode:   "proxy",
-			}
-			if cfg.bootstrap != nil {
-				boot = *cfg.bootstrap
-				if boot.Locale == "" {
-					boot.Locale = normalizedLocale
-				}
-			}
+			boot := resolveBoot()
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			_ = json.NewEncoder(w).Encode(boot)
+			return
+		}
+
+		// Same-origin HTTP proxy to the local Conduit daemon so WKWebView
+		// (wails://wails.localhost) never hits cross-scheme Origin:null CORS errors.
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			proxyToDaemon(w, r, resolveBoot())
 			return
 		}
 
@@ -102,6 +127,46 @@ func Handler(locale i18n.Locale, opts ...Option) http.Handler {
 		}
 		serveIndex(w, indexBytes)
 	})
+}
+
+func proxyToDaemon(w http.ResponseWriter, r *http.Request, boot BootstrapConfig) {
+	if strings.TrimSpace(boot.HTTPURL) == "" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]string{
+				"code":    "daemon_unavailable",
+				"message": "Conduit daemon is not running (~/.conduit/daemon.json not found)",
+			},
+		})
+		return
+	}
+	target, err := url.Parse(boot.HTTPURL)
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		http.Error(w, "invalid daemon URL", http.StatusBadGateway)
+		return
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	origDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		origDirector(req)
+		req.Host = target.Host
+		req.Header.Del("Origin")
+		if boot.AuthToken != "" && req.Header.Get("Authorization") == "" {
+			req.Header.Set("Authorization", "Bearer "+boot.AuthToken)
+		}
+	}
+	proxy.ErrorHandler = func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
+		rw.Header().Set("Content-Type", "application/json; charset=utf-8")
+		rw.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(rw).Encode(map[string]any{
+			"error": map[string]string{
+				"code":    "daemon_unreachable",
+				"message": proxyErr.Error(),
+			},
+		})
+	}
+	proxy.ServeHTTP(w, r)
 }
 
 func serveIndex(w http.ResponseWriter, indexBytes []byte) {

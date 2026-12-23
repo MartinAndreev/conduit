@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { AtSign, Paperclip, Send, Slash, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { useComposerState } from '@/hooks/useComposerState';
 import { cn } from '@/lib/utils';
 import { t } from '@/lib/i18n';
 import type { BotGroupDTO, EffectiveBotProfile, Locale, SlashCommandItem } from '@/lib/types';
@@ -42,13 +43,14 @@ export function Composer({
   locale,
   initialValue = '',
 }: ComposerProps) {
-  const [text, setText] = useState(initialValue);
+  const [state, dispatch] = useComposerState(initialValue);
+  const { text, activeIndex, popoverDismissed } = state;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Detect active `@` mention token or leading `/` slash command token.
-  const mentionMatch = text.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/);
-  const slashMatch = text.match(/^\/([a-zA-Z0-9_-]*)$/);
+  const mentionMatch = !popoverDismissed ? text.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/) : null;
+  const slashMatch = !popoverDismissed ? text.match(/^\/([a-zA-Z0-9_-]*)$/) : null;
 
   const mentionCandidates = mentionMatch
     ? [
@@ -61,14 +63,24 @@ export function Composer({
     ? slashCommands.filter((c) => c.command.toLowerCase().startsWith(`/${slashMatch[1].toLowerCase()}`))
     : [];
 
+  const activePopover: 'mention' | 'slash' | null =
+    mentionCandidates.length > 0 ? 'mention' : slashCandidates.length > 0 ? 'slash' : null;
+  const activeCount =
+    activePopover === 'mention'
+      ? mentionCandidates.length
+      : activePopover === 'slash'
+        ? slashCandidates.length
+        : 0;
+  const clampedIndex = activeCount > 0 ? Math.min(activeIndex, activeCount - 1) : 0;
+
   const insertMention = (handle: string) => {
     const updated = text.replace(/(?:^|\s)@([a-zA-Z0-9_-]*)$/, (m) => (m.startsWith(' ') ? ` ${handle} ` : `${handle} `));
-    setText(updated);
+    dispatch({ type: 'set_text', text: updated });
     textareaRef.current?.focus();
   };
 
   const insertSlash = (cmd: string) => {
-    setText(`${cmd} `);
+    dispatch({ type: 'set_text', text: `${cmd} ` });
     textareaRef.current?.focus();
   };
 
@@ -76,66 +88,120 @@ export function Composer({
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
     onSend(trimmed);
-    setText('');
+    dispatch({ type: 'clear' });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (activePopover && activeCount > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        dispatch({ type: 'move_selection', delta: 1, count: activeCount });
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        dispatch({ type: 'move_selection', delta: -1, count: activeCount });
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dispatch({ type: 'dismiss_popover' });
+        return;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault();
+        if (activePopover === 'mention') {
+          insertMention(mentionCandidates[clampedIndex].handle);
+        } else {
+          insertSlash(slashCandidates[clampedIndex].command);
+        }
+        return;
+      }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
   };
 
   return (
     <div className="relative border-t border-border bg-panel/70 px-3 py-2.5">
       {/* `@` Mentions Popover */}
-      {mentionCandidates.length > 0 && (
+      {activePopover === 'mention' && (
         <div
           role="listbox"
           aria-label="Mention suggestions"
-          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-48 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
+          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-52 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
         >
-          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Mention bot or group
+          <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span>Mention bot or group</span>
+            <span className="font-mono text-[9.5px] font-normal lowercase opacity-75">↑↓ · enter/tab · esc</span>
           </div>
-          {mentionCandidates.map((item) => (
-            <button
-              key={item.handle}
-              type="button"
-              onClick={() => insertMention(item.handle)}
-              className="w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent cursor-pointer"
-            >
-              <span className="flex items-center gap-1.5">
-                <span className="font-mono text-violet-300">{item.handle}</span>
-                <span className="text-foreground/90">{item.label}</span>
-              </span>
-              <Badge variant="secondary" className="text-[9px]">
-                {item.sub}
-              </Badge>
-            </button>
-          ))}
+          {mentionCandidates.map((item, idx) => {
+            const selected = idx === clampedIndex;
+            return (
+              <button
+                key={item.handle}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
+                onClick={() => insertMention(item.handle)}
+                className={cn(
+                  'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors',
+                  selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
+                )}
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className="font-mono text-violet-300">{item.handle}</span>
+                  <span className="text-foreground/90">{item.label}</span>
+                </span>
+                <Badge variant="secondary" className="text-[9px]">
+                  {item.sub}
+                </Badge>
+              </button>
+            );
+          })}
         </div>
       )}
 
       {/* `/` Slash Command Popover */}
-      {slashCandidates.length > 0 && (
+      {activePopover === 'slash' && (
         <div
           role="listbox"
           aria-label="Slash commands"
-          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-52 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
+          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
         >
-          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Slash commands & skills
+          <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span>Slash commands &amp; skills</span>
+            <span className="font-mono text-[9.5px] font-normal lowercase opacity-75">↑↓ · enter/tab · esc</span>
           </div>
-          {slashCandidates.map((item) => (
-            <button
-              key={item.command}
-              type="button"
-              onClick={() => insertSlash(item.command)}
-              className="w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent cursor-pointer"
-            >
-              <div className="min-w-0">
-                <span className="font-mono text-sky-300 font-medium">{item.command}</span>
-                <span className="ml-2 text-[11px] text-muted-foreground">{item.description}</span>
-              </div>
-              <Badge variant="outline" className="shrink-0 text-[9px]">
-                {item.category}
-              </Badge>
-            </button>
-          ))}
+          {slashCandidates.map((item, idx) => {
+            const selected = idx === clampedIndex;
+            return (
+              <button
+                key={item.command}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
+                onClick={() => insertSlash(item.command)}
+                className={cn(
+                  'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors',
+                  selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
+                )}
+              >
+                <div className="min-w-0">
+                  <span className="font-mono text-sky-300 font-medium">{item.command}</span>
+                  <span className="ml-2 text-[11px] text-muted-foreground">{item.description}</span>
+                </div>
+                <Badge variant="outline" className="shrink-0 text-[9px]">
+                  {item.category}
+                </Badge>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -175,13 +241,8 @@ export function Composer({
           rows={2}
           disabled={disabled}
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
-          }}
+          onChange={(e) => dispatch({ type: 'set_text', text: e.target.value })}
+          onKeyDown={handleKeyDown}
           placeholder={placeholder ?? 'Message @bot, @group, or type / for commands... (Enter to send)'}
           className="w-full resize-none bg-transparent px-3 pt-2 pb-1 text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
         />
@@ -217,7 +278,7 @@ export function Composer({
               aria-label="Insert mention"
               disabled={disabled}
               onClick={() => {
-                setText((prev) => (prev && !prev.endsWith(' ') ? `${prev} @` : `${prev}@`));
+                dispatch({ type: 'append_mention_trigger' });
                 textareaRef.current?.focus();
               }}
             >
@@ -231,7 +292,7 @@ export function Composer({
               aria-label="Insert slash command"
               disabled={disabled}
               onClick={() => {
-                setText('/');
+                dispatch({ type: 'set_slash_trigger' });
                 textareaRef.current?.focus();
               }}
             >

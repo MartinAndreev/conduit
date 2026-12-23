@@ -103,7 +103,13 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
     expect(screen.getByLabelText('Activity Rail')).toBeInTheDocument();
     expect(screen.getByLabelText('Workspace Sidebar')).toBeInTheDocument();
     expect(screen.getByLabelText('Right Inspector')).toBeInTheDocument();
-    expect(screen.getByText('Harness Quota')).toBeInTheDocument();
+    expect(screen.getByLabelText('Usage status bar')).toBeInTheDocument();
+
+    // Open global Orca-style Usage popover -> renders two-pane dialog
+    fireEvent.click(screen.getByRole('button', { name: /used/i }));
+    expect(screen.getByRole('dialog', { name: 'Usage across all agents' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Usage across all agents' })).not.toBeInTheDocument();
 
     // Toggle Split View on -> both Chat and Diff appear together
     const splitBtn = screen.getByRole('button', { name: /split/i });
@@ -124,15 +130,22 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
     expect(screen.getByLabelText('Workspace Sidebar')).toBeInTheDocument();
   });
 
-  it('opens @ mention and / slash command popovers in Composer', () => {
+  it('opens @ mention and / slash command popovers in Composer and supports keyboard selection', () => {
     renderShell();
     const textarea = screen.getByPlaceholderText(/message @bot/i);
-    fireEvent.change(textarea, { target: { value: 'Check this @back' } });
+    fireEvent.change(textarea, { target: { value: 'Check this @' } });
     expect(screen.getByRole('listbox', { name: 'Mention suggestions' })).toBeInTheDocument();
+
+    // ArrowDown moves selection to second candidate, Enter inserts it into textarea.
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect((textarea as HTMLTextAreaElement).value).toMatch(/^Check this @[a-z0-9_-]+ $/);
 
     fireEvent.change(textarea, { target: { value: '/com' } });
     expect(screen.getByRole('listbox', { name: 'Slash commands' })).toBeInTheDocument();
     expect(screen.getByText('/compact')).toBeInTheDocument();
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: 'Slash commands' })).not.toBeInTheDocument();
   });
 
   it('renders Bots Directory with default bot toggles and Orca-style Bot Settings', () => {
@@ -160,8 +173,19 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /save/i })[0]);
     expect(onSaveBotProfile).toHaveBeenCalledWith(
       'kyle',
-      expect.objectContaining({ name: 'Kyle Pro' }),
+      expect.objectContaining({ name: 'Kyle Pro', new_id: 'kyle-pro' }),
     );
+  });
+
+  it('opens SKILL.md viewer dialog when clicking a skill card in BotHomeView', () => {
+    renderShell({
+      activeSelection: { kind: 'bot', botId: 'backend' },
+      initialBotSubTab: 'profile',
+    });
+    fireEvent.click(screen.getByText(mockSkills[0].name));
+    expect(screen.getByRole('dialog', { name: `Skill ${mockSkills[0].name}` })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Close skill viewer'));
+    expect(screen.queryByRole('dialog', { name: `Skill ${mockSkills[0].name}` })).not.toBeInTheDocument();
   });
 
   it('switches between Linear, GitHub, Jira, and Kanban Board in TasksIntegrationsView', () => {

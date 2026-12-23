@@ -102,6 +102,7 @@ export function App() {
         bots={core.bots}
         groups={core.groups}
         skills={core.skills}
+        harnessesCatalog={core.harnessesCatalog}
         activeSelection={nav.activeSelection}
         initialBotSubTab={nav.botSubTab}
         onSelectThread={(projectId, threadId, worktreeId) =>
@@ -116,7 +117,17 @@ export function App() {
           if (client) mutations.setAllBuiltinsEnabled.mutate({ bots: core.bots, enabled });
         }}
         onSaveBotProfile={(botId, payload) => {
-          if (client) mutations.upsertBot.mutate({ botId, payload });
+          if (!client) return;
+          mutations.upsertBot.mutate(
+            { botId, payload },
+            {
+              onSuccess: (updated) => {
+                if (updated?.id && updated.id !== botId) {
+                  dispatch({ type: 'select_bot', botId: updated.id, initialTab: 'settings' });
+                }
+              },
+            },
+          );
         }}
         onCreateBot={(botId, payload) => {
           if (!client) return;

@@ -15,6 +15,7 @@ import type {
   FileDiffDTO,
   FileTreeResponse,
   HandoverDTO,
+  HarnessCatalogItemDTO,
   HarnessQuotaViewDTO,
   HealthStatus,
   NoteDTO,
@@ -49,10 +50,17 @@ export class DaemonAPIError extends Error {
  */
 export class DaemonClient {
   readonly baseURL: string;
+  readonly wsBaseURL: string;
   readonly authToken: string;
 
   constructor(cfg: DaemonBootstrapConfig) {
-    this.baseURL = cfg.http_url.replace(/\/+$/, '');
+    const remoteURL = (cfg.http_url ?? '').replace(/\/+$/, '');
+    // Inside Wails (wails://wails.localhost) and --serve proxy mode, send HTTP
+    // requests same-origin through views.Handler's local reverse proxy to avoid
+    // WKWebView cross-scheme Origin:null CORS failures, while connecting WS
+    // directly to the loopback daemon URL.
+    this.baseURL = cfg.mode === 'wails' || cfg.mode === 'proxy' ? '' : remoteURL;
+    this.wsBaseURL = remoteURL;
     this.authToken = cfg.auth_token;
   }
 
@@ -236,6 +244,8 @@ export class DaemonClient {
       if (projectId) params.set('project_id', projectId);
       return this.request<HarnessQuotaViewDTO>('GET', `/api/v1/telemetry/quota?${params}`);
     },
+    listHarnessesCatalog: () =>
+      this.request<{ harnesses: HarnessCatalogItemDTO[] }>('GET', '/api/v1/harnesses/catalog'),
   };
 
   // --- Commands (state-mutating) ---
