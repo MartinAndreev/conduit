@@ -99,6 +99,13 @@ func launchArgumentsForSession(nativeSessionID, model, effort string, schema jso
 		"--strict-mcp-config",
 	)
 	var allowedTools []string
+	if !writable {
+		// Under --permission-mode dontAsk, Claude denies tools that are not
+		// explicitly allowed. Pre-allow workspace read/search tools while
+		// --disallowedTools and settings.permissions.deny keep write/bash/
+		// ~/.conduit access strictly blocked.
+		allowedTools = append(allowedTools, "Read", "Glob", "Grep", "LS")
+	}
 	for _, srv := range mcpServers {
 		if srv.ConfigFilePath != "" {
 			args = append(args, "--mcp-config", srv.ConfigFilePath)
@@ -212,11 +219,11 @@ func launchConfigHashForSession(mcpEnabled, writable bool) string {
 		"--setting-sources", settingSourcesArgument,
 		"--strict-mcp-config",
 	)
-	if mcpEnabled {
-		args = append(args,
-			"--mcp-config", "<mcp-config>",
-			"--allowedTools", "<mcp-allowed-tools>",
-		)
+	if mcpEnabled || !writable {
+		if mcpEnabled {
+			args = append(args, "--mcp-config", "<mcp-config>")
+		}
+		args = append(args, "--allowedTools", "<mcp-allowed-tools>")
 	}
 	args = append(args,
 		"--permission-mode", permMode,

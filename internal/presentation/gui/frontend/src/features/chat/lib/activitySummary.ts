@@ -41,6 +41,53 @@ export function formatActivityLabel(entry: CollapsibleEntryDTO): string {
   return raw.replace(/^mcp__[a-zA-Z0-9_-]+__/, '');
 }
 
+/**
+ * Coalesces consecutive fragmented reasoning entries (e.g. historical streamed
+ * token deltas followed by a final full snapshot) into single readable entries.
+ */
+export function coalesceActivityEntries(entries: CollapsibleEntryDTO[]): CollapsibleEntryDTO[] {
+  const result: CollapsibleEntryDTO[] = [];
+
+  for (const entry of entries) {
+    if (classifyActivityEntry(entry) !== 'reasoning') {
+      result.push(entry);
+      continue;
+    }
+
+    const detail = entry.detail ?? '';
+    const prev = result[result.length - 1];
+    if (prev && classifyActivityEntry(prev) === 'reasoning') {
+      const prevText = prev.detail ?? '';
+      const trimmedPrev = prevText.trim();
+      const trimmedNext = detail.trim();
+
+      if (!trimmedNext) {
+        continue;
+      }
+      if (!trimmedPrev) {
+        result[result.length - 1] = { ...prev, detail };
+        continue;
+      }
+      // If the new entry is the complete snapshot matching or extending the accumulated deltas, replace cleanly.
+      if (trimmedNext === trimmedPrev || trimmedNext.startsWith(trimmedPrev)) {
+        result[result.length - 1] = { ...prev, detail: trimmedNext };
+        continue;
+      }
+      // Otherwise append as continuation token chunk.
+      result[result.length - 1] = { ...prev, detail: prevText + detail };
+      continue;
+    }
+
+    result.push({ ...entry });
+  }
+
+  return result.map((entry) =>
+    classifyActivityEntry(entry) === 'reasoning' && entry.detail
+      ? { ...entry, detail: entry.detail.trim() }
+      : entry,
+  );
+}
+
 function plural(n: number, singular: string, pluralWord: string): string {
   return `${n} ${n === 1 ? singular : pluralWord}`;
 }

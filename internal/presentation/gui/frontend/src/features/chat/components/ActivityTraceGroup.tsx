@@ -15,6 +15,7 @@ import type { CollapsibleEntryDTO } from '@/shared/api/types';
 import { cn } from '@/shared/lib/utils';
 import {
   classifyActivityEntry,
+  coalesceActivityEntries,
   formatActivityLabel,
   summarizeActivityEntries,
   type ActivityCategory,
@@ -68,9 +69,10 @@ export function ActivityTraceGroup({ messageId, entries }: ActivityTraceGroupPro
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
 
-  const summary = useMemo(() => summarizeActivityEntries(entries), [entries]);
+  const normalizedEntries = useMemo(() => coalesceActivityEntries(entries), [entries]);
+  const summary = useMemo(() => summarizeActivityEntries(normalizedEntries), [normalizedEntries]);
 
-  if (entries.length === 0) return null;
+  if (normalizedEntries.length === 0) return null;
 
   const toggleRow = (idx: number) => {
     setExpandedRows((prev) => ({ ...prev, [idx]: !prev[idx] }));
@@ -84,8 +86,8 @@ export function ActivityTraceGroup({ messageId, entries }: ActivityTraceGroupPro
   };
 
   // Single-entry trace renders directly as a sleek inline row (expandable if it has detail).
-  if (entries.length === 1) {
-    const entry = entries[0];
+  if (normalizedEntries.length === 1) {
+    const entry = normalizedEntries[0];
     const cat = classifyActivityEntry(entry);
     const label = formatActivityLabel(entry);
     const hasDetail = Boolean(entry.detail && entry.detail.trim());
@@ -159,7 +161,7 @@ export function ActivityTraceGroup({ messageId, entries }: ActivityTraceGroupPro
 
       {groupOpen && (
         <div className="ml-2.5 mt-1 border-l border-border/60 pl-3 space-y-0.5">
-          {entries.map((entry, idx) => {
+          {normalizedEntries.map((entry, idx) => {
             const cat = classifyActivityEntry(entry);
             const label = formatActivityLabel(entry);
             const hasDetail = Boolean(entry.detail && entry.detail.trim());
