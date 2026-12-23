@@ -229,7 +229,7 @@ func capabilities(model provider.ModelSelection, at time.Time, report launchFact
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
-		{Capability: provider.CapabilityInputImage, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "opencode adapter currently encodes text instruction/context parts only"},
+		{Capability: provider.CapabilityInputImage, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "opencode run encodes local image/* InputArtifactRef parts via --file flags"},
 	}
 	return provider.CapabilitySnapshot{ProviderName: "opencode", AdapterVersion: adapterVersion, HarnessVersion: report.harnessVersion, ProtocolVersion: "cli-jsonl+api-v2", Model: model, ObservedAt: at, Items: items, NativeContext: nativeContextReport(rules.NativeContextEvidence(), report)}
 }

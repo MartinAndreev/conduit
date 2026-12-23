@@ -2,9 +2,12 @@ package claude
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -379,7 +382,7 @@ type nativeUserMessage struct {
 	Type    string `json:"type"`
 	Message struct {
 		Role    string `json:"role"`
-		Content string `json:"content"`
+		Content any    `json:"content"`
 	} `json:"message"`
 	ParentToolUseID *string `json:"parent_tool_use_id"`
 	SessionID       string  `json:"session_id"`
@@ -387,25 +390,117 @@ type nativeUserMessage struct {
 	Priority        string  `json:"priority,omitempty"`
 }
 
-func (s *session) userMessage(content, uuid, priority string) nativeUserMessage {
+type claudeImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+type claudeContentBlock struct {
+	Type   string             `json:"type"`
+	Text   string             `json:"text,omitempty"`
+	Source *claudeImageSource `json:"source,omitempty"`
+}
+
+const maxClaudeImageBytes = 10 * 1024 * 1024
+
+func (s *session) userMessage(content any, uuid, priority string) nativeUserMessage {
 	message := nativeUserMessage{Type: "user", SessionID: s.nativeSession, UUID: uuid, Priority: priority}
 	message.Message.Role = "user"
 	message.Message.Content = content
 	return message
 }
 
-// messageContent joins text parts. Artifact references are not fixture-backed.
-func messageContent(operation provider.Operation, parts []provider.InputPart) (string, error) {
-	values := make([]string, 0, len(parts))
+// messageContent returns a plain string for text-only turns (preserving exact
+// legacy wire shape) and Anthropic content blocks when image attachments are present.
+func messageContent(operation provider.Operation, parts []provider.InputPart) (any, error) {
+	hasImage := false
+	for _, part := range parts {
+		if part.Kind == provider.InputArtifactRef && strings.HasPrefix(strings.ToLower(strings.TrimSpace(part.MediaType)), "image/") {
+			hasImage = true
+			break
+		}
+	}
+	if !hasImage {
+		values := make([]string, 0, len(parts))
+		for _, part := range parts {
+			switch part.Kind {
+			case provider.InputInstruction, provider.InputContext:
+				values = append(values, part.Text)
+			default:
+				return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and image/* attachment inputs are supported")
+			}
+		}
+		return strings.Join(values, "\n\n"), nil
+	}
+
+	blocks := make([]claudeContentBlock, 0, len(parts))
 	for _, part := range parts {
 		switch part.Kind {
 		case provider.InputInstruction, provider.InputContext:
-			values = append(values, part.Text)
+			if part.Text != "" {
+				blocks = append(blocks, claudeContentBlock{Type: "text", Text: part.Text})
+			}
+		case provider.InputArtifactRef:
+			mediaType := strings.ToLower(strings.TrimSpace(part.MediaType))
+			if !strings.HasPrefix(mediaType, "image/") {
+				return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only image/* artifact references are supported by claude adapter")
+			}
+			raw, err := readLocalImageURI(part.URI, maxClaudeImageBytes)
+			if err != nil {
+				return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "could not read image attachment for claude turn")
+			}
+			blocks = append(blocks, claudeContentBlock{
+				Type: "image",
+				Source: &claudeImageSource{
+					Type:      "base64",
+					MediaType: mediaType,
+					Data:      base64.StdEncoding.EncodeToString(raw),
+				},
+			})
 		default:
-			return "", adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context input is supported")
+			return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "unsupported input part kind")
 		}
 	}
-	return strings.Join(values, "\n\n"), nil
+	return blocks, nil
+}
+
+func readLocalImageURI(rawURI string, maxBytes int64) ([]byte, error) {
+	localPath, err := localPathFromFileURI(rawURI)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(localPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, errors.New("image attachment exceeds 10 MiB limit")
+	}
+	if len(data) == 0 {
+		return nil, errors.New("image attachment is empty")
+	}
+	return data, nil
+}
+
+func localPathFromFileURI(rawURI string) (string, error) {
+	trimmed := strings.TrimSpace(rawURI)
+	if trimmed == "" {
+		return "", errors.New("empty attachment URI")
+	}
+	if strings.HasPrefix(trimmed, "file://") {
+		u, err := url.Parse(trimmed)
+		if err != nil || u.Path == "" {
+			return "", errors.New("invalid file URI")
+		}
+		return u.Path, nil
+	}
+	return trimmed, nil
 }
 
 func (s *session) StartTurn(ctx context.Context, request provider.StartTurnRequest) (provider.StartTurnResult, error) {

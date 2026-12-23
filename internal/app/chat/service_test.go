@@ -507,6 +507,23 @@ func TestConcurrencyLimitAndStopCancelsActiveTurns(t *testing.T) {
 	}
 }
 
+type stubTextOnlyCoderInspector struct{}
+
+func (stubTextOnlyCoderInspector) InspectBotCapabilities(_ context.Context, profile bots.EffectiveBotProfile) appchat.HarnessCapabilityInfo {
+	if profile.ID == "coder" {
+		return appchat.HarnessCapabilityInfo{
+			HarnessID:            "text-only-stub",
+			ImageSupport:         provider.SupportUnsupported,
+			ArtifactRefSupported: false,
+		}
+	}
+	return appchat.HarnessCapabilityInfo{
+		HarnessID:            "multimodal-stub",
+		ImageSupport:         provider.SupportSupported,
+		ArtifactRefSupported: true,
+	}
+}
+
 func TestAttachments_SizeCapabilityAndTypedInputParts(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHarness(t, nil)
@@ -515,6 +532,28 @@ func TestAttachments_SizeCapabilityAndTypedInputParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// 0. Real registry: sending an image attachment to @coder (mapped to codex) now succeeds with InputArtifactRef.
+	liveImgAtt, err := h.chatSvc.UploadAttachment(ctx, appchat.UploadAttachmentRequest{
+		ConversationID: conv.ID,
+		FileName:       "codex-shot.png",
+		MediaType:      "image/png",
+		Data:           []byte("\x89PNG\r\n\x1a\ncodex-png-bytes"),
+	})
+	if err != nil {
+		t.Fatalf("UploadAttachment codex png: %v", err)
+	}
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: conv.ID,
+		AuthorID:       "martin",
+		Content:        "@coder check screenshot via real codex capability",
+		AttachmentIDs:  []string{liveImgAtt.ID},
+	}); err != nil {
+		t.Fatalf("expected real codex harness to accept image attachment, got %v", err)
+	}
+
+	// Switch to deterministic stub inspector to verify both unsupported-image rejection and inline-text fallback.
+	h.chatSvc.Capabilities = stubTextOnlyCoderInspector{}
 
 	// 1. Oversized file rejected at upload.
 	if _, err := h.chatSvc.UploadAttachment(ctx, appchat.UploadAttachmentRequest{

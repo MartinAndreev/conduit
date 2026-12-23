@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/MartinAndreev/conduit/internal/harnesses/codex/rules"
 	"io"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -279,7 +280,8 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 
 type nativeInput struct {
 	Type string `json:"type"`
-	Text string `json:"text"`
+	Text string `json:"text,omitempty"`
+	Path string `json:"path,omitempty"`
 }
 
 func codexInputs(parts []provider.InputPart) ([]nativeInput, error) {
@@ -288,8 +290,24 @@ func codexInputs(parts []provider.InputPart) ([]nativeInput, error) {
 		switch part.Kind {
 		case provider.InputInstruction, provider.InputContext:
 			result = append(result, nativeInput{Type: "text", Text: part.Text})
+		case provider.InputArtifactRef:
+			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(part.MediaType)), "image/") {
+				return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text and image/* inputs are supported by codex adapter")
+			}
+			localPath := strings.TrimSpace(part.URI)
+			if strings.HasPrefix(localPath, "file://") {
+				u, err := url.Parse(localPath)
+				if err != nil || u.Path == "" {
+					return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "invalid image attachment file URI")
+				}
+				localPath = u.Path
+			}
+			if localPath == "" {
+				return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, nil, "image attachment path is empty")
+			}
+			result = append(result, nativeInput{Type: "localImage", Path: localPath})
 		default:
-			return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context input is fixture-backed")
+			return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and image/* inputs are supported")
 		}
 	}
 	return result, nil

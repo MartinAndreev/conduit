@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -182,9 +183,13 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 			return adaptererror.NewWithDetail(provider.OperationStartTurn, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, "could not allocate adapter turn ID", err)
 		}
 		turn = provider.TurnRef{AdapterTurnID: provider.AdapterTurnID(turnID)}
-		text := joinParts(request.Input)
+		text, imageFiles := splitOpenCodeParts(request.Input)
 		// "--" ends flag parsing so prompt text starting with "-" stays the message.
-		args := []string{"--session", string(s.nativeSession), "--format", "json", "--model", s.model.ProviderID + "/" + s.model.ModelID, "--", text}
+		args := []string{"--session", string(s.nativeSession), "--format", "json", "--model", s.model.ProviderID + "/" + s.model.ModelID}
+		for _, imgPath := range imageFiles {
+			args = append(args, "--file", imgPath)
+		}
+		args = append(args, "--", text)
 		proc, err := s.config.Launcher.Start(clientSpec(s.config.ExecutablePath, s.endpoint, s.workspace, "run", args...))
 		if err != nil {
 			return adaptererror.NewWithDetail(provider.OperationStartTurn, provider.ErrorExecutableMissing, provider.RemoteEffectNotSent, "could not start OpenCode", err)
@@ -701,16 +706,34 @@ func (s *session) publishLocked(body provider.EventBody) {
 func (s *session) stale(op provider.Operation) error {
 	return adaptererror.NewWithDetail(op, provider.ErrorStaleBinding, provider.RemoteEffectNotSent, rules.StaleBindingReason, nil)
 }
-func joinParts(parts []provider.InputPart) string {
+func splitOpenCodeParts(parts []provider.InputPart) (string, []string) {
 	var values []string
+	var files []string
 	for _, part := range parts {
+		if part.Kind == provider.InputArtifactRef &&
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(part.MediaType)), "image/") &&
+			strings.TrimSpace(part.URI) != "" {
+			localPath := strings.TrimSpace(part.URI)
+			if strings.HasPrefix(localPath, "file://") {
+				if u, err := url.Parse(localPath); err == nil && u.Path != "" {
+					localPath = u.Path
+				}
+			}
+			files = append(files, localPath)
+			continue
+		}
 		if part.Text != "" {
 			values = append(values, part.Text)
 		} else if part.URI != "" {
 			values = append(values, part.URI)
 		}
 	}
-	return strings.Join(values, "\n\n")
+	return strings.Join(values, "\n\n"), files
+}
+
+func joinParts(parts []provider.InputPart) string {
+	text, _ := splitOpenCodeParts(parts)
+	return text
 }
 
 var _ provider.Session = (*session)(nil)

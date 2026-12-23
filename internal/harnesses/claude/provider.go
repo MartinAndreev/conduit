@@ -153,7 +153,7 @@ func claudeCapabilitiesForLaunch(model provider.ModelSelection, harnessVersion s
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnknown, Evidence: provider.EvidenceFixtureVerified, Detail: "--json-schema structured_output was not observed live"},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
-		{Capability: provider.CapabilityInputImage, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "claude adapter currently encodes text instruction/context parts only"},
+		{Capability: provider.CapabilityInputImage, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "claude stream-json encodes image/* InputArtifactRef parts as Anthropic base64 image content blocks"},
 	}
 	return provider.CapabilitySnapshot{
 		ProviderName: providerName, AdapterVersion: adapterVersion, HarnessVersion: harnessVersion,
