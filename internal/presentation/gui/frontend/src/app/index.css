@@ -55,11 +55,17 @@
   --border: #242c3a;
   --input: #262f3e;
   --ring: #8b52f5;
+  --conduit-chat-font-size: 14px;
+  --conduit-code-font-size: 12.5px;
   color-scheme: dark;
 }
 
 * {
   border-color: var(--border);
+}
+
+html {
+  font-size: 14px;
 }
 
 html,
@@ -71,7 +77,6 @@ body,
   padding: 0;
   overflow: hidden;
   font-family: var(--font-sans);
-  font-size: 13px;
   line-height: 1.45;
   background-color: var(--background);
   color: var(--foreground);

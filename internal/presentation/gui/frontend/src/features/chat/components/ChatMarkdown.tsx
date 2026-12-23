@@ -25,7 +25,10 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto px-3 py-2 font-mono text-[11.5px] leading-relaxed text-foreground/95">
+      <pre
+        className="overflow-x-auto px-3 py-2 font-mono leading-relaxed text-foreground/95"
+        style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}
+      >
         <code>{code}</code>
       </pre>
     </div>
@@ -52,7 +55,8 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="rounded bg-background/80 border border-border/60 px-1 py-0.5 font-mono text-[11.5px] text-violet-200"
+          className="rounded bg-background/80 border border-border/60 px-1 py-0.5 font-mono text-violet-200"
+          style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}
         >
           {token.slice(1, -1)}
         </code>,
@@ -114,7 +118,11 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       if (trailing) nodes.push(trailing);
     } else if (token.startsWith('@')) {
       nodes.push(
-        <span key={key} className="rounded bg-primary/20 px-1 py-0.5 font-mono text-[11.5px] font-medium text-violet-200">
+        <span
+          key={key}
+          className="rounded bg-primary/20 px-1 py-0.5 font-mono font-medium text-violet-200"
+          style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}
+        >
           {token}
         </span>,
       );
@@ -244,7 +252,10 @@ export function ChatMarkdown({ content }: { content: string }) {
   if (blocks.length === 0) return null;
 
   return (
-    <div className="space-y-2 text-[12.5px] leading-relaxed break-words">
+    <div
+      className="space-y-2 leading-relaxed break-words"
+      style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
+    >
       {blocks.map((block, bIdx) => {
         const key = `b-${bIdx}`;
         switch (block.kind) {

@@ -371,7 +371,8 @@ export function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={placeholder ?? 'Message @bot, @group, paste screenshots, or type / for commands... (Enter to send)'}
-          className="w-full resize-none bg-transparent px-3 pt-2 pb-1 text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+          style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
+          className="w-full resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
         />
 
         <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
