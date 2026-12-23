@@ -9,8 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -34,9 +36,10 @@ var appIcon []byte
 
 // App exposes only transport-safe presentation operations to JavaScript.
 type App struct {
-	bridge    *bridge.Bridge
-	bootstrap func() views.BootstrapConfig
-	wsBridge  *daemonWSBridge
+	ctx        context.Context
+	bridge     *bridge.Bridge
+	bootstrap  func() views.BootstrapConfig
+	wsBridge   *daemonWSBridge
 	termBridge *terminalWSBridge
 }
 
@@ -86,6 +89,17 @@ func (a *App) DaemonBootstrap() views.BootstrapConfig {
 		return a.bootstrap()
 	}
 	return views.BootstrapConfig{Locale: i18n.English, Mode: "wails"}
+}
+func (a *App) OpenExternalURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("unsupported external URL scheme")
+	}
+	if a.ctx != nil {
+		runtime.BrowserOpenURL(a.ctx, u.String())
+		return nil
+	}
+	return fmt.Errorf("desktop runtime unavailable")
 }
 
 func main() {
@@ -201,6 +215,7 @@ func main() {
 		},
 		OnStartup: func(ctx context.Context) {
 			appContext = ctx
+			app.ctx = ctx
 			b.SetContext(ctx)
 			applyDockIcon(appIcon)
 			termBridge.SetContext(ctx)

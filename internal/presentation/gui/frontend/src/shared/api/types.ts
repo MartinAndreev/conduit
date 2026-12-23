@@ -637,6 +637,89 @@ export interface UpdateTerminalPayload {
   shared_with_bots?: boolean;
 }
 
+export interface SearchMatchDTO {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export interface SearchResponseDTO {
+  query: string;
+  root_path: string;
+  matches: SearchMatchDTO[];
+  truncated?: boolean;
+}
+
+export interface LSPProfileDTO {
+  id: string;
+  name: string;
+  language_ids: string[];
+  extensions: string[];
+  command: string;
+  args?: string[];
+  root_markers?: string[];
+  source?: string;
+  installed: boolean;
+  executable_path?: string;
+  running?: boolean;
+}
+
+export interface LSPPositionDTO {
+  line: number;
+  character: number;
+}
+
+export interface LSPRangeDTO {
+  start: LSPPositionDTO;
+  end: LSPPositionDTO;
+}
+
+export interface LSPDiagnosticDTO {
+  range: LSPRangeDTO;
+  severity: number; // 1=Error, 2=Warning, 3=Info, 4=Hint
+  code?: string;
+  source?: string;
+  message: string;
+}
+
+export interface LSPCompletionItemDTO {
+  label: string;
+  kind?: number;
+  detail?: string;
+  documentation?: string;
+  insert_text?: string;
+}
+
+export interface LSPLocationDTO {
+  uri: string;
+  path?: string;
+  external?: boolean;
+  range: LSPRangeDTO;
+}
+
+export interface LSPSyncResultDTO {
+  profile_id?: string;
+  server_name?: string;
+  language_id?: string;
+  available: boolean;
+  reason?: string;
+  diagnostics: LSPDiagnosticDTO[];
+}
+
+export interface LSPSignatureHelpDTO {
+  label: string;
+  documentation?: string;
+  parameters?: Array<{ label: string; documentation?: string }>;
+  active_parameter: number;
+}
+
+export interface LSPHoverResultDTO {
+  contents: string;
+  range?: LSPRangeDTO;
+  definition?: LSPLocationDTO | null;
+}
+
 export interface HarnessQuotaViewDTO {
   window: string;
   since: string;

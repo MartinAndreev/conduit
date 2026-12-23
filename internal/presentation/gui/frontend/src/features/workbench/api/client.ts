@@ -1,7 +1,7 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import { createBotsCommands, createBotsQueries } from '@/features/bots';
 import { createChatCommands, createChatQueries } from '@/features/chat';
-import { createEditorQueries } from '@/features/editor';
+import { createEditorCommands, createEditorQueries } from '@/features/editor';
 import { createInspectorCommands, createInspectorQueries } from '@/features/inspector';
 import { createNotificationCommands, createNotificationQueries } from '@/features/notifications';
 import { createTerminalCommands, createTerminalQueries } from '@/features/terminal';
@@ -30,6 +30,7 @@ export function createWorkbenchClient(transport: DaemonTransport) {
       ...wb.commands,
       ...createBotsCommands(transport),
       ...createChatCommands(transport),
+      ...createEditorCommands(transport),
       ...createInspectorCommands(transport),
       ...createNotificationCommands(transport),
       ...createTerminalCommands(transport),

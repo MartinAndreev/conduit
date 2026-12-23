@@ -154,7 +154,13 @@ export function App() {
         activeDMBotId={nav.activeDMBotId}
         onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
         messages={threadCtx.messages}
+        hasMoreMessages={threadCtx.hasMoreMessages}
+        loadingOlderMessages={threadCtx.loadingOlderMessages}
+        onLoadOlderMessages={threadCtx.loadOlderMessages}
         botHomeMessages={botHome.botHomeMessages}
+        botHomeHasMoreMessages={botHome.botHomeHasMoreMessages}
+        botHomeLoadingOlderMessages={botHome.botHomeLoadingOlderMessages}
+        onLoadOlderBotHomeMessages={botHome.loadOlderBotHomeMessages}
         slashCommands={activeBotSelection ? botHome.botSlashCommands : threadCtx.slashCommands}
         threadSettings={threadCtx.threadSettings}
         pendingAttachments={nav.pendingAttachments}
@@ -265,8 +271,11 @@ export function App() {
         }}
         fileTree={threadCtx.fileTree}
         selectedFilePath={nav.selectedFilePath}
+        openFileTabs={nav.openFileTabs}
         fileContent={threadCtx.fileContent}
         onSelectFile={(path) => dispatch({ type: 'select_file', path })}
+        onCloseFileTab={(path) => dispatch({ type: 'close_file_tab', path })}
+        onCloseOtherTabs={(keepPath) => dispatch({ type: 'close_other_tabs', keepPath })}
         changes={threadCtx.changes}
         selectedDiffPath={threadCtx.effectiveDiffPath}
         fileDiff={threadCtx.fileDiff}

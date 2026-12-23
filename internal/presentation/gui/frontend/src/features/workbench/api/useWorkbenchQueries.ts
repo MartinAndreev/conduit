@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
+import { useChatMessages } from '@/features/chat';
 import type { WorkbenchClient } from './client';
 import type { ActiveWorkbenchSelection } from '../hooks/useWorkbenchNavigation';
 import type {
@@ -179,13 +180,9 @@ export function useThreadContextQuery(
         ]);
 
       const conversation = convRes.status === 'fulfilled' ? convRes.value : null;
-      const messages = conversation
-        ? (await client!.queries.listMessages(conversation.id)).messages ?? []
-        : [];
 
       return {
         conversation,
-        messages,
         threadSettings: settingsRes.status === 'fulfilled' ? settingsRes.value : null,
         slashCommands: slashRes.status === 'fulfilled' ? slashRes.value.commands ?? [] : [],
         fileTree: treeRes.status === 'fulfilled' ? treeRes.value : null,
@@ -201,6 +198,8 @@ export function useThreadContextQuery(
   });
 
   const effectiveDiffPath = selectedDiffPath ?? contextQuery.data?.changes?.changes[0]?.path;
+  const threadConversationId = contextQuery.data?.conversation?.id;
+  const chatFeed = useChatMessages(client?.queries ?? null, threadConversationId, 40);
 
   const fileContentQuery = useQuery({
     queryKey: daemonKeys.fileContent(projectId, worktreeId, selectedFilePath ?? ''),
@@ -216,7 +215,10 @@ export function useThreadContextQuery(
 
   return {
     conversation: contextQuery.data?.conversation ?? null,
-    messages: contextQuery.data?.messages ?? [],
+    messages: chatFeed.messages,
+    hasMoreMessages: chatFeed.hasMore,
+    loadingOlderMessages: chatFeed.loadingOlder,
+    loadOlderMessages: chatFeed.loadOlder,
     threadSettings: contextQuery.data?.threadSettings ?? null,
     slashCommands: contextQuery.data?.slashCommands ?? [],
     fileTree: contextQuery.data?.fileTree ?? null,
@@ -228,7 +230,7 @@ export function useThreadContextQuery(
     verifications: contextQuery.data?.verifications ?? [],
     crossLinks: contextQuery.data?.crossLinks ?? [],
     effectiveDiffPath,
-    fileContent: fileContentQuery.data ?? null,
+    fileContent: selectedFilePath ? (fileContentQuery.data ?? null) : null,
     fileDiff: fileDiffQuery.data ?? null,
     refetchThreadContext: contextQuery.refetch,
   };
@@ -255,12 +257,8 @@ export function useBotHomeContextQuery(
         client!.queries.listSlashCommands('global_home'),
       ]);
       const conversation = convRes.status === 'fulfilled' ? convRes.value : null;
-      const messages = conversation
-        ? (await client!.queries.listMessages(conversation.id)).messages ?? []
-        : [];
       return {
         conversation,
-        messages,
         memoryDoc: memRes.status === 'fulfilled' ? memRes.value : null,
         memoryRevisions: histRes.status === 'fulfilled' ? histRes.value.revisions ?? [] : [],
         slashCommands: slashRes.status === 'fulfilled' ? slashRes.value.commands ?? [] : [],
@@ -268,9 +266,15 @@ export function useBotHomeContextQuery(
     },
   });
 
+  const botHomeConvId = query.data?.conversation?.id;
+  const botFeed = useChatMessages(client?.queries ?? null, botHomeConvId, 40);
+
   return {
     botHomeConv: query.data?.conversation ?? null,
-    botHomeMessages: query.data?.messages ?? [],
+    botHomeMessages: botFeed.messages,
+    botHomeHasMoreMessages: botFeed.hasMore,
+    botHomeLoadingOlderMessages: botFeed.loadingOlder,
+    loadOlderBotHomeMessages: botFeed.loadOlder,
     botMemoryDoc: query.data?.memoryDoc ?? null,
     botMemoryRevisions: query.data?.memoryRevisions ?? [],
     botSlashCommands: query.data?.slashCommands ?? [],

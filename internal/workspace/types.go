@@ -142,3 +142,19 @@ type FileDiff struct {
 	Unified   string       `json:"unified"`
 	Hunks     []DiffHunk   `json:"hunks"`
 }
+
+// SearchMatch represents one line match inside a worktree text search.
+type SearchMatch struct {
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	Column  int    `json:"column"`
+	Preview string `json:"preview"`
+}
+
+// SearchResponse holds bounded worktree text search matches.
+type SearchResponse struct {
+	Query     string        `json:"query"`
+	RootPath  string        `json:"root_path"`
+	Matches   []SearchMatch `json:"matches"`
+	Truncated bool          `json:"truncated,omitempty"`
+}

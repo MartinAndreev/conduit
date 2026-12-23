@@ -109,7 +109,13 @@ export interface WorkbenchShellProps {
   activeDMBotId?: string;
   onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
   messages: ChatMessageDTO[];
+  hasMoreMessages?: boolean;
+  loadingOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
   botHomeMessages?: ChatMessageDTO[];
+  botHomeHasMoreMessages?: boolean;
+  botHomeLoadingOlderMessages?: boolean;
+  onLoadOlderBotHomeMessages?: () => void;
   slashCommands: SlashCommandItem[];
   threadSettings: ThreadSettingsDTO | null;
   pendingAttachments?: PendingAttachment[];
@@ -134,8 +140,11 @@ export interface WorkbenchShellProps {
   onRollbackBotMemory?: (version: number) => void;
   fileTree: FileTreeResponse | null;
   selectedFilePath?: string;
+  openFileTabs?: string[];
   fileContent: FileContentDTO | null;
   onSelectFile: (path: string) => void;
+  onCloseFileTab?: (path: string) => void;
+  onCloseOtherTabs?: (keepPath: string) => void;
   changes: ChangesSummaryDTO | null;
   selectedDiffPath?: string;
   fileDiff: FileDiffDTO | null;
@@ -505,6 +514,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       allBots={bots}
                       projects={projects}
                       messages={props.botHomeMessages ?? []}
+                      hasMoreMessages={props.botHomeHasMoreMessages}
+                      loadingOlderMessages={props.botHomeLoadingOlderMessages}
+                      onLoadOlderMessages={props.onLoadOlderBotHomeMessages}
                       slashCommands={props.slashCommands}
                       memoryDoc={props.botMemoryDoc}
                       memoryRevisions={props.botMemoryRevisions}
@@ -530,6 +542,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        hasMoreMessages={props.hasMoreMessages}
+                        loadingOlderMessages={props.loadingOlderMessages}
+                        onLoadOlderMessages={props.onLoadOlderMessages}
                         approvals={approvals.filter(
                           (a) =>
                             activeSelection.kind === 'thread' &&
@@ -570,6 +585,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           onChangeMode={props.onChangeEditorViewMode}
                           file={props.fileContent}
                           diff={props.fileDiff}
+                          transport={props.daemonTransport}
+                          projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                          worktreeId={
+                            activeSelection.kind === 'thread'
+                              ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                              : undefined
+                          }
+                          openFileTabs={props.openFileTabs}
+                          activeFilePath={props.selectedFilePath}
+                          onSelectFile={handleOpenFile}
+                          onCloseFileTab={props.onCloseFileTab}
+                          onCloseOtherTabs={props.onCloseOtherTabs}
                         />
                       )}
                     </div>
@@ -582,6 +609,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        hasMoreMessages={props.hasMoreMessages}
+                        loadingOlderMessages={props.loadingOlderMessages}
+                        onLoadOlderMessages={props.onLoadOlderMessages}
                         approvals={approvals.filter(
                           (a) =>
                             activeSelection.kind === 'thread' &&
@@ -608,6 +638,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onChangeMode={props.onChangeEditorViewMode}
                         file={props.fileContent}
                         diff={props.fileDiff}
+                        transport={props.daemonTransport}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        worktreeId={
+                          activeSelection.kind === 'thread'
+                            ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                            : undefined
+                        }
+                        openFileTabs={props.openFileTabs}
+                        activeFilePath={props.selectedFilePath}
+                        onSelectFile={handleOpenFile}
+                        onCloseFileTab={props.onCloseFileTab}
+                        onCloseOtherTabs={props.onCloseOtherTabs}
                       />
                     )}
                     {centerTab === 'browser' && <BrowserPlaceholder />}

@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -724,5 +725,67 @@ func TestSlashCommandsAndCompactCheckpoint(t *testing.T) {
 	lastHistory := turns[len(turns)-1].Req.HistoryContext
 	if !strings.Contains(lastHistory, "## Compacted Summary") {
 		t.Fatalf("expected compacted summary in bot history context, got:\n%s", lastHistory)
+	}
+}
+
+func TestListMessagesPageReverseCursorPagination(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, nil)
+
+	conv, err := h.chatSvc.OpenGroupChat(ctx, "proj-1", "thread-page")
+	if err != nil {
+		t.Fatalf("OpenGroupChat: %v", err)
+	}
+	for i := 1; i <= 3; i++ {
+		if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+			ConversationID: conv.ID,
+			AuthorID:       "martin",
+			Content:        fmt.Sprintf("msg-%d", i),
+		}); err != nil {
+			t.Fatalf("SendMessage %d: %v", i, err)
+		}
+	}
+
+	allMsgs, err := h.chatSvc.ListMessages(ctx, conv.ID, 0, 200)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(allMsgs) < 7 {
+		t.Fatalf("expected >= 7 messages for multi-page test, got %d", len(allMsgs))
+	}
+
+	// Walk backwards pageSize=3 until hasMore == false and verify exact reconstruction.
+	var pages [][]domain.Message
+	var beforeSeq int64
+	for guard := 0; guard < 30; guard++ {
+		page, hasMore, err := h.chatSvc.ListMessagesPage(ctx, conv.ID, beforeSeq, 3)
+		if err != nil {
+			t.Fatalf("ListMessagesPage(before=%d): %v", beforeSeq, err)
+		}
+		if len(page) == 0 {
+			t.Fatalf("unexpected empty page before=%d", beforeSeq)
+		}
+		pages = append(pages, page)
+		if !hasMore {
+			break
+		}
+		beforeSeq = page[0].Sequence
+	}
+
+	if len(pages) < 3 {
+		t.Fatalf("expected >= 3 pages, got %d", len(pages))
+	}
+	var rebuilt []domain.Message
+	for i := len(pages) - 1; i >= 0; i-- {
+		rebuilt = append(rebuilt, pages[i]...)
+	}
+	if len(rebuilt) != len(allMsgs) {
+		t.Fatalf("rebuilt %d messages != %d total", len(rebuilt), len(allMsgs))
+	}
+	for i := range allMsgs {
+		if rebuilt[i].ID != allMsgs[i].ID || rebuilt[i].Sequence != allMsgs[i].Sequence {
+			t.Fatalf("mismatch at idx %d: got (%s, seq=%d) want (%s, seq=%d)",
+				i, rebuilt[i].ID, rebuilt[i].Sequence, allMsgs[i].ID, allMsgs[i].Sequence)
+		}
 	}
 }

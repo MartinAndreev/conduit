@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { AtSign, Paperclip, Send, Slash, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
+import { HintTooltip } from '@/shared/ui/tooltip';
 import { useComposerState } from '@/features/chat';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
@@ -45,6 +46,8 @@ export function Composer({
 }: ComposerProps) {
   const [state, dispatch] = useComposerState(initialValue);
   const { text, activeIndex, popoverDismissed } = state;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -72,6 +75,30 @@ export function Composer({
         ? slashCandidates.length
         : 0;
   const clampedIndex = activeCount > 0 ? Math.min(activeIndex, activeCount - 1) : 0;
+
+  // Keep keyboard-selected autocomplete item scrolled into view.
+  useEffect(() => {
+    if (!activePopover) return;
+    const el = optionRefs.current[clampedIndex];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activePopover, clampedIndex]);
+
+  // Dismiss `@` / `/` popover when clicking anywhere outside the composer.
+  useEffect(() => {
+    if (!activePopover) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (containerRef.current && target && !containerRef.current.contains(target)) {
+        dispatch({ type: 'dismiss_popover' });
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [activePopover, dispatch]);
 
   const insertMention = (handle: string) => {
     const updated = text.replace(/(?:^|\s)@([a-zA-Z0-9_-]*)$/, (m) => (m.startsWith(' ') ? ` ${handle} ` : `${handle} `));
@@ -126,43 +153,48 @@ export function Composer({
   };
 
   return (
-    <div className="relative border-t border-border bg-panel/70 px-3 py-2.5">
+    <div ref={containerRef} className="relative border-t border-border bg-panel/70 px-3 py-2.5">
       {/* `@` Mentions Popover */}
       {activePopover === 'mention' && (
         <div
           role="listbox"
           aria-label="Mention suggestions"
-          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-52 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
+          className="absolute bottom-full left-3 right-3 mb-1.5 flex flex-col overflow-hidden rounded-lg border border-border bg-popover shadow-xl z-20"
         >
-          <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="shrink-0 flex items-center justify-between border-b border-border/60 bg-panel/90 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             <span>Mention bot or group</span>
             <span className="font-mono text-[9.5px] font-normal lowercase opacity-75">↑↓ · enter/tab · esc</span>
           </div>
-          {mentionCandidates.map((item, idx) => {
-            const selected = idx === clampedIndex;
-            return (
-              <button
-                key={item.handle}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
-                onClick={() => insertMention(item.handle)}
-                className={cn(
-                  'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors',
-                  selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
-                )}
-              >
-                <span className="flex items-center gap-1.5">
-                  <span className="font-mono text-violet-300">{item.handle}</span>
-                  <span className="text-foreground/90">{item.label}</span>
-                </span>
-                <Badge variant="secondary" className="text-[9px]">
-                  {item.sub}
-                </Badge>
-              </button>
-            );
-          })}
+          <div className="max-h-48 overflow-y-auto p-1">
+            {mentionCandidates.map((item, idx) => {
+              const selected = idx === clampedIndex;
+              return (
+                <button
+                  key={item.handle}
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
+                  onClick={() => insertMention(item.handle)}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors scroll-my-1',
+                    selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
+                  )}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-mono text-violet-300">{item.handle}</span>
+                    <span className="text-foreground/90">{item.label}</span>
+                  </span>
+                  <Badge variant="secondary" className="text-[9px]">
+                    {item.sub}
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -171,37 +203,42 @@ export function Composer({
         <div
           role="listbox"
           aria-label="Slash commands"
-          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
+          className="absolute bottom-full left-3 right-3 mb-1.5 flex flex-col overflow-hidden rounded-lg border border-border bg-popover shadow-xl z-20"
         >
-          <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="shrink-0 flex items-center justify-between border-b border-border/60 bg-panel/90 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             <span>Slash commands &amp; skills</span>
             <span className="font-mono text-[9.5px] font-normal lowercase opacity-75">↑↓ · enter/tab · esc</span>
           </div>
-          {slashCandidates.map((item, idx) => {
-            const selected = idx === clampedIndex;
-            return (
-              <button
-                key={item.command}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
-                onClick={() => insertSlash(item.command)}
-                className={cn(
-                  'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors',
-                  selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
-                )}
-              >
-                <div className="min-w-0">
-                  <span className="font-mono text-sky-300 font-medium">{item.command}</span>
-                  <span className="ml-2 text-[11px] text-muted-foreground">{item.description}</span>
-                </div>
-                <Badge variant="outline" className="shrink-0 text-[9px]">
-                  {item.category}
-                </Badge>
-              </button>
-            );
-          })}
+          <div className="max-h-52 overflow-y-auto p-1">
+            {slashCandidates.map((item, idx) => {
+              const selected = idx === clampedIndex;
+              return (
+                <button
+                  key={item.command}
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
+                  onClick={() => insertSlash(item.command)}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors scroll-my-1',
+                    selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
+                  )}
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono text-sky-300 font-medium">{item.command}</span>
+                    <span className="ml-2 text-[11px] text-muted-foreground">{item.description}</span>
+                  </div>
+                  <Badge variant="outline" className="shrink-0 text-[9px]">
+                    {item.category}
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -259,45 +296,48 @@ export function Composer({
                 e.target.value = '';
               }}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title="Attach file or screenshot"
-              aria-label="Attach file"
-              disabled={disabled}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Paperclip className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title="Mention bot (@)"
-              aria-label="Insert mention"
-              disabled={disabled}
-              onClick={() => {
-                dispatch({ type: 'append_mention_trigger' });
-                textareaRef.current?.focus();
-              }}
-            >
-              <AtSign className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title="Slash command (/)"
-              aria-label="Insert slash command"
-              disabled={disabled}
-              onClick={() => {
-                dispatch({ type: 'set_slash_trigger' });
-                textareaRef.current?.focus();
-              }}
-            >
-              <Slash className="h-3.5 w-3.5" />
-            </Button>
+            <HintTooltip label="Attach file or screenshot" side="top">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Attach file"
+                disabled={disabled}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+              </Button>
+            </HintTooltip>
+            <HintTooltip label="Mention bot (@)" side="top">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Insert mention"
+                disabled={disabled}
+                onClick={() => {
+                  dispatch({ type: 'append_mention_trigger' });
+                  textareaRef.current?.focus();
+                }}
+              >
+                <AtSign className="h-3.5 w-3.5" />
+              </Button>
+            </HintTooltip>
+            <HintTooltip label="Slash command (/)" side="top">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Insert slash command"
+                disabled={disabled}
+                onClick={() => {
+                  dispatch({ type: 'set_slash_trigger' });
+                  textareaRef.current?.focus();
+                }}
+              >
+                <Slash className="h-3.5 w-3.5" />
+              </Button>
+            </HintTooltip>
           </div>
 
           <div className="flex items-center gap-2">

@@ -298,23 +298,25 @@ func (s chatStore) ListMessages(ctx context.Context, conversationID string, afte
 	return s.hydrateMessageAttachments(ctx, msgs)
 }
 
-func (s chatStore) ListRecentMessages(ctx context.Context, conversationID string, limit int) ([]chat.Message, error) {
+func (s chatStore) ListMessagesBefore(ctx context.Context, conversationID string, beforeSeq int64, limit int) ([]chat.Message, error) {
 	if limit <= 0 {
 		limit = 200
 	}
 	t := table.ChatMessages
+	cond := t.ConversationID.EQ(jet.String(strings.TrimSpace(conversationID)))
+	if beforeSeq > 0 {
+		cond = cond.AND(t.Sequence.LT(jet.Int(beforeSeq)))
+	}
 	stmt := jet.SELECT(
 		t.ID, t.ConversationID, t.Sequence, t.AuthorKind, t.AuthorID, t.Content,
 		t.MentionsJSON, t.TargetBotsJSON, t.SlashCommand, t.HopDepth,
 		t.SessionID, t.RunID, t.CollapsibleJSON, t.RedactionPolicyVersion, t.CreatedAt,
-	).FROM(t).WHERE(
-		t.ConversationID.EQ(jet.String(strings.TrimSpace(conversationID))),
-	).ORDER_BY(t.Sequence.DESC()).LIMIT(int64(limit))
+	).FROM(t).WHERE(cond).ORDER_BY(t.Sequence.DESC()).LIMIT(int64(limit))
 
 	query, args := stmt.Sql()
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list recent chat messages: %w", err)
+		return nil, fmt.Errorf("list chat messages before seq: %w", err)
 	}
 	defer rows.Close()
 
@@ -327,7 +329,7 @@ func (s chatStore) ListRecentMessages(ctx context.Context, conversationID string
 		msgs = append(msgs, m)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate recent chat messages: %w", err)
+		return nil, fmt.Errorf("iterate chat messages before seq: %w", err)
 	}
 	if len(msgs) == 0 {
 		return nil, nil
@@ -337,6 +339,10 @@ func (s chatStore) ListRecentMessages(ctx context.Context, conversationID string
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
 	return s.hydrateMessageAttachments(ctx, msgs)
+}
+
+func (s chatStore) ListRecentMessages(ctx context.Context, conversationID string, limit int) ([]chat.Message, error) {
+	return s.ListMessagesBefore(ctx, conversationID, 0, limit)
 }
 
 func (s chatStore) hydrateMessageAttachments(ctx context.Context, msgs []chat.Message) ([]chat.Message, error) {

@@ -15,6 +15,7 @@ import (
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
@@ -61,6 +62,9 @@ var ErrWorkbenchUnavailable = errors.New("workbench service is not configured")
 
 // ErrTerminalsUnavailable reports that the daemon has no configured PTY terminal service.
 var ErrTerminalsUnavailable = errors.New("terminal service is not configured")
+
+// ErrLSPUnavailable reports that the daemon has no configured LSP bridge service.
+var ErrLSPUnavailable = errors.New("lsp service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -136,6 +140,7 @@ type ChatService interface {
 	OpenGlobalHomeChat(ctx context.Context, rawBotID string) (domainchat.Conversation, error)
 	GetConversation(ctx context.Context, conversationID string) (domainchat.Conversation, error)
 	ListMessages(ctx context.Context, conversationID string, afterSeq int64, limit int) ([]domainchat.Message, error)
+	ListMessagesPage(ctx context.Context, conversationID string, beforeSeq int64, limit int) ([]domainchat.Message, bool, error)
 	ListGlobalHomeConversations(ctx context.Context) ([]domainchat.Conversation, error)
 	GetThreadSettings(ctx context.Context, projectID, threadID string) (domainchat.ThreadSettings, error)
 	UpdateThreadSettings(ctx context.Context, req appchat.UpdateThreadSettingsRequest) (domainchat.ThreadSettings, error)
@@ -204,6 +209,7 @@ type Config struct {
 	Threads         ThreadsService
 	Workbench       *appworkspace.Workbench
 	Terminals       *appterminal.Service
+	LSP             *applsp.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -225,6 +231,7 @@ type Service struct {
 	threads         ThreadsService
 	workbench       *appworkspace.Workbench
 	terminals       *appterminal.Service
+	lsp             *applsp.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -299,6 +306,7 @@ func New(cfg Config) (*Service, error) {
 		threads:         cfg.Threads,
 		workbench:       cfg.Workbench,
 		terminals:       cfg.Terminals,
+		lsp:             cfg.LSP,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -454,6 +462,24 @@ func (s *Service) Terminals() *appterminal.Service {
 func (s *Service) SetTerminals(t *appterminal.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.terminals = t
+		return nil
+	})
+}
+
+// LSP returns the daemon's optional Go LSP bridge service.
+func (s *Service) LSP() *applsp.Service {
+	var l *applsp.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		l = s.lsp
+		return nil
+	})
+	return l
+}
+
+// SetLSP attaches or replaces the Go LSP bridge service during initialization.
+func (s *Service) SetLSP(l *applsp.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.lsp = l
 		return nil
 	})
 }
@@ -713,9 +739,14 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		terminalsDrainErr = t.Shutdown(shutdownCtx)
 	}
 
+	var lspDrainErr error
+	if l := s.LSP(); l != nil {
+		lspDrainErr = l.Shutdown(shutdownCtx)
+	}
+
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {

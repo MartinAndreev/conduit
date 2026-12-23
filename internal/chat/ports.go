@@ -26,6 +26,7 @@ type Store interface {
 
 	AppendMessage(ctx context.Context, msg Message, attachmentIDs []string) (Message, error)
 	ListMessages(ctx context.Context, conversationID string, afterSeq int64, limit int) ([]Message, error)
+	ListMessagesBefore(ctx context.Context, conversationID string, beforeSeq int64, limit int) ([]Message, error)
 	ListRecentMessages(ctx context.Context, conversationID string, limit int) ([]Message, error)
 	LatestMessageSequence(ctx context.Context, conversationID string) (int64, error)
 

@@ -257,6 +257,42 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
+	limit := 200
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	rawBefore := strings.TrimSpace(r.URL.Query().Get("before_seq"))
+	rawTail := strings.TrimSpace(r.URL.Query().Get("tail"))
+	if rawBefore != "" || rawTail == "1" || strings.EqualFold(rawTail, "true") {
+		var beforeSeq int64
+		if rawBefore != "" {
+			parsed, err := strconv.ParseInt(rawBefore, 10, 64)
+			if err != nil || parsed < 0 {
+				writeError(w, http.StatusBadRequest, "invalid_request", "before_seq must be a non-negative integer")
+				return
+			}
+			beforeSeq = parsed
+		}
+		msgs, hasMore, err := c.ListMessagesPage(r.Context(), r.PathValue("conversationId"), beforeSeq, limit)
+		if err != nil {
+			writeChatError(w, err)
+			return
+		}
+		var oldestSeq int64
+		if len(msgs) > 0 {
+			oldestSeq = msgs[0].Sequence
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"messages":   msgs,
+			"has_more":   hasMore,
+			"oldest_seq": oldestSeq,
+		})
+		return
+	}
+
 	var afterSeq int64
 	if raw := strings.TrimSpace(r.URL.Query().Get("after_seq")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
@@ -265,12 +301,6 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		afterSeq = parsed
-	}
-	limit := 200
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			limit = parsed
-		}
 	}
 	msgs, err := c.ListMessages(r.Context(), r.PathValue("conversationId"), afterSeq, limit)
 	if err != nil {

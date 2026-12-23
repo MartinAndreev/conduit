@@ -8,11 +8,27 @@ import { skillsCatalogReducer } from '@/features/skills';
 import { usagePopoverReducer, formatResetCountdown } from '@/features/usage';
 import { DEFAULT_LOCAL_PREFS, settingsReducer } from '@/features/settings';
 import { initialTerminalTabsUIState, terminalTabsReducer } from '@/features/terminal';
+import { codeEditorReducer, initialCodeEditorState } from '@/features/editor';
 import { mockBots } from '@/shared/test/mock-data';
 
 describe('Workbench pure reducers', () => {
   it('handles workbench navigation transitions and resets file/diff paths on thread change', () => {
     let state = workbenchNavReducer(initialWorkbenchNavState, { type: 'select_file', path: 'README.md' });
+    state = workbenchNavReducer(state, { type: 'select_file', path: 'cmd/conduit/main.go' });
+    state = workbenchNavReducer(state, { type: 'select_file', path: 'README.md' });
+    expect(state.openFileTabs).toEqual(['README.md', 'cmd/conduit/main.go']);
+    expect(state.selectedFilePath).toBe('README.md');
+
+    // Closing active tab selects adjacent tab
+    state = workbenchNavReducer(state, { type: 'close_file_tab', path: 'README.md' });
+    expect(state.openFileTabs).toEqual(['cmd/conduit/main.go']);
+    expect(state.selectedFilePath).toBe('cmd/conduit/main.go');
+
+    // Close other tabs keeps only target
+    state = workbenchNavReducer(state, { type: 'select_file', path: 'go.mod' });
+    state = workbenchNavReducer(state, { type: 'close_other_tabs', keepPath: 'go.mod' });
+    expect(state.openFileTabs).toEqual(['go.mod']);
+
     state = workbenchNavReducer(state, {
       type: 'select_thread',
       projectId: 'proj_1',
@@ -20,6 +36,7 @@ describe('Workbench pure reducers', () => {
       worktreeId: 'wt_1',
     });
     expect(state.selectedFilePath).toBeUndefined();
+    expect(state.openFileTabs).toEqual([]);
     expect(state.activeSelection).toEqual({
       kind: 'thread',
       projectId: 'proj_1',
@@ -116,5 +133,41 @@ describe('Workbench pure reducers', () => {
     expect(termState.renameDraft).toBe('dev-server');
     termState = terminalTabsReducer(termState, { type: 'mark_scope_autocreated', scopeKey: 'p1:t1:w1' });
     expect(termState.autoCreatedScopes['p1:t1:w1']).toBe(true);
+
+    let edState = codeEditorReducer(initialCodeEditorState, {
+      type: 'load_file',
+      path: 'main.go',
+      content: 'package main\n',
+    });
+    expect(edState.dirty).toBe(false);
+    edState = codeEditorReducer(edState, { type: 'set_draft', content: 'package main\nfunc main() {}\n' });
+    expect(edState.dirty).toBe(true);
+    edState = codeEditorReducer(edState, { type: 'mark_saved', content: 'package main\nfunc main() {}\n' });
+    expect(edState.dirty).toBe(false);
+    edState = codeEditorReducer(edState, {
+      type: 'set_lsp_sync',
+      available: true,
+      serverName: 'Go (gopls)',
+      reason: '',
+      diagnostics: [
+        { range: { start: { line: 1, character: 0 }, end: { line: 1, character: 4 } }, severity: 1, message: 'undefined' },
+      ],
+    });
+    expect(edState.diagnostics).toHaveLength(1);
+    expect(edState.lspServerName).toBe('Go (gopls)');
+
+    // Preserves unsaved draft across tab switches & evicts on tab close
+    edState = codeEditorReducer(edState, { type: 'set_draft', content: 'package main\n// unsaved edit\n' });
+    edState = codeEditorReducer(edState, { type: 'load_file', path: 'other.go', content: 'package other\n' });
+    expect(edState.filePath).toBe('other.go');
+    expect(edState.dirty).toBe(false);
+    expect(edState.buffersByPath['main.go']?.dirty).toBe(true);
+
+    edState = codeEditorReducer(edState, { type: 'load_file', path: 'main.go', content: 'package main\n' });
+    expect(edState.draft).toBe('package main\n// unsaved edit\n');
+    expect(edState.dirty).toBe(true);
+
+    edState = codeEditorReducer(edState, { type: 'evict_buffer', path: 'main.go' });
+    expect(edState.buffersByPath['main.go']).toBeUndefined();
   });
 });
