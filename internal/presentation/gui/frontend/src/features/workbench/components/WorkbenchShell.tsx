@@ -118,7 +118,12 @@ export interface WorkbenchShellProps {
   onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
   chatMode: 'group' | 'thread_dm';
   activeDMBotId?: string;
-  onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
+  activeSubChatId?: string;
+  onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string, subChatId?: string) => void;
+  onCreateSubChat?: (
+    title: string,
+    botIds: string[],
+  ) => Promise<{ id: string; title: string; botIds: string[] } | void> | void;
   messages: ChatMessageDTO[];
   activeBots?: ActiveBotTurn[];
   chatError?: string | null;
@@ -601,8 +606,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     <ChatPanel
                       mode={props.chatMode}
                       projectId={GLOBAL_GROUP_PROJECT_ID}
+                      threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
                       projectName="Global Group Chat"
                       activeDMBotId={props.activeDMBotId}
+                      activeSubChatId={props.activeSubChatId}
                       onSelectMode={props.onSelectChatMode}
                       messages={props.messages}
                       activeBots={props.activeBots}
@@ -618,6 +625,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       slashCommands={props.slashCommands}
                       threadSettings={props.threadSettings}
                       onUpdateThreadSettings={props.onUpdateThreadSettings}
+                      onCreateSubChat={props.onCreateSubChat}
                       pendingAttachments={props.pendingAttachments}
                       onAttachFile={props.onAttachFile}
                       onRemoveAttachment={props.onRemoveAttachment}
@@ -635,8 +643,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       <ChatPanel
                         mode={props.chatMode}
                         projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
                         projectName={activeProject?.name}
                         activeDMBotId={props.activeDMBotId}
+                        activeSubChatId={props.activeSubChatId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
@@ -657,6 +667,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         threadSettings={props.threadSettings}
                         onUpdateThreadSettings={props.onUpdateThreadSettings}
                         onToggleBotInProject={props.onToggleBotInProject}
+                        onCreateSubChat={props.onCreateSubChat}
                         pendingAttachments={props.pendingAttachments}
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}
@@ -742,8 +753,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       <ChatPanel
                         mode={props.chatMode}
                         projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
                         projectName={activeProject?.name}
                         activeDMBotId={props.activeDMBotId}
+                        activeSubChatId={props.activeSubChatId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
@@ -764,6 +777,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         threadSettings={props.threadSettings}
                         onUpdateThreadSettings={props.onUpdateThreadSettings}
                         onToggleBotInProject={props.onToggleBotInProject}
+                        onCreateSubChat={props.onCreateSubChat}
                         pendingAttachments={props.pendingAttachments}
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}

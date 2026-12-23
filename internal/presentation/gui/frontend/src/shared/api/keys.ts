@@ -14,8 +14,15 @@ export const daemonKeys = {
   notifications: () => [...daemonKeys.all, 'notifications'] as const,
   quota: (window: 'day' | 'month') => [...daemonKeys.all, 'quota', window] as const,
   harnessesCatalog: () => [...daemonKeys.all, 'harnesses-catalog'] as const,
-  threadContext: (projectId: string, threadId: string, worktreeId: string | undefined, chatMode: string, dmBotId?: string) =>
-    [...daemonKeys.all, 'thread-context', projectId, threadId, worktreeId ?? '', chatMode, dmBotId ?? ''] as const,
+  threadContext: (
+    projectId: string,
+    threadId: string,
+    worktreeId: string | undefined,
+    chatMode: string,
+    dmBotId?: string,
+    subChatId?: string,
+  ) =>
+    [...daemonKeys.all, 'thread-context', projectId, threadId, worktreeId ?? '', chatMode, dmBotId ?? '', subChatId ?? ''] as const,
   fileContent: (projectId: string, worktreeId: string | undefined, path: string) =>
     [...daemonKeys.all, 'file-content', projectId, worktreeId ?? '', path] as const,
   fileDiff: (projectId: string, worktreeId: string | undefined, path: string) =>

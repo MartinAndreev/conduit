@@ -914,3 +914,65 @@ func TestAsyncSendEmitsFailureOnEarlyWorktreeErrorAndContinuesSiblingHops(t *tes
 		t.Fatalf("expected @architect completion and @reviewer mention hop despite @coder failure, got %+v", completedEvents)
 	}
 }
+
+type recordingWorktreeAllocator struct {
+	mu              sync.Mutex
+	allocatedThread string
+}
+
+func (r *recordingWorktreeAllocator) AllocateForBotTurn(_ context.Context, _, threadID, _ string, _ domainmcp.Role, _ bool, _ int, _ string) (appchat.WorktreeTurnLease, bool, error) {
+	r.mu.Lock()
+	r.allocatedThread = threadID
+	r.mu.Unlock()
+	return appchat.WorktreeTurnLease{WorktreeID: "wt-parent", WorkspaceDir: "/tmp/wt-parent"}, true, nil
+}
+
+func TestSubChatSharesParentWorktreeWithIsolatedMembers(t *testing.T) {
+	ctx := context.Background()
+	var repliedBots []bots.BotID
+	h := newTestHarness(t, func(_ context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		repliedBots = append(repliedBots, req.Bot.ID)
+		return appchat.BotTurnResult{ReplyText: "Sub-chat reply from " + string(req.Bot.ID)}, nil
+	})
+	rec := &recordingWorktreeAllocator{}
+	h.chatSvc.Worktrees = rec
+
+	subThreadID := "thr-parent__sub__tab1"
+	addrAll := domain.DefaultAddressAll
+	if _, err := h.chatSvc.UpdateThreadSettings(ctx, appchat.UpdateThreadSettingsRequest{
+		ProjectID:         "proj-1",
+		ThreadID:          subThreadID,
+		ActiveBots:        []bots.BotID{"architect", "reviewer"},
+		ReplaceActiveBots: true,
+		DefaultAddressing: &addrAll,
+	}); err != nil {
+		t.Fatalf("UpdateThreadSettings: %v", err)
+	}
+
+	subConv, err := h.chatSvc.OpenGroupChat(ctx, "proj-1", subThreadID)
+	if err != nil {
+		t.Fatalf("OpenGroupChat(sub): %v", err)
+	}
+	parentConv, err := h.chatSvc.OpenGroupChat(ctx, "proj-1", "thr-parent")
+	if err != nil {
+		t.Fatalf("OpenGroupChat(parent): %v", err)
+	}
+	if subConv.ID == parentConv.ID {
+		t.Fatalf("expected isolated sub-chat conversation ID, got same %s", subConv.ID)
+	}
+
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: subConv.ID,
+		AuthorID:       "martin",
+		Content:        "Review this design together",
+	}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+
+	if rec.allocatedThread != "thr-parent" {
+		t.Fatalf("expected worktree allocated for parent thread thr-parent, got %q", rec.allocatedThread)
+	}
+	if len(repliedBots) != 2 {
+		t.Fatalf("expected only the 2 sub-chat bots to reply, got %v", repliedBots)
+	}
+}

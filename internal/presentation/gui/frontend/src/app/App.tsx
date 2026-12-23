@@ -49,6 +49,7 @@ export function App() {
     nav.activeDMBotId,
     nav.selectedFilePath,
     nav.selectedDiffPath,
+    nav.activeSubChatId,
   );
   const botHome = useBotHomeContextQuery(
     client,
@@ -91,6 +92,11 @@ export function App() {
 
   const activeThreadSelection = nav.activeSelection.kind === 'thread' ? nav.activeSelection : null;
   const activeBotSelection = nav.activeSelection.kind === 'bot' ? nav.activeSelection : null;
+  const effectiveChatThreadId = activeThreadSelection
+    ? nav.chatMode === 'group' && nav.activeSubChatId
+      ? `${activeThreadSelection.threadId}__sub__${nav.activeSubChatId}`
+      : activeThreadSelection.threadId
+    : '';
   const sendMutationError =
     mutations.sendMessage.error instanceof Error ? mutations.sendMessage.error.message : null;
   const threadChatError =
@@ -175,7 +181,30 @@ export function App() {
         }}
         chatMode={nav.chatMode}
         activeDMBotId={nav.activeDMBotId}
-        onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
+        activeSubChatId={nav.activeSubChatId}
+        onSelectChatMode={(mode, botId, subChatId) =>
+          dispatch({ type: 'select_chat_mode', mode, botId, subChatId })
+        }
+        onCreateSubChat={
+          client && activeThreadSelection?.projectId && activeThreadSelection?.threadId
+            ? async (title, botIds) => {
+                const subId = `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+                const scopedThreadId = `${activeThreadSelection.threadId}__sub__${subId}`;
+                await client.commands.openGroupChat(activeThreadSelection.projectId, scopedThreadId);
+                await mutations.updateThreadSettings.mutateAsync({
+                  projectId: activeThreadSelection.projectId,
+                  threadId: scopedThreadId,
+                  payload: {
+                    active_bots: botIds,
+                    replace_active_bots: true,
+                    default_addressing: 'all',
+                  },
+                });
+                dispatch({ type: 'select_chat_mode', mode: 'group', subChatId: subId });
+                return { id: subId, title, botIds };
+              }
+            : undefined
+        }
         messages={threadCtx.messages}
         activeBots={botActivity.getActiveForConversation(threadCtx.conversation?.id)}
         chatError={threadChatError}
@@ -282,26 +311,26 @@ export function App() {
           });
         }}
         onPauseThread={() => {
-          if (client && activeThreadSelection) {
+          if (client && activeThreadSelection && effectiveChatThreadId) {
             mutations.pauseThread.mutate({
               projectId: activeThreadSelection.projectId,
-              threadId: activeThreadSelection.threadId,
+              threadId: effectiveChatThreadId,
             });
           }
         }}
         onResumeThread={() => {
-          if (client && activeThreadSelection) {
+          if (client && activeThreadSelection && effectiveChatThreadId) {
             mutations.resumeThread.mutate({
               projectId: activeThreadSelection.projectId,
-              threadId: activeThreadSelection.threadId,
+              threadId: effectiveChatThreadId,
             });
           }
         }}
         onUpdateThreadSettings={async (payload) => {
-          if (!client || !activeThreadSelection) return;
+          if (!client || !activeThreadSelection || !effectiveChatThreadId) return;
           await mutations.updateThreadSettings.mutateAsync({
             projectId: activeThreadSelection.projectId,
-            threadId: activeThreadSelection.threadId,
+            threadId: effectiveChatThreadId,
             payload,
           });
         }}

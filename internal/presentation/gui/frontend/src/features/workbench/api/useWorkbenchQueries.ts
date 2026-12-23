@@ -158,26 +158,36 @@ export function useThreadContextQuery(
   activeDMBotId: string | undefined,
   selectedFilePath: string | undefined,
   selectedDiffPath: string | undefined,
+  activeSubChatId?: string,
 ) {
   const isThread = selection.kind === 'thread' && Boolean(selection.projectId && selection.threadId);
   const projectId = isThread ? selection.projectId : '';
   const threadId = isThread ? selection.threadId : '';
   const worktreeId = isThread ? selection.worktreeId : undefined;
+  const chatThreadId =
+    chatMode === 'group' && activeSubChatId ? `${threadId}__sub__${activeSubChatId}` : threadId;
 
   const contextQuery = useQuery({
-    queryKey: daemonKeys.threadContext(projectId, threadId, worktreeId, chatMode, activeDMBotId),
+    queryKey: daemonKeys.threadContext(
+      projectId,
+      threadId,
+      worktreeId,
+      chatMode,
+      activeDMBotId,
+      activeSubChatId,
+    ),
     enabled: Boolean(client) && isThread,
     queryFn: async () => {
       const convPromise =
         chatMode === 'thread_dm' && activeDMBotId
           ? client!.commands.openThreadDM(projectId, threadId, activeDMBotId)
-          : client!.commands.openGroupChat(projectId, threadId);
+          : client!.commands.openGroupChat(projectId, chatThreadId);
 
       const isGlobalRoom = projectId === GLOBAL_GROUP_PROJECT_ID;
       if (isGlobalRoom) {
         const [convRes, settingsRes, slashRes] = await Promise.allSettled([
           convPromise,
-          client!.queries.getThreadChatSettings(projectId, threadId),
+          client!.queries.getThreadChatSettings(projectId, chatThreadId),
           client!.queries.listSlashCommands(chatMode, ''),
         ]);
         return {
@@ -198,7 +208,7 @@ export function useThreadContextQuery(
       const [convRes, settingsRes, slashRes, treeRes, chgRes, todoRes, hoRes, memRes, notesRes, verRes, lnkRes] =
         await Promise.allSettled([
           convPromise,
-          client!.queries.getThreadChatSettings(projectId, threadId),
+          client!.queries.getThreadChatSettings(projectId, chatThreadId),
           client!.queries.listSlashCommands(chatMode, projectId),
           client!.queries.listFiles(projectId, worktreeId),
           client!.queries.listChanges(projectId, worktreeId),

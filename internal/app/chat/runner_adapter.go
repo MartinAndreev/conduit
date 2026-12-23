@@ -115,7 +115,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		Parts:              parts,
 		Memory:             appexec.MemoryOptions{Mode: memMode},
 		BaseCommit:         req.BaseCommit,
-		ThreadID:           req.Conversation.ThreadID,
+		ThreadID:           baseThreadID(req.Conversation.ThreadID),
 		WorktreeID:         req.WorktreeID,
 		BotID:              string(req.Bot.ID),
 		Role:               req.Bot.Role,

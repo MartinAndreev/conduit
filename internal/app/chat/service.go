@@ -40,7 +40,20 @@ const (
 	EventChatGlobalResumed   = "chat.global_resumed"
 	EventChatCompacted       = "chat.compacted"
 	EventChatSettingsUpdated = "chat.settings_updated"
+
+	// subChatThreadSeparator namespaces in-thread multi-bot sub-chat tabs
+	// ("<parentThreadID>__sub__<tabID>") so each sub-chat gets its own
+	// isolated conversation and member list while sharing the parent thread's
+	// worktree, files, TODOs, notes, and handovers.
+	subChatThreadSeparator = "__sub__"
 )
+
+func baseThreadID(threadID string) string {
+	if base, _, ok := strings.Cut(strings.TrimSpace(threadID), subChatThreadSeparator); ok && strings.TrimSpace(base) != "" {
+		return base
+	}
+	return strings.TrimSpace(threadID)
+}
 
 // Service exposes Conduit's group chat, 2-mode Private DM, loop-guard,
 // attachment, compaction, and slash-command application procedures.
@@ -1711,7 +1724,7 @@ func (s *Service) executeSingleBotTurn(
 		wtLease, allocated, werr := s.Worktrees.AllocateForBotTurn(
 			ctx,
 			conv.ProjectID,
-			conv.ThreadID,
+			baseThreadID(conv.ThreadID),
 			string(botProfile.ID),
 			botProfile.Role,
 			botProfile.WorkspaceWritable,
