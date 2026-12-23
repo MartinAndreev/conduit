@@ -159,40 +159,42 @@ export function Composer({
         <div
           role="listbox"
           aria-label="Mention suggestions"
-          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-52 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
+          className="absolute bottom-full left-3 right-3 mb-1.5 flex flex-col overflow-hidden rounded-lg border border-border bg-popover shadow-xl z-20"
         >
-          <div className="sticky top-0 z-10 flex items-center justify-between bg-popover px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="shrink-0 flex items-center justify-between border-b border-border/60 bg-panel/90 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             <span>Mention bot or group</span>
             <span className="font-mono text-[9.5px] font-normal lowercase opacity-75">↑↓ · enter/tab · esc</span>
           </div>
-          {mentionCandidates.map((item, idx) => {
-            const selected = idx === clampedIndex;
-            return (
-              <button
-                key={item.handle}
-                ref={(el) => {
-                  optionRefs.current[idx] = el;
-                }}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
-                onClick={() => insertMention(item.handle)}
-                className={cn(
-                  'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors scroll-mt-7 scroll-mb-1',
-                  selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
-                )}
-              >
-                <span className="flex items-center gap-1.5">
-                  <span className="font-mono text-violet-300">{item.handle}</span>
-                  <span className="text-foreground/90">{item.label}</span>
-                </span>
-                <Badge variant="secondary" className="text-[9px]">
-                  {item.sub}
-                </Badge>
-              </button>
-            );
-          })}
+          <div className="max-h-48 overflow-y-auto p-1">
+            {mentionCandidates.map((item, idx) => {
+              const selected = idx === clampedIndex;
+              return (
+                <button
+                  key={item.handle}
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
+                  onClick={() => insertMention(item.handle)}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors scroll-my-1',
+                    selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
+                  )}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-mono text-violet-300">{item.handle}</span>
+                    <span className="text-foreground/90">{item.label}</span>
+                  </span>
+                  <Badge variant="secondary" className="text-[9px]">
+                    {item.sub}
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -201,40 +203,42 @@ export function Composer({
         <div
           role="listbox"
           aria-label="Slash commands"
-          className="absolute bottom-full left-3 right-3 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl z-20"
+          className="absolute bottom-full left-3 right-3 mb-1.5 flex flex-col overflow-hidden rounded-lg border border-border bg-popover shadow-xl z-20"
         >
-          <div className="sticky top-0 z-10 flex items-center justify-between bg-popover px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="shrink-0 flex items-center justify-between border-b border-border/60 bg-panel/90 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             <span>Slash commands &amp; skills</span>
             <span className="font-mono text-[9.5px] font-normal lowercase opacity-75">↑↓ · enter/tab · esc</span>
           </div>
-          {slashCandidates.map((item, idx) => {
-            const selected = idx === clampedIndex;
-            return (
-              <button
-                key={item.command}
-                ref={(el) => {
-                  optionRefs.current[idx] = el;
-                }}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
-                onClick={() => insertSlash(item.command)}
-                className={cn(
-                  'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors scroll-mt-7 scroll-mb-1',
-                  selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
-                )}
-              >
-                <div className="min-w-0">
-                  <span className="font-mono text-sky-300 font-medium">{item.command}</span>
-                  <span className="ml-2 text-[11px] text-muted-foreground">{item.description}</span>
-                </div>
-                <Badge variant="outline" className="shrink-0 text-[9px]">
-                  {item.category}
-                </Badge>
-              </button>
-            );
-          })}
+          <div className="max-h-52 overflow-y-auto p-1">
+            {slashCandidates.map((item, idx) => {
+              const selected = idx === clampedIndex;
+              return (
+                <button
+                  key={item.command}
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseEnter={() => dispatch({ type: 'set_active_index', index: idx })}
+                  onClick={() => insertSlash(item.command)}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs cursor-pointer transition-colors scroll-my-1',
+                    selected ? 'bg-accent text-foreground' : 'hover:bg-accent/60',
+                  )}
+                >
+                  <div className="min-w-0">
+                    <span className="font-mono text-sky-300 font-medium">{item.command}</span>
+                    <span className="ml-2 text-[11px] text-muted-foreground">{item.description}</span>
+                  </div>
+                  <Badge variant="outline" className="shrink-0 text-[9px]">
+                    {item.category}
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
