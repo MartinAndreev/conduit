@@ -482,8 +482,8 @@ export function SettingsView({
                           </div>
                         </div>
                       </div>
-                      <Badge variant="outline" className="text-[10px]">
-                        {h.supports_read_only ? 'Read-only capable' : 'Write/approval'}
+                      <Badge variant="outline" className="text-[10px] shrink-0 whitespace-nowrap">
+                        {h.supports_read_only ? 'Read-only + Write' : 'Write / Approval'}
                       </Badge>
                     </div>
                   ))}
