@@ -134,14 +134,24 @@ export function ChatMembersPopover({
         )}
       >
         {activeBotList.length > 0 ? (
-          <span className="flex items-center -space-x-1.5">
+          <span className="flex items-center gap-1">
             {activeBotList.slice(0, 4).map((b) => (
-              <span key={b.id} className="ring-1 ring-panel rounded-md">
-                <Avatar label={b.avatar || b.name} src={b.avatar_image || undefined} size="xs" />
+              <span
+                key={b.id}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-panel ring-1 ring-border/80"
+                title={b.name}
+              >
+                {b.avatar_image ? (
+                  <img src={b.avatar_image} alt={b.name} className="h-full w-full object-cover" />
+                ) : (
+                  <span className="text-[9px] font-semibold text-violet-200 leading-none">
+                    {(b.avatar || b.name).slice(0, 2).toUpperCase()}
+                  </span>
+                )}
               </span>
             ))}
             {activeBotList.length > 4 && (
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-border bg-panel px-1 text-[9px] font-mono text-muted-foreground">
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent/80 px-1 text-[9.5px] font-mono text-muted-foreground">
                 +{activeBotList.length - 4}
               </span>
             )}
