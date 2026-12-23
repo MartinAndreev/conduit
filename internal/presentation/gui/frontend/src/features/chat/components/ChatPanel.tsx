@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   ChevronRight,
+  Globe,
   Loader2,
   Lock,
-  Paperclip,
   Pause,
+  PenLine,
   Play,
   ShieldCheck,
+  Sparkles,
   Users,
   Wrench,
   X,
@@ -19,6 +22,13 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { Composer, type PendingAttachment } from './Composer';
+import { ActivityTraceGroup } from './ActivityTraceGroup';
+import { AttachmentList } from './AttachmentList';
+import { ChatMarkdown } from './ChatMarkdown';
+import { hasVisualDirective } from '../lib/visualShell';
+import { splitBrowserContext } from '../lib/parseBrowserContext';
+import type { ActiveBotTurn } from '../hooks/useBotTurnActivity';
+import type { DaemonTransport } from '@/shared/api/http';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type {
@@ -52,6 +62,10 @@ export interface ChatPanelProps {
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
   onDismissCard?: (approvalId: string) => void;
+  activeBots?: ActiveBotTurn[];
+  transport?: DaemonTransport | null;
+  errorBanner?: string | null;
+  onDismissError?: () => void;
   sending?: boolean;
   locale: Locale;
 }
@@ -65,7 +79,8 @@ const BOT_ACCENTS: Record<string, string> = {
 
 type TimelineRow =
   | { kind: 'message'; key: string; msg: ChatMessageDTO }
-  | { kind: 'approval'; key: string; card: ApprovalCardDTO };
+  | { kind: 'approval'; key: string; card: ApprovalCardDTO }
+  | { kind: 'bot_activity'; key: string; turn: ActiveBotTurn };
 
 export function ChatPanel({
   mode,
@@ -88,10 +103,15 @@ export function ChatPanel({
   onResumeThread,
   onApproveCard,
   onDismissCard,
+  activeBots = [],
+  transport = null,
+  errorBanner = null,
+  onDismissError,
   sending = false,
   locale,
 }: ChatPanelProps) {
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const prependAnchorRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
@@ -106,6 +126,14 @@ export function ChatPanel({
     [approvals],
   );
 
+  // Tick every second while any bot is active so the live activity bubble shows elapsed time.
+  useEffect(() => {
+    if (activeBots.length === 0) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeBots.length]);
+
   const rows = useMemo<TimelineRow[]>(() => {
     const out: TimelineRow[] = messages.map((msg) => ({
       kind: 'message',
@@ -115,8 +143,21 @@ export function ChatPanel({
     for (const card of pendingApprovals) {
       out.push({ kind: 'approval', key: `apr:${card.id}`, card });
     }
+    for (const turn of activeBots) {
+      // Defensive guard: hide stale activity bubble if a reply from this bot
+      // already arrived after turn.startedAt.
+      const alreadyReplied = messages.some(
+        (m) =>
+          m.author_kind === 'bot' &&
+          m.author_id === turn.botId &&
+          Date.parse(m.created_at) >= turn.startedAt - 2000,
+      );
+      if (!alreadyReplied) {
+        out.push({ kind: 'bot_activity', key: `act:${turn.botId}`, turn });
+      }
+    }
     return out;
-  }, [messages, pendingApprovals]);
+  }, [messages, pendingApprovals, activeBots]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -153,10 +194,26 @@ export function ChatPanel({
     }
   }, [hasMoreMessages, loadingOlderMessages, onLoadOlderMessages, triggerLoadOlder]);
 
-  // Preserve scroll position when older messages are prepended, and auto-scroll
-  // to bottom when opening a conversation or receiving new tail messages.
+  // Preserve scroll position when older messages are prepended, and reliably
+  // auto-scroll to the bottom whenever new messages, live bot bubbles, or
+  // asynchronously measured virtual row heights grow the timeline.
   const firstMsgId = messages[0]?.id;
-  const lastMsgId = messages[messages.length - 1]?.id;
+  const lastRowKey = rows[rows.length - 1]?.key;
+  const totalSize = virtualizer.getTotalSize();
+
+  const scrollToBottom = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    if (rows.length > 0) {
+      try {
+        virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+      } catch {
+        // fallback below
+      }
+    }
+    scroller.scrollTop = scroller.scrollHeight;
+  }, [rows.length, virtualizer]);
+
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -173,13 +230,34 @@ export function ChatPanel({
         scroller.scrollTop = prevScrollTop + delta;
       }
       prependAnchorRef.current = null;
-    } else if (lastMsgId !== prevLastIdRef.current && stickToBottomRef.current && rows.length > 0) {
-      scroller.scrollTop = scroller.scrollHeight;
+    } else if (stickToBottomRef.current && rows.length > 0) {
+      scrollToBottom();
+      const raf = window.requestAnimationFrame(() => {
+        if (stickToBottomRef.current && scrollRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      });
+      prevFirstIdRef.current = firstMsgId;
+      prevLastIdRef.current = lastRowKey;
+      return () => window.cancelAnimationFrame(raf);
     }
 
     prevFirstIdRef.current = firstMsgId;
-    prevLastIdRef.current = lastMsgId;
-  }, [firstMsgId, lastMsgId, rows.length]);
+    prevLastIdRef.current = lastRowKey;
+  }, [firstMsgId, lastRowKey, rows.length, totalSize, scrollToBottom]);
+
+  const handleSendFromComposer = useCallback(
+    (content: string) => {
+      stickToBottomRef.current = true;
+      onSendMessage(content);
+      window.requestAnimationFrame(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        }
+      });
+    },
+    [onSendMessage],
+  );
 
   // Reset scroll stickiness when switching chat target/mode.
   useEffect(() => {
@@ -325,6 +403,11 @@ export function ChatPanel({
                       const isHuman = msg.author_kind === 'human';
                       const bot = !isHuman ? botById[msg.author_id] : undefined;
                       const displayName = isHuman ? 'You' : bot?.name ?? `@${msg.author_id}`;
+                      const parsed = isHuman ? splitBrowserContext(msg.content) : null;
+                      const visibleText = parsed ? parsed.note : msg.content;
+                      const browserCtx = parsed?.browserContext ?? null;
+                      const browserCtxKey = `${msg.id}-browser-ctx`;
+                      const browserCtxOpen = Boolean(expandedBlocks[browserCtxKey]);
                       return (
                         <div className="group flex items-start gap-2.5">
                           <Avatar
@@ -346,77 +429,126 @@ export function ChatPanel({
                               </span>
                             </div>
 
-                            {/* Compact, readable message bubble (fits content up to ~68ch / 82%) */}
-                            <div
-                              className={cn(
-                                'inline-block w-fit max-w-[min(68ch,82%)] rounded-xl px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words',
-                                isHuman
-                                  ? 'bg-primary/14 border border-primary/30 text-foreground'
-                                  : 'bg-card border border-border/80 text-foreground/95',
-                              )}
-                            >
-                              {msg.content}
-                            </div>
-
-                            {/* Attachments */}
-                            {msg.attachments && msg.attachments.length > 0 && (
-                              <div className="flex max-w-3xl flex-wrap gap-1.5">
-                                {msg.attachments.map((att) => (
-                                  <span
-                                    key={att.id}
-                                    className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] text-muted-foreground"
-                                  >
-                                    <Paperclip className="h-3 w-3" />
-                                    <span className="text-foreground/90">{att.file_name}</span>
-                                    <span className="font-mono text-[10px]">
-                                      {Math.max(1, Math.round(att.size_bytes / 1024))}KB
-                                    </span>
-                                  </span>
-                                ))}
+                            {/* Compact, readable message bubble (widens automatically for inline visuals & tables) */}
+                            {visibleText && (
+                              <div
+                                className={cn(
+                                  'inline-block rounded-xl px-3 py-2 text-[12.5px] leading-relaxed break-words',
+                                  hasVisualDirective(visibleText) || /\n\|[\s:|-]+\|/.test(visibleText)
+                                    ? 'w-full max-w-[min(920px,94%)]'
+                                    : 'w-fit max-w-[min(68ch,82%)]',
+                                  isHuman
+                                    ? 'bg-primary/14 border border-primary/30 text-foreground'
+                                    : 'bg-card border border-border/80 text-foreground/95',
+                                )}
+                              >
+                                <ChatMarkdown content={visibleText} transport={transport} />
                               </div>
                             )}
 
-                            {/* Collapsible Reasoning / MCP tool calls */}
-                            {msg.collapsible && msg.collapsible.length > 0 && (
-                              <div className="max-w-3xl space-y-1">
-                                {msg.collapsible.map((entry, idx) => {
-                                  const key = `${msg.id}-${idx}`;
-                                  const isOpen = expandedBlocks[key] ?? !entry.collapsed;
-                                  return (
-                                    <div key={key} className="rounded-md border border-border/70 bg-panel/60 text-[11px]">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleBlock(key)}
-                                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1 text-left text-muted-foreground hover:text-foreground cursor-pointer"
-                                      >
-                                        <span className="flex items-center gap-1.5 min-w-0">
-                                          {isOpen ? (
-                                            <ChevronDown className="h-3 w-3 shrink-0" />
-                                          ) : (
-                                            <ChevronRight className="h-3 w-3 shrink-0" />
-                                          )}
-                                          <Wrench className="h-3 w-3 shrink-0 text-violet-400/80" />
-                                          <span className="truncate font-mono text-[11px]">{entry.label}</span>
-                                        </span>
-                                        <span className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
-                                          {entry.duration_ms ? `${(entry.duration_ms / 1000).toFixed(2)}s` : ''}
-                                          {entry.status && (
-                                            <Badge variant={entry.status === 'passed' || entry.status === 'ok' ? 'success' : 'secondary'}>
-                                              {entry.status}
-                                            </Badge>
-                                          )}
-                                        </span>
-                                      </button>
-                                      {isOpen && entry.detail && (
-                                        <pre className="border-t border-border/60 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground overflow-x-auto">
-                                          {entry.detail}
-                                        </pre>
+                            {/* Attachments (inline image thumbnails + lightbox, file chips) + collapsed browser context */}
+                            {((msg.attachments && msg.attachments.length > 0) || browserCtx) && (
+                              <div className="space-y-1.5 max-w-3xl">
+                                {msg.attachments && msg.attachments.length > 0 && (
+                                  <AttachmentList attachments={msg.attachments} transport={transport} />
+                                )}
+                                {browserCtx && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleBlock(browserCtxKey)}
+                                      className="inline-flex items-center gap-1.5 rounded border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:border-primary/45 transition-colors cursor-pointer"
+                                    >
+                                      {browserCtxOpen ? (
+                                        <ChevronDown className="h-3 w-3 text-violet-400" />
+                                      ) : (
+                                        <ChevronRight className="h-3 w-3 text-violet-400" />
                                       )}
-                                    </div>
-                                  );
-                                })}
+                                      <Globe className="h-3 w-3 text-violet-400/90" />
+                                      <span className="text-foreground/90">
+                                        {browserCtx.kind === 'annotation' ? 'Element context' : 'Page context'}
+                                      </span>
+                                      <span className="font-mono text-[10px] text-muted-foreground">
+                                        {browserCtx.host}
+                                      </span>
+                                    </button>
+                                  </div>
+                                )}
+                                {browserCtx && browserCtxOpen && (
+                                  <pre className="rounded-md border border-border/70 bg-panel/70 px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-muted-foreground overflow-x-auto whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+                                    {browserCtx.raw}
+                                  </pre>
+                                )}
                               </div>
                             )}
+
+                            {/* Collapsible Reasoning / MCP tool calls (compact Orca-style group) */}
+                            {msg.collapsible && msg.collapsible.length > 0 && (
+                              <ActivityTraceGroup messageId={msg.id} entries={msg.collapsible} />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : row.kind === 'bot_activity' ? (
+                    (() => {
+                      const turn = row.turn;
+                      const bot = botById[turn.botId];
+                      const displayName = bot?.name ?? `@${turn.botId}`;
+                      const statusLabel =
+                        turn.phase === 'writing'
+                          ? 'Writing'
+                          : turn.phase === 'tool'
+                            ? turn.detail
+                              ? `Using ${turn.detail}`
+                              : 'Running tool'
+                            : 'Thinking';
+                      return (
+                        <div className="flex items-start gap-2.5" role="status" aria-live="polite">
+                          <div className="relative shrink-0">
+                            <Avatar
+                              label={bot?.avatar || turn.botId}
+                              src={bot?.avatar_image || undefined}
+                              accent={BOT_ACCENTS[turn.botId] ?? 'bg-violet-500/20 text-violet-200'}
+                              size="md"
+                              status="online"
+                            />
+                            <span className="pointer-events-none absolute -inset-0.5 rounded-lg ring-1 ring-primary/50 animate-pulse" />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-foreground">{displayName}</span>
+                              {bot?.mapping?.harness && (
+                                <Badge variant="outline" className="text-[9px] font-mono py-0">
+                                  {bot.mapping.harness}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="inline-flex items-center gap-2 rounded-xl border border-primary/30 bg-card/90 px-3 py-2 text-xs text-muted-foreground shadow-sm">
+                              {turn.phase === 'writing' ? (
+                                <PenLine className="h-3.5 w-3.5 text-violet-400 animate-pulse" />
+                              ) : turn.phase === 'tool' ? (
+                                <Wrench className="h-3.5 w-3.5 text-sky-400 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3.5 w-3.5 text-violet-400 animate-pulse" />
+                              )}
+                              <span className="text-foreground/90 font-medium">{statusLabel}</span>
+                              {(() => {
+                                const elapsedSec = Math.max(0, Math.floor((nowTick - turn.startedAt) / 1000));
+                                return elapsedSec >= 2 ? (
+                                  <span className="font-mono text-[10px] text-muted-foreground/80">
+                                    {elapsedSec >= 60
+                                      ? `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s`
+                                      : `${elapsedSec}s`}
+                                  </span>
+                                ) : null;
+                              })()}
+                              <span className="inline-flex items-center gap-0.5 pt-0.5" aria-hidden="true">
+                                <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce [animation-delay:-0.3s]" />
+                                <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce [animation-delay:-0.15s]" />
+                                <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce" />
+                              </span>
+                            </div>
                           </div>
                         </div>
                       );
@@ -459,6 +591,29 @@ export function ChatPanel({
         )}
       </div>
 
+      {/* Surface bot turn / send errors visibly instead of failing silently */}
+      {errorBanner && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-2 border-t border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-[11.5px] text-rose-200"
+        >
+          <span className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-rose-400" />
+            <span className="break-words">{errorBanner}</span>
+          </span>
+          {onDismissError && (
+            <button
+              type="button"
+              onClick={onDismissError}
+              aria-label="Dismiss error"
+              className="rounded p-0.5 text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-100 cursor-pointer shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Rich Composer */}
       <Composer
         bots={bots}
@@ -467,7 +622,7 @@ export function ChatPanel({
         attachments={pendingAttachments}
         onAttachFile={onAttachFile}
         onRemoveAttachment={onRemoveAttachment}
-        onSend={onSendMessage}
+        onSend={handleSendFromComposer}
         sending={sending}
         disabled={isPaused}
         locale={locale}

@@ -1,16 +1,19 @@
 import { useRef } from 'react';
 import {
   Activity,
+  AlertCircle,
   Bell,
   BookOpen,
   Bot,
   Brain,
   Camera,
+  Check,
   ChevronRight,
   Clock,
   FolderGit2,
   Gauge,
   Hourglass,
+  Loader2,
   Lock,
   Moon,
   RotateCcw,
@@ -45,7 +48,7 @@ export interface BotSettingsPanelProps {
   projects: CatalogEntryDTO[];
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
-  onSave: (botId: string, payload: UpsertBotPayload) => void;
+  onSave: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrReset?: (botId: string, isBuiltin: boolean) => void;
   onOpenSoulMemory?: () => void;
   saving?: boolean;
@@ -75,9 +78,11 @@ export function BotSettingsPanel({
     effectiveCatalog,
     activeHarness,
     modelsForHarness,
+    isDirty,
     handleSave,
     handleUploadFile,
   } = useBotSettingsForm(bot, onSave, harnessesCatalog);
+  const isSaving = saving || state.saveStatus === 'saving';
 
   const permissionModes = activeHarness?.permission_modes ?? [
     { id: 'writable', label: 'Workspace write (approval-gated)', writable: true },
@@ -87,8 +92,9 @@ export function BotSettingsPanel({
     permissionModes.find((m) => m.writable === state.workspaceWritable)?.id ?? permissionModes[0]?.id ?? 'writable';
 
   return (
-    <div className="h-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-2xl px-5 py-4 space-y-5">
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="mx-auto max-w-2xl px-5 py-4 pb-6 space-y-5">
         {/* Polished Orca-style Identity Card */}
         <section className="rounded-xl border border-border bg-card p-4 space-y-3.5">
           <div className="flex items-start gap-3.5">
@@ -137,10 +143,6 @@ export function BotSettingsPanel({
                 <Badge variant={bot.is_builtin ? 'secondary' : 'default'} className="shrink-0">
                   {bot.is_builtin ? 'Built-in' : 'Custom'}
                 </Badge>
-                <Button size="sm" onClick={handleSave} disabled={saving} className="h-8 shrink-0">
-                  <Save className="h-3.5 w-3.5" />
-                  <span>Save</span>
-                </Button>
               </div>
 
               {/* Handle: immutable pill for built-in bots; auto-synced & editable for custom bots */}
@@ -629,34 +631,81 @@ export function BotSettingsPanel({
             </div>
           </div>
         </section>
+        </div>
+      </div>
 
-        {/* Danger / Reset Footer */}
-        {onDeleteOrReset && (
-          <div className="flex items-center justify-between pt-1 pb-6">
-            <button
-              type="button"
-              onClick={() => onDeleteOrReset(bot.id, Boolean(bot.is_builtin))}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
-            >
-              {bot.is_builtin ? (
+      {/* Single sticky footer with Reset/Delete, live save status, and Save changes */}
+      <div className="shrink-0 border-t border-border/80 bg-panel/90 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-5 py-2.5">
+          <div>
+            {onDeleteOrReset && (
+              <button
+                type="button"
+                onClick={() => onDeleteOrReset(bot.id, Boolean(bot.is_builtin))}
+                disabled={isSaving}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-400 hover:text-rose-300 disabled:opacity-50 cursor-pointer"
+              >
+                {bot.is_builtin ? (
+                  <>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset built-in bot to defaults</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete bot...</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 min-w-0">
+            {state.saveStatus === 'saving' || saving ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-violet-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Saving changes…</span>
+              </span>
+            ) : state.saveStatus === 'saved' ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                <Check className="h-3.5 w-3.5" />
+                <span>Saved</span>
+              </span>
+            ) : state.saveStatus === 'error' ? (
+              <span
+                title={state.saveError ?? 'Save failed'}
+                className="inline-flex items-center gap-1.5 text-[11px] text-rose-400 max-w-[220px] truncate"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{state.saveError ?? 'Save failed'}</span>
+              </span>
+            ) : isDirty ? (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-300/90">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                <span>Unsaved changes</span>
+              </span>
+            ) : null}
+
+            <Button size="sm" onClick={() => void handleSave()} disabled={isSaving} className="shrink-0">
+              {isSaving ? (
                 <>
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset built-in bot to defaults</span>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Saving…</span>
+                </>
+              ) : state.saveStatus === 'saved' ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Saved</span>
                 </>
               ) : (
                 <>
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Delete bot...</span>
+                  <Save className="h-3.5 w-3.5" />
+                  <span>Save changes</span>
                 </>
               )}
-            </button>
-
-            <Button size="sm" onClick={handleSave} disabled={saving}>
-              <Save className="h-3.5 w-3.5" />
-              <span>Save changes</span>
             </Button>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

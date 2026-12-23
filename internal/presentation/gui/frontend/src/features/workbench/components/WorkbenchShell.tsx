@@ -17,7 +17,7 @@ import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
 import { UsageStatusBar } from '@/features/usage';
-import { ChatPanel, type PendingAttachment } from '@/features/chat';
+import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
 import { InspectorPanel } from '@/features/inspector';
 import { BotHomeView, BotsDirectoryView } from '@/features/bots';
@@ -43,6 +43,7 @@ import type {
   BotGroupDTO,
   BotMemoryDocument,
   BotMemoryRevision,
+  BrowserContextChatPayload,
   CatalogEntryDTO,
   CenterTab,
   ChangesSummaryDTO,
@@ -106,7 +107,7 @@ export interface WorkbenchShellProps {
   onOpenBotsDirectory?: () => void;
   onToggleBotEnabled?: (botId: string, enabled: boolean) => void;
   onToggleAllBuiltins?: (enabled: boolean) => void;
-  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void;
+  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   onCreateBot?: (botId: string, payload: UpsertBotPayload) => void;
   onCreateThread?: (projectId: string) => void;
@@ -114,10 +115,16 @@ export interface WorkbenchShellProps {
   activeDMBotId?: string;
   onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
   messages: ChatMessageDTO[];
+  activeBots?: ActiveBotTurn[];
+  chatError?: string | null;
+  onDismissChatError?: () => void;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
   botHomeMessages?: ChatMessageDTO[];
+  botHomeActiveBots?: ActiveBotTurn[];
+  botHomeChatError?: string | null;
+  onDismissBotHomeChatError?: () => void;
   botHomeHasMoreMessages?: boolean;
   botHomeLoadingOlderMessages?: boolean;
   onLoadOlderBotHomeMessages?: () => void;
@@ -127,6 +134,7 @@ export interface WorkbenchShellProps {
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
   onSendMessage: (content: string) => void;
+  onSendBrowserContext?: (payload: BrowserContextChatPayload) => void | Promise<void>;
   onSendBotHomeMessage?: (content: string) => void;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
@@ -350,6 +358,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             quota={props.quota}
             wsState={wsState}
             wsCursor={props.wsCursor}
+            daemonTransport={props.daemonTransport ?? null}
             initialSection={settingsSection}
             onReconnectWS={props.onReconnectWS}
             onRefreshQuota={props.onRefreshQuota}
@@ -521,10 +530,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       allBots={bots}
                       projects={projects}
                       messages={props.botHomeMessages ?? []}
+                      activeBots={props.botHomeActiveBots}
+                      transport={props.daemonTransport}
+                      chatError={props.botHomeChatError}
+                      onDismissChatError={props.onDismissBotHomeChatError}
                       hasMoreMessages={props.botHomeHasMoreMessages}
                       loadingOlderMessages={props.botHomeLoadingOlderMessages}
                       onLoadOlderMessages={props.onLoadOlderBotHomeMessages}
                       slashCommands={props.slashCommands}
+                      pendingAttachments={props.pendingAttachments}
+                      onAttachFile={props.onAttachFile}
+                      onRemoveAttachment={props.onRemoveAttachment}
                       memoryDoc={props.botMemoryDoc}
                       memoryRevisions={props.botMemoryRevisions}
                       memoryScope={props.botMemoryScope}
@@ -549,6 +565,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        activeBots={props.activeBots}
+                        transport={props.daemonTransport}
+                        errorBanner={props.chatError}
+                        onDismissError={props.onDismissChatError}
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}
@@ -591,6 +611,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           transport={props.daemonTransport}
                           projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
                           threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                          bots={bots}
+                          groups={props.groups}
+                          onSendBrowserContext={props.onSendBrowserContext}
                         />
                       ) : centerTab === 'notes' ? (
                         <NotesEditorView
@@ -645,6 +668,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        activeBots={props.activeBots}
+                        transport={props.daemonTransport}
+                        errorBanner={props.chatError}
+                        onDismissError={props.onDismissChatError}
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}
@@ -718,6 +745,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         transport={props.daemonTransport}
                         projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
                         threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                        bots={bots}
+                        groups={props.groups}
+                        onSendBrowserContext={props.onSendBrowserContext}
                       />
                     )}
                     {centerTab === 'terminal' && (

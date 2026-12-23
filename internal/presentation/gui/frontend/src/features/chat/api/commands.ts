@@ -6,21 +6,21 @@ export function createChatCommands(transport: DaemonTransport) {
     openGroupChat: (projectId: string, threadId: string) =>
       transport.request<ConversationDTO>(
         'POST',
-        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/group`,
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat`,
       ),
     openThreadDM: (projectId: string, threadId: string, botId: string) =>
       transport.request<ConversationDTO>(
         'POST',
-        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/dm/${encodeURIComponent(botId)}`,
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/dm/${encodeURIComponent(botId)}`,
       ),
     sendMessage: (
       conversationId: string,
-      payload: { content: string; attachment_ids?: string[]; author_id?: string },
+      payload: { content: string; attachment_ids?: string[]; author_id?: string; async?: boolean },
     ) =>
       transport.request<{ message: ChatMessageDTO }>(
         'POST',
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
-        payload,
+        { async: true, ...payload },
       ),
     uploadAttachment: (
       conversationId: string,

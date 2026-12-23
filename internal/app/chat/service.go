@@ -22,6 +22,7 @@ import (
 	domain "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/chat/rules"
 	"github.com/MartinAndreev/conduit/internal/id"
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/memory/redaction"
 	"github.com/MartinAndreev/conduit/internal/memory/render"
@@ -31,6 +32,7 @@ import (
 const (
 	EventChatMessageCreated  = "chat.message_created"
 	EventChatBotTurnStarted  = "chat.bot_turn_started"
+	EventChatBotTurnActivity = "chat.bot_turn_activity"
 	EventChatBotTurnComplete = "chat.bot_turn_completed"
 	EventChatThreadPaused    = "chat.thread_paused"
 	EventChatThreadResumed   = "chat.thread_resumed"
@@ -950,6 +952,7 @@ type SendMessageRequest struct {
 	ExplicitTargets []string
 	AttachmentIDs   []string
 	WorkspaceDir    string
+	Async           bool
 	OnEvent         func(botID bots.BotID, ev provider.ProviderEvent)
 }
 
@@ -1164,26 +1167,43 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 		return res, nil
 	}
 
-	// Step 5: Execute targeted bot turns bounded by per-thread & global concurrency limits.
-	botReplies, err := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
-	res.BotMessages = append(res.BotMessages, botReplies...)
-	if err != nil {
-		return res, err
+	if req.Async {
+		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		go func() {
+			defer cancel()
+			botReplies, _ := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
+			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
+				return
+			}
+			_, _, _, _, _ = s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+		}()
+		return res, nil
 	}
 
-	// Step 6: In group chat, process explicit @bot/@group mentions in bot replies
-	// through DecideBotHop (shared consecutive hop limit, default 6 -> auto-pause).
+	// Step 5: Execute targeted bot turns bounded by per-thread & global concurrency limits.
+	botReplies, dispatchErr := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
+	res.BotMessages = append(res.BotMessages, botReplies...)
+
+	// Step 6: In group chat, process explicit @bot/@group mentions in successful bot
+	// replies even if a sibling bot failed, through DecideBotHop (shared consecutive
+	// hop limit, default 6 -> auto-pause).
+	var hopErr error
 	if conv.Mode == domain.ModeGroup && len(botReplies) > 0 {
-		hopReplies, autoPaused, pauseReason, pauseMsg, hopErr := s.processBotReplyMentionHops(ctx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+		var hopReplies []domain.Message
+		var autoPaused bool
+		var pauseReason string
+		var pauseMsg *domain.Message
+		hopReplies, autoPaused, pauseReason, pauseMsg, hopErr = s.processBotReplyMentionHops(ctx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
 		res.BotMessages = append(res.BotMessages, hopReplies...)
 		res.ThreadAutoPause = autoPaused
 		res.PauseReason = pauseReason
 		if pauseMsg != nil {
 			res.SystemMessage = pauseMsg
 		}
-		if hopErr != nil {
-			return res, hopErr
-		}
+	}
+
+	if combined := errors.Join(dispatchErr, hopErr); combined != nil {
+		return res, combined
 	}
 
 	return res, nil
@@ -1519,6 +1539,13 @@ func (s *Service) dispatchTargetBots(
 			defer wg.Done()
 			runCtx, release, err := s.runtime().WaitAcquireSlot(ctx, conv.ProjectID, conv.ThreadID, conv.ID, bid, maxPerThread, isPaused)
 			if err != nil {
+				errText := s.redactor().Redact(err.Error()).Text
+				s.emit(EventChatBotTurnComplete, map[string]any{
+					"conversation_id": conv.ID,
+					"bot_id":          bid,
+					"status":          "failed",
+					"error":           errText,
+				})
 				results[idx] = outcome{err: err}
 				return
 			}
@@ -1555,7 +1582,7 @@ func (s *Service) executeSingleBotTurn(
 	hopDepth int,
 	parallelWriters int,
 	onEvent func(bots.BotID, provider.ProviderEvent),
-) (domain.Message, error) {
+) (outMsg domain.Message, retErr error) {
 	s.emit(EventChatBotTurnStarted, map[string]any{
 		"conversation_id": conv.ID,
 		"mode":            conv.Mode,
@@ -1564,6 +1591,25 @@ func (s *Service) executeSingleBotTurn(
 		"bot_id":          botProfile.ID,
 		"hop_depth":       hopDepth,
 	})
+	turnCompleteEmitted := false
+	defer func() {
+		if turnCompleteEmitted {
+			return
+		}
+		errText := "bot turn failed"
+		if retErr != nil {
+			errText = s.redactor().Redact(retErr.Error()).Text
+		}
+		s.emit(EventChatBotTurnComplete, map[string]any{
+			"conversation_id": conv.ID,
+			"bot_id":          botProfile.ID,
+			"status":          "failed",
+			"error":           errText,
+		})
+		if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
+			s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, false, errText)
+		}
+	}()
 
 	// Build strictly isolated conversation history for THIS conversation only.
 	// Load latest compaction checkpoint first so conversations > 500 messages
@@ -1610,9 +1656,52 @@ func (s *Service) executeSingleBotTurn(
 		scopeKind = domainmcp.ScopeGlobalHome
 	}
 
-	var eventBridge func(provider.ProviderEvent)
-	if onEvent != nil {
-		eventBridge = func(ev provider.ProviderEvent) { onEvent(botProfile.ID, ev) }
+	var activityMu sync.Mutex
+	var lastPhase string
+	var lastDetail string
+	var lastActivityAt time.Time
+	emitActivity := func(phase, detail string) {
+		now := s.now()
+		shouldEmit := false
+		_ = lockscope.WithMutexLock(&activityMu, func() error {
+			if phase != lastPhase || detail != lastDetail || now.Sub(lastActivityAt) >= 1500*time.Millisecond {
+				lastPhase = phase
+				lastDetail = detail
+				lastActivityAt = now
+				shouldEmit = true
+			}
+			return nil
+		})
+		if !shouldEmit {
+			return
+		}
+		payload := map[string]any{
+			"conversation_id": conv.ID,
+			"bot_id":          botProfile.ID,
+			"phase":           phase,
+		}
+		if detail != "" {
+			payload["detail"] = detail
+		}
+		s.emit(EventChatBotTurnActivity, payload)
+	}
+
+	eventBridge := func(ev provider.ProviderEvent) {
+		switch body := ev.Body().(type) {
+		case provider.ReasoningSummaryEvent:
+			emitActivity("thinking", "")
+		case provider.ToolStartedEvent:
+			emitActivity("tool", strings.TrimSpace(body.ToolName))
+		case provider.CommandStartedEvent:
+			emitActivity("tool", "shell")
+		case provider.FileActivityEvent:
+			emitActivity("tool", "files")
+		case provider.AssistantTextEvent:
+			emitActivity("writing", "")
+		}
+		if onEvent != nil {
+			onEvent(botProfile.ID, ev)
+		}
 	}
 
 	effectiveWS := wsDir
@@ -1660,16 +1749,6 @@ func (s *Service) executeSingleBotTurn(
 		OnEvent:        eventBridge,
 	})
 	if err != nil {
-		errText := s.redactor().Redact(err.Error()).Text
-		s.emit(EventChatBotTurnComplete, map[string]any{
-			"conversation_id": conv.ID,
-			"bot_id":          botProfile.ID,
-			"status":          "failed",
-			"error":           errText,
-		})
-		if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
-			s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, false, errText)
-		}
 		return domain.Message{}, err
 	}
 
@@ -1707,7 +1786,13 @@ func (s *Service) executeSingleBotTurn(
 		return domain.Message{}, err
 	}
 
-	s.emit(EventChatMessageCreated, saved)
+	// Broadcast a lightweight notification envelope (omitting bulky Collapsible
+	// tool traces which clients load via HTTP pagination) so WebSocket frames
+	// stay small and never trigger frame-size drops on reconnect replay.
+	eventMsg := saved
+	eventMsg.Collapsible = nil
+	s.emit(EventChatMessageCreated, eventMsg)
+	turnCompleteEmitted = true
 	s.emit(EventChatBotTurnComplete, map[string]any{
 		"conversation_id": conv.ID,
 		"bot_id":          botProfile.ID,
@@ -1733,6 +1818,7 @@ func (s *Service) processBotReplyMentionHops(
 	groupMembers map[bots.GroupID][]bots.BotID,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (allReplies []domain.Message, autoPaused bool, pauseReason string, pauseMsg *domain.Message, err error) {
+	var hopErrs []error
 	queue := append([]domain.Message(nil), initialReplies...)
 	for len(queue) > 0 {
 		msg := queue[0]
@@ -1846,13 +1932,14 @@ func (s *Service) processBotReplyMentionHops(
 			reply, rerr := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[targetID], msg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, onEvent)
 			release()
 			if rerr != nil {
-				return allReplies, autoPaused, pauseReason, pauseMsg, rerr
+				hopErrs = append(hopErrs, rerr)
+				continue
 			}
 			allReplies = append(allReplies, reply)
 			queue = append(queue, reply)
 		}
 	}
-	return allReplies, autoPaused, pauseReason, pauseMsg, nil
+	return allReplies, autoPaused, pauseReason, pauseMsg, errors.Join(hopErrs...)
 }
 
 // NotifyThreadSystemMessage posts a durable system message into the thread's
@@ -1888,7 +1975,12 @@ func (s *Service) appendSystemMessage(ctx context.Context, conversationID, conte
 	if err != nil {
 		return domain.Message{}, err
 	}
-	s.emit(EventChatMessageCreated, saved)
+	// Broadcast a lightweight notification envelope (omitting bulky Collapsible
+	// tool traces which clients load via HTTP pagination) so WebSocket frames
+	// stay small and never trigger frame-size drops on reconnect replay.
+	eventMsg := saved
+	eventMsg.Collapsible = nil
+	s.emit(EventChatMessageCreated, eventMsg)
 	return saved, nil
 }
 

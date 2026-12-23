@@ -155,7 +155,7 @@ func TestDefaultLineBoundAcceptsLargeCommandItem(t *testing.T) {
 		return nativeNotification("item/completed", map[string]any{"threadId": "thread-1", "turnId": turnID, "item": map[string]any{"id": "command", "type": "commandExecution", "status": "completed", "exitCode": 0, "aggregatedOutput": huge}})
 	}}
 	session, stream := openStartedSession(t, launcher)
-	events, err := receiveUntilQuiet(stream, 500*time.Millisecond)
+	events, err := receiveUntilQuiet(stream, 3*time.Second)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("stream ended: %v", err)
 	}

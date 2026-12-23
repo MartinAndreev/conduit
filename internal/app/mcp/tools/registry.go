@@ -96,6 +96,7 @@ type Ports struct {
 	BotProfiles       BotProfilePort
 	Terminals         TerminalPort
 	Browser           BrowserPort
+	Visuals           VisualsPort
 	Redactor          redaction.Redactor
 	Now               func() time.Time
 }
@@ -151,6 +152,7 @@ func NewRegistry(ports Ports) *Registry {
 		assistantTools(),
 		terminalTools(),
 		browserTools(),
+		visualTools(),
 		externalApprovalTools(),
 	} {
 		for _, entry := range group {

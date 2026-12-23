@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ClipboardEvent, type DragEvent } from 'react';
 import { AtSign, Paperclip, Send, Slash, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
@@ -13,6 +13,7 @@ export interface PendingAttachment {
   fileName: string;
   mediaType: string;
   sizeBytes: number;
+  previewUrl?: string;
 }
 
 export interface ComposerProps {
@@ -152,8 +153,62 @@ export function Composer({
     }
   };
 
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!onAttachFile || disabled) return;
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+
+    const extracted: File[] = [];
+    if (clipboard.items && clipboard.items.length > 0) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) extracted.push(f);
+        }
+      }
+    } else if (clipboard.files && clipboard.files.length > 0) {
+      extracted.push(...Array.from(clipboard.files));
+    }
+
+    if (extracted.length === 0) return;
+    e.preventDefault();
+    const now = Date.now();
+    extracted.forEach((file, idx) => {
+      const hasName = Boolean(file.name && file.name !== 'image.png' && file.name !== 'blob');
+      if (hasName) {
+        onAttachFile(file);
+        return;
+      }
+      const ext = file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/webp' ? 'webp' : file.type === 'image/gif' ? 'gif' : 'png';
+      const named = new File([file], `pasted-image-${now + idx}.${ext}`, {
+        type: file.type || 'image/png',
+      });
+      onAttachFile(named);
+    });
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!onAttachFile || disabled) return;
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    for (const file of files) {
+      onAttachFile(file);
+    }
+  };
+
+  const imageAttachments = attachments.filter((a) => a.mediaType.startsWith('image/') && a.previewUrl);
+  const fileAttachments = attachments.filter((a) => !(a.mediaType.startsWith('image/') && a.previewUrl));
+
   return (
-    <div ref={containerRef} className="relative border-t border-border bg-panel/70 px-3 py-2.5">
+    <div
+      ref={containerRef}
+      onDragOver={(e) => {
+        if (onAttachFile && !disabled) e.preventDefault();
+      }}
+      onDrop={handleDrop}
+      className="relative border-t border-border bg-panel/70 px-3 py-2.5"
+    >
       {/* `@` Mentions Popover */}
       {activePopover === 'mention' && (
         <div
@@ -242,28 +297,62 @@ export function Composer({
         </div>
       )}
 
-      {/* Pending attachments */}
+      {/* Pending attachments: Orca-style thumbnail cards for images + pills for files */}
       {attachments.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1.5">
-          {attachments.map((att) => (
-            <span
-              key={att.id}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/80 px-2 py-0.5 text-[11px] text-foreground"
-            >
-              <Paperclip className="h-3 w-3 text-muted-foreground" />
-              <span className="max-w-[160px] truncate">{att.fileName}</span>
-              {onRemoveAttachment && (
-                <button
-                  type="button"
-                  onClick={() => onRemoveAttachment(att.id)}
-                  className="text-muted-foreground hover:text-foreground cursor-pointer"
-                  aria-label={`Remove ${att.fileName}`}
+        <div className="mb-2 space-y-1.5">
+          {imageAttachments.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {imageAttachments.map((att, idx) => (
+                <div
+                  key={att.id}
+                  className="group relative h-14 w-14 overflow-hidden rounded-lg border border-border bg-black/30 shrink-0"
+                  title={att.fileName}
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </span>
-          ))}
+                  <img
+                    src={att.previewUrl}
+                    alt={att.fileName}
+                    className="h-full w-full object-cover"
+                  />
+                  <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 py-0.2 font-mono text-[9.5px] font-medium text-white">
+                    #{idx + 1}
+                  </span>
+                  {onRemoveAttachment && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveAttachment(att.id)}
+                      className="absolute right-0.5 top-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/75 text-white/90 hover:bg-black cursor-pointer"
+                      aria-label={`Remove ${att.fileName}`}
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {fileAttachments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {fileAttachments.map((att) => (
+                <span
+                  key={att.id}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary/80 px-2 py-0.5 text-[11px] text-foreground"
+                >
+                  <Paperclip className="h-3 w-3 text-muted-foreground" />
+                  <span className="max-w-[160px] truncate">{att.fileName}</span>
+                  {onRemoveAttachment && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveAttachment(att.id)}
+                      className="text-muted-foreground hover:text-foreground cursor-pointer"
+                      aria-label={`Remove ${att.fileName}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -280,8 +369,10 @@ export function Composer({
           value={text}
           onChange={(e) => dispatch({ type: 'set_text', text: e.target.value })}
           onKeyDown={handleKeyDown}
-          placeholder={placeholder ?? 'Message @bot, @group, or type / for commands... (Enter to send)'}
-          className="w-full resize-none bg-transparent px-3 pt-2 pb-1 text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+          onPaste={handlePaste}
+          placeholder={placeholder ?? 'Message @bot, @group, paste screenshots, or type / for commands... (Enter to send)'}
+          style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
+          className="w-full resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
         />
 
         <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
@@ -289,10 +380,15 @@ export function Composer({
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               className="hidden"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file && onAttachFile) onAttachFile(file);
+                const files = Array.from(e.target.files ?? []);
+                if (onAttachFile) {
+                  for (const file of files) {
+                    onAttachFile(file);
+                  }
+                }
                 e.target.value = '';
               }}
             />

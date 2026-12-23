@@ -204,6 +204,7 @@ func (b *terminalWSBridge) runStream(ctx context.Context, terminalID string, ent
 	if err != nil {
 		return
 	}
+	conn.SetReadLimit(4 * 1024 * 1024)
 	defer conn.CloseNow()
 
 	writeCtx, cancelWrite := context.WithCancel(ctx)

@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,10 +26,13 @@ import (
 // the sandbox alone the agent can still read ~/.conduit. The value is a literal
 // so its key order, and therefore the launch hash, is deterministic.
 const (
-	permissionModeArgument  = "acceptEdits"
-	disallowedToolsArgument = "WebFetch,WebSearch"
-	settingSourcesArgument  = "project,local"
-	launchSettingsArgument  = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
+	permissionModeArgument          = "acceptEdits"
+	readOnlyPermissionModeArgument  = "dontAsk"
+	disallowedToolsArgument         = "WebFetch,WebSearch"
+	readOnlyDisallowedToolsArgument = "Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch"
+	settingSourcesArgument          = "project,local"
+	launchSettingsArgument          = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
+	readOnlyLaunchSettingsArgument  = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":false,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Edit","Write","NotebookEdit","Bash","Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
 )
 
 // launchProtocolArguments are the fixed arguments selecting the stream protocol.
@@ -69,20 +74,41 @@ func launchArguments(nativeSessionID, model string, schema json.RawMessage) []st
 // --allowedTools, and extends --settings denyRead/permissions.deny to hide the
 // shared MCP runtime root from sibling sessions.
 func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessage, mcpServers []provider.MCPServerConfig) []string {
+	return launchArgumentsForSession(nativeSessionID, model, "", schema, mcpServers, true, "")
+}
+
+func launchArgumentsForSession(nativeSessionID, model, effort string, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) []string {
 	args := launchProtocolArguments()
 	args = append(args, "--session-id", nativeSessionID, "--model", model)
+	if trimmedEffort := strings.TrimSpace(effort); trimmedEffort != "" && !strings.EqualFold(trimmedEffort, "default") {
+		args = append(args, "--effort", trimmedEffort)
+	}
 	if len(schema) != 0 {
 		args = append(args, "--json-schema", string(schema))
 	}
-	if len(mcpServers) == 0 {
+	inConduitDir := isInsideConduitStateDir(workspacePath)
+	if writable && len(mcpServers) == 0 && !inConduitDir {
 		return append(args, launchPolicyArguments()...)
 	}
-	settingsArg := launchSettingsWithMCP(mcpServers)
+	permMode := permissionModeArgument
+	disallowedTools := disallowedToolsArgument
+	settingsArg := launchSettingsWithMCP(mcpServers, writable, workspacePath)
+	if !writable {
+		permMode = readOnlyPermissionModeArgument
+		disallowedTools = readOnlyDisallowedToolsArgument
+	}
 	args = append(args,
 		"--setting-sources", settingSourcesArgument,
 		"--strict-mcp-config",
 	)
 	var allowedTools []string
+	if !writable {
+		// Under --permission-mode dontAsk, Claude denies tools that are not
+		// explicitly allowed. Pre-allow workspace read/search tools while
+		// --disallowedTools and settings.permissions.deny keep write/bash/
+		// ~/.conduit access strictly blocked.
+		allowedTools = append(allowedTools, "Read", "Glob", "Grep", "LS")
+	}
 	for _, srv := range mcpServers {
 		if srv.ConfigFilePath != "" {
 			args = append(args, "--mcp-config", srv.ConfigFilePath)
@@ -95,17 +121,74 @@ func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessag
 		args = append(args, "--allowedTools", strings.Join(allowedTools, ","))
 	}
 	args = append(args,
-		"--permission-mode", permissionModeArgument,
+		"--permission-mode", permMode,
 		"--settings", settingsArg,
-		"--disallowedTools", disallowedToolsArgument,
+		"--disallowedTools", disallowedTools,
 	)
 	return args
 }
 
-func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig) string {
+func isInsideConduitStateDir(workspacePath string) bool {
+	trimmed := strings.TrimSpace(workspacePath)
+	if trimmed == "" {
+		return false
+	}
+	cleaned := filepath.Clean(trimmed)
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		conduitDir := filepath.Clean(filepath.Join(home, ".conduit"))
+		if rel, rerr := filepath.Rel(conduitDir, cleaned); rerr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	// Fallback when tests or custom HOME paths place .conduit elsewhere.
+	slash := filepath.ToSlash(cleaned)
+	return strings.Contains(slash, "/.conduit/")
+}
+
+func conduitStateTargetedDenyPermissions(workspacePath string) []string {
+	denies := []string{
+		"Read(~/.conduit/*.db*)",
+		"Read(~/.conduit/*.yaml)",
+		"Read(~/.conduit/*.yml)",
+		"Read(~/.conduit/*.json)",
+		"Read(~/.conduit/*.lock)",
+		"Read(~/.conduit/*.sock)",
+		"Read(~/.conduit/attachments/**)",
+		"Read(~/.conduit/bots/**)",
+		"Read(~/.conduit/browser-profiles/**)",
+		"Read(~/.conduit/mcp/**)",
+		"Read(~/.conduit/plugins/**)",
+		"Read(~/.conduit/visuals/**)",
+	}
+	slash := filepath.ToSlash(filepath.Clean(strings.TrimSpace(workspacePath)))
+	if !strings.Contains(slash, "/.conduit/home-workspace") {
+		denies = append(denies, "Read(~/.conduit/home-workspace/**)")
+	}
+	return denies
+}
+
+func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) string {
+	inConduitDir := isInsideConduitStateDir(workspacePath)
+	if !writable && len(mcpServers) == 0 && !inConduitDir {
+		return readOnlyLaunchSettingsArgument
+	}
 	denyRead := []string{"~/.conduit"}
 	allowRead := []string{}
-	denyPerm := []string{"Read(~/.conduit/**)"}
+	var denyPerm []string
+	if !writable {
+		denyPerm = append(denyPerm, "Edit", "Write", "NotebookEdit", "Bash")
+	}
+	if inConduitDir {
+		// Thread worktrees live under ~/.conduit/worktrees/<project>/<branch>.
+		// Carve out ONLY this workspace in sandbox allowRead and protect every
+		// sensitive Conduit state file/subdir explicitly so Claude's built-in
+		// Read/Glob/Grep tools can inspect the worktree without accessing DBs,
+		// daemon tokens, bot configs, or sibling MCP runtime files.
+		allowRead = append(allowRead, filepath.Clean(workspacePath))
+		denyPerm = append(denyPerm, conduitStateTargetedDenyPermissions(workspacePath)...)
+	} else {
+		denyPerm = append(denyPerm, "Read(~/.conduit/**)")
+	}
 	allowPerm := []string{}
 	seenRoots := make(map[string]struct{})
 	seenDirs := make(map[string]struct{})
@@ -140,7 +223,7 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig) string {
 	payload := map[string]any{
 		"sandbox": map[string]any{
 			"enabled":                  true,
-			"autoAllowBashIfSandboxed": true,
+			"autoAllowBashIfSandboxed": writable,
 			"filesystem":               fsSettings,
 		},
 		"permissions":       permSettings,
@@ -148,6 +231,9 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig) string {
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
+		if !writable {
+			return readOnlyLaunchSettingsArgument
+		}
 		return launchSettingsArgument
 	}
 	return string(encoded)
@@ -166,17 +252,37 @@ func launchConfigHash() string {
 // distinct placeholder-normalized hash when MCP injection is enabled so
 // ProtectedPaths stays honestly unverified until live MCP evidence is recorded.
 func launchConfigHashFor(mcpEnabled bool) string {
-	if !mcpEnabled {
+	return launchConfigHashForSession(mcpEnabled, true)
+}
+
+func launchConfigHashForSession(mcpEnabled, writable bool) string {
+	if writable && !mcpEnabled {
 		return hashLaunchArguments(append(launchProtocolArguments(), launchPolicyArguments()...))
+	}
+	permMode := permissionModeArgument
+	disallowedTools := disallowedToolsArgument
+	settingsPlaceholder := "<mcp-settings>"
+	if !writable {
+		permMode = readOnlyPermissionModeArgument
+		disallowedTools = readOnlyDisallowedToolsArgument
+		if !mcpEnabled {
+			settingsPlaceholder = readOnlyLaunchSettingsArgument
+		}
 	}
 	args := append(launchProtocolArguments(),
 		"--setting-sources", settingSourcesArgument,
 		"--strict-mcp-config",
-		"--mcp-config", "<mcp-config>",
-		"--allowedTools", "<mcp-allowed-tools>",
-		"--permission-mode", permissionModeArgument,
-		"--settings", "<mcp-settings>",
-		"--disallowedTools", disallowedToolsArgument,
+	)
+	if mcpEnabled || !writable {
+		if mcpEnabled {
+			args = append(args, "--mcp-config", "<mcp-config>")
+		}
+		args = append(args, "--allowedTools", "<mcp-allowed-tools>")
+	}
+	args = append(args,
+		"--permission-mode", permMode,
+		"--settings", settingsPlaceholder,
+		"--disallowedTools", disallowedTools,
 	)
 	return hashLaunchArguments(args)
 }

@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import { BrowserPanel } from './BrowserPanel';
+import { AnnotationComposerModal } from './AnnotationComposerModal';
+import { mockBots, mockGroups } from '@/shared/test/mock-data';
 import type { BrowserLogsSnapshotDTO, BrowserTabDTO } from '@/shared/api/types';
 
 const meta: Meta<typeof BrowserPanel> = {
@@ -91,7 +93,54 @@ export const EmptyLauncher: Story = {
 export const MultiTabActive: Story = {
   render: () => (
     <div className="h-[560px] border border-border rounded-lg overflow-hidden">
-      <BrowserPanel projectId="proj_conduit" mockTabs={mockTabs} mockLogs={mockLogs} />
+      <BrowserPanel
+        projectId="proj_conduit"
+        bots={mockBots}
+        groups={mockGroups}
+        mockTabs={mockTabs}
+        mockLogs={mockLogs}
+      />
     </div>
+  ),
+};
+
+// 1x1 dark PNG placeholder for Storybook preview of the Pin Element Annotation Modal.
+const SAMPLE_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+export const ElementAnnotationModal: Story = {
+  render: () => (
+    <AnnotationComposerModal
+      mode="element"
+      url="http://localhost:5173/checkout"
+      viewportWidth={1280}
+      viewportHeight={800}
+      screenshotBase64={SAMPLE_PNG_B64}
+      inspection={{
+        url: 'http://localhost:5173/checkout',
+        tag_name: 'button',
+        selector: 'form#checkout > button.pay-now-btn',
+        dom_path: 'main > form#checkout > button.pay-now-btn',
+        html_snippet: '<button class="pay-now-btn">Pay $49.00</button>',
+        computed_styles: {
+          display: 'inline-flex',
+          color: 'rgb(255, 255, 255)',
+          backgroundColor: 'rgb(139, 82, 245)',
+          fontSize: '14px',
+        },
+        rect: { x: 420, y: 310, width: 180, height: 42 },
+        pin_x: 510,
+        pin_y: 330,
+        viewport_width: 1280,
+        viewport_height: 800,
+      }}
+      consoleEntries={mockLogs.console}
+      networkEntries={mockLogs.network}
+      bots={mockBots}
+      groups={mockGroups}
+      canSendToChat
+      onSendToChat={() => undefined}
+      onClose={() => undefined}
+    />
   ),
 };

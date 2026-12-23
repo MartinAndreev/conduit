@@ -507,6 +507,23 @@ func TestConcurrencyLimitAndStopCancelsActiveTurns(t *testing.T) {
 	}
 }
 
+type stubTextOnlyCoderInspector struct{}
+
+func (stubTextOnlyCoderInspector) InspectBotCapabilities(_ context.Context, profile bots.EffectiveBotProfile) appchat.HarnessCapabilityInfo {
+	if profile.ID == "coder" {
+		return appchat.HarnessCapabilityInfo{
+			HarnessID:            "text-only-stub",
+			ImageSupport:         provider.SupportUnsupported,
+			ArtifactRefSupported: false,
+		}
+	}
+	return appchat.HarnessCapabilityInfo{
+		HarnessID:            "multimodal-stub",
+		ImageSupport:         provider.SupportSupported,
+		ArtifactRefSupported: true,
+	}
+}
+
 func TestAttachments_SizeCapabilityAndTypedInputParts(t *testing.T) {
 	ctx := context.Background()
 	h := newTestHarness(t, nil)
@@ -515,6 +532,28 @@ func TestAttachments_SizeCapabilityAndTypedInputParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// 0. Real registry: sending an image attachment to @coder (mapped to codex) now succeeds with InputArtifactRef.
+	liveImgAtt, err := h.chatSvc.UploadAttachment(ctx, appchat.UploadAttachmentRequest{
+		ConversationID: conv.ID,
+		FileName:       "codex-shot.png",
+		MediaType:      "image/png",
+		Data:           []byte("\x89PNG\r\n\x1a\ncodex-png-bytes"),
+	})
+	if err != nil {
+		t.Fatalf("UploadAttachment codex png: %v", err)
+	}
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: conv.ID,
+		AuthorID:       "martin",
+		Content:        "@coder check screenshot via real codex capability",
+		AttachmentIDs:  []string{liveImgAtt.ID},
+	}); err != nil {
+		t.Fatalf("expected real codex harness to accept image attachment, got %v", err)
+	}
+
+	// Switch to deterministic stub inspector to verify both unsupported-image rejection and inline-text fallback.
+	h.chatSvc.Capabilities = stubTextOnlyCoderInspector{}
 
 	// 1. Oversized file rejected at upload.
 	if _, err := h.chatSvc.UploadAttachment(ctx, appchat.UploadAttachmentRequest{
@@ -787,5 +826,91 @@ func TestListMessagesPageReverseCursorPagination(t *testing.T) {
 			t.Fatalf("mismatch at idx %d: got (%s, seq=%d) want (%s, seq=%d)",
 				i, rebuilt[i].ID, rebuilt[i].Sequence, allMsgs[i].ID, allMsgs[i].Sequence)
 		}
+	}
+}
+
+type failingWorktreeAllocator struct {
+	failBotID string
+}
+
+func (f failingWorktreeAllocator) AllocateForBotTurn(_ context.Context, _, _, botID string, _ domainmcp.Role, _ bool, _ int, _ string) (appchat.WorktreeTurnLease, bool, error) {
+	if botID == f.failBotID {
+		return appchat.WorktreeTurnLease{}, false, errors.New("worktree allocation failed")
+	}
+	return appchat.WorktreeTurnLease{}, false, nil
+}
+
+func TestAsyncSendEmitsFailureOnEarlyWorktreeErrorAndContinuesSiblingHops(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, func(_ context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		if req.Bot.ID == bots.BotID("architect") {
+			return appchat.BotTurnResult{ReplyText: "Architecture checked — @reviewer please verify"}, nil
+		}
+		return appchat.BotTurnResult{ReplyText: "Reviewer verified"}, nil
+	})
+
+	var mu sync.Mutex
+	var completedEvents []map[string]any
+	h.chatSvc.PublishLive = func(kind string, payload any) {
+		if kind == appchat.EventChatBotTurnComplete {
+			if m, ok := payload.(map[string]any); ok {
+				mu.Lock()
+				completedEvents = append(completedEvents, m)
+				mu.Unlock()
+			}
+		}
+	}
+	// Make @coder fail early during worktree allocation, while @architect succeeds and mentions @reviewer.
+	h.chatSvc.Worktrees = failingWorktreeAllocator{failBotID: "coder"}
+
+	conv, err := h.chatSvc.OpenGroupChat(ctx, "proj-1", "thr-async-partial")
+	if err != nil {
+		t.Fatalf("OpenGroupChat: %v", err)
+	}
+
+	res, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: conv.ID,
+		AuthorID:       "martin",
+		Content:        "@architect @coder check this together",
+		Async:          true,
+	})
+	if err != nil {
+		t.Fatalf("async SendMessage failed: %v", err)
+	}
+	if res.UserMessage == nil {
+		t.Fatal("expected user message returned synchronously")
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(completedEvents)
+		mu.Unlock()
+		if n >= 3 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var sawCoderFailed, sawArchitectDone, sawReviewerHop bool
+	for _, ev := range completedEvents {
+		botID, _ := ev["bot_id"].(bots.BotID)
+		status, _ := ev["status"].(string)
+		switch {
+		case botID == "coder" && status == "failed":
+			sawCoderFailed = true
+		case botID == "architect" && status == "completed":
+			sawArchitectDone = true
+		case botID == "reviewer" && status == "completed":
+			sawReviewerHop = true
+		}
+	}
+	if !sawCoderFailed {
+		t.Fatalf("expected chat.bot_turn_completed(failed) for early worktree error on @coder, got %+v", completedEvents)
+	}
+	if !sawArchitectDone || !sawReviewerHop {
+		t.Fatalf("expected @architect completion and @reviewer mention hop despite @coder failure, got %+v", completedEvents)
 	}
 }

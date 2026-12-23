@@ -1,5 +1,13 @@
 import { useEffect, useReducer } from 'react';
 import type { SettingsSectionId } from '@/shared/api/types';
+import {
+  applyAppearancePrefs,
+  DEFAULT_APPEARANCE_PREFS,
+  SETTINGS_PREFS_STORAGE_KEY,
+  type CodeFontPreset,
+  type UIFontPreset,
+  type UIScalePreset,
+} from '@/shared/lib/appearance';
 
 export interface ConduitLocalPrefs {
   workspaceRoot: string;
@@ -20,6 +28,11 @@ export interface ConduitLocalPrefs {
   branchPrefix: 'feature/' | 'fix/' | 'chore/';
   gitAutoFetch: boolean;
   compactDensity: boolean;
+  uiScale: UIScalePreset;
+  chatFontSize: number;
+  codeFontSize: number;
+  uiFontFamily: UIFontPreset;
+  codeFontFamily: CodeFontPreset;
   notifyApprovals: boolean;
   notifyBotDone: boolean;
   notifyCIFailed: boolean;
@@ -45,13 +58,14 @@ export const DEFAULT_LOCAL_PREFS: ConduitLocalPrefs = {
   branchPrefix: 'feature/',
   gitAutoFetch: true,
   compactDensity: true,
+  ...DEFAULT_APPEARANCE_PREFS,
   notifyApprovals: true,
   notifyBotDone: true,
   notifyCIFailed: true,
   usageRefreshSeconds: 60,
 };
 
-const PREFS_STORAGE_KEY = 'conduit.settings.prefs.v1';
+const PREFS_STORAGE_KEY = SETTINGS_PREFS_STORAGE_KEY;
 
 function loadPrefs(): ConduitLocalPrefs {
   try {
@@ -137,6 +151,7 @@ export function useSettingsState(initialSection?: SettingsSectionId) {
   }, [initialSection]);
 
   useEffect(() => {
+    applyAppearancePrefs(state.prefs);
     try {
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(state.prefs));
     } catch {

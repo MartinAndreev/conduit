@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,20 +156,44 @@ func TestOpenSessionRefusesMissingLoginAndReapsProcess(t *testing.T) {
 func TestOpenSessionValidatesBeforeLaunch(t *testing.T) {
 	fake := newFakeClaude(t)
 	adapter := New(testConfig(fake))
-	readOnly := openRequest(t, noneContract)
-	readOnly.Workspace.Writable = false
 	ask := openRequest(t, noneContract)
 	ask.PermissionMode = provider.PermissionAsk
 	noModel := openRequest(t, noneContract)
 	noModel.Model.ModelID = ""
 	nativeOnly := openRequest(t, provider.ResultContractRef{Requested: provider.SchemaNative})
-	for name, request := range map[string]provider.OpenSessionRequest{"read-only": readOnly, "ask": ask, "no model": noModel, "native without schema": nativeOnly} {
+	for name, request := range map[string]provider.OpenSessionRequest{"ask": ask, "no model": noModel, "native without schema": nativeOnly} {
 		if _, err := adapter.OpenSession(context.Background(), request); err == nil {
 			t.Fatalf("%s: open succeeded", name)
 		}
 	}
 	if _, starts := fake.launchSpec(); starts != 0 {
 		t.Fatalf("validation failure launched %d processes", starts)
+	}
+}
+
+func TestOpenSessionReadOnlyWorkspaceEnforcesDontAskAndEffort(t *testing.T) {
+	fake := newFakeClaude(t)
+	req := openRequest(t, noneContract)
+	req.Workspace.Writable = false
+	req.Model.Variant = "high"
+	opened, err := New(testConfig(fake)).OpenSession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("read-only OpenSession failed: %v", err)
+	}
+	defer opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+	spec, _ := fake.launchSpec()
+	args := spec.Args
+	permIdx := slices.Index(args, "--permission-mode")
+	if permIdx < 0 || permIdx+1 >= len(args) || args[permIdx+1] != readOnlyPermissionModeArgument {
+		t.Fatalf("expected --permission-mode %s, got args %q", readOnlyPermissionModeArgument, args)
+	}
+	disallowedIdx := slices.Index(args, "--disallowedTools")
+	if disallowedIdx < 0 || disallowedIdx+1 >= len(args) || args[disallowedIdx+1] != readOnlyDisallowedToolsArgument {
+		t.Fatalf("expected --disallowedTools %s, got args %q", readOnlyDisallowedToolsArgument, args)
+	}
+	effortIdx := slices.Index(args, "--effort")
+	if effortIdx < 0 || effortIdx+1 >= len(args) || args[effortIdx+1] != "high" {
+		t.Fatalf("expected --effort high, got args %q", args)
 	}
 }
 
@@ -184,6 +209,39 @@ func TestOpenSessionNegotiatesNativeSchema(t *testing.T) {
 	index := slices.Index(args, "--json-schema")
 	if opened.Contract.Actual != provider.SchemaNative || index < 0 || args[index+1] != `{"type":"object"}` {
 		t.Fatalf("contract %#v args %q", opened.Contract, args)
+	}
+}
+
+func TestOpenSessionInsideConduitWorktreeAllowsWorktreeReadWhileDenyingStateFiles(t *testing.T) {
+	fake := newFakeClaude(t)
+	req := openRequest(t, noneContract)
+	req.Workspace.Path = "/tmp/test-home/.conduit/worktrees/conduit-go/thr-1"
+	req.Workspace.Writable = false
+
+	opened, err := New(testConfig(fake)).OpenSession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("OpenSession failed: %v", err)
+	}
+	defer opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+
+	spec, _ := fake.launchSpec()
+	settingsIdx := slices.Index(spec.Args, "--settings")
+	if settingsIdx < 0 || settingsIdx+1 >= len(spec.Args) {
+		t.Fatalf("missing --settings in args %q", spec.Args)
+	}
+	settingsJSON := spec.Args[settingsIdx+1]
+	if !strings.Contains(settingsJSON, `"allowRead":["/tmp/test-home/.conduit/worktrees/conduit-go/thr-1"]`) {
+		t.Fatalf("expected worktree in sandbox allowRead, got %s", settingsJSON)
+	}
+	if strings.Contains(settingsJSON, `"Read(~/.conduit/**)"`) {
+		t.Fatalf("blanket Read(~/.conduit/**) would block worktree access: %s", settingsJSON)
+	}
+	if !strings.Contains(settingsJSON, `"Read(~/.conduit/*.db*)"`) || !strings.Contains(settingsJSON, `"Read(~/.conduit/*.json)"`) {
+		t.Fatalf("expected targeted state-file denies, got %s", settingsJSON)
+	}
+	allowedIdx := slices.Index(spec.Args, "--allowedTools")
+	if allowedIdx < 0 || allowedIdx+1 >= len(spec.Args) || !strings.Contains(spec.Args[allowedIdx+1], "Read,Glob,Grep,LS") {
+		t.Fatalf("expected read-only tools in --allowedTools, got %q", spec.Args)
 	}
 }
 

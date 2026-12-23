@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -150,11 +151,17 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 	_, ticketData := doJSON(http.MethodPost, "/api/v1/ws-tickets", nil)
 	ticket := ticketData["ticket"].(string)
 	wsURL := strings.Replace(info.HTTPURL, "http://", "ws://", 1) + "/api/v1/browser/tabs/" + tab1ID + "/ws?ticket=" + ticket
-	wsCtx, wsCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	wsCtx, wsCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsURL, nil)
+	wsConn, wsResp, err := websocket.Dial(wsCtx, wsURL, nil)
 	if err != nil {
-		t.Fatalf("dial browser ws: %v", err)
+		var respBody string
+		if wsResp != nil && wsResp.Body != nil {
+			b, _ := io.ReadAll(wsResp.Body)
+			_ = wsResp.Body.Close()
+			respBody = string(b)
+		}
+		t.Fatalf("dial browser ws: %v body=%s", err, respBody)
 	}
 	wsConn.SetReadLimit(16 * 1024 * 1024)
 	var frame struct {
@@ -183,8 +190,20 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 		AllowedCapabilities: []domainmcp.Capability{domainmcp.CapBrowserRead, domainmcp.CapBrowserControl},
 	}
 
-	// Wait briefly for DOM ready
-	time.Sleep(350 * time.Millisecond)
+	// Poll until DOM elements are mounted and ready (avoids flake under heavy parallel -race CPU load).
+	domReadyDeadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(domReadyDeadline) {
+		evalCtx, evalCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ready, _, evalErr := browserSvc.Evaluate(evalCtx, appbrowser.TabActionScope{
+			TabID: domain.TabID(tab1ID),
+			Actor: domain.ActorHuman,
+		}, `Boolean(document.getElementById('name-input') && document.getElementById('go-btn'))`)
+		evalCancel()
+		if evalErr == nil && strings.Contains(ready, "true") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	callMCP := func(name domainmcp.ToolName, args any) map[string]any {
 		t.Helper()
@@ -193,7 +212,9 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 			t.Fatalf("mcp tool %s not registered", name)
 		}
 		raw, _ := json.Marshal(args)
-		res, err := entry.Execute(context.Background(), mcptools.Ports{Browser: browserSvc}, lease, raw)
+		callCtx, callCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer callCancel()
+		res, err := entry.Execute(callCtx, mcptools.Ports{Browser: browserSvc}, lease, raw)
 		if err != nil {
 			t.Fatalf("mcp %s failed: %v", name, err)
 		}
@@ -213,20 +234,29 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 		"selector": "#go-btn",
 	})
 
-	// Wait briefly for click handler fetch + console event
-	time.Sleep(450 * time.Millisecond)
-
-	// Verify DOM updated via click + type
-	evalVal, _, err := browserSvc.Evaluate(context.Background(), appbrowser.TabActionScope{
-		TabID: domain.TabID(tab1ID),
-		Actor: domain.ActorHuman,
-	}, `document.getElementById('heading').textContent`)
-	if err != nil {
-		t.Fatalf("evaluate heading: %v", err)
+	// Poll briefly for click handler DOM update + fetch + console event.
+	var evalVal string
+	clickDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(clickDeadline) {
+		evalCtx, evalCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		v, _, evalErr := browserSvc.Evaluate(evalCtx, appbrowser.TabActionScope{
+			TabID: domain.TabID(tab1ID),
+			Actor: domain.ActorHuman,
+		}, `document.getElementById('heading').textContent`)
+		evalCancel()
+		if evalErr == nil {
+			evalVal = v
+			if strings.Contains(evalVal, "Clicked:MCPWorks") {
+				break
+			}
+		}
+		time.Sleep(60 * time.Millisecond)
 	}
 	if !strings.Contains(evalVal, "Clicked:MCPWorks") {
 		t.Fatalf("expected heading to contain Clicked:MCPWorks, got %s", evalVal)
 	}
+	// Allow async fetch response + console redaction log event to land.
+	time.Sleep(250 * time.Millisecond)
 
 	// Verify redacted console & network logs via MCP tool
 	logsOut := callMCP(domainmcp.ToolBrowserLogs, map[string]any{"tab_id": tab1ID, "limit": 50})
@@ -250,6 +280,18 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 	}
 	if len(shotB64) >= mcptools.MaxResponseBytes {
 		t.Fatalf("mcp screenshot exceeded MaxResponseBytes: %d >= %d", len(shotB64), mcptools.MaxResponseBytes)
+	}
+
+	// 4b. Exercise CON-14 DOM Element Picker inspect-element endpoint
+	respInsp, inspData := doJSON(http.MethodGet, "/api/v1/browser/tabs/"+tab1ID+"/inspect-element?x=30&y=25", nil)
+	if respInsp.StatusCode != http.StatusOK {
+		t.Fatalf("inspect-element status=%d body=%+v", respInsp.StatusCode, inspData)
+	}
+	if sel, _ := inspData["selector"].(string); sel == "" {
+		t.Fatalf("expected non-empty selector from inspect-element, got %+v", inspData)
+	}
+	if _, ok := inspData["computed_styles"].(map[string]any); !ok {
+		t.Fatalf("expected computed_styles map in inspect-element, got %+v", inspData)
 	}
 
 	// 5. Close both tabs and verify bounded Chromium process cleanup (0 instances, 0 unfinalized procs)

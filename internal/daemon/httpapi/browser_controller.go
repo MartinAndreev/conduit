@@ -71,6 +71,7 @@ func registerBrowserControllers(s *Server, mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/browser/tabs/{tabId}/logs", s.requireBearer(http.HandlerFunc(q.getLogs)))
 	mux.Handle("GET /api/v1/browser/tabs/{tabId}/screenshot", s.requireBearer(http.HandlerFunc(q.getScreenshot)))
 	mux.Handle("GET /api/v1/browser/tabs/{tabId}/hit-test", s.requireBearer(http.HandlerFunc(q.hitTest)))
+	mux.Handle("GET /api/v1/browser/tabs/{tabId}/inspect-element", s.requireBearer(http.HandlerFunc(q.inspectElement)))
 	mux.HandleFunc("GET /api/v1/browser/tabs/{tabId}/ws", q.streamTabWS)
 
 	mux.Handle("POST /api/v1/projects/{projectId}/browser/tabs", s.requireBearer(http.HandlerFunc(c.createTab)))
@@ -161,6 +162,23 @@ func (c browserQueryController) hitTest(w http.ResponseWriter, r *http.Request) 
 	x, _ := strconv.ParseFloat(q.Get("x"), 64)
 	y, _ := strconv.ParseFloat(q.Get("y"), 64)
 	res, err := svc.HitTest(r.Context(), humanTabScope(r), x, y)
+	if err != nil {
+		writeBrowserError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (c browserQueryController) inspectElement(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Browser()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "browser_unavailable", appdaemon.ErrBrowserUnavailable.Error())
+		return
+	}
+	q := r.URL.Query()
+	x, _ := strconv.ParseFloat(q.Get("x"), 64)
+	y, _ := strconv.ParseFloat(q.Get("y"), 64)
+	res, err := svc.InspectElement(r.Context(), humanTabScope(r), x, y)
 	if err != nil {
 		writeBrowserError(w, err)
 		return

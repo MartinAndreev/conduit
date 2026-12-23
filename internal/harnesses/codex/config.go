@@ -28,9 +28,11 @@ const (
 type ReasoningEffort string
 
 const (
-	ReasoningLow    ReasoningEffort = "low"
-	ReasoningMedium ReasoningEffort = "medium"
-	ReasoningHigh   ReasoningEffort = "high"
+	ReasoningMinimal ReasoningEffort = "minimal"
+	ReasoningLow     ReasoningEffort = "low"
+	ReasoningMedium  ReasoningEffort = "medium"
+	ReasoningHigh    ReasoningEffort = "high"
+	ReasoningXHigh   ReasoningEffort = "xhigh"
 )
 
 // Config contains typed adapter launch policy. Credentials stay in the inherited

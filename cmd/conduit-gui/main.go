@@ -160,6 +160,11 @@ func (a *App) NativeBrowserClearData(tabID string) error {
 	}
 	return a.nativeWebView.ClearData(tabID)
 }
+func (a *App) NativeBrowserSetAnnotateMode(tabID string, enabled bool) {
+	if a.nativeWebView != nil {
+		a.nativeWebView.SetAnnotateMode(tabID, enabled)
+	}
+}
 func (a *App) NativeBrowserScreenshot(tabID string) (string, error) {
 	if a.nativeWebView == nil {
 		return "", fmt.Errorf("native browser unavailable")

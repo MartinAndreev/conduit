@@ -184,8 +184,12 @@ func (o configOption) currentIs(value string) bool {
 // applySessionSettings enforces the descriptor's required session config
 // values in order, each against the options last reported by the agent.
 func (s *session) applySessionSettings(ctx context.Context, request provider.OpenSessionRequest, options []configOption) error {
+	settings := s.descriptor.SessionSettings
+	if !s.writable {
+		settings = s.descriptor.ReadOnlySessionSettings
+	}
 	var err error
-	for _, setting := range s.descriptor.SessionSettings {
+	for _, setting := range settings {
 		if options, err = s.applyConfigValue(ctx, request.RequestID, setting.ConfigID, setting.ConfigID, setting.Value, options); err != nil {
 			return err
 		}

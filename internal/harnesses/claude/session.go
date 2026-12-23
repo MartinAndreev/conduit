@@ -2,12 +2,17 @@ package claude
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/claude/rules"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
@@ -54,6 +59,7 @@ type sessionBinding struct {
 	ref           provider.SessionRef
 	nativeSession string
 	workspace     string
+	writable      bool
 	assignment    provider.AssignmentRef
 	model         provider.ModelSelection
 	contract      provider.ResultContractNegotiation
@@ -65,6 +71,7 @@ type session struct {
 	ref           provider.SessionRef
 	nativeSession string
 	workspace     string
+	writable      bool
 	model         provider.ModelSelection
 	mcpEnabled    bool
 	// capabilities is replaced by initialize before the session is returned
@@ -126,9 +133,10 @@ func newSession(config Config, binding sessionBinding, proc processruntime.Proce
 		ref:           binding.ref,
 		nativeSession: binding.nativeSession,
 		workspace:     binding.workspace,
+		writable:      binding.writable,
 		model:         binding.model,
 		mcpEnabled:    binding.mcpEnabled,
-		capabilities:  claudeCapabilitiesForLaunch(binding.model, "", config.Now(), binding.mcpEnabled),
+		capabilities:  claudeCapabilitiesForSession(binding.model, "", config.Now(), binding.mcpEnabled, binding.writable),
 		process:       proc,
 		transport:     newTransport(proc, config.MaxLineBytes, config.StderrTailBytes),
 		broker:        eventstream.New(config.EventBuffer),
@@ -208,7 +216,11 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 	if authentication.Kind == rules.AuthenticationUnknown {
 		s.emit(provider.ProtocolWarningEvent{Code: "account_unknown", Detail: provider.BoundedText{Text: authentication.Reason}, OffendingNativeKind: "control_response/initialize"})
 	}
-	if response.CurrentPermissionMode != "" && response.CurrentPermissionMode != permissionModeArgument {
+	expectedPermMode := permissionModeArgument
+	if !s.writable {
+		expectedPermMode = readOnlyPermissionModeArgument
+	}
+	if response.CurrentPermissionMode != "" && response.CurrentPermissionMode != expectedPermMode {
 		s.emit(provider.ProtocolWarningEvent{
 			Code: "permission_mode_differs", Detail: boundedtext.String("claude reports permission mode "+response.CurrentPermissionMode, maxNativeErrorBytes),
 			OffendingNativeKind: "control_response/initialize",
@@ -239,7 +251,7 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 }
 
 func (s *session) recordInitializeEvidence(model provider.ModelSelection, response initializeResponse) {
-	s.capabilities = claudeCapabilitiesForLaunch(model, response.ClaudeCodeVersion, s.config.Now(), s.mcpEnabled)
+	s.capabilities = claudeCapabilitiesForSession(model, response.ClaudeCodeVersion, s.config.Now(), s.mcpEnabled, s.writable)
 }
 
 func modelListed(model string, response initializeResponse) bool {
@@ -379,7 +391,7 @@ type nativeUserMessage struct {
 	Type    string `json:"type"`
 	Message struct {
 		Role    string `json:"role"`
-		Content string `json:"content"`
+		Content any    `json:"content"`
 	} `json:"message"`
 	ParentToolUseID *string `json:"parent_tool_use_id"`
 	SessionID       string  `json:"session_id"`
@@ -387,25 +399,160 @@ type nativeUserMessage struct {
 	Priority        string  `json:"priority,omitempty"`
 }
 
-func (s *session) userMessage(content, uuid, priority string) nativeUserMessage {
+type claudeImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+type claudeContentBlock struct {
+	Type   string             `json:"type"`
+	Text   string             `json:"text,omitempty"`
+	Source *claudeImageSource `json:"source,omitempty"`
+}
+
+const (
+	maxClaudeImageBytes      = 10 * 1024 * 1024
+	maxClaudeInlineFileBytes = 64 * 1024
+)
+
+func (s *session) userMessage(content any, uuid, priority string) nativeUserMessage {
 	message := nativeUserMessage{Type: "user", SessionID: s.nativeSession, UUID: uuid, Priority: priority}
 	message.Message.Role = "user"
 	message.Message.Content = content
 	return message
 }
 
-// messageContent joins text parts. Artifact references are not fixture-backed.
-func messageContent(operation provider.Operation, parts []provider.InputPart) (string, error) {
-	values := make([]string, 0, len(parts))
+// messageContent returns a plain string for text-only turns (preserving exact
+// legacy wire shape) and Anthropic content blocks when image, PDF, or file
+// attachments are present.
+func messageContent(operation provider.Operation, parts []provider.InputPart) (any, error) {
+	hasArtifact := false
+	for _, part := range parts {
+		if part.Kind == provider.InputArtifactRef {
+			hasArtifact = true
+			break
+		}
+	}
+	if !hasArtifact {
+		values := make([]string, 0, len(parts))
+		for _, part := range parts {
+			switch part.Kind {
+			case provider.InputInstruction, provider.InputContext:
+				values = append(values, part.Text)
+			default:
+				return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and file/image attachment inputs are supported")
+			}
+		}
+		return strings.Join(values, "\n\n"), nil
+	}
+
+	blocks := make([]claudeContentBlock, 0, len(parts))
 	for _, part := range parts {
 		switch part.Kind {
 		case provider.InputInstruction, provider.InputContext:
-			values = append(values, part.Text)
+			if part.Text != "" {
+				blocks = append(blocks, claudeContentBlock{Type: "text", Text: part.Text})
+			}
+		case provider.InputArtifactRef:
+			mediaType := strings.ToLower(strings.TrimSpace(part.MediaType))
+			if semi := strings.IndexByte(mediaType, ';'); semi >= 0 {
+				mediaType = strings.TrimSpace(mediaType[:semi])
+			}
+			localPath, pathErr := localPathFromFileURI(part.URI)
+			if pathErr != nil {
+				return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, pathErr, "invalid attachment URI for claude turn")
+			}
+			switch {
+			case isAnthropicImageMediaType(mediaType):
+				raw, err := readLocalFileBounded(localPath, maxClaudeImageBytes)
+				if err != nil {
+					return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "could not read image attachment for claude turn")
+				}
+				blocks = append(blocks, claudeContentBlock{
+					Type: "image",
+					Source: &claudeImageSource{
+						Type:      "base64",
+						MediaType: mediaType,
+						Data:      base64.StdEncoding.EncodeToString(raw),
+					},
+				})
+			case mediaType == "application/pdf" || strings.HasSuffix(strings.ToLower(localPath), ".pdf"):
+				raw, err := readLocalFileBounded(localPath, maxClaudeImageBytes)
+				if err != nil {
+					return nil, adaptererror.New(operation, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "could not read PDF attachment for claude turn")
+				}
+				blocks = append(blocks, claudeContentBlock{
+					Type: "document",
+					Source: &claudeImageSource{
+						Type:      "base64",
+						MediaType: "application/pdf",
+						Data:      base64.StdEncoding.EncodeToString(raw),
+					},
+				})
+			default:
+				// Embed bounded UTF-8 text files (e.g. .md, .txt, .json, code) directly,
+				// and pass a structured file path reference for larger or binary files.
+				if raw, err := readLocalFileBounded(localPath, maxClaudeInlineFileBytes); err == nil && utf8.Valid(raw) {
+					blocks = append(blocks, claudeContentBlock{
+						Type: "text",
+						Text: fmt.Sprintf("<<<CONDUIT_FILE path=%q media_type=%q>>>\n%s\n<<<END_CONDUIT_FILE>>>", localPath, mediaType, string(raw)),
+					})
+				} else {
+					blocks = append(blocks, claudeContentBlock{
+						Type: "text",
+						Text: fmt.Sprintf("[Attached file: %s (media_type=%s)]", localPath, mediaType),
+					})
+				}
+			}
 		default:
-			return "", adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context input is supported")
+			return nil, adaptererror.New(operation, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "unsupported input part kind")
 		}
 	}
-	return strings.Join(values, "\n\n"), nil
+	return blocks, nil
+}
+
+func isAnthropicImageMediaType(mediaType string) bool {
+	switch mediaType {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func readLocalFileBounded(localPath string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, errors.New("attachment exceeds size limit")
+	}
+	if len(data) == 0 {
+		return nil, errors.New("attachment is empty")
+	}
+	return data, nil
+}
+
+func localPathFromFileURI(rawURI string) (string, error) {
+	trimmed := strings.TrimSpace(rawURI)
+	if trimmed == "" {
+		return "", errors.New("empty attachment URI")
+	}
+	if strings.HasPrefix(trimmed, "file://") {
+		u, err := url.Parse(trimmed)
+		if err != nil || u.Path == "" {
+			return "", errors.New("invalid file URI")
+		}
+		return u.Path, nil
+	}
+	return trimmed, nil
 }
 
 func (s *session) StartTurn(ctx context.Context, request provider.StartTurnRequest) (provider.StartTurnResult, error) {

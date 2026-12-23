@@ -118,17 +118,22 @@ func TestDaemonChatGroupDMHomeAttachmentsSlashAndPauseAPI(t *testing.T) {
 		t.Fatalf("OpenGlobalHomeChat = (%+v, %v)", homeConv, err)
 	}
 
-	// 2. Upload image attachment and send to @architect (antigravity -> succeeds) vs @coder (codex -> rejected).
+	// 2. Upload image attachments and verify both codex-mapped @coder and antigravity-mapped @architect accept images.
+	attCoder, err := cl.UploadChatAttachment(ctx, groupConv.ID, "wireframe-coder.png", "image/png", []byte("png-data-coder"))
+	if err != nil {
+		t.Fatalf("UploadChatAttachment(coder): %v", err)
+	}
+	coderRes, err := cl.SendChatMessage(ctx, groupConv.ID, appchat.SendMessageRequest{
+		AuthorID:      "martin",
+		Content:       "@coder look at wireframe",
+		AttachmentIDs: []string{attCoder.ID},
+	})
+	if err != nil || len(coderRes.BotMessages) != 1 {
+		t.Fatalf("SendChatMessage to @coder = (%+v, %v)", coderRes, err)
+	}
 	att, err := cl.UploadChatAttachment(ctx, groupConv.ID, "wireframe.png", "image/png", []byte("png-data"))
 	if err != nil {
 		t.Fatalf("UploadChatAttachment: %v", err)
-	}
-	if _, err := cl.SendChatMessage(ctx, groupConv.ID, appchat.SendMessageRequest{
-		AuthorID:      "martin",
-		Content:       "@coder look at wireframe",
-		AttachmentIDs: []string{att.ID},
-	}); err == nil {
-		t.Fatalf("expected error sending image to codex-mapped @coder")
 	}
 	sendRes, err := cl.SendChatMessage(ctx, groupConv.ID, appchat.SendMessageRequest{
 		AuthorID:      "martin",

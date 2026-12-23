@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/MartinAndreev/conduit/internal/harnesses/codex/rules"
 	"io"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/eventstream"
@@ -245,13 +249,17 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 		return provider.StartTurnResult{}, err
 	}
 
+	effort := strings.TrimSpace(s.model.Variant)
+	if effort == "" || strings.EqualFold(effort, "default") {
+		effort = string(s.config.Reasoning)
+	}
 	params := struct {
 		ThreadID     string          `json:"threadId"`
 		Input        []nativeInput   `json:"input"`
 		Model        string          `json:"model,omitempty"`
 		Effort       string          `json:"effort,omitempty"`
 		OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
-	}{ThreadID: threadID, Input: inputs, Model: s.model.ModelID, Effort: string(s.config.Reasoning)}
+	}{ThreadID: threadID, Input: inputs, Model: s.model.ModelID, Effort: effort}
 	if actual == provider.SchemaNative {
 		params.OutputSchema = request.ResultContract.Schema
 	}
@@ -279,8 +287,11 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 
 type nativeInput struct {
 	Type string `json:"type"`
-	Text string `json:"text"`
+	Text string `json:"text,omitempty"`
+	Path string `json:"path,omitempty"`
 }
+
+const maxCodexInlineFileBytes = 64 * 1024
 
 func codexInputs(parts []provider.InputPart) ([]nativeInput, error) {
 	result := make([]nativeInput, 0, len(parts))
@@ -288,8 +299,40 @@ func codexInputs(parts []provider.InputPart) ([]nativeInput, error) {
 		switch part.Kind {
 		case provider.InputInstruction, provider.InputContext:
 			result = append(result, nativeInput{Type: "text", Text: part.Text})
+		case provider.InputArtifactRef:
+			localPath := strings.TrimSpace(part.URI)
+			if strings.HasPrefix(localPath, "file://") {
+				u, err := url.Parse(localPath)
+				if err != nil || u.Path == "" {
+					return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "invalid attachment file URI")
+				}
+				localPath = u.Path
+			}
+			if localPath == "" {
+				return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, nil, "attachment path is empty")
+			}
+			mediaType := strings.ToLower(strings.TrimSpace(part.MediaType))
+			if strings.HasPrefix(mediaType, "image/") {
+				result = append(result, nativeInput{Type: "localImage", Path: localPath})
+				continue
+			}
+			if f, err := os.Open(localPath); err == nil {
+				raw, readErr := io.ReadAll(io.LimitReader(f, maxCodexInlineFileBytes+1))
+				_ = f.Close()
+				if readErr == nil && len(raw) > 0 && len(raw) <= maxCodexInlineFileBytes && utf8.Valid(raw) {
+					result = append(result, nativeInput{
+						Type: "text",
+						Text: fmt.Sprintf("<<<CONDUIT_FILE path=%q media_type=%q>>>\n%s\n<<<END_CONDUIT_FILE>>>", localPath, mediaType, string(raw)),
+					})
+					continue
+				}
+			}
+			result = append(result, nativeInput{
+				Type: "text",
+				Text: fmt.Sprintf("[Attached file: %s (media_type=%s)]", localPath, mediaType),
+			})
 		default:
-			return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context input is fixture-backed")
+			return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "only text instruction/context and file/image inputs are supported")
 		}
 	}
 	return result, nil

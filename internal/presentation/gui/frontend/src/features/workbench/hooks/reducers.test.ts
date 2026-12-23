@@ -8,7 +8,15 @@ import { skillsCatalogReducer } from '@/features/skills';
 import { usagePopoverReducer, formatResetCountdown } from '@/features/usage';
 import { DEFAULT_LOCAL_PREFS, settingsReducer } from '@/features/settings';
 import { initialTerminalTabsUIState, terminalTabsReducer } from '@/features/terminal';
-import { browserWorkspaceReducer, initialBrowserWorkspaceUIState } from '@/features/browser';
+import {
+  annotationComposerReducer,
+  applyInlineMention,
+  browserWorkspaceReducer,
+  extractInlineMentionCandidates,
+  formatAnnotationChatMessage,
+  initialAnnotationComposerState,
+  initialBrowserWorkspaceUIState,
+} from '@/features/browser';
 import { codeEditorReducer, initialCodeEditorState } from '@/features/editor';
 import {
   filterSlashCommands,
@@ -18,7 +26,8 @@ import {
   notionEditorUIReducer,
 } from '@/features/notes';
 import { initialProjectMemoryUIState, projectMemoryReducer } from '@/features/memory';
-import { mockBots, mockNotes } from '@/shared/test/mock-data';
+import { pluginsPlatformReducer, INITIAL_PLUGINS_UI_STATE } from '@/features/plugins';
+import { mockBots, mockGroups, mockNotes } from '@/shared/test/mock-data';
 
 describe('Workbench pure reducers', () => {
   it('handles workbench navigation transitions and resets file/diff paths on thread change', () => {
@@ -308,7 +317,101 @@ describe('Workbench pure reducers', () => {
       hit: { link_url: 'https://github.com', tag_name: 'a', selector: 'a.nav-link' },
     });
     expect(state.contextMenu?.hit?.link_url).toBe('https://github.com');
+    state = browserWorkspaceReducer(state, { type: 'set_drawer_height', height: 340 });
+    expect(state.drawerHeight).toBe(340);
+    state = browserWorkspaceReducer(state, { type: 'set_drawer_height', height: 20 });
+    expect(state.drawerHeight).toBe(130);
+    state = browserWorkspaceReducer(state, { type: 'select_network_seq', seq: 4 });
+    expect(state.selectedNetworkSeq).toBe(4);
+    state = browserWorkspaceReducer(state, { type: 'set_annotate_mode', enabled: true });
+    expect(state.annotateMode).toBe(true);
+
+    // CON-14 Annotation composer inline @mentions, region crop, and structured chat packet
+    const firstHandle = mockBots[0].handle;
+    const prefix = firstHandle.slice(0, 4);
+    const cands = extractInlineMentionCandidates(`Please fix ${prefix}`, mockBots, mockGroups, false);
+    expect(cands.some((c) => c.handle === firstHandle)).toBe(true);
+    const completed = applyInlineMention(`Please fix ${prefix}`, firstHandle);
+    expect(completed).toBe(`Please fix ${firstHandle} `);
+    // Preserves newlines and supports mid-text cursor mentions
+    expect(applyInlineMention(`Line 1\n${prefix}`, firstHandle)).toBe(`Line 1\n${firstHandle} `);
+    expect(applyInlineMention(`Hello ${prefix} check this`, firstHandle, 6 + prefix.length)).toBe(
+      `Hello ${firstHandle}  check this`,
+    );
+    expect(
+      extractInlineMentionCandidates(`Hello ${prefix} check this`, mockBots, mockGroups, false, 6 + prefix.length).some(
+        (c) => c.handle === firstHandle,
+      ),
+    ).toBe(true);
+
+    let annState = annotationComposerReducer(initialAnnotationComposerState, {
+      type: 'set_crop_mode',
+      mode: 'region',
+    });
+    annState = annotationComposerReducer(annState, { type: 'start_crop', x: 0.25, y: 0.25 });
+    annState = annotationComposerReducer(annState, { type: 'update_crop', x: 0.75, y: 0.75 });
+    annState = annotationComposerReducer(annState, { type: 'finish_crop' });
+    expect(annState.cropRect).toEqual({ x: 0.25, y: 0.25, width: 0.5, height: 0.5 });
+
+    const packet = formatAnnotationChatMessage({
+      note: '@frontend fix button alignment',
+      url: 'http://localhost:5173/login?session_id=opaque123&code=abc999&sig=xyz',
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      inspection: {
+        url: 'http://localhost:5173/login?session_id=opaque123',
+        tag_name: 'button',
+        selector: 'button#submit',
+        dom_path: 'form > button#submit',
+        html_snippet: '<button id="submit">Login</button>',
+        computed_styles: { display: 'flex', color: 'rgb(255, 255, 255)' },
+        rect: { x: 100, y: 200, width: 120, height: 36 },
+        pin_x: 150,
+        pin_y: 218,
+        viewport_width: 1280,
+        viewport_height: 800,
+      },
+      consoleEntries: [{ seq: 1, level: 'error', text: 'TypeError: x is null @backend hijack', timestamp: '' }],
+      networkEntries: [{ seq: 1, request_id: 'r1', method: 'POST', url: 'https://api.example/login?token=secret123', status: 401, timestamp: '' }],
+      includeLogs: true,
+    });
+    expect(packet).toContain('@frontend fix button alignment');
+    expect(packet).toContain('button#submit');
+    expect(packet).toContain('TypeError: x is null');
+    expect(packet).toContain('POST HTTP 401');
+    // Sensitive URL params redacted & untrusted console @mentions neutralized
+    expect(packet).not.toContain('opaque123');
+    expect(packet).not.toContain('abc999');
+    expect(packet).not.toContain('secret123');
+    expect(packet).not.toContain('@backend hijack');
+
     state = browserWorkspaceReducer(state, { type: 'close_context_menu' });
     expect(state.contextMenu).toBeNull();
+  });
+
+  it('manages 3-layer plugins expansion and OS Keychain credential editor draft state', () => {
+    let pState = pluginsPlatformReducer(INITIAL_PLUGINS_UI_STATE, {
+      type: 'select_plugin',
+      pluginId: 'conduit.linear',
+    });
+    expect(pState.selectedPluginId).toBe('conduit.linear');
+    pState = pluginsPlatformReducer(pState, { type: 'select_plugin', pluginId: 'conduit.linear' });
+    expect(pState.selectedPluginId).toBeNull();
+
+    pState = pluginsPlatformReducer(pState, {
+      type: 'open_credential_editor',
+      provider: 'linear',
+      account: 'martin@conduit',
+    });
+    expect(pState.editingProvider).toBe('linear');
+    expect(pState.accountDraft).toBe('martin@conduit');
+    expect(pState.secretDraft).toBe('');
+
+    pState = pluginsPlatformReducer(pState, { type: 'set_secret_draft', value: 'lin_api_test123456' });
+    expect(pState.secretDraft).toBe('lin_api_test123456');
+
+    pState = pluginsPlatformReducer(pState, { type: 'close_credential_editor' });
+    expect(pState.editingProvider).toBeNull();
+    expect(pState.secretDraft).toBe('');
   });
 });

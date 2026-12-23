@@ -39,6 +39,7 @@ declare global {
           NativeBrowserReload?: (tabID: string) => Promise<void>;
           NativeBrowserCloseTab?: (tabID: string) => Promise<void>;
           NativeBrowserClearData?: (tabID: string) => Promise<void>;
+          NativeBrowserSetAnnotateMode?: (tabID: string, enabled: boolean) => Promise<void>;
           NativeBrowserScreenshot?: (tabID: string) => Promise<string>;
           OpenExternalURL?: (url: string) => Promise<void>;
         };
@@ -90,15 +91,22 @@ export function useDaemonEventSync(
   transport: DaemonTransport | null,
   onStateChange: (state: WSConnectionState) => void,
   onCursorChange: (cursor: number) => void,
+  onLiveEvent?: (env: DaemonEnvelope) => void,
 ) {
   const queryClient = useQueryClient();
   const streamRef = useRef<DaemonEventStream | null>(null);
+  const onLiveEventRef = useRef(onLiveEvent);
+  onLiveEventRef.current = onLiveEvent;
 
   const handleEnvelope = useCallback(
     (env: DaemonEnvelope) => {
       if (env.cursor > 0) onCursorChange(env.cursor);
+      onLiveEventRef.current?.(env);
       if (env.kind === 'stream.resync_required') {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.all });
+        return;
+      }
+      if (env.kind === 'chat.bot_turn_activity' || env.kind === 'chat.bot_turn_started') {
         return;
       }
       if (env.kind.startsWith('chat.')) {
@@ -113,6 +121,8 @@ export function useDaemonEventSync(
       } else if (env.kind.startsWith('browser.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'browser-tabs'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'browser-logs'] });
+      } else if (env.kind.startsWith('plugin.')) {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.plugins() });
       } else if (env.kind.startsWith('workbench.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'note-links'] });

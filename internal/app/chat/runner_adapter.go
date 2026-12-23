@@ -64,39 +64,20 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		}
 	}
 
-	var collapsible []domain.CollapsibleEntry
-	toolNames := make(map[provider.NativeToolCallID]string)
+	collector := newCollapsibleCollector()
+	var lastNativeError string
 	observe := func(ev provider.ProviderEvent) {
 		switch body := ev.Body().(type) {
+		case provider.ProtocolWarningEvent:
+			if body.Code == "native_turn_error" && strings.TrimSpace(body.Detail.Text) != "" {
+				lastNativeError = strings.TrimSpace(body.Detail.Text)
+			}
 		case provider.ReasoningSummaryEvent:
-			if strings.TrimSpace(body.Update.Text) != "" {
-				collapsible = append(collapsible, domain.CollapsibleEntry{
-					Kind:      "reasoning",
-					Label:     "Reasoning summary",
-					Detail:    body.Update.Text,
-					Collapsed: true,
-				})
-			}
+			collector.AddReasoning(body.Update)
 		case provider.ToolStartedEvent:
-			if strings.TrimSpace(body.ToolName) != "" {
-				toolNames[body.ToolCallID] = body.ToolName
-			}
+			collector.AddToolStarted(body)
 		case provider.ToolCompletedEvent:
-			name := toolNames[body.ToolCallID]
-			if name == "" {
-				name = string(body.ToolCallID)
-			}
-			kind := "tool_activity"
-			if strings.HasPrefix(name, "conduit_") {
-				kind = "mcp_tool_call"
-			}
-			collapsible = append(collapsible, domain.CollapsibleEntry{
-				Kind:      kind,
-				Label:     name,
-				Detail:    body.Output.Text,
-				Status:    string(body.Outcome),
-				Collapsed: true,
-			})
+			collector.AddToolCompleted(body)
 		}
 		if req.OnEvent != nil {
 			req.OnEvent(ev)
@@ -144,6 +125,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		EnableMCP:          e.EnableMCP,
 		OnEvent:            observe,
 	})
+	collapsible := collector.Entries()
 	if runErr != nil {
 		return BotTurnResult{
 			SessionID:    string(runRes.SessionID),
@@ -161,12 +143,16 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		}, fmt.Errorf("bot turn dispatch %s: %s", runRes.Dispatch.Kind, runRes.Dispatch.Reason)
 	}
 	if !runRes.Report.Complete() {
+		detail := runRes.Report.Reason
+		if lastNativeError != "" {
+			detail = fmt.Sprintf("%s (%s)", detail, lastNativeError)
+		}
 		return BotTurnResult{
 			SessionID:    string(runRes.SessionID),
 			RunID:        string(runRes.Assignment.RunID),
 			Collapsible:  collapsible,
 			Capabilities: runRes.Capabilities,
-		}, fmt.Errorf("bot turn report %s: %s", runRes.Report.Kind, runRes.Report.Reason)
+		}, fmt.Errorf("bot turn report %s: %s", runRes.Report.Kind, detail)
 	}
 
 	reply := strings.TrimSpace(runRes.Report.Text)
@@ -180,4 +166,130 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		Collapsible:  collapsible,
 		Capabilities: runRes.Capabilities,
 	}, nil
+}
+
+type collapsibleCollector struct {
+	entries         []domain.CollapsibleEntry
+	reasoningByKey  map[string]int
+	openReasoningIx int
+	toolNames       map[provider.NativeToolCallID]string
+	toolArgs        map[provider.NativeToolCallID]string
+}
+
+func newCollapsibleCollector() *collapsibleCollector {
+	return &collapsibleCollector{
+		reasoningByKey:  make(map[string]int),
+		openReasoningIx: -1,
+		toolNames:       make(map[provider.NativeToolCallID]string),
+		toolArgs:        make(map[provider.NativeToolCallID]string),
+	}
+}
+
+func (c *collapsibleCollector) AddReasoning(upd provider.TextSegmentUpdate) {
+	if upd.Text == "" {
+		return
+	}
+	key := ""
+	if upd.ItemID != "" || upd.SegmentID != "" {
+		key = string(upd.ItemID) + "\x00" + string(upd.SegmentID)
+	}
+
+	if key != "" {
+		if idx, ok := c.reasoningByKey[key]; ok {
+			if upd.Mode == provider.UpdateSnapshot {
+				c.entries[idx].Detail = upd.Text
+			} else {
+				c.entries[idx].Detail += upd.Text
+			}
+			c.openReasoningIx = idx
+			return
+		}
+	}
+
+	// Merge streaming deltas or trailing complete snapshots into the open
+	// contiguous reasoning entry rather than emitting one card per token.
+	if c.openReasoningIx >= 0 && c.openReasoningIx == len(c.entries)-1 {
+		if upd.Mode == provider.UpdateSnapshot {
+			existing := strings.TrimSpace(c.entries[c.openReasoningIx].Detail)
+			next := strings.TrimSpace(upd.Text)
+			if existing == "" || existing == next || strings.HasPrefix(next, existing) {
+				c.entries[c.openReasoningIx].Detail = upd.Text
+				if key != "" {
+					c.reasoningByKey[key] = c.openReasoningIx
+				}
+				return
+			}
+		} else {
+			c.entries[c.openReasoningIx].Detail += upd.Text
+			if key != "" {
+				c.reasoningByKey[key] = c.openReasoningIx
+			}
+			return
+		}
+	}
+
+	idx := len(c.entries)
+	c.entries = append(c.entries, domain.CollapsibleEntry{
+		Kind:      "reasoning",
+		Label:     "Reasoning summary",
+		Detail:    upd.Text,
+		Collapsed: true,
+	})
+	c.openReasoningIx = idx
+	if key != "" {
+		c.reasoningByKey[key] = idx
+	}
+}
+
+func (c *collapsibleCollector) AddToolStarted(ev provider.ToolStartedEvent) {
+	if strings.TrimSpace(ev.ToolName) != "" {
+		c.toolNames[ev.ToolCallID] = ev.ToolName
+	}
+	if args := strings.TrimSpace(ev.Arguments.Text); args != "" {
+		c.toolArgs[ev.ToolCallID] = args
+	}
+}
+
+func (c *collapsibleCollector) AddToolCompleted(ev provider.ToolCompletedEvent) {
+	c.openReasoningIx = -1
+	name := c.toolNames[ev.ToolCallID]
+	if name == "" {
+		name = string(ev.ToolCallID)
+	}
+	kind := "tool_activity"
+	if strings.HasPrefix(name, "conduit_") {
+		kind = "mcp_tool_call"
+	}
+	args := c.toolArgs[ev.ToolCallID]
+	out := strings.TrimSpace(ev.Output.Text)
+	var detail string
+	switch {
+	case args != "" && out != "":
+		detail = "Input:\n" + args + "\n\nOutput:\n" + out
+	case out != "":
+		detail = out
+	case args != "":
+		detail = "Input:\n" + args
+	}
+	c.entries = append(c.entries, domain.CollapsibleEntry{
+		Kind:      kind,
+		Label:     name,
+		Detail:    detail,
+		Status:    string(ev.Outcome),
+		Collapsed: true,
+	})
+}
+
+func (c *collapsibleCollector) Entries() []domain.CollapsibleEntry {
+	out := make([]domain.CollapsibleEntry, 0, len(c.entries))
+	for _, entry := range c.entries {
+		if entry.Kind == "reasoning" {
+			entry.Detail = strings.TrimSpace(entry.Detail)
+			if entry.Detail == "" {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	return out
 }

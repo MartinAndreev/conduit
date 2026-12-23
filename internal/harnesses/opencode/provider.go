@@ -34,8 +34,8 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Model.ProviderID == "" || request.Model.ModelID == "" || request.Workspace.Path == "" {
 		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, "workspace directory and exact model are required", nil)
 	}
-	if !request.Workspace.Writable || request.PermissionMode != provider.PermissionDeny {
-		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, "OpenCode adapter requires a writable workspace and deny permission mode", nil)
+	if request.PermissionMode != provider.PermissionDeny {
+		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, "OpenCode adapter requires deny permission mode", nil)
 	}
 	actual, err := negotiate(request.ResultContract)
 	if err != nil {
@@ -58,7 +58,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		// nothing is sent to it.
 		return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, info.Reason, infoErr))
 	}
-	created, sent, err := a.config.Control.CreateSession(ctx, CreateSessionRequest{Server: server.endpoint, Directory: request.Workspace.Path, Model: request.Model, Title: "Conduit assignment " + string(request.Assignment.AssignmentID)})
+	created, sent, err := a.config.Control.CreateSession(ctx, CreateSessionRequest{Server: server.endpoint, Directory: request.Workspace.Path, Model: request.Model, Title: "Conduit assignment " + string(request.Assignment.AssignmentID), ReadOnly: !request.Workspace.Writable})
 	if errors.Is(err, errSecretInNativeID) {
 		// OpenCode created a session whose ID cannot be used safely.
 		return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectAccepted, errSecretInNativeID.Error(), nil))
@@ -229,7 +229,7 @@ func capabilities(model provider.ModelSelection, at time.Time, report launchFact
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
-		{Capability: provider.CapabilityInputImage, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "opencode adapter currently encodes text instruction/context parts only"},
+		{Capability: provider.CapabilityInputImage, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "opencode run encodes local image/* InputArtifactRef parts via --file flags"},
 	}
 	return provider.CapabilitySnapshot{ProviderName: "opencode", AdapterVersion: adapterVersion, HarnessVersion: report.harnessVersion, ProtocolVersion: "cli-jsonl+api-v2", Model: model, ObservedAt: at, Items: items, NativeContext: nativeContextReport(rules.NativeContextEvidence(), report)}
 }

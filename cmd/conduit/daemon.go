@@ -16,19 +16,23 @@ import (
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
+	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
+	"github.com/MartinAndreev/conduit/internal/credentialsinfra"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
@@ -318,7 +322,25 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetBrowser(browserSvc)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc)
+			credsSvc := appcredentials.NewService(appcredentials.Config{
+				Store:    credentialsinfra.NewOSKeychainStore(),
+				CLIProbe: credentialsinfra.NewOSCLISessionProbe(),
+			})
+			svc.SetCredentials(credsSvc)
+			pluginsSvc := appplugins.NewService(appplugins.Config{
+				UserPluginsDir: filepath.Join(paths.DataDir, "plugins"),
+				StatePath:      filepath.Join(paths.DataDir, "plugins-state.json"),
+				Credentials:    credsSvc,
+				PublishLive:    publishLive,
+				AutoRestart:    true,
+			})
+			svc.SetPlugins(pluginsSvc)
+			visualsSvc := appvisuals.NewService(appvisuals.Config{
+				DataDir:     paths.DataDir,
+				PublishLive: publishLive,
+			})
+			svc.SetVisuals(visualsSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

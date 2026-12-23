@@ -2,8 +2,15 @@ package acp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/acp/rules"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
@@ -12,23 +19,36 @@ import (
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
-type contentBlock struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	URI      string `json:"uri,omitempty"`
-	Name     string `json:"name,omitempty"`
+const (
+	maxACPImageBytes      = 10 * 1024 * 1024
+	maxACPInlineTextBytes = 64 * 1024
+)
+
+type embeddedResource struct {
+	URI      string `json:"uri"`
 	MimeType string `json:"mimeType,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Blob     string `json:"blob,omitempty"`
 }
 
-func promptBlocks(parts []provider.InputPart) ([]contentBlock, error) {
+type contentBlock struct {
+	Type     string            `json:"type"`
+	Text     string            `json:"text,omitempty"`
+	Data     string            `json:"data,omitempty"`
+	URI      string            `json:"uri,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	MimeType string            `json:"mimeType,omitempty"`
+	Resource *embeddedResource `json:"resource,omitempty"`
+}
+
+func promptBlocks(parts []provider.InputPart, promptImage, promptEmbeddedContext bool) ([]contentBlock, error) {
 	blocks := make([]contentBlock, 0, len(parts))
 	for _, part := range parts {
 		switch {
 		case part.Kind == provider.InputInstruction || part.Kind == provider.InputContext:
 			blocks = append(blocks, contentBlock{Type: "text", Text: part.Text})
 		case part.Kind == provider.InputArtifactRef && part.URI != "":
-			// resource_link is part of every ACP agent's baseline prompt support.
-			blocks = append(blocks, contentBlock{Type: "resource_link", URI: part.URI, Name: part.URI, MimeType: part.MediaType})
+			blocks = append(blocks, encodeArtifactBlock(part, promptImage, promptEmbeddedContext))
 		default:
 			return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "input part kind is unsupported")
 		}
@@ -37,6 +57,103 @@ func promptBlocks(parts []provider.InputPart) ([]contentBlock, error) {
 		return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, nil, "turn input is empty")
 	}
 	return blocks, nil
+}
+
+func encodeArtifactBlock(part provider.InputPart, promptImage, promptEmbeddedContext bool) contentBlock {
+	mediaType := strings.ToLower(strings.TrimSpace(part.MediaType))
+	if semi := strings.IndexByte(mediaType, ';'); semi >= 0 {
+		mediaType = strings.TrimSpace(mediaType[:semi])
+	}
+	localPath, ok := localPathFromURI(part.URI)
+	if ok {
+		switch {
+		case promptImage && isSupportedACPImage(mediaType):
+			if raw, err := readBoundedLocalFile(localPath, maxACPImageBytes); err == nil {
+				return contentBlock{
+					Type:     "image",
+					MimeType: mediaType,
+					Data:     base64.StdEncoding.EncodeToString(raw),
+				}
+			}
+		case promptEmbeddedContext && mediaType == "application/pdf":
+			if raw, err := readBoundedLocalFile(localPath, maxACPImageBytes); err == nil {
+				return contentBlock{
+					Type: "resource",
+					Resource: &embeddedResource{
+						URI:      part.URI,
+						MimeType: "application/pdf",
+						Blob:     base64.StdEncoding.EncodeToString(raw),
+					},
+				}
+			}
+		case promptEmbeddedContext:
+			if raw, err := readBoundedLocalFile(localPath, maxACPInlineTextBytes); err == nil && utf8.Valid(raw) {
+				mt := mediaType
+				if mt == "" {
+					mt = "text/plain"
+				}
+				return contentBlock{
+					Type: "resource",
+					Resource: &embeddedResource{
+						URI:      part.URI,
+						MimeType: mt,
+						Text:     string(raw),
+					},
+				}
+			}
+		}
+	}
+	name := part.URI
+	if ok {
+		if base := filepath.Base(localPath); base != "" && base != "." && base != string(filepath.Separator) {
+			name = base
+		}
+	}
+	// Fallback: resource_link is part of every ACP agent's baseline prompt support.
+	return contentBlock{Type: "resource_link", URI: part.URI, Name: name, MimeType: part.MediaType}
+}
+
+func isSupportedACPImage(mediaType string) bool {
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func localPathFromURI(rawURI string) (string, bool) {
+	trimmed := strings.TrimSpace(rawURI)
+	if trimmed == "" {
+		return "", false
+	}
+	if strings.HasPrefix(trimmed, "file://") {
+		u, err := url.Parse(trimmed)
+		if err != nil || u.Path == "" {
+			return "", false
+		}
+		return u.Path, true
+	}
+	if filepath.IsAbs(trimmed) {
+		return trimmed, true
+	}
+	return "", false
+}
+
+func readBoundedLocalFile(localPath string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(localPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || int64(len(data)) > maxBytes {
+		return nil, errors.New("attachment empty or exceeds ACP limit")
+	}
+	return data, nil
 }
 
 // StartTurn sends session/prompt and returns once the request is written. The
@@ -50,7 +167,13 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 	if err != nil {
 		return provider.StartTurnResult{}, err
 	}
-	blocks, err := promptBlocks(request.Input)
+	var promptImage, promptEmbedded bool
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		promptImage = s.promptImage
+		promptEmbedded = s.promptEmbeddedContext
+		return nil
+	})
+	blocks, err := promptBlocks(request.Input, promptImage, promptEmbedded)
 	if err != nil {
 		return provider.StartTurnResult{}, err
 	}

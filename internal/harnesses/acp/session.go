@@ -47,16 +47,19 @@ type session struct {
 	launch       LaunchPlan
 	ref          provider.SessionRef
 	workspace    string
+	writable     bool
 	capabilities provider.CapabilitySnapshot
 	process      processruntime.Process
 	mcpServers   []provider.MCPServerConfig
 	rpc          *rpcClient
 	broker       *eventstream.Broker
 
-	mu             sync.Mutex
-	state          provider.SessionState
-	nativeSession  string
-	closeSupported bool
+	mu                    sync.Mutex
+	state                 provider.SessionState
+	nativeSession         string
+	closeSupported        bool
+	promptImage           bool
+	promptEmbeddedContext bool
 	assignment     provider.AssignmentRef
 	model          provider.ModelSelection
 	contract       provider.ResultContractNegotiation
@@ -130,7 +133,11 @@ type initializeParams struct {
 type initializeResult struct {
 	ProtocolVersion   *int `json:"protocolVersion"`
 	AgentCapabilities struct {
-		LoadSession         bool `json:"loadSession"`
+		LoadSession        bool `json:"loadSession"`
+		PromptCapabilities struct {
+			Image           bool `json:"image"`
+			EmbeddedContext bool `json:"embeddedContext"`
+		} `json:"promptCapabilities"`
 		SessionCapabilities struct {
 			Close json.RawMessage `json:"close"`
 		} `json:"sessionCapabilities"`
@@ -194,14 +201,19 @@ func (s *session) initialize(ctx context.Context, requestID provider.RequestID) 
 		return AgentFacts{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectAccepted, nil, "agent negotiated an unsupported ACP protocol version")
 	}
 	closeSupported := presentJSON(result.AgentCapabilities.SessionCapabilities.Close)
+	promptImage := result.AgentCapabilities.PromptCapabilities.Image
+	promptEmbedded := result.AgentCapabilities.PromptCapabilities.EmbeddedContext
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.closeSupported = closeSupported
+		s.promptImage = promptImage
+		s.promptEmbeddedContext = promptEmbedded
 		return nil
 	})
 	return AgentFacts{
 		Observed: true, ProtocolVersion: *result.ProtocolVersion,
 		AgentName: result.AgentInfo.Name, AgentVersion: result.AgentInfo.Version,
 		LoadSession: result.AgentCapabilities.LoadSession, CloseSupported: closeSupported,
+		PromptImage: promptImage, PromptEmbeddedContext: promptEmbedded,
 		Meta: result.AgentCapabilities.Meta,
 	}, nil
 }

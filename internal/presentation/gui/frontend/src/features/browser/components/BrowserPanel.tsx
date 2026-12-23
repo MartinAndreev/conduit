@@ -6,6 +6,7 @@ import {
   Check,
   ClipboardPaste,
   Copy,
+  Crosshair,
   Download,
   ExternalLink,
   Globe,
@@ -31,19 +32,26 @@ import { openExternalURL } from '@/shared/lib/openExternal';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
+  BotGroupDTO,
+  BrowserContextChatPayload,
   BrowserLogsSnapshotDTO,
   BrowserTabDTO,
+  EffectiveBotProfile,
 } from '@/shared/api/types';
 import {
   useBrowserWorkspace,
   VIEWPORT_PRESETS,
   type BrowserViewportPreset,
 } from '../hooks/useBrowserWorkspace';
+import { AnnotationComposerModal } from './AnnotationComposerModal';
 
 export interface BrowserPanelProps {
   transport?: DaemonTransport | null;
   projectId?: string;
   threadId?: string;
+  bots?: EffectiveBotProfile[];
+  groups?: BotGroupDTO[];
+  onSendBrowserContext?: (payload: BrowserContextChatPayload) => void | Promise<void>;
   mockTabs?: BrowserTabDTO[];
   mockLogs?: BrowserLogsSnapshotDTO;
 }
@@ -74,6 +82,9 @@ export function BrowserPanel({
   transport,
   projectId,
   threadId,
+  bots = [],
+  groups = [],
+  onSendBrowserContext,
   mockTabs,
   mockLogs,
 }: BrowserPanelProps) {
@@ -112,6 +123,11 @@ export function BrowserPanel({
     handleReload,
     handleCaptureScreenshot,
     handleClearData,
+    handleToggleAnnotateMode,
+    handleCancelAnnotateMode,
+    handleInspectAndAnnotateAt,
+    handleAnnotateRegion,
+    handleClearLogs,
     handleHitTest,
     sendInput,
     resizeViewport,
@@ -187,6 +203,7 @@ export function BrowserPanel({
       Boolean(
         state.moreMenuOpen ||
           state.lastScreenshot ||
+          state.annotationDraft ||
           document.querySelector('[role="dialog"], [role="menu"]'),
       );
 
@@ -241,6 +258,8 @@ export function BrowserPanel({
     hideAllNative,
     nativeMode,
     setNativeBounds,
+    state.annotationDraft,
+    state.drawerHeight,
     state.drawerOpen,
     state.lastScreenshot,
     state.moreMenuOpen,
@@ -316,6 +335,24 @@ export function BrowserPanel({
   const isHttps = activeTab?.url.startsWith('https://');
   const consoleCount = logs?.console.length ?? 0;
   const networkCount = logs?.network.length ?? 0;
+  const selectedNetworkEntry =
+    logs?.network.find((n) => n.seq === state.selectedNetworkSeq) ?? null;
+
+  const startDrawerResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = state.drawerHeight;
+    const onMove = (ev: MouseEvent) => {
+      const delta = startY - ev.clientY;
+      dispatch({ type: 'set_drawer_height', height: startHeight + delta });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   return (
     <div
@@ -482,7 +519,21 @@ export function BrowserPanel({
           </div>
         </form>
 
-        <HintTooltip label="Capture PNG screenshot">
+        <HintTooltip label={state.annotateMode ? 'Cancel Element Picker (Esc)' : 'Annotate Mode: pick DOM element & tag @bot'}>
+          <Button
+            size="sm"
+            variant={state.annotateMode ? 'default' : 'ghost'}
+            disabled={!activeTab}
+            aria-pressed={state.annotateMode}
+            onClick={handleToggleAnnotateMode}
+            className="h-7 px-2 text-[11px]"
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Annotate</span>
+          </Button>
+        </HintTooltip>
+
+        <HintTooltip label="Capture screenshot / crop region & send to chat">
           <Button
             size="icon-sm"
             variant="ghost"
@@ -607,6 +658,21 @@ export function BrowserPanel({
         </div>
       </div>
 
+      {/* Annotate Mode active helper banner */}
+      {state.annotateMode && activeTab && (
+        <div className="flex items-center justify-between gap-2 border-b border-primary/40 bg-primary/15 px-3 py-1 text-[11px] text-violet-100">
+          <span className="flex items-center gap-1.5">
+            <Crosshair className="h-3.5 w-3.5 text-violet-300" />
+            <span>
+              <strong>Annotate Mode:</strong> Click an element to pin, or hold &amp; drag to select a region and tag <code className="font-mono text-violet-200">@bot</code>
+            </span>
+          </span>
+          <Button size="sm" variant="ghost" className="h-5 px-2 text-[10.5px]" onClick={handleCancelAnnotateMode}>
+            Cancel (Esc)
+          </Button>
+        </div>
+      )}
+
       {/* Transient confirmation toast banner */}
       {state.statusBanner && (
         <div className="flex items-center justify-between border-b border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-200">
@@ -707,7 +773,7 @@ export function BrowserPanel({
           </div>
         ) : nativeMode ? (
           <div className="flex h-full w-full items-center justify-center bg-[#0c0f14] text-xs text-muted-foreground/60">
-            {state.moreMenuOpen || state.lastScreenshot ? (
+            {state.moreMenuOpen || state.lastScreenshot || state.annotationDraft ? (
               <span>Native WKWebView paused while overlay is open</span>
             ) : (
               <span>Native macOS WKWebView active · {activeTab.url}</span>
@@ -739,6 +805,32 @@ export function BrowserPanel({
               viewportContainerRef.current?.focus();
               if (e.button === 2) return;
               const pt = mapPointerToViewport(e.clientX, e.clientY);
+              if (pt && state.annotateMode) {
+                e.preventDefault();
+                const startX = e.clientX;
+                const startY = e.clientY;
+                const imgEl = imgRef.current;
+                const onUp = (upEvent: MouseEvent) => {
+                  window.removeEventListener('mouseup', onUp);
+                  const dist = Math.hypot(upEvent.clientX - startX, upEvent.clientY - startY);
+                  if (dist >= 8 && imgEl) {
+                    const rect = imgEl.getBoundingClientRect();
+                    if (rect.width > 0 && rect.height > 0) {
+                      const x0 = Math.max(0, Math.min(1, (Math.min(startX, upEvent.clientX) - rect.left) / rect.width));
+                      const y0 = Math.max(0, Math.min(1, (Math.min(startY, upEvent.clientY) - rect.top) / rect.height));
+                      const x1 = Math.max(0, Math.min(1, (Math.max(startX, upEvent.clientX) - rect.left) / rect.width));
+                      const y1 = Math.max(0, Math.min(1, (Math.max(startY, upEvent.clientY) - rect.top) / rect.height));
+                      if (x1 - x0 > 0.02 && y1 - y0 > 0.02) {
+                        void handleAnnotateRegion({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+                        return;
+                      }
+                    }
+                  }
+                  void handleInspectAndAnnotateAt(pt.x, pt.y);
+                };
+                window.addEventListener('mouseup', onUp);
+                return;
+              }
               if (pt) {
                 sendInput({
                   kind: 'mouse_down',
@@ -751,7 +843,7 @@ export function BrowserPanel({
               }
             }}
             onMouseUp={(e) => {
-              if (e.button === 2) return;
+              if (e.button === 2 || state.annotateMode) return;
               const pt = mapPointerToViewport(e.clientX, e.clientY);
               if (pt) {
                 sendInput({
@@ -808,7 +900,10 @@ export function BrowserPanel({
                 if (hit) dispatch({ type: 'update_context_hit', hit });
               });
             }}
-            className="block h-auto w-auto max-h-full max-w-full cursor-default"
+            className={cn(
+              'block h-auto w-auto max-h-full max-w-full',
+              state.annotateMode ? 'cursor-crosshair' : 'cursor-default',
+            )}
           />
         ) : (
           <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
@@ -973,9 +1068,23 @@ export function BrowserPanel({
         )}
       </div>
 
-      {/* Collapsible DevTools Drawer: Redacted Console & Network Logs */}
+      {/* Resizable Collapsible DevTools Drawer: Redacted Console & Network Inspector */}
       {state.drawerOpen && activeTab && (
-        <div className="flex h-48 min-h-0 shrink-0 flex-col overflow-hidden border-t border-border bg-panel/95 select-text">
+        <div
+          style={{ height: `${state.drawerHeight}px` }}
+          className="flex min-h-[130px] shrink-0 flex-col overflow-hidden border-t border-border bg-panel/95 select-text"
+        >
+          {/* Draggable vertical resize handle */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize DevTools drawer"
+            onMouseDown={startDrawerResize}
+            className="flex h-2 shrink-0 cursor-ns-resize items-center justify-center bg-rail/60 hover:bg-primary/25 transition-colors"
+          >
+            <div className="h-0.5 w-10 rounded-full bg-border" />
+          </div>
+
           <div className="flex items-center justify-between border-b border-border/70 px-2.5 py-1 text-[11px]">
             <div className="flex items-center gap-1">
               <button
@@ -1006,6 +1115,13 @@ export function BrowserPanel({
               </button>
             </div>
             <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+              <button
+                type="button"
+                onClick={handleClearLogs}
+                className="rounded px-1.5 py-0.5 hover:bg-accent hover:text-foreground cursor-pointer"
+              >
+                Clear
+              </button>
               <span className="inline-flex items-center gap-1 text-emerald-300/90">
                 <ShieldCheck className="h-3 w-3" />
                 Redacted ({logs?.total_redactions ?? 0})
@@ -1021,64 +1137,169 @@ export function BrowserPanel({
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-1.5 font-mono text-[11px]">
+          <div className="min-h-0 flex-1 overflow-hidden font-mono text-[11px]">
             {state.drawerTab === 'console' ? (
-              !logs || logs.console.length === 0 ? (
-                <div className="py-6 text-center text-muted-foreground">No console messages yet</div>
-              ) : (
-                <div className="space-y-1">
-                  {logs.console.map((entry) => (
-                    <div
-                      key={entry.seq}
-                      className={cn(
-                        'flex items-start gap-2 rounded px-1.5 py-0.5',
-                        entry.level === 'error'
-                          ? 'bg-rose-500/10 text-rose-200'
-                          : entry.level === 'warning'
-                            ? 'bg-amber-500/10 text-amber-200'
-                            : 'text-foreground/85',
-                      )}
-                    >
-                      <span className="w-12 shrink-0 uppercase text-[9.5px] opacity-75">{entry.level}</span>
-                      <span className="min-w-0 flex-1 break-all">{entry.text}</span>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : !logs || logs.network.length === 0 ? (
-              <div className="py-6 text-center text-muted-foreground">No network requests captured yet</div>
-            ) : (
-              <div className="space-y-0.5">
-                {logs.network.map((req) => (
-                  <div
-                    key={req.seq}
-                    className="flex items-center gap-2 rounded px-1.5 py-0.5 hover:bg-accent/40"
-                  >
-                    <span
-                      className={cn(
-                        'w-10 shrink-0 font-semibold',
-                        req.failed || (req.status && req.status >= 400)
-                          ? 'text-rose-400'
-                          : req.status && req.status >= 300
-                            ? 'text-amber-300'
-                            : 'text-emerald-400',
-                      )}
-                    >
-                      {req.failed ? 'ERR' : req.status || '...'}
-                    </span>
-                    <span className="w-11 shrink-0 text-violet-300">{req.method}</span>
-                    <span className="min-w-0 flex-1 truncate text-foreground/85">{req.url}</span>
-                    {req.redaction_count ? (
-                      <Badge variant="secondary" className="text-[9px]">
-                        redacted
-                      </Badge>
-                    ) : null}
+              <div className="h-full overflow-y-auto px-2.5 py-1.5">
+                {!logs || logs.console.length === 0 ? (
+                  <div className="py-6 text-center text-muted-foreground">No console messages yet</div>
+                ) : (
+                  <div className="space-y-1">
+                    {logs.console.map((entry) => (
+                      <div
+                        key={entry.seq}
+                        className={cn(
+                          'flex items-start gap-2 rounded px-1.5 py-0.5',
+                          entry.level === 'error'
+                            ? 'bg-rose-500/10 text-rose-200'
+                            : entry.level === 'warning'
+                              ? 'bg-amber-500/10 text-amber-200'
+                              : 'text-foreground/85',
+                        )}
+                      >
+                        <span className="w-14 shrink-0 uppercase text-[9.5px] opacity-75">{entry.level}</span>
+                        <span className="min-w-0 flex-1 break-all">{entry.text}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
+              </div>
+            ) : (
+              <div className="grid h-full min-h-0 grid-cols-1 md:grid-cols-2 divide-x divide-border overflow-hidden">
+                <div className={cn('min-h-0 h-full overflow-y-auto px-2 py-1', !selectedNetworkEntry && 'md:col-span-2')}>
+                  {!logs || logs.network.length === 0 ? (
+                    <div className="py-6 text-center text-muted-foreground">No network requests captured yet</div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {logs.network.map((req) => {
+                        const selected = req.seq === state.selectedNetworkSeq;
+                        return (
+                          <button
+                            key={req.seq}
+                            type="button"
+                            onClick={() =>
+                              dispatch({ type: 'select_network_seq', seq: selected ? null : req.seq })
+                            }
+                            className={cn(
+                              'flex w-full items-center gap-2 rounded px-1.5 py-1 text-left transition-colors cursor-pointer',
+                              selected ? 'bg-accent text-foreground ring-1 ring-primary/40' : 'hover:bg-accent/40',
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'w-9 shrink-0 font-semibold',
+                                req.failed || (req.status && req.status >= 400)
+                                  ? 'text-rose-400'
+                                  : req.status && req.status >= 300
+                                    ? 'text-amber-300'
+                                    : 'text-emerald-400',
+                              )}
+                            >
+                              {req.failed ? 'ERR' : req.status || '...'}
+                            </span>
+                            <span className="w-11 shrink-0 text-violet-300">{req.method}</span>
+                            {req.resource_type && (
+                              <span className="w-12 shrink-0 truncate text-[9.5px] text-muted-foreground">
+                                {req.resource_type}
+                              </span>
+                            )}
+                            <span className="min-w-0 flex-1 truncate text-foreground/85">{req.url}</span>
+                            {req.duration_ms !== undefined && (
+                              <span className="shrink-0 text-[9.5px] text-muted-foreground">
+                                {req.duration_ms}ms
+                              </span>
+                            )}
+                            {req.redaction_count ? (
+                              <Badge variant="secondary" className="text-[9px]">
+                                redacted
+                              </Badge>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {selectedNetworkEntry && (
+                  <div className="min-h-0 h-full overflow-y-auto bg-background/70 p-2.5 space-y-2 text-[10.5px]">
+                    <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+                      <span className="font-semibold text-foreground">
+                        {selectedNetworkEntry.method} ·{' '}
+                        {selectedNetworkEntry.failed ? 'FAILED' : `HTTP ${selectedNetworkEntry.status ?? 'pending'}`}
+                        {selectedNetworkEntry.duration_ms !== undefined ? ` · ${selectedNetworkEntry.duration_ms}ms` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Close network details"
+                        onClick={() => dispatch({ type: 'select_network_seq', seq: null })}
+                        className="text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div className="break-all text-sky-300">{selectedNetworkEntry.url}</div>
+                    {selectedNetworkEntry.error_text && (
+                      <div className="rounded bg-rose-500/12 px-2 py-1 text-rose-200">
+                        {selectedNetworkEntry.error_text}
+                      </div>
+                    )}
+                    {selectedNetworkEntry.mime_type && (
+                      <div className="text-muted-foreground">
+                        MIME: <span className="text-foreground/85">{selectedNetworkEntry.mime_type}</span>
+                      </div>
+                    )}
+                    {selectedNetworkEntry.headers && Object.keys(selectedNetworkEntry.headers).length > 0 ? (
+                      <div className="space-y-1">
+                        <div className="text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Headers (Redacted)
+                        </div>
+                        <div className="space-y-0.5 rounded border border-border/60 bg-card/60 p-1.5">
+                          {Object.entries(selectedNetworkEntry.headers).map(([k, v]) => (
+                            <div key={k} className="break-all">
+                              <span className="text-violet-300">{k}:</span>{' '}
+                              <span className={cn(v === '[REDACTED]' ? 'text-amber-300' : 'text-foreground/85')}>
+                                {v}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-muted-foreground/75">No captured headers for this resource.</div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
+      )}
+
+      {/* CON-14 Visual Annotation & Screenshot Composer Modal */}
+      {state.annotationDraft && (
+        <AnnotationComposerModal
+          mode={state.annotationDraft.mode}
+          url={state.annotationDraft.url}
+          viewportWidth={state.annotationDraft.viewportWidth}
+          viewportHeight={state.annotationDraft.viewportHeight}
+          screenshotBase64={state.annotationDraft.screenshotBase64}
+          inspection={state.annotationDraft.inspection}
+          initialCropRect={state.annotationDraft.initialCropRect}
+          consoleEntries={logs?.console}
+          networkEntries={logs?.network}
+          bots={bots}
+          groups={groups}
+          canSendToChat={Boolean(onSendBrowserContext)}
+          onSendToChat={async (payload) => {
+            if (!onSendBrowserContext) return;
+            await onSendBrowserContext(payload);
+            dispatch({
+              type: 'set_status_banner',
+              message: 'Annotation & screenshot sent to active thread chat',
+            });
+          }}
+          onClose={() => dispatch({ type: 'close_annotation_draft' })}
+        />
       )}
     </div>
   );

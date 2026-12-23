@@ -3,7 +3,8 @@ import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Textarea } from '@/shared/ui/input';
-import { ChatPanel } from '@/features/chat';
+import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
+import type { DaemonTransport } from '@/shared/api/http';
 import { BotSettingsPanel } from './BotSettingsPanel';
 import { useBotHomeState } from '@/features/bots';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
@@ -26,10 +27,17 @@ export interface BotHomeViewProps {
   allBots: EffectiveBotProfile[];
   projects: CatalogEntryDTO[];
   messages: ChatMessageDTO[];
+  activeBots?: ActiveBotTurn[];
+  transport?: DaemonTransport | null;
+  chatError?: string | null;
+  onDismissChatError?: () => void;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
   slashCommands: SlashCommandItem[];
+  pendingAttachments?: PendingAttachment[];
+  onAttachFile?: (file: File) => void;
+  onRemoveAttachment?: (id: string) => void;
   memoryDoc: BotMemoryDocument | null;
   memoryRevisions: BotMemoryRevision[];
   memoryScope: 'global' | 'project';
@@ -40,7 +48,7 @@ export interface BotHomeViewProps {
   onSaveSoul?: (content: string) => void;
   onSaveMemory?: (content: string, summary: string) => void;
   onRollbackMemory?: (targetVersion: number) => void;
-  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void;
+  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   locale: Locale;
   initialSubTab?: 'home_chat' | 'settings' | 'profile';
@@ -51,10 +59,17 @@ export function BotHomeView({
   allBots,
   projects,
   messages,
+  activeBots = [],
+  transport = null,
+  chatError = null,
+  onDismissChatError,
   hasMoreMessages,
   loadingOlderMessages,
   onLoadOlderMessages,
   slashCommands,
+  pendingAttachments = [],
+  onAttachFile,
+  onRemoveAttachment,
   memoryDoc,
   memoryRevisions,
   memoryScope,
@@ -144,11 +159,18 @@ export function BotHomeView({
             mode="global_home"
             activeDMBotId={bot.id}
             messages={messages}
+            activeBots={activeBots}
+            transport={transport}
+            errorBanner={chatError}
+            onDismissError={onDismissChatError}
             hasMoreMessages={hasMoreMessages}
             loadingOlderMessages={loadingOlderMessages}
             onLoadOlderMessages={onLoadOlderMessages}
             bots={allBots}
             slashCommands={slashCommands}
+            pendingAttachments={pendingAttachments}
+            onAttachFile={onAttachFile}
+            onRemoveAttachment={onRemoveAttachment}
             onSendMessage={onSendMessage}
             locale={locale}
           />

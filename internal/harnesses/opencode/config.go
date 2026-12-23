@@ -14,6 +14,7 @@ type CreateSessionRequest struct {
 	Directory string
 	Model     provider.ModelSelection
 	Title     string
+	ReadOnly  bool
 }
 
 type CreateSessionResult struct {

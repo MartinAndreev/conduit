@@ -7,6 +7,23 @@ export interface ChatMessagesPageDTO {
   oldest_seq?: number;
 }
 
+export type InlineVisualKind = 'html' | 'chart' | 'diagram' | 'gallery' | 'table' | 'mockup';
+
+export interface InlineVisualDTO {
+  id: string;
+  revision: string;
+  project_id?: string;
+  thread_id?: string;
+  bot_id?: string;
+  title: string;
+  kind: InlineVisualKind;
+  html: string;
+  has_local_images: boolean;
+  static_links?: string[];
+  size_bytes: number;
+  created_at: string;
+}
+
 export function createChatQueries(transport: DaemonTransport) {
   return {
     listMessages: (conversationId: string, limit = 150) =>
@@ -36,5 +53,7 @@ export function createChatQueries(transport: DaemonTransport) {
       if (prefix) params.set('prefix', prefix);
       return transport.request<{ commands: SlashCommandItem[] }>('GET', `/api/v1/chat/slash-commands?${params}`);
     },
+    getVisual: (visualId: string) =>
+      transport.request<InlineVisualDTO>('GET', `/api/v1/visuals/${encodeURIComponent(visualId)}`),
   };
 }

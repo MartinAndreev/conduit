@@ -128,6 +128,12 @@ func (m *nativeWebViewManager) ClearData(tabID string) error {
 	return nil
 }
 
+func (m *nativeWebViewManager) SetAnnotateMode(tabID string, enabled bool) {
+	cID := C.CString(tabID)
+	defer C.free(unsafe.Pointer(cID))
+	C.conduitWebViewSetAnnotateMode(cID, C.bool(enabled))
+}
+
 func (m *nativeWebViewManager) Screenshot(tabID string) (string, error) {
 	reqID := m.nextReq.Add(1)
 	ch := make(chan nativeScreenshotResult, 1)
@@ -212,11 +218,65 @@ func goNativeWebViewLogMessage(tabID, jsonPayload *C.char) {
 			entry["url"] = clean
 			redactions += n
 		}
+		if rawHdrs, ok := entry["headers"].(map[string]any); ok && len(rawHdrs) > 0 {
+			hdrStrs := make(map[string]string, len(rawHdrs))
+			for k, v := range rawHdrs {
+				if s, ok := v.(string); ok {
+					hdrStrs[k] = s
+				}
+			}
+			cleanHdrs, n := rules.RedactHeaders(hdrStrs, policy)
+			entry["headers"] = cleanHdrs
+			redactions += n
+		}
 		entry["tab_id"] = tid
 		entry["redaction_count"] = redactions
 		entry["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
 		runtime.EventsEmit(ctx, "native-browser:log", entry)
 	}()
+}
+
+//export goNativeWebViewElementPicked
+func goNativeWebViewElementPicked(tabID, jsonPayload, base64PNG *C.char) {
+	ctx := globalNativeWebView.context()
+	if ctx == nil {
+		return
+	}
+	tid := C.GoString(tabID)
+	payload := C.GoString(jsonPayload)
+	img := C.GoString(base64PNG)
+	go func() {
+		var entry map[string]any
+		if json.Unmarshal([]byte(payload), &entry) != nil {
+			return
+		}
+		policy := redaction.Policy{}
+		redactions := 0
+		if u, ok := entry["url"].(string); ok {
+			clean, n := rules.RedactURL(u, policy)
+			entry["url"] = clean
+			redactions += n
+		}
+		if html, ok := entry["html_snippet"].(string); ok {
+			clean, n := rules.RedactText(html, policy)
+			entry["html_snippet"] = clean
+			redactions += n
+		}
+		entry["tab_id"] = tid
+		entry["redaction_count"] = redactions
+		entry["screenshot_base64"] = img
+		runtime.EventsEmit(ctx, "native-browser:element-picked", entry)
+	}()
+}
+
+//export goNativeWebViewAnnotateCancelled
+func goNativeWebViewAnnotateCancelled(tabID *C.char) {
+	ctx := globalNativeWebView.context()
+	if ctx == nil {
+		return
+	}
+	tid := C.GoString(tabID)
+	go runtime.EventsEmit(ctx, "native-browser:annotate-cancelled", map[string]any{"tab_id": tid})
 }
 
 //export goNativeWebViewScreenshotDone

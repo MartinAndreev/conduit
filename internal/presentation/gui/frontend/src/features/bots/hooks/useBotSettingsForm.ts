@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
 import type {
   BotNotificationSettings,
   BotScheduleSettings,
@@ -86,6 +86,8 @@ export function slugifyHandle(input: string): string {
     .slice(0, 48);
 }
 
+export type BotSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
 export interface BotSettingsFormState {
   name: string;
   handleSlug: string;
@@ -106,6 +108,9 @@ export interface BotSettingsFormState {
   notifications: BotNotificationSettings;
   showAvatarPicker: boolean;
   showToolsDetail: boolean;
+  saveStatus: BotSaveStatus;
+  saveError: string | null;
+  savedSnapshot: string;
 }
 
 export type BotSettingsFormAction =
@@ -121,7 +126,11 @@ export type BotSettingsFormAction =
   | { type: 'patch_schedule'; patch: Partial<BotScheduleSettings> }
   | { type: 'patch_notifications'; patch: Partial<BotNotificationSettings> }
   | { type: 'toggle_avatar_picker' }
-  | { type: 'toggle_tools_detail' };
+  | { type: 'toggle_tools_detail' }
+  | { type: 'save_start' }
+  | { type: 'save_success'; snapshot: string }
+  | { type: 'save_error'; message: string }
+  | { type: 'save_clear_status' };
 
 function firstModelFor(harness: string, catalog: HarnessCatalogItemDTO[]): HarnessModelOptionDTO {
   const entry = catalog.find((h) => h.id === harness);
@@ -140,7 +149,7 @@ export function createInitialBotSettingsState(
   const mappedModel = bot.mapping?.Target?.ModelID || bot.mapping?.model || defaultModel.id;
   const mappedProvider = bot.mapping?.Target?.ProviderID || defaultModel.provider_id || '';
   const mappedVariant = bot.mapping?.Target?.Variant || bot.mapping?.variant || 'medium';
-  return {
+  const initial: BotSettingsFormState = {
     name: bot.name,
     handleSlug: bot.id,
     handleManuallyEdited: false,
@@ -171,7 +180,19 @@ export function createInitialBotSettingsState(
     },
     showAvatarPicker: false,
     showToolsDetail: false,
+    saveStatus: 'idle',
+    saveError: null,
+    savedSnapshot: '',
   };
+  initial.savedSnapshot = JSON.stringify(buildUpsertBotPayload(bot, initial));
+  return initial;
+}
+
+function clearFeedback(state: BotSettingsFormState): Pick<BotSettingsFormState, 'saveStatus' | 'saveError'> {
+  if (state.saveStatus === 'saved' || state.saveStatus === 'error') {
+    return { saveStatus: 'idle', saveError: null };
+  }
+  return { saveStatus: state.saveStatus, saveError: state.saveError };
 }
 
 export function botSettingsFormReducer(
@@ -182,7 +203,7 @@ export function botSettingsFormReducer(
     case 'reset_from_bot':
       return createInitialBotSettingsState(action.bot, action.catalog);
     case 'set_name': {
-      const next: BotSettingsFormState = { ...state, name: action.name };
+      const next: BotSettingsFormState = { ...state, ...clearFeedback(state), name: action.name };
       if (!action.isBuiltin && !state.handleManuallyEdited) {
         const derived = slugifyHandle(action.name);
         if (derived) next.handleSlug = derived;
@@ -192,16 +213,18 @@ export function botSettingsFormReducer(
     case 'set_handle_slug':
       return {
         ...state,
+        ...clearFeedback(state),
         handleSlug: slugifyHandle(action.value),
         handleManuallyEdited: true,
       };
     case 'set_field':
-      return { ...state, ...action.patch };
+      return { ...state, ...clearFeedback(state), ...action.patch };
     case 'set_harness': {
       const cat = action.catalog && action.catalog.length > 0 ? action.catalog : FALLBACK_HARNESS_CATALOG;
       const first = firstModelFor(action.harness, cat);
       return {
         ...state,
+        ...clearFeedback(state),
         harness: action.harness,
         model: first.id,
         providerId: first.provider_id ?? '',
@@ -210,28 +233,38 @@ export function botSettingsFormReducer(
     case 'set_model':
       return {
         ...state,
+        ...clearFeedback(state),
         model: action.model,
         providerId: action.providerId ?? state.providerId,
       };
     case 'select_preset_avatar':
-      return { ...state, avatarImage: '', avatar: action.emoji };
+      return { ...state, ...clearFeedback(state), avatarImage: '', avatar: action.emoji };
     case 'set_uploaded_avatar':
-      return { ...state, avatarImage: action.dataUrl, showAvatarPicker: false };
+      return { ...state, ...clearFeedback(state), avatarImage: action.dataUrl, showAvatarPicker: false };
     case 'toggle_skill':
       return {
         ...state,
+        ...clearFeedback(state),
         selectedSkills: state.selectedSkills.includes(action.skillId)
           ? state.selectedSkills.filter((id) => id !== action.skillId)
           : [...state.selectedSkills, action.skillId],
       };
     case 'patch_schedule':
-      return { ...state, schedule: { ...state.schedule, ...action.patch } };
+      return { ...state, ...clearFeedback(state), schedule: { ...state.schedule, ...action.patch } };
     case 'patch_notifications':
-      return { ...state, notifications: { ...state.notifications, ...action.patch } };
+      return { ...state, ...clearFeedback(state), notifications: { ...state.notifications, ...action.patch } };
     case 'toggle_avatar_picker':
       return { ...state, showAvatarPicker: !state.showAvatarPicker };
     case 'toggle_tools_detail':
       return { ...state, showToolsDetail: !state.showToolsDetail };
+    case 'save_start':
+      return { ...state, saveStatus: 'saving', saveError: null };
+    case 'save_success':
+      return { ...state, saveStatus: 'saved', saveError: null, savedSnapshot: action.snapshot };
+    case 'save_error':
+      return { ...state, saveStatus: 'error', saveError: action.message };
+    case 'save_clear_status':
+      return state.saveStatus === 'saved' ? { ...state, saveStatus: 'idle' } : state;
     default:
       return state;
   }
@@ -290,7 +323,7 @@ export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettin
 
 export function useBotSettingsForm(
   bot: EffectiveBotProfile,
-  onSave: (botId: string, payload: UpsertBotPayload) => void,
+  onSave: (botId: string, payload: UpsertBotPayload) => void | Promise<void>,
   harnessesCatalog?: HarnessCatalogItemDTO[],
 ) {
   const effectiveCatalog = useMemo(
@@ -304,10 +337,18 @@ export function useBotSettingsForm(
     ({ bot: b, catalog }) => createInitialBotSettingsState(b, catalog),
   );
 
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     dispatch({ type: 'reset_from_bot', bot, catalog: effectiveCatalog });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id]);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    };
+  }, []);
 
   const activeHarness = useMemo(
     () => effectiveCatalog.find((h) => h.id === state.harness) ?? effectiveCatalog[0],
@@ -322,8 +363,31 @@ export function useBotSettingsForm(
     return base;
   }, [activeHarness, state.model, state.providerId]);
 
-  const handleSave = () => {
-    onSave(bot.id, buildUpsertBotPayload(bot, state));
+  const currentSnapshot = useMemo(
+    () => JSON.stringify(buildUpsertBotPayload(bot, state)),
+    [bot, state],
+  );
+  const isDirty = currentSnapshot !== state.savedSnapshot;
+
+  const handleSave = async () => {
+    if (state.saveStatus === 'saving') return;
+    if (savedTimerRef.current) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+    const payload = buildUpsertBotPayload(bot, state);
+    const snapshot = JSON.stringify(payload);
+    dispatch({ type: 'save_start' });
+    try {
+      await Promise.resolve(onSave(bot.id, payload));
+      dispatch({ type: 'save_success', snapshot });
+      savedTimerRef.current = setTimeout(() => {
+        dispatch({ type: 'save_clear_status' });
+      }, 2500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save bot settings';
+      dispatch({ type: 'save_error', message: msg });
+    }
   };
 
   const handleUploadFile = async (file: File) => {
@@ -341,6 +405,7 @@ export function useBotSettingsForm(
     effectiveCatalog,
     activeHarness,
     modelsForHarness,
+    isDirty,
     handleSave,
     handleUploadFile,
   };

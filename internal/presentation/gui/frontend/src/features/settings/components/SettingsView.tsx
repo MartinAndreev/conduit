@@ -28,12 +28,14 @@ import { Button } from '@/shared/ui/button';
 import { Switch } from '@/shared/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { HarnessGlyph } from '@/features/usage';
+import { PluginsPlatformPanel } from '@/features/plugins';
 import {
   SETTINGS_NAV_ITEMS,
   useSettingsState,
   type ConduitLocalPrefs,
 } from '@/features/settings';
 import { cn, formatTokens } from '@/shared/lib/utils';
+import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CatalogEntryDTO,
   EffectiveBotProfile,
@@ -60,6 +62,7 @@ export interface SettingsViewProps {
   quota?: HarnessQuotaViewDTO | null;
   wsState: WSConnectionState;
   wsCursor: number;
+  daemonTransport?: DaemonTransport | null;
   initialSection?: SettingsSectionId;
   onReconnectWS?: () => void;
   onRefreshQuota?: () => void;
@@ -138,6 +141,7 @@ export function SettingsView({
   quota = null,
   wsState,
   wsCursor,
+  daemonTransport = null,
   initialSection,
   onReconnectWS,
   onRefreshQuota,
@@ -740,34 +744,12 @@ export function SettingsView({
 
             {/* ── PLUGINS & INTEGRATIONS ── */}
             {(activeSection === 'plugins' || activeSection === 'integrations') && (
-              <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-medium text-muted-foreground">
-                    {activeSection === 'plugins'
-                      ? '3-Layer Plugin Platform (Spec 020)'
-                      : 'Git Hosts & PM Providers (Spec 020)'}
-                  </h2>
-                  {onNavigateRail && (
-                    <Button size="sm" variant="outline" onClick={() => onNavigateRail('kanban')}>
-                      <Plug className="h-3.5 w-3.5" />
-                      <span>Open Tasks & Integrations</span>
-                    </Button>
-                  )}
-                </div>
-                <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
-                  {[
-                    { name: 'GitHub', role: 'GitHostProvider · PRs, CI & review comments (reuses gh CLI)' },
-                    { name: 'Linear', role: 'PMProvider · Stories, comments & Kanban sync' },
-                    { name: 'Jira', role: 'PMProvider · Workitems & sprint boards' },
-                    { name: 'GitHub Spec Kit', role: 'PMProvider · Local specs/ & tasks.md viewer' },
-                    { name: 'gopls / tsserver LSP', role: 'Editor Layer · Diagnostics & go-to-definition (Spec 018)' },
-                  ].map((p) => (
-                    <SettingRow key={p.name} title={p.name} description={p.role}>
-                      <Badge variant="outline">Spec Ready</Badge>
-                    </SettingRow>
-                  ))}
-                </div>
-              </section>
+              <PluginsPlatformPanel
+                transport={daemonTransport}
+                mode={activeSection}
+                workspaceRoot={activeProject?.project.canonical_path}
+                onOpenTasksHub={onNavigateRail ? () => onNavigateRail('kanban') : undefined}
+              />
             )}
 
             {/* ── REMOTE / TAILSCALE PWA ── */}
@@ -884,24 +866,182 @@ export function SettingsView({
 
             {/* ── APPEARANCE ── */}
             {activeSection === 'appearance' && (
-              <section className="space-y-2">
-                <h2 className="text-xs font-medium text-muted-foreground">Theme & Density</h2>
-                <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
-                  <SettingRow title="Color theme" description="Conduit ships with the high-contrast Orca-inspired dark palette">
-                    <Badge variant="secondary">Dark (Default)</Badge>
-                  </SettingRow>
-                  <SettingRow
-                    title="Compact workbench density"
-                    description="Tighter list rows and rail spacing for multi-project navigation"
-                  >
-                    <Switch
-                      checked={prefs.compactDensity}
-                      onCheckedChange={(v) => setPref({ compactDensity: v })}
-                      aria-label="Compact density"
-                    />
-                  </SettingRow>
-                </div>
-              </section>
+              <div className="space-y-5">
+                <section className="space-y-2">
+                  <h2 className="text-xs font-medium text-muted-foreground">Theme & Density</h2>
+                  <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+                    <SettingRow title="Color theme" description="Conduit ships with the high-contrast Orca-inspired dark palette">
+                      <Badge variant="secondary">Dark (Default)</Badge>
+                    </SettingRow>
+                    <SettingRow
+                      title="Interface scale"
+                      description="Scales text and controls across the workbench"
+                    >
+                      <div className="inline-flex rounded-md border border-border bg-background/70 p-0.5">
+                        {(
+                          [
+                            ['compact', 'Compact'],
+                            ['default', 'Default'],
+                            ['comfortable', 'Comfortable'],
+                            ['large', 'Large'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setPref({ uiScale: id })}
+                            className={cn(
+                              'rounded px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                              prefs.uiScale === id
+                                ? 'bg-primary text-primary-foreground'
+                                : 'text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </SettingRow>
+                    <SettingRow
+                      title="Compact workbench density"
+                      description="Tighter list rows and rail spacing for multi-project navigation"
+                    >
+                      <Switch
+                        checked={prefs.compactDensity}
+                        onCheckedChange={(v) => setPref({ compactDensity: v })}
+                        aria-label="Compact density"
+                      />
+                    </SettingRow>
+                  </div>
+                </section>
+
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-medium text-muted-foreground">Typography & Fonts</h2>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPref({
+                          uiScale: 'default',
+                          chatFontSize: 14,
+                          codeFontSize: 12.5,
+                          uiFontFamily: 'system',
+                          codeFontFamily: 'sf-mono',
+                        })
+                      }
+                      className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                    >
+                      Reset defaults
+                    </button>
+                  </div>
+                  <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+                    <SettingRow
+                      title="Chat & composer font size"
+                      description="Font size for chat messages, replies, and message input"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="range"
+                          min={12}
+                          max={18}
+                          step={0.5}
+                          value={prefs.chatFontSize}
+                          onChange={(e) => setPref({ chatFontSize: Number(e.target.value) })}
+                          aria-label="Chat font size"
+                          className="w-28 accent-violet-500 cursor-pointer"
+                        />
+                        <span className="w-11 text-right font-mono text-[11px] text-foreground">
+                          {prefs.chatFontSize}px
+                        </span>
+                      </div>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="Code & inline monospace size"
+                      description="Font size for code blocks, inline code, and tool logs in chat"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="range"
+                          min={11}
+                          max={16}
+                          step={0.5}
+                          value={prefs.codeFontSize}
+                          onChange={(e) => setPref({ codeFontSize: Number(e.target.value) })}
+                          aria-label="Code font size"
+                          className="w-28 accent-violet-500 cursor-pointer"
+                        />
+                        <span className="w-11 text-right font-mono text-[11px] text-foreground">
+                          {prefs.codeFontSize}px
+                        </span>
+                      </div>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="UI font family"
+                      description="Primary typeface for chat prose, sidebar, and panels"
+                    >
+                      <Select
+                        value={prefs.uiFontFamily}
+                        onValueChange={(v) => setPref({ uiFontFamily: v as ConduitLocalPrefs['uiFontFamily'] })}
+                      >
+                        <SelectTrigger className="w-48 h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="system">System (SF Pro / Segoe UI)</SelectItem>
+                          <SelectItem value="inter">Inter</SelectItem>
+                          <SelectItem value="humanist">Avenir Next / Humanist</SelectItem>
+                          <SelectItem value="rounded">SF Pro Rounded</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="Code font family"
+                      description="Monospace typeface for code blocks, diffs, and paths"
+                    >
+                      <Select
+                        value={prefs.codeFontFamily}
+                        onValueChange={(v) => setPref({ codeFontFamily: v as ConduitLocalPrefs['codeFontFamily'] })}
+                      >
+                        <SelectTrigger className="w-48 h-8 text-xs font-mono">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="sf-mono">SF Mono</SelectItem>
+                          <SelectItem value="jetbrains">JetBrains Mono</SelectItem>
+                          <SelectItem value="fira">Fira Code</SelectItem>
+                          <SelectItem value="system-mono">System Monospace</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </SettingRow>
+                  </div>
+
+                  {/* Live Typography Preview */}
+                  <div className="rounded-xl border border-border/80 bg-panel/60 p-3.5 space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Live Chat Preview
+                    </div>
+                    <p
+                      className="leading-relaxed text-foreground/95"
+                      style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
+                    >
+                      <span className="rounded bg-primary/20 px-1 py-0.5 font-mono text-violet-200" style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}>
+                        @architect
+                      </span>{' '}
+                      Провери промените в{' '}
+                      <code
+                        className="rounded bg-background/80 border border-border/60 px-1 py-0.5 font-mono text-violet-200"
+                        style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}
+                      >
+                        internal/app/chat/service.go
+                      </code>{' '}
+                      — текстът и шрифтът вече се мащабират в реално време.
+                    </p>
+                  </div>
+                </section>
+              </div>
             )}
 
             {/* ── NOTIFICATIONS ── */}

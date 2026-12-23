@@ -4,6 +4,7 @@ import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
 import type {
   BrowserConsoleEntryDTO,
+  BrowserElementInspectionDTO,
   BrowserFrameDTO,
   BrowserHitTestDTO,
   BrowserInputEventDTO,
@@ -14,6 +15,7 @@ import type {
 } from '@/shared/api/types';
 import { createBrowserQueries } from '../api/queries';
 import { createBrowserCommands } from '../api/commands';
+import type { NormalizedCropRect } from '../lib/annotationPacket';
 
 export type BrowserDrawerTab = 'console' | 'network';
 export type BrowserViewportPreset = 'responsive' | 'desktop' | 'tablet' | 'mobile';
@@ -34,12 +36,26 @@ export interface BrowserContextMenuState {
   hit: BrowserHitTestDTO | null;
 }
 
+export interface BrowserAnnotationDraft {
+  mode: 'element' | 'screenshot';
+  url: string;
+  viewportWidth: number;
+  viewportHeight: number;
+  screenshotBase64: string;
+  inspection?: BrowserElementInspectionDTO | null;
+  initialCropRect?: NormalizedCropRect | null;
+}
+
 export interface BrowserWorkspaceUIState {
   activeTabId: string | null;
   urlDraft: string;
   urlFocused: boolean;
   drawerOpen: boolean;
   drawerTab: BrowserDrawerTab;
+  drawerHeight: number;
+  selectedNetworkSeq: number | null;
+  annotateMode: boolean;
+  annotationDraft: BrowserAnnotationDraft | null;
   streamState: 'idle' | 'connecting' | 'live' | 'error';
   lastFrameSrc: string | null;
   frameWidth: number;
@@ -59,6 +75,11 @@ export type BrowserWorkspaceUIAction =
   | { type: 'set_url_focused'; focused: boolean }
   | { type: 'toggle_drawer'; open?: boolean }
   | { type: 'set_drawer_tab'; tab: BrowserDrawerTab }
+  | { type: 'set_drawer_height'; height: number }
+  | { type: 'select_network_seq'; seq: number | null }
+  | { type: 'set_annotate_mode'; enabled: boolean }
+  | { type: 'open_annotation_draft'; draft: BrowserAnnotationDraft }
+  | { type: 'close_annotation_draft' }
   | { type: 'set_stream_state'; state: BrowserWorkspaceUIState['streamState']; error?: string | null }
   | { type: 'receive_frame'; src: string; width: number; height: number }
   | { type: 'set_screenshot'; shot: BrowserScreenshotDTO | null }
@@ -76,6 +97,10 @@ export const initialBrowserWorkspaceUIState: BrowserWorkspaceUIState = {
   urlFocused: false,
   drawerOpen: false,
   drawerTab: 'console',
+  drawerHeight: 220,
+  selectedNetworkSeq: null,
+  annotateMode: false,
+  annotationDraft: null,
   streamState: 'idle',
   lastFrameSrc: null,
   frameWidth: 1280,
@@ -117,6 +142,16 @@ export function browserWorkspaceReducer(
       };
     case 'set_drawer_tab':
       return { ...state, drawerTab: action.tab, drawerOpen: true };
+    case 'set_drawer_height':
+      return { ...state, drawerHeight: Math.max(130, Math.min(520, Math.round(action.height))) };
+    case 'select_network_seq':
+      return { ...state, selectedNetworkSeq: action.seq };
+    case 'set_annotate_mode':
+      return { ...state, annotateMode: action.enabled };
+    case 'open_annotation_draft':
+      return { ...state, annotateMode: false, annotationDraft: action.draft, moreMenuOpen: false };
+    case 'close_annotation_draft':
+      return { ...state, annotationDraft: null };
     case 'set_stream_state':
       return {
         ...state,
@@ -312,6 +347,21 @@ export interface UseBrowserWorkspaceOptions {
   onFramePixelData?: (dataURL: string, width: number, height: number) => void;
 }
 
+const DRAWER_HEIGHT_STORAGE_KEY = 'conduit.browser.drawerHeight';
+
+function readPersistedDrawerHeight(): number {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(DRAWER_HEIGHT_STORAGE_KEY) : null;
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed)) {
+      return Math.max(130, Math.min(520, Math.round(parsed)));
+    }
+  } catch {
+    // Ignore storage quota / privacy restrictions.
+  }
+  return 224;
+}
+
 export function useBrowserWorkspace({
   transport,
   projectId,
@@ -320,7 +370,21 @@ export function useBrowserWorkspace({
   mockLogs,
   onFramePixelData,
 }: UseBrowserWorkspaceOptions) {
-  const [state, dispatch] = useReducer(browserWorkspaceReducer, initialBrowserWorkspaceUIState);
+  const [state, dispatch] = useReducer(browserWorkspaceReducer, {
+    ...initialBrowserWorkspaceUIState,
+    drawerHeight: readPersistedDrawerHeight(),
+  });
+  const activeTabIdRef = useRef<string | null>(null);
+  activeTabIdRef.current = state.activeTabId;
+  const nativeViewportRef = useRef<{ width: number; height: number }>({ width: 1280, height: 800 });
+
+  useEffect(() => {
+    try {
+      window.localStorage?.setItem(DRAWER_HEIGHT_STORAGE_KEY, String(state.drawerHeight));
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }, [state.drawerHeight]);
   const queryClient = useQueryClient();
   const streamRef = useRef<BrowserStreamHandle | null>(null);
   const onFramePixelDataRef = useRef(onFramePixelData);
@@ -449,7 +513,12 @@ export function useBrowserWorkspace({
         text?: string;
         method?: string;
         url?: string;
+        resource_type?: string;
         status?: number;
+        status_text?: string;
+        mime_type?: string;
+        duration_ms?: number;
+        headers?: Record<string, string>;
         failed?: boolean;
         error?: string;
         redaction_count?: number;
@@ -486,7 +555,12 @@ export function useBrowserWorkspace({
           request_id: `nreq_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           method: ev.method || 'GET',
           url: ev.url || '',
+          resource_type: ev.resource_type,
           status: ev.status,
+          status_text: ev.status_text,
+          mime_type: ev.mime_type,
+          duration_ms: ev.duration_ms,
+          headers: ev.headers,
           failed: ev.failed,
           error_text: ev.error,
           redaction_count: redactions,
@@ -500,10 +574,60 @@ export function useBrowserWorkspace({
       });
     });
 
+    const unsubPicked = wailsEvents('native-browser:element-picked', (raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return;
+      const ev = raw as BrowserElementInspectionDTO & {
+        kind?: 'element_picked' | 'region_picked';
+        tab_id?: string;
+        screenshot_base64?: string;
+        crop_rect?: NormalizedCropRect;
+      };
+      // Ignore picks emitted from a background tab so logs/context stay matched to the active tab.
+      if (ev.tab_id && activeTabIdRef.current && ev.tab_id !== activeTabIdRef.current) {
+        return;
+      }
+      if (ev.kind === 'region_picked' && ev.crop_rect) {
+        dispatch({
+          type: 'open_annotation_draft',
+          draft: {
+            mode: 'screenshot',
+            url: ev.url || '',
+            viewportWidth: ev.viewport_width || 1280,
+            viewportHeight: ev.viewport_height || 800,
+            screenshotBase64: ev.screenshot_base64 || '',
+            inspection: null,
+            initialCropRect: ev.crop_rect,
+          },
+        });
+        return;
+      }
+      dispatch({
+        type: 'open_annotation_draft',
+        draft: {
+          mode: 'element',
+          url: ev.url || '',
+          viewportWidth: ev.viewport_width || 1280,
+          viewportHeight: ev.viewport_height || 800,
+          screenshotBase64: ev.screenshot_base64 || '',
+          inspection: ev,
+        },
+      });
+    });
+
+    const unsubCancelAnnotate = wailsEvents('native-browser:annotate-cancelled', (raw: unknown) => {
+      if (raw && typeof raw === 'object' && 'tab_id' in raw) {
+        const tid = (raw as { tab_id?: string }).tab_id;
+        if (tid && activeTabIdRef.current && tid !== activeTabIdRef.current) return;
+      }
+      dispatch({ type: 'set_annotate_mode', enabled: false });
+    });
+
     return () => {
       unsubState?.();
       unsubNewTab?.();
       unsubLog?.();
+      unsubPicked?.();
+      unsubCancelAnnotate?.();
     };
   }, [nativeMode, nativeTabsKey, queryClient, scopeProject, threadId, wailsApp, wailsEvents]);
 
@@ -728,16 +852,33 @@ export function useBrowserWorkspace({
           title: tab.title,
           mime_type: 'image/png',
           data_base64: b64,
-          viewport_width: state.frameWidth,
-          viewport_height: state.frameHeight,
+          viewport_width: nativeViewportRef.current.width || state.frameWidth,
+          viewport_height: nativeViewportRef.current.height || state.frameHeight,
           captured_at: new Date().toISOString(),
         };
       }
       if (!api) throw new Error('Daemon unavailable');
-      return api.queries.getScreenshot(tab.id, false);
+      const [shot, freshLogs] = await Promise.all([
+        api.queries.getScreenshot(tab.id, false),
+        api.queries.getLogs(tab.id, 150).catch(() => null),
+      ]);
+      if (freshLogs) {
+        queryClient.setQueryData(daemonKeys.browserLogs(tab.id), freshLogs);
+      }
+      return shot;
     },
     onSuccess: (shot) => {
-      dispatch({ type: 'set_screenshot', shot });
+      dispatch({
+        type: 'open_annotation_draft',
+        draft: {
+          mode: 'screenshot',
+          url: shot.url,
+          viewportWidth: shot.viewport_width,
+          viewportHeight: shot.viewport_height,
+          screenshotBase64: shot.data_base64,
+          inspection: null,
+        },
+      });
     },
   });
 
@@ -800,6 +941,9 @@ export function useBrowserWorkspace({
 
   const setNativeBounds = useCallback(
     (tabId: string, x: number, y: number, width: number, height: number, visible: boolean) => {
+      if (width > 0 && height > 0) {
+        nativeViewportRef.current = { width: Math.round(width), height: Math.round(height) };
+      }
       if (!nativeMode || !wailsApp?.NativeBrowserSetBounds) return;
       void wailsApp.NativeBrowserSetBounds(tabId, x, y, width, height, visible);
     },
@@ -823,6 +967,119 @@ export function useBrowserWorkspace({
     [activeTab, api, nativeMode],
   );
 
+  // Own native WKWebView annotate picker lifecycle per tab so switching tabs or
+  // unmounting BrowserPanel never leaves blocking picker listeners behind.
+  useEffect(() => {
+    if (!nativeMode || !wailsApp?.NativeBrowserSetAnnotateMode) return;
+    const tid = activeTab?.id;
+    if (!tid) return;
+    if (state.annotateMode) {
+      void wailsApp.NativeBrowserSetAnnotateMode(tid, true);
+    }
+    return () => {
+      if (state.annotateMode) {
+        void wailsApp.NativeBrowserSetAnnotateMode?.(tid, false);
+      }
+    };
+  }, [activeTab?.id, nativeMode, state.annotateMode, wailsApp]);
+
+  const handleToggleAnnotateMode = useCallback(() => {
+    if (!activeTab) return;
+    const next = !state.annotateMode;
+    dispatch({ type: 'set_annotate_mode', enabled: next });
+    if (!next && nativeMode && wailsApp?.NativeBrowserSetAnnotateMode) {
+      void wailsApp.NativeBrowserSetAnnotateMode(activeTab.id, false);
+    }
+  }, [activeTab, nativeMode, state.annotateMode, wailsApp]);
+
+  const handleCancelAnnotateMode = useCallback(() => {
+    if (!state.annotateMode) return;
+    dispatch({ type: 'set_annotate_mode', enabled: false });
+    if (nativeMode && activeTab && wailsApp?.NativeBrowserSetAnnotateMode) {
+      void wailsApp.NativeBrowserSetAnnotateMode(activeTab.id, false);
+    }
+  }, [activeTab, nativeMode, state.annotateMode, wailsApp]);
+
+  const handleInspectAndAnnotateAt = useCallback(
+    async (x: number, y: number) => {
+      if (!api || !activeTab) return;
+      try {
+        const [inspection, shot, freshLogs] = await Promise.all([
+          api.queries.inspectElement(activeTab.id, x, y),
+          api.queries.getScreenshot(activeTab.id, false),
+          api.queries.getLogs(activeTab.id, 150).catch(() => null),
+        ]);
+        if (freshLogs) {
+          queryClient.setQueryData(daemonKeys.browserLogs(activeTab.id), freshLogs);
+        }
+        dispatch({
+          type: 'open_annotation_draft',
+          draft: {
+            mode: 'element',
+            url: inspection.url || activeTab.url,
+            viewportWidth: inspection.viewport_width || shot.viewport_width,
+            viewportHeight: inspection.viewport_height || shot.viewport_height,
+            screenshotBase64: shot.data_base64,
+            inspection,
+          },
+        });
+      } catch (err) {
+        dispatch({ type: 'set_annotate_mode', enabled: false });
+        dispatch({
+          type: 'set_error',
+          message: err instanceof Error ? err.message : 'Failed to inspect DOM element',
+        });
+      }
+    },
+    [activeTab, api],
+  );
+
+  const handleAnnotateRegion = useCallback(
+    async (cropRect: NormalizedCropRect) => {
+      if (!api || !activeTab) return;
+      try {
+        const [shot, freshLogs] = await Promise.all([
+          api.queries.getScreenshot(activeTab.id, false),
+          api.queries.getLogs(activeTab.id, 150).catch(() => null),
+        ]);
+        if (freshLogs) {
+          queryClient.setQueryData(daemonKeys.browserLogs(activeTab.id), freshLogs);
+        }
+        dispatch({
+          type: 'open_annotation_draft',
+          draft: {
+            mode: 'screenshot',
+            url: shot.url || activeTab.url,
+            viewportWidth: shot.viewport_width || state.frameWidth,
+            viewportHeight: shot.viewport_height || state.frameHeight,
+            screenshotBase64: shot.data_base64,
+            inspection: null,
+            initialCropRect: cropRect,
+          },
+        });
+      } catch (err) {
+        dispatch({ type: 'set_annotate_mode', enabled: false });
+        dispatch({
+          type: 'set_error',
+          message: err instanceof Error ? err.message : 'Failed to capture region screenshot',
+        });
+      }
+    },
+    [activeTab, api, queryClient, state.frameHeight, state.frameWidth],
+  );
+
+  const handleClearLogs = useCallback(() => {
+    if (!activeTab) return;
+    queryClient.setQueryData<BrowserLogsSnapshotDTO>(daemonKeys.browserLogs(activeTab.id), {
+      tab_id: activeTab.id,
+      url: activeTab.url,
+      console: [],
+      network: [],
+      total_redactions: 0,
+    });
+    dispatch({ type: 'select_network_seq', seq: null });
+  }, [activeTab, queryClient]);
+
   return {
     nativeMode,
     canInteract: nativeMode || Boolean(transport),
@@ -844,6 +1101,11 @@ export function useBrowserWorkspace({
     handleReload: () => activeTab && navActionMutation.mutate({ tabId: activeTab.id, action: 'reload' }),
     handleCaptureScreenshot: () => activeTab && screenshotMutation.mutate(activeTab),
     handleClearData: () => activeTab && clearDataMutation.mutate(activeTab.id),
+    handleToggleAnnotateMode,
+    handleCancelAnnotateMode,
+    handleInspectAndAnnotateAt,
+    handleAnnotateRegion,
+    handleClearLogs,
     handleHitTest,
     sendInput,
     resizeViewport,

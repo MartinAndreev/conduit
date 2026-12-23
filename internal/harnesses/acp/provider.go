@@ -25,6 +25,7 @@ func New(descriptor Descriptor, config Config) *Adapter {
 	descriptor.Args = slices.Clone(descriptor.Args)
 	descriptor.Env = slices.Clone(descriptor.Env)
 	descriptor.SessionSettings = slices.Clone(descriptor.SessionSettings)
+	descriptor.ReadOnlySessionSettings = slices.Clone(descriptor.ReadOnlySessionSettings)
 	return &Adapter{descriptor: descriptor, config: withDefaults(descriptor, config)}
 }
 
@@ -48,7 +49,10 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Workspace.Path == "" {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, nil, "workspace path is required")
 	}
-	if request.PermissionMode != provider.PermissionDeny || !request.Workspace.Writable {
+	if request.PermissionMode != provider.PermissionDeny {
+		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "ACP adapter supports deny permission mode only")
+	}
+	if !request.Workspace.Writable && len(a.descriptor.ReadOnlySessionSettings) == 0 {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "ACP adapter supports a writable workspace with deny permission mode only")
 	}
 	actual, err := negotiateResultContract(provider.OperationOpenSession, request.ResultContract)
@@ -112,6 +116,7 @@ func newSession(a *Adapter, proc processruntime.Process, launch LaunchPlan, ref 
 		assignment:   request.Assignment,
 		model:        request.Model,
 		workspace:    request.Workspace.Path,
+		writable:     request.Workspace.Writable,
 		contract:     provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
 		capabilities: a.capabilities(request.Model, AgentFacts{}, launch, a.config.Now()),
 		process:      proc,

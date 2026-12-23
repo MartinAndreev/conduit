@@ -37,4 +37,6 @@ export const daemonKeys = {
   browserTabs: (projectId: string) => [...daemonKeys.all, 'browser-tabs', projectId] as const,
   nativeBrowserTabs: (projectId: string) => [...daemonKeys.all, 'native-browser-tabs', projectId] as const,
   browserLogs: (tabId: string) => [...daemonKeys.all, 'browser-logs', tabId] as const,
+  plugins: () => [...daemonKeys.all, 'plugins'] as const,
+  credentials: () => [...daemonKeys.all, 'credentials'] as const,
 };

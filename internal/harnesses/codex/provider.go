@@ -165,7 +165,7 @@ func codexCapabilities(model provider.ModelSelection, harnessVersion, launchHash
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnknown, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportSupported, Evidence: provider.EvidenceLiveObserved, Detail: fixture},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
-		{Capability: provider.CapabilityInputImage, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "codex adapter currently encodes text instruction/context parts only"},
+		{Capability: provider.CapabilityInputImage, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "codex turn/start encodes local image/* InputArtifactRef parts as localImage input items"},
 	}
 	return provider.CapabilitySnapshot{
 		ProviderName: "codex", AdapterVersion: adapterVersion, HarnessVersion: harnessVersion,

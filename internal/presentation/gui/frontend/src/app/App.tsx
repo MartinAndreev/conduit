@@ -9,6 +9,7 @@ import {
   useWorkbenchNavigation,
   WorkbenchShell,
 } from '@/features/workbench';
+import { useBotTurnActivity } from '@/features/chat';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
 
 export function App() {
@@ -32,7 +33,13 @@ export function App() {
     [dispatch],
   );
 
-  const { reconnect } = useDaemonEventSync(transport, handleWSState, handleWSCursor);
+  const botActivity = useBotTurnActivity();
+  const { reconnect } = useDaemonEventSync(
+    transport,
+    handleWSState,
+    handleWSCursor,
+    botActivity.handleDaemonEvent,
+  );
 
   const core = useCoreSnapshotQuery(client, nav.quotaWindow);
   const threadCtx = useThreadContextQuery(
@@ -84,6 +91,14 @@ export function App() {
 
   const activeThreadSelection = nav.activeSelection.kind === 'thread' ? nav.activeSelection : null;
   const activeBotSelection = nav.activeSelection.kind === 'bot' ? nav.activeSelection : null;
+  const sendMutationError =
+    mutations.sendMessage.error instanceof Error ? mutations.sendMessage.error.message : null;
+  const threadChatError =
+    botActivity.getErrorForConversation(threadCtx.conversation?.id) ??
+    (activeThreadSelection ? sendMutationError : null);
+  const botHomeChatError =
+    botActivity.getErrorForConversation(botHome.botHomeConv?.id) ??
+    (activeBotSelection ? sendMutationError : null);
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -119,18 +134,12 @@ export function App() {
         onToggleAllBuiltins={(enabled) => {
           if (client) mutations.setAllBuiltinsEnabled.mutate({ bots: core.bots, enabled });
         }}
-        onSaveBotProfile={(botId, payload) => {
+        onSaveBotProfile={async (botId, payload) => {
           if (!client) return;
-          mutations.upsertBot.mutate(
-            { botId, payload },
-            {
-              onSuccess: (updated) => {
-                if (updated?.id && updated.id !== botId) {
-                  dispatch({ type: 'select_bot', botId: updated.id, initialTab: 'settings' });
-                }
-              },
-            },
-          );
+          const updated = await mutations.upsertBot.mutateAsync({ botId, payload });
+          if (updated?.id && updated.id !== botId) {
+            dispatch({ type: 'select_bot', botId: updated.id, initialTab: 'settings' });
+          }
         }}
         onCreateBot={(botId, payload) => {
           if (!client) return;
@@ -154,10 +163,22 @@ export function App() {
         activeDMBotId={nav.activeDMBotId}
         onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
         messages={threadCtx.messages}
+        activeBots={botActivity.getActiveForConversation(threadCtx.conversation?.id)}
+        chatError={threadChatError}
+        onDismissChatError={() => {
+          botActivity.clearErrorForConversation(threadCtx.conversation?.id);
+          mutations.sendMessage.reset();
+        }}
         hasMoreMessages={threadCtx.hasMoreMessages}
         loadingOlderMessages={threadCtx.loadingOlderMessages}
         onLoadOlderMessages={threadCtx.loadOlderMessages}
         botHomeMessages={botHome.botHomeMessages}
+        botHomeActiveBots={botActivity.getActiveForConversation(botHome.botHomeConv?.id)}
+        botHomeChatError={botHomeChatError}
+        onDismissBotHomeChatError={() => {
+          botActivity.clearErrorForConversation(botHome.botHomeConv?.id);
+          mutations.sendMessage.reset();
+        }}
         botHomeHasMoreMessages={botHome.botHomeHasMoreMessages}
         botHomeLoadingOlderMessages={botHome.botHomeLoadingOlderMessages}
         onLoadOlderBotHomeMessages={botHome.loadOlderBotHomeMessages}
@@ -165,17 +186,18 @@ export function App() {
         threadSettings={threadCtx.threadSettings}
         pendingAttachments={nav.pendingAttachments}
         onAttachFile={(file) => {
-          if (!client || !threadCtx.conversation) return;
-          const convId = threadCtx.conversation.id;
+          const convId = activeBotSelection ? botHome.botHomeConv?.id : threadCtx.conversation?.id;
+          if (!client || !convId) return;
           const reader = new FileReader();
           reader.onload = () => {
             const raw = typeof reader.result === 'string' ? reader.result : '';
             const dataBase64 = raw.includes(',') ? raw.split(',')[1] : raw;
+            const mediaType = file.type || 'application/octet-stream';
             mutations.uploadAttachment.mutate(
               {
                 conversationId: convId,
                 fileName: file.name,
-                mediaType: file.type || 'application/octet-stream',
+                mediaType,
                 dataBase64,
               },
               {
@@ -187,6 +209,7 @@ export function App() {
                       fileName: att.file_name,
                       mediaType: att.media_type,
                       sizeBytes: att.size_bytes,
+                      previewUrl: mediaType.startsWith('image/') ? raw : undefined,
                     },
                   }),
               },
@@ -197,6 +220,8 @@ export function App() {
         onRemoveAttachment={(id) => dispatch({ type: 'remove_attachment', id })}
         onSendMessage={(content) => {
           if (!client || !threadCtx.conversation) return;
+          botActivity.clearErrorForConversation(threadCtx.conversation.id);
+          mutations.sendMessage.reset();
           const attachmentIds = nav.pendingAttachments.map((a) => a.id);
           dispatch({ type: 'clear_attachments' });
           mutations.sendMessage.mutate({
@@ -205,9 +230,42 @@ export function App() {
             attachmentIds,
           });
         }}
+        onSendBrowserContext={
+          client && threadCtx.conversation
+            ? async ({ content, screenshotBase64, fileName }) => {
+                if (!client || !threadCtx.conversation) {
+                  throw new Error('Open a thread first to send browser context to Thread Chat.');
+                }
+                const convId = threadCtx.conversation.id;
+                const attachmentIds: string[] = [];
+                if (screenshotBase64) {
+                  const att = await mutations.uploadAttachment.mutateAsync({
+                    conversationId: convId,
+                    fileName: fileName || `browser-annotation-${Date.now()}.png`,
+                    mediaType: 'image/png',
+                    dataBase64: screenshotBase64,
+                  });
+                  attachmentIds.push(att.id);
+                }
+                await mutations.sendMessage.mutateAsync({
+                  conversationId: convId,
+                  content,
+                  attachmentIds,
+                });
+              }
+            : undefined
+        }
         onSendBotHomeMessage={(content) => {
           if (!client || !botHome.botHomeConv) return;
-          mutations.sendMessage.mutate({ conversationId: botHome.botHomeConv.id, content });
+          botActivity.clearErrorForConversation(botHome.botHomeConv.id);
+          mutations.sendMessage.reset();
+          const attachmentIds = nav.pendingAttachments.map((a) => a.id);
+          dispatch({ type: 'clear_attachments' });
+          mutations.sendMessage.mutate({
+            conversationId: botHome.botHomeConv.id,
+            content,
+            attachmentIds,
+          });
         }}
         onPauseThread={() => {
           if (client && activeThreadSelection) {

@@ -318,6 +318,16 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 				IntentID:   ids.intentID,
 			}, fmt.Errorf("build mcp server config: %w", err)
 		}
+		if r.MCPRuntime.Registry() != nil && r.MCPRuntime.Registry().Ports().Visuals != nil && !slices.Contains(deniedCaps, domainmcp.CapVisualRender) {
+			turnParts = append([]provider.InputPart{{
+				Kind: provider.InputInstruction,
+				Text: "## Inline chat visuals\n" +
+					"Conduit can render interactive HTML visuals (charts, diagrams, galleries, grids, comparison tables, reports, or UI mockups) inline inside this chat. " +
+					"When a visual would help answer the user's request, call the MCP tool `conduit_render_visual` with a clean, self-contained HTML document styled with host CSS variables " +
+					"(`--background`, `--foreground`, `--card`, `--panel`, `--border`, `--muted-foreground`, `--primary`, `--font-sans`, `--font-mono`, `--chart-1`..`--chart-5`), " +
+					"then place the returned `::conduit-visual{id=\"...\" title=\"...\"}` directive on its own line in your reply.",
+			}}, turnParts...)
+		}
 		openReq.MCPServers = []provider.MCPServerConfig{mcpCfg}
 		openReq.OnProcessStarted = mcpLease.AttachHarnessPID
 	}
