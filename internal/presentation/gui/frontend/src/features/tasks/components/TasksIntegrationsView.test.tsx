@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
-import { mockExternalTasks } from '@/shared/test/mock-data';
+import { mockBots, mockExternalTasks, mockGroups } from '@/shared/test/mock-data';
 import { TasksIntegrationsView } from './TasksIntegrationsView';
+import { KanbanCardModal } from './KanbanCardModal';
 
 function renderWithProviders(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -20,6 +21,8 @@ describe('TasksIntegrationsView (CON-16 Kanban Board)', () => {
     renderWithProviders(
       <TasksIntegrationsView
         tasks={mockExternalTasks}
+        bots={mockBots}
+        groups={mockGroups}
         initialProvider="local"
         initialViewMode="board"
         initialGrouping="unified"
@@ -39,5 +42,41 @@ describe('TasksIntegrationsView (CON-16 Kanban Board)', () => {
     // Switch back to Unified view
     fireEvent.click(screen.getByRole('button', { name: 'Unified' }));
     expect(screen.getByTestId('kanban-unified')).toBeInTheDocument();
+  });
+
+  it('allows assigning a registered bot from the Assignee selector in KanbanCardModal', () => {
+    const onCreate = vi.fn();
+    renderWithProviders(
+      <KanbanCardModal
+        open
+        mode="create"
+        projects={[{ id: 'proj-1', name: 'Conduit', card_count: 0 }]}
+        bots={mockBots}
+        groups={mockGroups}
+        defaultProjectId="proj-1"
+        onClose={() => {}}
+        onCreate={onCreate}
+        onUpdate={() => {}}
+      />,
+    );
+
+    const titleInput = screen.getByPlaceholderText(/OAuth callback/i);
+    fireEvent.change(titleInput, { target: { value: 'Implement Kanban bot assignment' } });
+
+    const assigneeTrigger = screen.getByRole('button', { name: 'Card assignee' });
+    fireEvent.click(assigneeTrigger);
+
+    const targetBot = mockBots[0];
+    const botOption = screen.getByRole('option', { name: new RegExp(targetBot.name, 'i') });
+    fireEvent.click(botOption);
+
+    fireEvent.click(screen.getByRole('button', { name: /Create Card/i }));
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'proj-1',
+        title: 'Implement Kanban bot assignment',
+        assignee: `@${targetBot.id}`,
+      }),
+    );
   });
 });

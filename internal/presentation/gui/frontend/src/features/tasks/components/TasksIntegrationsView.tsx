@@ -22,7 +22,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
-import type { CatalogEntryDTO, ExternalTaskItem, TaskProvider, TaskStatusKind } from '@/shared/api/types';
+import type {
+  BotGroupDTO,
+  CatalogEntryDTO,
+  EffectiveBotProfile,
+  ExternalTaskItem,
+  TaskProvider,
+  TaskStatusKind,
+} from '@/shared/api/types';
 import { useKanbanBoard } from '../api/queries';
 import { useKanbanMutations } from '../api/commands';
 import {
@@ -40,6 +47,8 @@ import { KanbanCardModal } from './KanbanCardModal';
 export interface TasksIntegrationsViewProps {
   transport?: DaemonTransport | null;
   projects?: CatalogEntryDTO[];
+  bots?: EffectiveBotProfile[];
+  groups?: BotGroupDTO[];
   activeProjectId?: string;
   tasks?: ExternalTaskItem[];
   initialProvider?: TaskProvider;
@@ -131,6 +140,8 @@ function PriorityBars({ priority }: { priority: number }) {
 export function TasksIntegrationsView({
   transport = null,
   projects: catalogProjects = [],
+  bots = [],
+  groups = [],
   activeProjectId,
   tasks = [],
   initialProvider = 'linear',
@@ -727,6 +738,8 @@ export function TasksIntegrationsView({
           <KanbanBoardCanvas
             cards={filteredCards}
             swimlanes={swimlanes}
+            bots={bots}
+            groups={groups}
             grouping={scopeProjectId === 'all' ? grouping : 'unified'}
             isGlobalScope={scopeProjectId === 'all'}
             collapsedLanes={collapsedLanes}
@@ -747,6 +760,8 @@ export function TasksIntegrationsView({
         mode={modalMode}
         card={editingCard}
         projects={boardProjects}
+        bots={bots}
+        groups={groups}
         defaultProjectId={modalDefaultProjectId}
         defaultStatus={modalDefaultStatus}
         submitting={mutations.createCard.isPending || mutations.updateCard.isPending}

@@ -575,6 +575,7 @@ func (t *CDPTab) DispatchInput(ctx context.Context, ev domain.InputEvent) error 
 // ClickSelector scrolls the first matching CSS selector into view and clicks it
 // using real CDP mouse events.
 func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
+	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	selJSON, _ := json.Marshal(selector)
 	expr := fmt.Sprintf(`(() => {
 		const el = document.querySelector(%s);
@@ -609,6 +610,7 @@ func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
 // into the active element if selector is empty), inserts text, and optionally
 // presses Enter.
 func (t *CDPTab) TypeSelector(ctx context.Context, selector, text string, clearFirst, submit bool) error {
+	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	if strings.TrimSpace(selector) != "" {
 		selJSON, _ := json.Marshal(selector)
 		clearFlag := "false"

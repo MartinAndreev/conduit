@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2, Trash2, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
+import { SearchableSelect, type SearchableOption } from '@/shared/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import type { BotGroupDTO, EffectiveBotProfile } from '@/shared/api/types';
 import type {
   CreateKanbanCardInput,
   KanbanBoardCardDTO,
@@ -17,6 +19,8 @@ export interface KanbanCardModalProps {
   mode: 'create' | 'edit';
   card?: KanbanBoardCardDTO | null;
   projects: KanbanProjectSummaryDTO[];
+  bots?: EffectiveBotProfile[];
+  groups?: BotGroupDTO[];
   defaultProjectId?: string;
   defaultStatus?: KanbanStatus;
   submitting?: boolean;
@@ -33,6 +37,8 @@ export function KanbanCardModal({
   mode,
   card,
   projects,
+  bots = [],
+  groups = [],
   defaultProjectId,
   defaultStatus = 'backlog',
   submitting = false,
@@ -98,6 +104,43 @@ export function KanbanCardModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, submitting, deleting, onClose]);
 
+  const assigneeOptions = useMemo<SearchableOption[]>(() => {
+    const opts: SearchableOption[] = [
+      { value: '', label: 'Unassigned', sublabel: 'No assignee' },
+      { value: 'human', label: 'Me (Human)', sublabel: 'Human owner' },
+    ];
+    const seen = new Set<string>(['', 'human']);
+
+    const sortedBots = [...bots].sort((a, b) => Number(b.enabled) - Number(a.enabled));
+    for (const bot of sortedBots) {
+      const handle = `@${bot.id}`;
+      if (seen.has(handle)) continue;
+      seen.add(handle);
+      opts.push({
+        value: handle,
+        label: bot.name || bot.id,
+        sublabel: `${handle}${bot.role ? ` · ${bot.role}` : ''}${!bot.enabled ? ' (disabled)' : ''}`,
+      });
+    }
+
+    for (const group of groups) {
+      const handle = `@${group.id}`;
+      if (seen.has(handle)) continue;
+      seen.add(handle);
+      opts.push({
+        value: handle,
+        label: `${group.name || group.id} (Group)`,
+        sublabel: `${handle} · ${group.members.length} bots`,
+      });
+    }
+
+    const current = assignee.trim();
+    if (current && !seen.has(current)) {
+      opts.push({ value: current, label: current, sublabel: 'Custom assignee' });
+    }
+    return opts;
+  }, [bots, groups, assignee]);
+
   if (!open) return null;
 
   const parsedLabels = labelsInput
@@ -155,7 +198,7 @@ export function KanbanCardModal({
         role="dialog"
         aria-modal="true"
         aria-label={mode === 'edit' ? 'Edit Kanban card' : 'Create Kanban card'}
-        className="w-full max-w-lg rounded-xl border border-border bg-panel text-foreground shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-xl border border-border bg-panel text-foreground shadow-2xl overflow-visible"
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
@@ -269,11 +312,16 @@ export function KanbanCardModal({
 
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-muted-foreground">Assignee</label>
-              <Input
+              <SearchableSelect
                 value={assignee}
-                onChange={(e) => setAssignee(e.target.value)}
-                placeholder="Martin or @backend"
-                className="h-8 text-xs bg-background"
+                onValueChange={setAssignee}
+                options={assigneeOptions}
+                placeholder="Assign bot, group, or human..."
+                searchPlaceholder="Search bots or groups..."
+                emptyLabel="No matching bots or assignees"
+                countNoun="assignees"
+                ariaLabel="Card assignee"
+                searchableThreshold={4}
               />
             </div>
           </div>

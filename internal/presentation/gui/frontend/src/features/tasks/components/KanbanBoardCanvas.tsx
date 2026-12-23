@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -13,11 +14,14 @@ import {
   ListChecks,
   Pencil,
   Plus,
+  User,
+  Users,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { cn } from '@/shared/lib/utils';
+import type { BotGroupDTO, EffectiveBotProfile } from '@/shared/api/types';
 import type { KanbanBoardCardDTO, KanbanStatus } from '../api/types';
 import type { KanbanGroupingMode, ProjectSwimlane } from '../hooks/useTasksHub';
 
@@ -67,6 +71,8 @@ interface DragPayload {
 export interface KanbanBoardCanvasProps {
   cards: KanbanBoardCardDTO[];
   swimlanes: ProjectSwimlane[];
+  bots?: EffectiveBotProfile[];
+  groups?: BotGroupDTO[];
   grouping: KanbanGroupingMode;
   isGlobalScope: boolean;
   collapsedLanes: Record<string, boolean>;
@@ -82,6 +88,8 @@ export interface KanbanBoardCanvasProps {
 export function KanbanBoardCanvas({
   cards,
   swimlanes,
+  bots = [],
+  groups = [],
   grouping,
   isGlobalScope,
   collapsedLanes,
@@ -95,6 +103,24 @@ export function KanbanBoardCanvas({
 }: KanbanBoardCanvasProps) {
   const [dragging, setDragging] = useState<DragPayload | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+
+  const botByHandle = useMemo(() => {
+    const map = new Map<string, EffectiveBotProfile>();
+    for (const b of bots) {
+      map.set(`@${b.id.toLowerCase()}`, b);
+      map.set(b.id.toLowerCase(), b);
+    }
+    return map;
+  }, [bots]);
+
+  const groupByHandle = useMemo(() => {
+    const map = new Map<string, BotGroupDTO>();
+    for (const g of groups) {
+      map.set(`@${g.id.toLowerCase()}`, g);
+      map.set(g.id.toLowerCase(), g);
+    }
+    return map;
+  }, [groups]);
 
   const handleDragStart = (e: React.DragEvent, card: KanbanBoardCardDTO) => {
     if (!canMutate) return;
@@ -274,11 +300,44 @@ export function KanbanBoardCanvas({
                 {lbl}
               </Badge>
             ))}
-            {card.assignee && (
-              <span className="text-[10px] text-muted-foreground truncate max-w-[78px]">
-                {card.assignee}
-              </span>
-            )}
+            {card.assignee && (() => {
+              const norm = card.assignee.trim().toLowerCase();
+              const matchedBot = botByHandle.get(norm);
+              const matchedGroup = groupByHandle.get(norm);
+              if (matchedBot) {
+                return (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9.5px] font-medium text-primary max-w-[105px] truncate"
+                    title={`${matchedBot.name} (@${matchedBot.id})`}
+                  >
+                    <Bot className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">{matchedBot.name || `@${matchedBot.id}`}</span>
+                  </span>
+                );
+              }
+              if (matchedGroup) {
+                return (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-violet-300 max-w-[105px] truncate"
+                    title={`${matchedGroup.name} (@${matchedGroup.id})`}
+                  >
+                    <Users className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">{matchedGroup.name || `@${matchedGroup.id}`}</span>
+                  </span>
+                );
+              }
+              return (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/60 px-1.5 py-0.5 text-[9.5px] text-muted-foreground max-w-[96px] truncate"
+                  title={card.assignee === 'human' ? 'Me (Human)' : card.assignee}
+                >
+                  <User className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">
+                    {card.assignee === 'human' ? 'Me' : card.assignee}
+                  </span>
+                </span>
+              );
+            })()}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">

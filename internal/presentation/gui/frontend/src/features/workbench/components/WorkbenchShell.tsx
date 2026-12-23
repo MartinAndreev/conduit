@@ -373,6 +373,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           <TasksIntegrationsView
             transport={props.daemonTransport ?? null}
             projects={projects}
+            bots={bots}
+            groups={props.groups}
             activeProjectId={activeProject?.id}
             tasks={props.externalTasks ?? []}
             initialProvider={props.initialTasksProvider ?? (props.daemonTransport ? 'local' : 'linear')}
