@@ -191,12 +191,14 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 	}
 
 	// Poll until DOM elements are mounted and ready (avoids flake under heavy parallel -race CPU load).
-	domReadyDeadline := time.Now().Add(5 * time.Second)
+	domReadyDeadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(domReadyDeadline) {
-		ready, _, evalErr := browserSvc.Evaluate(context.Background(), appbrowser.TabActionScope{
+		evalCtx, evalCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ready, _, evalErr := browserSvc.Evaluate(evalCtx, appbrowser.TabActionScope{
 			TabID: domain.TabID(tab1ID),
 			Actor: domain.ActorHuman,
 		}, `Boolean(document.getElementById('name-input') && document.getElementById('go-btn'))`)
+		evalCancel()
 		if evalErr == nil && strings.Contains(ready, "true") {
 			break
 		}
@@ -210,7 +212,9 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 			t.Fatalf("mcp tool %s not registered", name)
 		}
 		raw, _ := json.Marshal(args)
-		res, err := entry.Execute(context.Background(), mcptools.Ports{Browser: browserSvc}, lease, raw)
+		callCtx, callCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer callCancel()
+		res, err := entry.Execute(callCtx, mcptools.Ports{Browser: browserSvc}, lease, raw)
 		if err != nil {
 			t.Fatalf("mcp %s failed: %v", name, err)
 		}
@@ -232,12 +236,14 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 
 	// Poll briefly for click handler DOM update + fetch + console event.
 	var evalVal string
-	clickDeadline := time.Now().Add(3 * time.Second)
+	clickDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(clickDeadline) {
-		v, _, evalErr := browserSvc.Evaluate(context.Background(), appbrowser.TabActionScope{
+		evalCtx, evalCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		v, _, evalErr := browserSvc.Evaluate(evalCtx, appbrowser.TabActionScope{
 			TabID: domain.TabID(tab1ID),
 			Actor: domain.ActorHuman,
 		}, `document.getElementById('heading').textContent`)
+		evalCancel()
 		if evalErr == nil {
 			evalVal = v
 			if strings.Contains(evalVal, "Clicked:MCPWorks") {

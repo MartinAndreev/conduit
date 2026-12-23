@@ -77,7 +77,7 @@ jobs:
         run: go test -count=1 ./internal/storage/turso
 
       - name: Run Go test suite with race detector
-        run: go test -race -count=1 ./cmd/conduit ./internal/...
+        run: go test -race -count=1 -timeout 4m ./cmd/conduit ./internal/...
 
       - name: Verify cross-platform OS Keychain adapters
         run: |

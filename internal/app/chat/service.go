@@ -1181,25 +1181,29 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	}
 
 	// Step 5: Execute targeted bot turns bounded by per-thread & global concurrency limits.
-	botReplies, err := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
+	botReplies, dispatchErr := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
 	res.BotMessages = append(res.BotMessages, botReplies...)
-	if err != nil {
-		return res, err
-	}
 
-	// Step 6: In group chat, process explicit @bot/@group mentions in bot replies
-	// through DecideBotHop (shared consecutive hop limit, default 6 -> auto-pause).
+	// Step 6: In group chat, process explicit @bot/@group mentions in successful bot
+	// replies even if a sibling bot failed, through DecideBotHop (shared consecutive
+	// hop limit, default 6 -> auto-pause).
+	var hopErr error
 	if conv.Mode == domain.ModeGroup && len(botReplies) > 0 {
-		hopReplies, autoPaused, pauseReason, pauseMsg, hopErr := s.processBotReplyMentionHops(ctx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+		var hopReplies []domain.Message
+		var autoPaused bool
+		var pauseReason string
+		var pauseMsg *domain.Message
+		hopReplies, autoPaused, pauseReason, pauseMsg, hopErr = s.processBotReplyMentionHops(ctx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
 		res.BotMessages = append(res.BotMessages, hopReplies...)
 		res.ThreadAutoPause = autoPaused
 		res.PauseReason = pauseReason
 		if pauseMsg != nil {
 			res.SystemMessage = pauseMsg
 		}
-		if hopErr != nil {
-			return res, hopErr
-		}
+	}
+
+	if combined := errors.Join(dispatchErr, hopErr); combined != nil {
+		return res, combined
 	}
 
 	return res, nil
@@ -1535,6 +1539,13 @@ func (s *Service) dispatchTargetBots(
 			defer wg.Done()
 			runCtx, release, err := s.runtime().WaitAcquireSlot(ctx, conv.ProjectID, conv.ThreadID, conv.ID, bid, maxPerThread, isPaused)
 			if err != nil {
+				errText := s.redactor().Redact(err.Error()).Text
+				s.emit(EventChatBotTurnComplete, map[string]any{
+					"conversation_id": conv.ID,
+					"bot_id":          bid,
+					"status":          "failed",
+					"error":           errText,
+				})
 				results[idx] = outcome{err: err}
 				return
 			}
@@ -1807,6 +1818,7 @@ func (s *Service) processBotReplyMentionHops(
 	groupMembers map[bots.GroupID][]bots.BotID,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (allReplies []domain.Message, autoPaused bool, pauseReason string, pauseMsg *domain.Message, err error) {
+	var hopErrs []error
 	queue := append([]domain.Message(nil), initialReplies...)
 	for len(queue) > 0 {
 		msg := queue[0]
@@ -1920,13 +1932,14 @@ func (s *Service) processBotReplyMentionHops(
 			reply, rerr := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[targetID], msg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, onEvent)
 			release()
 			if rerr != nil {
-				return allReplies, autoPaused, pauseReason, pauseMsg, rerr
+				hopErrs = append(hopErrs, rerr)
+				continue
 			}
 			allReplies = append(allReplies, reply)
 			queue = append(queue, reply)
 		}
 	}
-	return allReplies, autoPaused, pauseReason, pauseMsg, nil
+	return allReplies, autoPaused, pauseReason, pauseMsg, errors.Join(hopErrs...)
 }
 
 // NotifyThreadSystemMessage posts a durable system message into the thread's
