@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WorkbenchShell } from './WorkbenchShell';
 import {
   mockApprovals,
@@ -33,10 +34,19 @@ import {
   mockWorktrees,
 } from '@/lib/mock-data';
 
+const storyQueryClient = new QueryClient();
+
 const meta: Meta<typeof WorkbenchShell> = {
   title: 'Workbench / Full 4-Zone Shell',
   component: WorkbenchShell,
   tags: ['autodocs'],
+  decorators: [
+    (Story) => (
+      <QueryClientProvider client={storyQueryClient}>
+        <Story />
+      </QueryClientProvider>
+    ),
+  ],
   args: {
     locale: 'en',
     wsState: 'connected',

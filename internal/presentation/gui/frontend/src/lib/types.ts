@@ -591,6 +591,52 @@ export type SettingsSectionId =
   | 'privacy'
   | 'project';
 
+export interface TerminalSessionDTO {
+  id: string;
+  project_id: string;
+  thread_id?: string;
+  worktree_id?: string;
+  name: string;
+  cwd: string;
+  shell: string;
+  cols: number;
+  rows: number;
+  status: 'running' | 'exited' | 'closing' | 'closed';
+  exit_code?: number;
+  shared_with_bots: boolean;
+  last_actor?: 'human' | 'bot';
+  last_bot_id?: string;
+  pid?: number;
+  created_at: string;
+  updated_at: string;
+  exited_at?: string;
+}
+
+export interface TerminalFrameDTO {
+  type: 'snapshot' | 'output' | 'exit';
+  terminal_id: string;
+  seq?: number;
+  data?: string;
+  status?: string;
+  exit_code?: number;
+}
+
+export interface CreateTerminalPayload {
+  thread_id?: string;
+  worktree_id?: string;
+  name?: string;
+  cwd?: string;
+  shell?: string;
+  cols?: number;
+  rows?: number;
+  shared_with_bots?: boolean;
+}
+
+export interface UpdateTerminalPayload {
+  name?: string;
+  shared_with_bots?: boolean;
+}
+
 export interface HarnessQuotaViewDTO {
   window: string;
   since: string;

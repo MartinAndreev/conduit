@@ -86,6 +86,7 @@ export function App() {
   return (
     <TooltipProvider delayDuration={200}>
       <WorkbenchShell
+        daemonClient={client}
         locale={nav.locale}
         onChangeLocale={(locale) => dispatch({ type: 'set_locale', locale })}
         wsState={nav.wsState}

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { WorkbenchShell } from './WorkbenchShell';
@@ -36,7 +37,9 @@ import {
 } from '@/lib/mock-data';
 
 function renderShell(overrides: Partial<React.ComponentProps<typeof WorkbenchShell>> = {}) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
+    <QueryClientProvider client={qc}>
     <TooltipProvider>
       <WorkbenchShell
         locale="en"
@@ -92,7 +95,8 @@ function renderShell(overrides: Partial<React.ComponentProps<typeof WorkbenchShe
         onChangeQuotaWindow={vi.fn()}
         {...overrides}
       />
-    </TooltipProvider>,
+    </TooltipProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -111,7 +115,12 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Usage across all agents' })).not.toBeInTheDocument();
 
-    // Toggle Split View on -> both Chat and Diff appear together
+    // Switch to Terminal center tab -> renders Shared Worktree Terminal panel, then return to Chat
+    fireEvent.click(screen.getByRole('button', { name: /terminal/i }));
+    expect(screen.getByLabelText('Shared Worktree Terminal')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /chat/i }));
+
+    // Toggle Split View on -> both Chat and Diff/Terminal appear together
     const splitBtn = screen.getByRole('button', { name: /split/i });
     fireEvent.click(splitBtn);
     expect(splitBtn).toHaveAttribute('aria-pressed', 'true');

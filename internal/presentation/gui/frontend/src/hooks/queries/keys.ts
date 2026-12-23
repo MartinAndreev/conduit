@@ -22,4 +22,6 @@ export const daemonKeys = {
     [...daemonKeys.all, 'file-diff', projectId, worktreeId ?? '', path] as const,
   botHome: (botId: string, scope: 'global' | 'project', projectId?: string) =>
     [...daemonKeys.all, 'bot-home', botId, scope, projectId ?? ''] as const,
+  terminals: (projectId: string, threadId?: string, worktreeId?: string) =>
+    [...daemonKeys.all, 'terminals', projectId, threadId ?? '', worktreeId ?? ''] as const,
 };

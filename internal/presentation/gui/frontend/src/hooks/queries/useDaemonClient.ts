@@ -14,6 +14,10 @@ declare global {
           WSState?: () => Promise<string>;
           ReconnectWS?: () => Promise<void>;
           Start?: () => Promise<unknown>;
+          AttachTerminal?: (terminalID: string) => Promise<void>;
+          DetachTerminal?: (terminalID: string) => Promise<void>;
+          WriteTerminal?: (terminalID: string, data: string) => Promise<void>;
+          ResizeTerminal?: (terminalID: string, cols: number, rows: number) => Promise<void>;
         };
       };
     };
@@ -79,6 +83,8 @@ export function useDaemonEventSync(
       } else if (env.kind.startsWith('approval.') || env.kind.startsWith('notification.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.approvals() });
         void queryClient.invalidateQueries({ queryKey: daemonKeys.notifications() });
+      } else if (env.kind.startsWith('terminal.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'terminals'] });
       } else if (env.kind.startsWith('workbench.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
       } else if (

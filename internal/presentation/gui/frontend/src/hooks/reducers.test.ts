@@ -7,6 +7,7 @@ import { tasksHubReducer } from './useTasksHub';
 import { skillsCatalogReducer } from './useSkillsCatalog';
 import { usagePopoverReducer, formatResetCountdown } from './useUsagePopoverState';
 import { DEFAULT_LOCAL_PREFS, settingsReducer } from './useSettingsState';
+import { initialTerminalTabsUIState, terminalTabsReducer } from './useTerminalTabs';
 import { mockBots } from '@/lib/mock-data';
 
 describe('Workbench pure reducers', () => {
@@ -107,5 +108,13 @@ describe('Workbench pure reducers', () => {
     expect(settings.activeSection).toBe('accounts');
     settings = settingsReducer(settings, { type: 'update_pref', patch: { pauseAllAutomations: true } });
     expect(settings.prefs.pauseAllAutomations).toBe(true);
+
+    let termState = terminalTabsReducer(initialTerminalTabsUIState, { type: 'select_tab', id: 'term_1' });
+    expect(termState.activeTabId).toBe('term_1');
+    termState = terminalTabsReducer(termState, { type: 'start_rename', id: 'term_1', currentName: 'shell' });
+    termState = terminalTabsReducer(termState, { type: 'set_rename_draft', value: 'dev-server' });
+    expect(termState.renameDraft).toBe('dev-server');
+    termState = terminalTabsReducer(termState, { type: 'mark_scope_autocreated', scopeKey: 'p1:t1:w1' });
+    expect(termState.autoCreatedScopes['p1:t1:w1']).toBe(true);
   });
 });

@@ -26,7 +26,9 @@ import { TasksIntegrationsView } from './TasksIntegrationsView';
 import { AutomationsView } from './AutomationsView';
 import { ArtifactsView } from './ArtifactsView';
 import { SkillsCatalogView } from './SkillsCatalogView';
-import { BrowserPlaceholder, RailSectionPlaceholder, TerminalPlaceholder } from './PlaceholderViews';
+import { TerminalPanel } from './TerminalPanel';
+import { BrowserPlaceholder, RailSectionPlaceholder } from './PlaceholderViews';
+import type { DaemonClient } from '@/lib/daemon';
 import type { PendingAttachment } from './Composer';
 import { cn } from '@/lib/utils';
 import { t } from '@/lib/i18n';
@@ -74,6 +76,7 @@ import type {
 } from '@/lib/types';
 
 export interface WorkbenchShellProps {
+  daemonClient?: DaemonClient | null;
   locale: Locale;
   onChangeLocale: (locale: Locale) => void;
   wsState: WSConnectionState;
@@ -550,12 +553,27 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       />
                     </div>
                     <div className="min-w-0 min-h-0 h-full">
-                      <FileDiffViewer
-                        mode={props.editorViewMode}
-                        onChangeMode={props.onChangeEditorViewMode}
-                        file={props.fileContent}
-                        diff={props.fileDiff}
-                      />
+                      {centerTab === 'terminal' ? (
+                        <TerminalPanel
+                          client={props.daemonClient}
+                          projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                          threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                          worktreeId={
+                            activeSelection.kind === 'thread'
+                              ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                              : undefined
+                          }
+                          branch={activeWorktree?.worktree.BranchName}
+                          rootPath={activeWorktree?.worktree.CanonicalPath || activeProject?.canonical_path}
+                        />
+                      ) : (
+                        <FileDiffViewer
+                          mode={props.editorViewMode}
+                          onChangeMode={props.onChangeEditorViewMode}
+                          file={props.fileContent}
+                          diff={props.fileDiff}
+                        />
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -596,7 +614,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     )}
                     {centerTab === 'browser' && <BrowserPlaceholder />}
                     {centerTab === 'terminal' && (
-                      <TerminalPlaceholder
+                      <TerminalPanel
+                        client={props.daemonClient}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                        worktreeId={
+                          activeSelection.kind === 'thread'
+                            ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                            : undefined
+                        }
                         branch={activeWorktree?.worktree.BranchName}
                         rootPath={activeWorktree?.worktree.CanonicalPath || activeProject?.canonical_path}
                       />
