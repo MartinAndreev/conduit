@@ -18,11 +18,13 @@ declare global {
           DetachTerminal?: (terminalID: string) => Promise<void>;
           WriteTerminal?: (terminalID: string, data: string) => Promise<void>;
           ResizeTerminal?: (terminalID: string, cols: number, rows: number) => Promise<void>;
+          OpenExternalURL?: (url: string) => Promise<void>;
         };
       };
     };
     runtime?: {
       EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
+      BrowserOpenURL?: (url: string) => void;
     };
   }
 }

@@ -20,6 +20,7 @@ export interface WorkbenchNavState {
   pendingAttachments: PendingAttachment[];
   botMemoryScope: 'global' | 'project';
   selectedFilePath?: string;
+  openFileTabs: string[];
   selectedDiffPath?: string;
   editorViewMode: 'file' | 'diff';
 }
@@ -40,6 +41,8 @@ export type WorkbenchNavAction =
   | { type: 'clear_attachments' }
   | { type: 'set_bot_memory_scope'; scope: 'global' | 'project' }
   | { type: 'select_file'; path: string }
+  | { type: 'close_file_tab'; path: string }
+  | { type: 'close_other_tabs'; keepPath: string }
   | { type: 'select_diff'; path: string }
   | { type: 'set_editor_mode'; mode: 'file' | 'diff' };
 
@@ -56,6 +59,7 @@ export const initialWorkbenchNavState: WorkbenchNavState = {
   pendingAttachments: [],
   botMemoryScope: 'global',
   selectedFilePath: undefined,
+  openFileTabs: [],
   selectedDiffPath: undefined,
   editorViewMode: 'diff',
 };
@@ -77,6 +81,7 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
         ...state,
         railSection: 'workspace',
         selectedFilePath: undefined,
+        openFileTabs: [],
         selectedDiffPath: undefined,
         activeSelection: {
           kind: 'thread',
@@ -128,8 +133,26 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
       return { ...state, pendingAttachments: [] };
     case 'set_bot_memory_scope':
       return { ...state, botMemoryScope: action.scope };
-    case 'select_file':
-      return { ...state, selectedFilePath: action.path };
+    case 'select_file': {
+      const nextTabs = state.openFileTabs.includes(action.path)
+        ? state.openFileTabs
+        : [...state.openFileTabs, action.path];
+      return { ...state, selectedFilePath: action.path, openFileTabs: nextTabs };
+    }
+    case 'close_file_tab': {
+      const idx = state.openFileTabs.indexOf(action.path);
+      if (idx < 0) return state;
+      const nextTabs = state.openFileTabs.filter((p) => p !== action.path);
+      const nextSelected =
+        state.selectedFilePath === action.path
+          ? nextTabs[Math.min(idx, nextTabs.length - 1)]
+          : state.selectedFilePath;
+      return { ...state, openFileTabs: nextTabs, selectedFilePath: nextSelected };
+    }
+    case 'close_other_tabs': {
+      if (!action.keepPath) return state;
+      return { ...state, openFileTabs: [action.keepPath], selectedFilePath: action.keepPath };
+    }
     case 'select_diff':
       return { ...state, selectedDiffPath: action.path };
     case 'set_editor_mode':

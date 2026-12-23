@@ -228,7 +228,7 @@ export function useThreadContextQuery(
     verifications: contextQuery.data?.verifications ?? [],
     crossLinks: contextQuery.data?.crossLinks ?? [],
     effectiveDiffPath,
-    fileContent: fileContentQuery.data ?? null,
+    fileContent: selectedFilePath ? (fileContentQuery.data ?? null) : null,
     fileDiff: fileDiffQuery.data ?? null,
     refetchThreadContext: contextQuery.refetch,
   };

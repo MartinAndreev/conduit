@@ -23,10 +23,36 @@ type ReadFileQuery struct {
 	RelPath    string
 }
 
-// FilesHandler serves read-only file tree and file preview queries.
+// SearchFilesQuery describes a bounded worktree text search query.
+type SearchFilesQuery struct {
+	ProjectID  string
+	WorktreeID string
+	Query      string
+	MaxMatches int
+}
+
+// FilesHandler serves read-only file tree, preview, and worktree search queries.
 type FilesHandler struct {
-	Roots WorktreeRootResolver
-	FS    domain.FilesystemPort
+	Roots  WorktreeRootResolver
+	FS     domain.FilesystemPort
+	Search domain.FileSearchPort
+}
+
+func (h FilesHandler) SearchFiles(ctx context.Context, q SearchFilesQuery) (domain.SearchResponse, error) {
+	searcher := h.Search
+	if searcher == nil {
+		if s, ok := h.FS.(domain.FileSearchPort); ok {
+			searcher = s
+		}
+	}
+	if searcher == nil {
+		return domain.SearchResponse{}, errors.New("workspace search adapter unavailable")
+	}
+	root, err := h.Roots.Resolve(ctx, q.ProjectID, q.WorktreeID)
+	if err != nil {
+		return domain.SearchResponse{}, err
+	}
+	return searcher.SearchFiles(ctx, root, q.Query, q.MaxMatches)
 }
 
 func (h FilesHandler) ListFiles(ctx context.Context, q ListFilesQuery) (domain.FileTreeResponse, error) {

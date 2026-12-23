@@ -1,9 +1,27 @@
-import { useMemo, useState } from 'react';
-import { Columns2, FileCode2, GitCompare, Rows2, WrapText } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Columns2,
+  Cpu,
+  FileCode2,
+  GitCompare,
+  Rows2,
+  Save,
+  Search,
+  WrapText,
+  X,
+} from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
-import { highlightFileLines, highlightSingleLine } from '@/shared/lib/highlight';
+import { Button } from '@/shared/ui/button';
+import { HintTooltip } from '@/shared/ui/tooltip';
+import { highlightSingleLine } from '@/shared/lib/highlight';
 import { cn } from '@/shared/lib/utils';
+import type { DaemonTransport } from '@/shared/api/http';
 import type { DiffLineDTO, FileContentDTO, FileDiffDTO } from '@/shared/api/types';
+import { useCodeEditor } from '../hooks/useCodeEditor';
+import { CodeMirrorEditor } from './CodeMirrorEditor';
+import { EditorTabBar } from './EditorTabBar';
 
 export interface FileDiffViewerProps {
   mode: 'file' | 'diff';
@@ -11,20 +29,103 @@ export interface FileDiffViewerProps {
   file: FileContentDTO | null;
   diff: FileDiffDTO | null;
   loading?: boolean;
+  transport?: DaemonTransport | null;
+  projectId?: string;
+  worktreeId?: string;
+  openFileTabs?: string[];
+  activeFilePath?: string;
+  onSelectFile?: (path: string) => void;
+  onCloseFileTab?: (path: string) => void;
+  onCloseOtherTabs?: (keepPath: string) => void;
 }
 
-export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false }: FileDiffViewerProps) {
+export function FileDiffViewer({
+  mode,
+  onChangeMode,
+  file,
+  diff,
+  loading = false,
+  transport,
+  projectId,
+  worktreeId,
+  openFileTabs = [],
+  activeFilePath,
+  onSelectFile,
+  onCloseFileTab,
+  onCloseOtherTabs,
+}: FileDiffViewerProps) {
   const [diffLayout, setDiffLayout] = useState<'inline' | 'split'>('inline');
-  const [wordWrap, setWordWrap] = useState(true);
-  const activePath = mode === 'diff' ? diff?.path ?? file?.path : file?.path ?? diff?.path;
+  const {
+    state,
+    dispatch,
+    dirtyByPath,
+    errorCountByPath,
+    isSaving,
+    handleSave,
+    handleComplete,
+    handleDefinition,
+    handleOpenLocation,
+    handleHover,
+    handleSignatureHelp,
+    handleSearchWorktree,
+    handleJumpToMatch,
+  } = useCodeEditor({
+    transport,
+    projectId,
+    worktreeId,
+    file,
+    onSelectFile,
+  });
 
-  const highlightedFileLines = useMemo(() => {
-    if (!file || file.preview !== 'text') return [];
-    return highlightFileLines(file.content ?? '', file.language);
-  }, [file]);
+  const {
+    wordWrap,
+    dirty,
+    diagnostics,
+    diagnosticsOpen,
+    lspAvailable,
+    lspServerName,
+    searchOpen,
+    searchQuery,
+    searchMatches,
+    searchTruncated,
+    searching,
+    statusMessage,
+  } = state;
+  const activePath = mode === 'diff' ? diff?.path ?? file?.path : file?.path ?? diff?.path;
+  const errorCount = diagnostics.filter((d) => d.severity === 1).length;
+  const warnCount = diagnostics.filter((d) => d.severity === 2).length;
+
+  const activeTabPath = activeFilePath ?? file?.path;
+  const effectiveTabs =
+    openFileTabs.length > 0 ? openFileTabs : activeTabPath ? [activeTabPath] : [];
+
+  const handleCloseTab = (tabPath: string) => {
+    dispatch({ type: 'evict_buffer', path: tabPath });
+    onCloseFileTab?.(tabPath);
+  };
+
+  const handleCloseOthers = (keepPath: string) => {
+    for (const p of effectiveTabs) {
+      if (p !== keepPath) dispatch({ type: 'evict_buffer', path: p });
+    }
+    onCloseOtherTabs?.(keepPath);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
+      {/* Multi-file Editor Tab Strip */}
+      {mode === 'file' && effectiveTabs.length > 0 && onSelectFile && onCloseFileTab && (
+        <EditorTabBar
+          tabs={effectiveTabs}
+          activePath={activeTabPath}
+          dirtyByPath={dirtyByPath}
+          errorCountByPath={errorCountByPath}
+          onSelectTab={onSelectFile}
+          onCloseTab={handleCloseTab}
+          onCloseOtherTabs={onCloseOtherTabs ? handleCloseOthers : undefined}
+        />
+      )}
+
       {/* File / Diff Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-panel/50 px-3 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
@@ -36,23 +137,8 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
           <span className="truncate font-mono text-[11.5px] text-foreground/95">
             {activePath || 'Select a file or change from Inspector'}
           </span>
-          {(file || diff) && (
-            <button
-              type="button"
-              title={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
-              aria-label="Toggle word wrap"
-              aria-pressed={wordWrap}
-              onClick={() => setWordWrap((v) => !v)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10.5px] cursor-pointer transition-colors',
-                wordWrap
-                  ? 'bg-accent text-foreground'
-                  : 'bg-background/70 text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <WrapText className="h-3 w-3" />
-              <span className="hidden sm:inline">Wrap</span>
-            </button>
+          {mode === 'file' && dirty && (
+            <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title="Unsaved changes" />
           )}
 
           {mode === 'diff' && diff && (
@@ -66,9 +152,68 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
               {file.language} · {file.line_count}L
             </Badge>
           )}
+          {mode === 'file' && lspAvailable && (
+            <HintTooltip label="Toggle LSP diagnostics drawer">
+              <button
+                type="button"
+                onClick={() => dispatch({ type: 'toggle_diagnostics' })}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer transition-colors shrink-0',
+                  errorCount > 0
+                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                    : warnCount > 0
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                      : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+                )}
+              >
+                <Cpu className="h-2.5 w-2.5" />
+                <span>{lspServerName || 'LSP'}</span>
+                {errorCount > 0 && <span>· {errorCount}E</span>}
+                {warnCount > 0 && <span>· {warnCount}W</span>}
+              </button>
+            </HintTooltip>
+          )}
+          {statusMessage && (
+            <span className="hidden md:inline text-[10.5px] text-muted-foreground truncate">{statusMessage}</span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {mode === 'file' && file && file.preview === 'text' && (
+            <HintTooltip label="Save file (⌘S)">
+              <Button
+                size="sm"
+                variant={dirty ? 'default' : 'outline'}
+                disabled={!dirty || isSaving}
+                onClick={handleSave}
+                className="h-6 px-2 text-[10.5px]"
+              >
+                <Save className="h-3 w-3" />
+                <span>{isSaving ? 'Saving...' : 'Save'}</span>
+              </Button>
+            </HintTooltip>
+          )}
+
+          {projectId && (
+            <HintTooltip label="Search across worktree files">
+              <button
+                type="button"
+                onClick={() => dispatch({ type: 'toggle_search' })}
+                aria-label="Search worktree files"
+                aria-pressed={searchOpen}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10.5px] cursor-pointer transition-colors',
+                  searchOpen
+                    ? 'bg-accent text-foreground'
+                    : 'bg-background/70 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <Search className="h-3 w-3" />
+                <span className="hidden md:inline">Search</span>
+              </button>
+            </HintTooltip>
+          )}
+
           {onChangeMode && (file || diff) && (
             <div className="inline-flex rounded border border-border bg-background/70 p-0.5 text-[10.5px]">
               <button
@@ -95,55 +240,110 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
           )}
 
           {(file || diff) && (
-            <button
-              type="button"
-              title={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
-              aria-label="Toggle word wrap"
-              aria-pressed={wordWrap}
-              onClick={() => setWordWrap((v) => !v)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10.5px] cursor-pointer transition-colors',
-                wordWrap
-                  ? 'bg-accent text-foreground'
-                  : 'bg-background/70 text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <WrapText className="h-3 w-3" />
-              <span className="hidden sm:inline">Wrap</span>
-            </button>
+            <HintTooltip label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}>
+              <button
+                type="button"
+                aria-label="Toggle word wrap"
+                aria-pressed={wordWrap}
+                onClick={() => dispatch({ type: 'toggle_word_wrap' })}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10.5px] cursor-pointer transition-colors',
+                  wordWrap
+                    ? 'bg-accent text-foreground'
+                    : 'bg-background/70 text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <WrapText className="h-3 w-3" />
+                <span className="hidden sm:inline">Wrap</span>
+              </button>
+            </HintTooltip>
           )}
 
           {mode === 'diff' && diff && (
             <div className="inline-flex rounded border border-border bg-background/70 p-0.5">
-              <button
-                type="button"
-                title="Inline diff"
-                onClick={() => setDiffLayout('inline')}
-                className={cn(
-                  'rounded p-1 cursor-pointer',
-                  diffLayout === 'inline' ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Rows2 className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                title="Side-by-side diff"
-                onClick={() => setDiffLayout('split')}
-                className={cn(
-                  'rounded p-1 cursor-pointer',
-                  diffLayout === 'split' ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Columns2 className="h-3 w-3" />
-              </button>
+              <HintTooltip label="Inline diff">
+                <button
+                  type="button"
+                  aria-label="Inline diff"
+                  onClick={() => setDiffLayout('inline')}
+                  className={cn(
+                    'rounded p-1 cursor-pointer',
+                    diffLayout === 'inline' ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Rows2 className="h-3 w-3" />
+                </button>
+              </HintTooltip>
+              <HintTooltip label="Side-by-side diff">
+                <button
+                  type="button"
+                  aria-label="Side-by-side diff"
+                  onClick={() => setDiffLayout('split')}
+                  className={cn(
+                    'rounded p-1 cursor-pointer',
+                    diffLayout === 'split' ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Columns2 className="h-3 w-3" />
+                </button>
+              </HintTooltip>
             </div>
           )}
         </div>
       </div>
 
-      {/* Viewer Body */}
-      <div className="flex-1 overflow-auto font-mono text-[11.5px] leading-[1.6]">
+      {/* Collapsible Worktree Search Drawer */}
+      {searchOpen && (
+        <div className="border-b border-border bg-panel/70 px-3 py-2 space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => void handleSearchWorktree(e.target.value)}
+                placeholder="Search text across worktree files..."
+                aria-label="Worktree search query"
+                className="h-7 w-full rounded-md border border-input bg-background/80 pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </div>
+            <span className="font-mono text-[10.5px] text-muted-foreground shrink-0">
+              {searching ? 'Searching...' : `${searchMatches.length}${searchTruncated ? '+' : ''} hits`}
+            </span>
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'toggle_search', open: false })}
+              aria-label="Close worktree search"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {searchMatches.length > 0 && (
+            <div className="max-h-40 overflow-y-auto rounded-md border border-border/70 bg-background/80 divide-y divide-border/50">
+              {searchMatches.map((m, idx) => (
+                <button
+                  key={`${m.path}:${m.line}:${idx}`}
+                  type="button"
+                  onClick={() => {
+                    onChangeMode?.('file');
+                    handleJumpToMatch(m);
+                  }}
+                  className="flex w-full items-center gap-2 px-2.5 py-1 text-left font-mono text-[11px] hover:bg-accent/60 cursor-pointer"
+                >
+                  <span className="text-sky-300 shrink-0 max-w-[200px] truncate">{m.path}</span>
+                  <span className="text-muted-foreground shrink-0">:{m.line}</span>
+                  <span className="truncate text-foreground/85">{m.preview}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Viewer / CodeMirror 6 Body */}
+      <div className="min-h-0 flex-1 overflow-auto font-mono text-[11.5px] leading-[1.6]">
         {loading ? (
           <div className="p-6 text-xs text-muted-foreground font-sans">Loading workspace content...</div>
         ) : mode === 'diff' ? (
@@ -167,23 +367,25 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
                       key={li}
                       className={cn(
                         'flex',
-                        wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
                         line.kind === 'add' && 'bg-emerald-500/12 text-emerald-200',
                         line.kind === 'delete' && 'bg-rose-500/12 text-rose-200',
                         line.kind === 'context' && 'text-foreground/80',
                       )}
                     >
-                      <span className="w-10 shrink-0 select-none border-r border-border/40 px-2 text-right text-[10.5px] text-muted-foreground/50">
+                      <span className="w-12 shrink-0 select-none whitespace-nowrap tabular-nums border-r border-border/40 px-2 text-right text-[10.5px] text-muted-foreground/50">
                         {line.old_line || ''}
                       </span>
-                      <span className="w-10 shrink-0 select-none border-r border-border/40 px-2 text-right text-[10.5px] text-muted-foreground/50">
+                      <span className="w-12 shrink-0 select-none whitespace-nowrap tabular-nums border-r border-border/40 px-2 text-right text-[10.5px] text-muted-foreground/50">
                         {line.new_line || ''}
                       </span>
-                      <span className="w-5 shrink-0 select-none text-center opacity-75">
+                      <span className="w-5 shrink-0 select-none whitespace-nowrap text-center opacity-75">
                         {line.kind === 'add' ? '+' : line.kind === 'delete' ? '-' : ' '}
                       </span>
                       <span
-                        className="min-w-0 flex-1 pr-4"
+                        className={cn(
+                          'min-w-0 flex-1 pr-4',
+                          wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
+                        )}
                         dangerouslySetInnerHTML={{ __html: highlightSingleLine(line.content, diff.language) }}
                       />
                     </div>
@@ -194,36 +396,72 @@ export function FileDiffViewer({ mode, onChangeMode, file, diff, loading = false
           ) : (
             <SplitDiffTable hunks={diff.hunks} language={diff.language} wordWrap={wordWrap} />
           )
-        ) : !file ? (
+        ) : !file || (activeFilePath === undefined && openFileTabs.length === 0 && !file) ? (
           <div className="p-8 text-center font-sans text-xs text-muted-foreground">
-            Click any file in the <span className="text-foreground">Files</span> inspector to preview it here.
+            Click any file in the <span className="text-foreground">Files</span> inspector to open it in the CodeMirror 6 editor.
           </div>
         ) : file.preview !== 'text' ? (
           <div className="p-6 font-sans text-xs text-muted-foreground">
             Preview unavailable ({file.preview}): {file.reason}
           </div>
         ) : (
-          <div className={cn('py-2', wordWrap ? 'w-full' : 'min-w-max')}>
-            {highlightedFileLines.map((lineHTML, idx) => (
-              <div
-                key={idx}
-                className={cn(
-                  'flex hover:bg-accent/30',
-                  wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
-                )}
-              >
-                <span className="w-12 shrink-0 select-none border-r border-border/40 pr-3 text-right text-[10.5px] text-muted-foreground/50">
-                  {idx + 1}
-                </span>
-                <span
-                  className="min-w-0 flex-1 pl-3 pr-6 text-foreground/90"
-                  dangerouslySetInnerHTML={{ __html: lineHTML || '&nbsp;' }}
-                />
-              </div>
-            ))}
-          </div>
+          <CodeMirrorEditor
+            filePath={state.filePath || file.path}
+            language={file.language}
+            value={state.draft}
+            wordWrap={wordWrap}
+            diagnostics={diagnostics}
+            jumpTarget={state.jumpTarget}
+            onChange={(next) => dispatch({ type: 'set_draft', content: next })}
+            onSave={handleSave}
+            onComplete={handleComplete}
+            onDefinition={handleDefinition}
+            onOpenLocation={handleOpenLocation}
+            onHover={handleHover}
+            onSignatureHelp={handleSignatureHelp}
+          />
         )}
       </div>
+
+      {/* Collapsible LSP Diagnostics Drawer */}
+      {mode === 'file' && diagnosticsOpen && (
+        <div className="max-h-36 shrink-0 overflow-y-auto border-t border-border bg-panel/80 px-3 py-1.5 space-y-1">
+          <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
+            <span className="font-semibold text-foreground">
+              Diagnostics ({diagnostics.length}) · {lspServerName || 'LSP'}
+            </span>
+            <span className="font-mono text-[10px]">F12 / ⌘+Click for definition · Ctrl+Space for autocomplete</span>
+          </div>
+          {diagnostics.length === 0 ? (
+            <div className="text-[11px] text-emerald-300/90 py-1">No errors or warnings in {file?.path}.</div>
+          ) : (
+            diagnostics.map((d, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() =>
+                  dispatch({
+                    type: 'jump_to',
+                    line: (d.range?.start?.line ?? 0) + 1,
+                    col: (d.range?.start?.character ?? 0) + 1,
+                  })
+                }
+                className="flex w-full items-start gap-2 rounded px-1.5 py-1 text-left text-[11px] hover:bg-accent/60 cursor-pointer"
+              >
+                {d.severity === 1 ? (
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400 mt-0.5" />
+                )}
+                <span className="font-mono text-[10.5px] text-muted-foreground shrink-0">
+                  L{(d.range?.start?.line ?? 0) + 1}:{(d.range?.start?.character ?? 0) + 1}
+                </span>
+                <span className="text-foreground/90">{d.message}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -263,10 +501,7 @@ function SplitDiffTable({
             {rows.map((row, ri) => (
               <div
                 key={ri}
-                className={cn(
-                  'grid grid-cols-2 divide-x divide-border/50',
-                  wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre',
-                )}
+                className="grid grid-cols-2 divide-x divide-border/50"
               >
                 <div
                   className={cn(
@@ -275,11 +510,14 @@ function SplitDiffTable({
                     row.left?.kind === 'context' && 'text-foreground/80',
                   )}
                 >
-                  <span className="w-9 shrink-0 select-none px-1.5 text-right text-[10px] text-muted-foreground/50">
+                  <span className="w-11 shrink-0 select-none whitespace-nowrap tabular-nums px-1.5 text-right text-[10px] text-muted-foreground/50">
                     {row.left?.old_line || ''}
                   </span>
                   <span
-                    className={cn('px-2 min-w-0 flex-1', !wordWrap && 'truncate')}
+                    className={cn(
+                      'px-2 min-w-0 flex-1',
+                      wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre truncate',
+                    )}
                     dangerouslySetInnerHTML={{
                       __html: row.left ? highlightSingleLine(row.left.content, language) : '',
                     }}
@@ -292,11 +530,14 @@ function SplitDiffTable({
                     row.right?.kind === 'context' && 'text-foreground/80',
                   )}
                 >
-                  <span className="w-9 shrink-0 select-none px-1.5 text-right text-[10px] text-muted-foreground/50">
+                  <span className="w-11 shrink-0 select-none whitespace-nowrap tabular-nums px-1.5 text-right text-[10px] text-muted-foreground/50">
                     {row.right?.new_line || ''}
                   </span>
                   <span
-                    className={cn('px-2 min-w-0 flex-1', !wordWrap && 'truncate')}
+                    className={cn(
+                      'px-2 min-w-0 flex-1',
+                      wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre truncate',
+                    )}
                     dangerouslySetInnerHTML={{
                       __html: row.right ? highlightSingleLine(row.right.content, language) : '',
                     }}

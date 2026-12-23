@@ -47,6 +47,7 @@ type Queries struct {
 
 // Commands groups all state-mutating Workbench command handlers.
 type Commands struct {
+	Files commands.FilesHandler
 	Todos commands.TodosHandler
 	Notes commands.NotesHandler
 }
@@ -63,9 +64,17 @@ func NewWorkbench(cfg Config) *Workbench {
 		Projects:      cfg.Projects,
 		WorktreeCache: cfg.WorktreeCache,
 	}
+	var writer domain.FileWriterPort
+	if w, ok := cfg.FS.(domain.FileWriterPort); ok {
+		writer = w
+	}
+	var searcher domain.FileSearchPort
+	if s, ok := cfg.FS.(domain.FileSearchPort); ok {
+		searcher = s
+	}
 	return &Workbench{
 		Queries: Queries{
-			Files:   queries.FilesHandler{Roots: roots, FS: cfg.FS},
+			Files:   queries.FilesHandler{Roots: roots, FS: cfg.FS, Search: searcher},
 			Changes: queries.ChangesHandler{Roots: roots, Git: cfg.Git},
 			Todos:   queries.TodosHandler{Todos: cfg.Todos, Handovers: cfg.Handovers},
 			Memory:  queries.MemoryHandler{Memory: cfg.Memory},
@@ -86,6 +95,11 @@ func NewWorkbench(cfg Config) *Workbench {
 			},
 		},
 		Commands: Commands{
+			Files: commands.FilesHandler{
+				Roots:       roots,
+				Writer:      writer,
+				PublishLive: cfg.PublishLive,
+			},
 			Todos: commands.TodosHandler{
 				Todos:        cfg.Todos,
 				StateService: cfg.StateService,

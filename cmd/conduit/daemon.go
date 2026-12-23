@@ -16,12 +16,14 @@ import (
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
+	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
+	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
@@ -295,6 +297,14 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive:   publishLive,
 			})
 			svc.SetTerminals(terminalsSvc)
+			lspSvc := applsp.NewService(applsp.Config{
+				Roots: workspacequeries.WorktreeRootResolver{
+					Projects:      catalogPathResolver{catalog: projectsSvc},
+					WorktreeCache: store.WorktreeCache(),
+				},
+				HomeDir: homeFn,
+			})
+			svc.SetLSP(lspSvc)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc)
 			return nil
 		},

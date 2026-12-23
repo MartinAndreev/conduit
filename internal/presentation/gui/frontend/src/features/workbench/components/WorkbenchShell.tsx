@@ -134,8 +134,11 @@ export interface WorkbenchShellProps {
   onRollbackBotMemory?: (version: number) => void;
   fileTree: FileTreeResponse | null;
   selectedFilePath?: string;
+  openFileTabs?: string[];
   fileContent: FileContentDTO | null;
   onSelectFile: (path: string) => void;
+  onCloseFileTab?: (path: string) => void;
+  onCloseOtherTabs?: (keepPath: string) => void;
   changes: ChangesSummaryDTO | null;
   selectedDiffPath?: string;
   fileDiff: FileDiffDTO | null;
@@ -570,6 +573,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           onChangeMode={props.onChangeEditorViewMode}
                           file={props.fileContent}
                           diff={props.fileDiff}
+                          transport={props.daemonTransport}
+                          projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                          worktreeId={
+                            activeSelection.kind === 'thread'
+                              ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                              : undefined
+                          }
+                          openFileTabs={props.openFileTabs}
+                          activeFilePath={props.selectedFilePath}
+                          onSelectFile={handleOpenFile}
+                          onCloseFileTab={props.onCloseFileTab}
+                          onCloseOtherTabs={props.onCloseOtherTabs}
                         />
                       )}
                     </div>
@@ -608,6 +623,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onChangeMode={props.onChangeEditorViewMode}
                         file={props.fileContent}
                         diff={props.fileDiff}
+                        transport={props.daemonTransport}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        worktreeId={
+                          activeSelection.kind === 'thread'
+                            ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                            : undefined
+                        }
+                        openFileTabs={props.openFileTabs}
+                        activeFilePath={props.selectedFilePath}
+                        onSelectFile={handleOpenFile}
+                        onCloseFileTab={props.onCloseFileTab}
+                        onCloseOtherTabs={props.onCloseOtherTabs}
                       />
                     )}
                     {centerTab === 'browser' && <BrowserPlaceholder />}

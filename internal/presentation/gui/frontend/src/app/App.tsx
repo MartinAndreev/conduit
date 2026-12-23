@@ -265,8 +265,11 @@ export function App() {
         }}
         fileTree={threadCtx.fileTree}
         selectedFilePath={nav.selectedFilePath}
+        openFileTabs={nav.openFileTabs}
         fileContent={threadCtx.fileContent}
         onSelectFile={(path) => dispatch({ type: 'select_file', path })}
+        onCloseFileTab={(path) => dispatch({ type: 'close_file_tab', path })}
+        onCloseOtherTabs={(keepPath) => dispatch({ type: 'close_other_tabs', keepPath })}
         changes={threadCtx.changes}
         selectedDiffPath={threadCtx.effectiveDiffPath}
         fileDiff={threadCtx.fileDiff}
