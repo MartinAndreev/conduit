@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -92,6 +93,40 @@ export function TerminalPanel({
     worktreeId,
     mockTabs,
   });
+
+  const presetWrapRef = useRef<HTMLDivElement>(null);
+  const presetMenuRef = useRef<HTMLDivElement>(null);
+  const [presetCoords, setPresetCoords] = useState<{ left: number; top: number } | null>(null);
+
+  useEffect(() => {
+    if (!state.presetMenuOpen) {
+      setPresetCoords(null);
+      return;
+    }
+    const rect = presetWrapRef.current?.getBoundingClientRect();
+    if (rect) {
+      setPresetCoords({ left: Math.max(8, rect.left), top: rect.bottom + 4 });
+    }
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        presetWrapRef.current?.contains(target) ||
+        presetMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      dispatch({ type: 'toggle_preset_menu' });
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dispatch({ type: 'toggle_preset_menu' });
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [state.presetMenuOpen, dispatch]);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
@@ -220,8 +255,9 @@ export function TerminalPanel({
     >
       {/* Multi-tab Terminal Toolbar */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/85 px-2">
-        <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
-          {tabs.map((tab) => {
+        <div className="flex items-center gap-1 min-w-0">
+          <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
+            {tabs.map((tab) => {
             const active = activeTab?.id === tab.id;
             const isRenaming = state.renamingTabId === tab.id;
             return (
@@ -278,8 +314,10 @@ export function TerminalPanel({
             );
           })}
 
-          {/* Add Tab (+) with Preset Dropdown */}
-          <div className="relative flex items-center shrink-0">
+          </div>
+
+          {/* Add Tab (+) with Preset Dropdown (outside overflow-x-auto so menu never clips) */}
+          <div ref={presetWrapRef} className="relative flex items-center shrink-0">
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
@@ -298,30 +336,36 @@ export function TerminalPanel({
               type="button"
               onClick={() => dispatch({ type: 'toggle_preset_menu' })}
               aria-label="New named terminal preset"
+              aria-expanded={state.presetMenuOpen}
               className="flex h-7 w-5 items-center justify-center rounded-r-md border border-l-0 border-border/70 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
             >
               <ChevronDown className="h-3 w-3" />
             </button>
 
-            {state.presetMenuOpen && (
-              <div
-                role="menu"
-                className="absolute left-0 top-8 z-50 w-36 rounded-lg border border-border bg-panel py-1 shadow-xl text-xs"
-              >
-                {TAB_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleCreateTab(preset.name)}
-                    className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left font-mono text-[11px] text-foreground/90 hover:bg-accent cursor-pointer"
-                  >
-                    <TerminalIcon className="h-3 w-3 text-emerald-400" />
-                    <span>{preset.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {state.presetMenuOpen &&
+              presetCoords &&
+              createPortal(
+                <div
+                  ref={presetMenuRef}
+                  role="menu"
+                  style={{ left: presetCoords.left, top: presetCoords.top }}
+                  className="fixed z-50 w-40 rounded-lg border border-border bg-popover py-1 text-popover-foreground shadow-xl text-xs"
+                >
+                  {TAB_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleCreateTab(preset.name)}
+                      className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left font-mono text-[11px] text-foreground/90 hover:bg-accent cursor-pointer"
+                    >
+                      <TerminalIcon className="h-3 w-3 text-emerald-400" />
+                      <span>{preset.label}</span>
+                    </button>
+                  ))}
+                </div>,
+                document.body,
+              )}
           </div>
         </div>
 
