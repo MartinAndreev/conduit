@@ -17,7 +17,7 @@ import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
 import { UsageStatusBar } from '@/features/usage';
-import { ChatPanel, type PendingAttachment } from '@/features/chat';
+import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
 import { InspectorPanel } from '@/features/inspector';
 import { BotHomeView, BotsDirectoryView } from '@/features/bots';
@@ -115,10 +115,12 @@ export interface WorkbenchShellProps {
   activeDMBotId?: string;
   onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
   messages: ChatMessageDTO[];
+  activeBots?: ActiveBotTurn[];
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
   botHomeMessages?: ChatMessageDTO[];
+  botHomeActiveBots?: ActiveBotTurn[];
   botHomeHasMoreMessages?: boolean;
   botHomeLoadingOlderMessages?: boolean;
   onLoadOlderBotHomeMessages?: () => void;
@@ -524,6 +526,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       allBots={bots}
                       projects={projects}
                       messages={props.botHomeMessages ?? []}
+                      activeBots={props.botHomeActiveBots}
                       hasMoreMessages={props.botHomeHasMoreMessages}
                       loadingOlderMessages={props.botHomeLoadingOlderMessages}
                       onLoadOlderMessages={props.onLoadOlderBotHomeMessages}
@@ -552,6 +555,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        activeBots={props.activeBots}
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}
@@ -651,6 +655,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         activeDMBotId={props.activeDMBotId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
+                        activeBots={props.activeBots}
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}

@@ -22,6 +22,7 @@ import (
 	domain "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/chat/rules"
 	"github.com/MartinAndreev/conduit/internal/id"
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/memory/redaction"
 	"github.com/MartinAndreev/conduit/internal/memory/render"
@@ -31,6 +32,7 @@ import (
 const (
 	EventChatMessageCreated  = "chat.message_created"
 	EventChatBotTurnStarted  = "chat.bot_turn_started"
+	EventChatBotTurnActivity = "chat.bot_turn_activity"
 	EventChatBotTurnComplete = "chat.bot_turn_completed"
 	EventChatThreadPaused    = "chat.thread_paused"
 	EventChatThreadResumed   = "chat.thread_resumed"
@@ -1610,9 +1612,52 @@ func (s *Service) executeSingleBotTurn(
 		scopeKind = domainmcp.ScopeGlobalHome
 	}
 
-	var eventBridge func(provider.ProviderEvent)
-	if onEvent != nil {
-		eventBridge = func(ev provider.ProviderEvent) { onEvent(botProfile.ID, ev) }
+	var activityMu sync.Mutex
+	var lastPhase string
+	var lastDetail string
+	var lastActivityAt time.Time
+	emitActivity := func(phase, detail string) {
+		now := s.now()
+		shouldEmit := false
+		_ = lockscope.WithMutexLock(&activityMu, func() error {
+			if phase != lastPhase || detail != lastDetail || now.Sub(lastActivityAt) >= 1500*time.Millisecond {
+				lastPhase = phase
+				lastDetail = detail
+				lastActivityAt = now
+				shouldEmit = true
+			}
+			return nil
+		})
+		if !shouldEmit {
+			return
+		}
+		payload := map[string]any{
+			"conversation_id": conv.ID,
+			"bot_id":          botProfile.ID,
+			"phase":           phase,
+		}
+		if detail != "" {
+			payload["detail"] = detail
+		}
+		s.emit(EventChatBotTurnActivity, payload)
+	}
+
+	eventBridge := func(ev provider.ProviderEvent) {
+		switch body := ev.Body().(type) {
+		case provider.ReasoningSummaryEvent:
+			emitActivity("thinking", "")
+		case provider.ToolStartedEvent:
+			emitActivity("tool", strings.TrimSpace(body.ToolName))
+		case provider.CommandStartedEvent:
+			emitActivity("tool", "shell")
+		case provider.FileActivityEvent:
+			emitActivity("tool", "files")
+		case provider.AssistantTextEvent:
+			emitActivity("writing", "")
+		}
+		if onEvent != nil {
+			onEvent(botProfile.ID, ev)
+		}
 	}
 
 	effectiveWS := wsDir

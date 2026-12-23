@@ -9,6 +9,7 @@ import {
   useWorkbenchNavigation,
   WorkbenchShell,
 } from '@/features/workbench';
+import { useBotTurnActivity } from '@/features/chat';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
 
 export function App() {
@@ -32,7 +33,13 @@ export function App() {
     [dispatch],
   );
 
-  const { reconnect } = useDaemonEventSync(transport, handleWSState, handleWSCursor);
+  const botActivity = useBotTurnActivity();
+  const { reconnect } = useDaemonEventSync(
+    transport,
+    handleWSState,
+    handleWSCursor,
+    botActivity.handleDaemonEvent,
+  );
 
   const core = useCoreSnapshotQuery(client, nav.quotaWindow);
   const threadCtx = useThreadContextQuery(
@@ -148,10 +155,12 @@ export function App() {
         activeDMBotId={nav.activeDMBotId}
         onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
         messages={threadCtx.messages}
+        activeBots={botActivity.getActiveForConversation(threadCtx.conversation?.id)}
         hasMoreMessages={threadCtx.hasMoreMessages}
         loadingOlderMessages={threadCtx.loadingOlderMessages}
         onLoadOlderMessages={threadCtx.loadOlderMessages}
         botHomeMessages={botHome.botHomeMessages}
+        botHomeActiveBots={botActivity.getActiveForConversation(botHome.botHomeConv?.id)}
         botHomeHasMoreMessages={botHome.botHomeHasMoreMessages}
         botHomeLoadingOlderMessages={botHome.botHomeLoadingOlderMessages}
         onLoadOlderBotHomeMessages={botHome.loadOlderBotHomeMessages}

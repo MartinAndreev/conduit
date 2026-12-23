@@ -3,7 +3,7 @@ import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Textarea } from '@/shared/ui/input';
-import { ChatPanel } from '@/features/chat';
+import { ChatPanel, type ActiveBotTurn } from '@/features/chat';
 import { BotSettingsPanel } from './BotSettingsPanel';
 import { useBotHomeState } from '@/features/bots';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
@@ -26,6 +26,7 @@ export interface BotHomeViewProps {
   allBots: EffectiveBotProfile[];
   projects: CatalogEntryDTO[];
   messages: ChatMessageDTO[];
+  activeBots?: ActiveBotTurn[];
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
@@ -51,6 +52,7 @@ export function BotHomeView({
   allBots,
   projects,
   messages,
+  activeBots = [],
   hasMoreMessages,
   loadingOlderMessages,
   onLoadOlderMessages,
@@ -144,6 +146,7 @@ export function BotHomeView({
             mode="global_home"
             activeDMBotId={bot.id}
             messages={messages}
+            activeBots={activeBots}
             hasMoreMessages={hasMoreMessages}
             loadingOlderMessages={loadingOlderMessages}
             onLoadOlderMessages={onLoadOlderMessages}

@@ -9,8 +9,10 @@ import {
   Lock,
   Paperclip,
   Pause,
+  PenLine,
   Play,
   ShieldCheck,
+  Sparkles,
   Users,
   Wrench,
   X,
@@ -21,6 +23,7 @@ import { Button } from '@/shared/ui/button';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { Composer, type PendingAttachment } from './Composer';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
+import type { ActiveBotTurn } from '../hooks/useBotTurnActivity';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type {
@@ -54,6 +57,7 @@ export interface ChatPanelProps {
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
   onDismissCard?: (approvalId: string) => void;
+  activeBots?: ActiveBotTurn[];
   sending?: boolean;
   locale: Locale;
 }
@@ -67,7 +71,8 @@ const BOT_ACCENTS: Record<string, string> = {
 
 type TimelineRow =
   | { kind: 'message'; key: string; msg: ChatMessageDTO }
-  | { kind: 'approval'; key: string; card: ApprovalCardDTO };
+  | { kind: 'approval'; key: string; card: ApprovalCardDTO }
+  | { kind: 'bot_activity'; key: string; turn: ActiveBotTurn };
 
 export function ChatPanel({
   mode,
@@ -90,6 +95,7 @@ export function ChatPanel({
   onResumeThread,
   onApproveCard,
   onDismissCard,
+  activeBots = [],
   sending = false,
   locale,
 }: ChatPanelProps) {
@@ -117,8 +123,11 @@ export function ChatPanel({
     for (const card of pendingApprovals) {
       out.push({ kind: 'approval', key: `apr:${card.id}`, card });
     }
+    for (const turn of activeBots) {
+      out.push({ kind: 'bot_activity', key: `act:${turn.botId}`, turn });
+    }
     return out;
-  }, [messages, pendingApprovals]);
+  }, [messages, pendingApprovals, activeBots]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -156,9 +165,9 @@ export function ChatPanel({
   }, [hasMoreMessages, loadingOlderMessages, onLoadOlderMessages, triggerLoadOlder]);
 
   // Preserve scroll position when older messages are prepended, and auto-scroll
-  // to bottom when opening a conversation or receiving new tail messages.
+  // to bottom when opening a conversation, receiving new tail messages, or showing live bot activity.
   const firstMsgId = messages[0]?.id;
-  const lastMsgId = messages[messages.length - 1]?.id;
+  const lastRowKey = rows[rows.length - 1]?.key;
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -175,13 +184,13 @@ export function ChatPanel({
         scroller.scrollTop = prevScrollTop + delta;
       }
       prependAnchorRef.current = null;
-    } else if (lastMsgId !== prevLastIdRef.current && stickToBottomRef.current && rows.length > 0) {
+    } else if (lastRowKey !== prevLastIdRef.current && stickToBottomRef.current && rows.length > 0) {
       scroller.scrollTop = scroller.scrollHeight;
     }
 
     prevFirstIdRef.current = firstMsgId;
-    prevLastIdRef.current = lastMsgId;
-  }, [firstMsgId, lastMsgId, rows.length]);
+    prevLastIdRef.current = lastRowKey;
+  }, [firstMsgId, lastRowKey, rows.length]);
 
   // Reset scroll stickiness when switching chat target/mode.
   useEffect(() => {
@@ -453,6 +462,59 @@ export function ChatPanel({
                                 })}
                               </div>
                             )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : row.kind === 'bot_activity' ? (
+                    (() => {
+                      const turn = row.turn;
+                      const bot = botById[turn.botId];
+                      const displayName = bot?.name ?? `@${turn.botId}`;
+                      const statusLabel =
+                        turn.phase === 'writing'
+                          ? 'Writing'
+                          : turn.phase === 'tool'
+                            ? turn.detail
+                              ? `Using ${turn.detail}`
+                              : 'Running tool'
+                            : 'Thinking';
+                      return (
+                        <div className="flex items-start gap-2.5" role="status" aria-live="polite">
+                          <div className="relative shrink-0">
+                            <Avatar
+                              label={bot?.avatar || turn.botId}
+                              src={bot?.avatar_image || undefined}
+                              accent={BOT_ACCENTS[turn.botId] ?? 'bg-violet-500/20 text-violet-200'}
+                              size="md"
+                              status="online"
+                            />
+                            <span className="pointer-events-none absolute -inset-0.5 rounded-lg ring-1 ring-primary/50 animate-pulse" />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-foreground">{displayName}</span>
+                              {bot?.mapping?.harness && (
+                                <Badge variant="outline" className="text-[9px] font-mono py-0">
+                                  {bot.mapping.harness}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="inline-flex items-center gap-2 rounded-xl border border-primary/30 bg-card/90 px-3 py-2 text-xs text-muted-foreground shadow-sm">
+                              {turn.phase === 'writing' ? (
+                                <PenLine className="h-3.5 w-3.5 text-violet-400 animate-pulse" />
+                              ) : turn.phase === 'tool' ? (
+                                <Wrench className="h-3.5 w-3.5 text-sky-400 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3.5 w-3.5 text-violet-400 animate-pulse" />
+                              )}
+                              <span className="text-foreground/90 font-medium">{statusLabel}</span>
+                              <span className="inline-flex items-center gap-0.5 pt-0.5" aria-hidden="true">
+                                <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce [animation-delay:-0.3s]" />
+                                <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce [animation-delay:-0.15s]" />
+                                <span className="h-1 w-1 rounded-full bg-violet-400 animate-bounce" />
+                              </span>
+                            </div>
                           </div>
                         </div>
                       );
