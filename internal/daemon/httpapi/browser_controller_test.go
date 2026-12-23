@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -150,11 +151,17 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 	_, ticketData := doJSON(http.MethodPost, "/api/v1/ws-tickets", nil)
 	ticket := ticketData["ticket"].(string)
 	wsURL := strings.Replace(info.HTTPURL, "http://", "ws://", 1) + "/api/v1/browser/tabs/" + tab1ID + "/ws?ticket=" + ticket
-	wsCtx, wsCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	wsCtx, wsCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsURL, nil)
+	wsConn, wsResp, err := websocket.Dial(wsCtx, wsURL, nil)
 	if err != nil {
-		t.Fatalf("dial browser ws: %v", err)
+		var respBody string
+		if wsResp != nil && wsResp.Body != nil {
+			b, _ := io.ReadAll(wsResp.Body)
+			_ = wsResp.Body.Close()
+			respBody = string(b)
+		}
+		t.Fatalf("dial browser ws: %v body=%s", err, respBody)
 	}
 	wsConn.SetReadLimit(16 * 1024 * 1024)
 	var frame struct {

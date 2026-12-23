@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,6 +78,12 @@ func LaunchChromium(ctx context.Context, opts LaunchOptions) (*ChromiumInstance,
 		"--mute-audio",
 		"--hide-scrollbars",
 		"--window-size=1280,800",
+	}
+	if runtime.GOOS == "linux" {
+		args = append(args, "--disable-gpu")
+		if os.Getenv("CI") != "" {
+			args = append(args, "--no-sandbox")
+		}
 	}
 	if opts.ProfileDir != "" {
 		args = append(args, "--user-data-dir="+opts.ProfileDir)

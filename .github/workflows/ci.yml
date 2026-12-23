@@ -31,8 +31,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -74,6 +72,9 @@ jobs:
 
       - name: Go vet
         run: go vet ./cmd/conduit ./internal/...
+
+      - name: Warm up embedded Turso native library cache
+        run: go test -count=1 ./internal/storage/turso
 
       - name: Run Go test suite with race detector
         run: go test -race -count=1 ./cmd/conduit ./internal/...
