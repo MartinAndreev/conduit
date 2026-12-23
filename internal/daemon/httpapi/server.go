@@ -224,10 +224,14 @@ func (s *Server) routes() http.Handler {
 	s.registerChatRoutes(mux)
 	s.registerAssistantRoutes(mux)
 	s.registerThreadRoutes(mux)
+	(filesQueryController{server: s}).register(mux)
+	registerTodoControllers(s, mux)
+	registerNoteControllers(s, mux)
+	(inspectorQueryController{server: s}).register(mux)
 	mux.Handle("POST /api/v1/ws-tickets", s.requireBearer(http.HandlerFunc(s.handleIssueWSTicket)))
 	mux.Handle("POST /api/v1/shutdown", s.requireBearer(http.HandlerFunc(s.handleShutdown)))
 	mux.HandleFunc("GET /api/v1/events", s.handleEventsWS)
-	return mux
+	return s.withCORS(mux)
 }
 
 func (s *Server) requireBearer(next http.Handler) http.Handler {

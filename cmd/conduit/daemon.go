@@ -20,6 +20,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
@@ -30,10 +31,12 @@ import (
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
+	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
+	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
 )
 
@@ -243,6 +246,30 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			svc.SetApprovals(approvalsSvc)
 			svc.SetAssistant(assistantSvc)
 			svc.SetThreads(threadsSvc)
+			workbenchSvc := appworkspace.NewWorkbench(appworkspace.Config{
+				Projects:      catalogPathResolver{catalog: projectsSvc},
+				FS:            workspaceinfra.FSAdapter{},
+				Git:           workspaceinfra.GitDiffAdapter{},
+				WorktreeCache: store.WorktreeCache(),
+				Todos:         store.Todos(),
+				Handovers:     store.Handovers(),
+				Notes:         store.Notes(),
+				Verifications: store.Verifications(),
+				Telemetry:     store.Telemetry(),
+				CrossLinks:    store.CrossLinks(),
+				Memory:        store.MemoryReader(),
+				StateService: projectstatesvc.Service{
+					Todos:         store.Todos(),
+					Handovers:     store.Handovers(),
+					Notes:         store.Notes(),
+					Verifications: store.Verifications(),
+					Telemetry:     store.Telemetry(),
+					WorktreeCache: store.WorktreeCache(),
+					CrossLinks:    store.CrossLinks(),
+				},
+				PublishLive: publishLive,
+			})
+			svc.SetWorkbench(workbenchSvc)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc)
 			return nil
 		},

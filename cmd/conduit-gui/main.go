@@ -7,7 +7,15 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync/atomic"
+	"syscall"
+	"time"
+
 	"github.com/MartinAndreev/conduit/internal/app/startup"
+	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/presentation/gui/bridge"
 	"github.com/MartinAndreev/conduit/internal/presentation/gui/views"
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
@@ -16,25 +24,92 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
-	"os"
-	"sync/atomic"
 )
 
 // App exposes only transport-safe presentation operations to JavaScript.
-type App struct{ bridge *bridge.Bridge }
+type App struct {
+	bridge    *bridge.Bridge
+	bootstrap func() views.BootstrapConfig
+}
 
-func (a *App) Start() bridge.State    { return a.bridge.Start() }
-func (a *App) Snapshot() bridge.State { return a.bridge.Snapshot() }
-func (a *App) Retry() error           { return a.bridge.Retry() }
-func (a *App) Cancel()                { a.bridge.Cancel() }
-func (a *App) Wait() bridge.State     { return a.bridge.Wait() }
-func (a *App) Exit()                  { a.bridge.Exit() }
-func (a *App) ExitNow()               { a.bridge.ExitNow() }
+func (a *App) Start() bridge.State                 { return a.bridge.Start() }
+func (a *App) Snapshot() bridge.State              { return a.bridge.Snapshot() }
+func (a *App) Retry() error                        { return a.bridge.Retry() }
+func (a *App) Cancel()                             { a.bridge.Cancel() }
+func (a *App) Wait() bridge.State                  { return a.bridge.Wait() }
+func (a *App) Exit()                               { a.bridge.Exit() }
+func (a *App) ExitNow()                            { a.bridge.ExitNow() }
+func (a *App) DaemonBootstrap() views.BootstrapConfig {
+	if a.bootstrap != nil {
+		return a.bootstrap()
+	}
+	return views.BootstrapConfig{Locale: i18n.English, Mode: "wails"}
+}
+
 func main() {
 	fixture := flag.String("fixture", "", "synthetic startup for visual verification (ready, warnings, blocked, slow)")
 	language := flag.String("lang", "en", "presentation language: en or bg")
+	daemonURL := flag.String("daemon-url", "", "override daemon HTTP base URL (defaults to ~/.conduit/daemon.json)")
+	daemonToken := flag.String("daemon-token", "", "override daemon Bearer token")
+	serveAddr := flag.String("serve", "", "serve embedded React SPA over HTTP (e.g. 127.0.0.1:4310) instead of opening Wails window")
 	flag.Parse()
-	var initializer bridge.Initializer = startup.Service{Repository: startupinfra.Files{}, Detector: startupinfra.Detector{}, Migrator: startupinfra.Files{}}
+
+	locale := i18n.Normalize(*language)
+
+	resolveBoot := func() views.BootstrapConfig {
+		if *daemonURL != "" {
+			return views.BootstrapConfig{
+				HTTPURL:   *daemonURL,
+				AuthToken: *daemonToken,
+				Locale:    locale,
+				Mode:      "wails",
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if paths, err := lock.ResolvePaths(ctx, nil); err == nil {
+			if info, rerr := lock.ReadDescriptor(ctx, paths.DescriptorFile); rerr == nil {
+				return views.BootstrapConfig{
+					HTTPURL:    info.HTTPURL,
+					AuthToken:  info.AuthToken,
+					InstanceID: string(info.InstanceID),
+					Locale:     locale,
+					Mode:       "wails",
+				}
+			}
+		}
+		return views.BootstrapConfig{Locale: locale, Mode: "wails"}
+	}
+
+	if *serveAddr != "" {
+		boot := resolveBoot()
+		boot.Mode = "daemon"
+		srv := &http.Server{
+			Addr:              *serveAddr,
+			Handler:           views.Handler(locale, views.WithBootstrap(boot)),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		go func() {
+			<-sigCtx.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(ctx)
+		}()
+		fmt.Fprintf(os.Stdout, "conduit-gui SPA listening on http://%s (daemon=%s)\n", *serveAddr, boot.HTTPURL)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	var initializer bridge.Initializer = startup.Service{
+		Repository: startupinfra.Files{},
+		Detector:   startupinfra.Detector{},
+		Migrator:   startupinfra.Files{},
+	}
 	if *fixture != "" {
 		var err error
 		initializer, err = bridge.Fixture(*fixture)
@@ -43,20 +118,31 @@ func main() {
 			os.Exit(2)
 		}
 	}
+
 	var appContext context.Context
 	var forceClose atomic.Bool
 	b := bridge.New(initializer, func(state bridge.State) {
 		if appContext != nil {
 			runtime.EventsEmit(appContext, "startup:state", state)
 		}
-	}, func() { forceClose.Store(true); runtime.Quit(appContext) })
-	app := &App{bridge: b}
+	}, func() {
+		forceClose.Store(true)
+		runtime.Quit(appContext)
+	})
+	app := &App{bridge: b, bootstrap: resolveBoot}
+
 	err := wails.Run(&options.App{
-		Title: "Conduit", Width: 1200, Height: 760, MinWidth: 640, MinHeight: 480,
-		BackgroundColour: options.NewRGB(20, 24, 31),
-		AssetServer:      &assetserver.Options{Handler: views.Handler(i18n.Normalize(*language))},
-		Bind:             []interface{}{app},
-		OnStartup:        func(ctx context.Context) { appContext = ctx; b.SetContext(ctx) },
+		Title:            "Conduit",
+		Width:            1380,
+		Height:           840,
+		MinWidth:         680,
+		MinHeight:        500,
+		BackgroundColour: options.NewRGB(17, 20, 26),
+		AssetServer: &assetserver.Options{
+			Handler: views.Handler(locale, views.WithBootstrap(resolveBoot())),
+		},
+		Bind:      []interface{}{app},
+		OnStartup: func(ctx context.Context) { appContext = ctx; b.SetContext(ctx) },
 		OnBeforeClose: func(context.Context) bool {
 			if forceClose.Load() {
 				return false

@@ -1,0 +1,323 @@
+import { useCallback, useEffect } from 'react';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { WorkbenchShell } from '@/components/workbench/WorkbenchShell';
+import { useDaemonBootstrap, useDaemonEventSync } from '@/hooks/queries/useDaemonClient';
+import {
+  useBotHomeContextQuery,
+  useCoreSnapshotQuery,
+  useThreadContextQuery,
+} from '@/hooks/queries/useWorkbenchQueries';
+import { useWorkbenchMutations } from '@/hooks/queries/useWorkbenchMutations';
+import { useWorkbenchNavigation } from '@/hooks/useWorkbenchNavigation';
+
+export function App() {
+  const [nav, dispatch] = useWorkbenchNavigation();
+  const { bootstrap, client, bootError } = useDaemonBootstrap();
+
+  // Sync locale from daemon bootstrap once available.
+  useEffect(() => {
+    if (bootstrap?.locale === 'bg' || bootstrap?.locale === 'en') {
+      dispatch({ type: 'set_locale', locale: bootstrap.locale });
+    }
+  }, [bootstrap?.locale, dispatch]);
+
+  const handleWSState = useCallback(
+    (wsState: typeof nav.wsState) => dispatch({ type: 'set_ws_state', wsState }),
+    [dispatch],
+  );
+  const handleWSCursor = useCallback(
+    (cursor: number) => dispatch({ type: 'set_ws_cursor', cursor }),
+    [dispatch],
+  );
+
+  const { reconnect } = useDaemonEventSync(client, handleWSState, handleWSCursor);
+
+  const core = useCoreSnapshotQuery(client, nav.quotaWindow);
+  const threadCtx = useThreadContextQuery(
+    client,
+    nav.activeSelection,
+    nav.chatMode,
+    nav.activeDMBotId,
+    nav.selectedFilePath,
+    nav.selectedDiffPath,
+  );
+  const botHome = useBotHomeContextQuery(
+    client,
+    nav.activeSelection,
+    nav.botMemoryScope,
+    core.projects[0]?.project.id,
+  );
+  const mutations = useWorkbenchMutations(client);
+
+  // Pick initial thread once projects & threads load.
+  useEffect(() => {
+    if (nav.activeSelection.kind !== 'thread' || (nav.activeSelection.projectId && nav.activeSelection.threadId)) {
+      return;
+    }
+    for (const entry of core.projects) {
+      const threads = core.threadsByProject[entry.project.id] ?? [];
+      if (threads.length > 0) {
+        const first = threads[0];
+        dispatch({
+          type: 'select_initial_thread',
+          projectId: entry.project.id,
+          threadId: first.id,
+          worktreeId: first.integration_worktree_id || undefined,
+        });
+        break;
+      }
+    }
+  }, [core.projects, core.threadsByProject, dispatch, nav.activeSelection]);
+
+  if (bootError) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-background text-foreground p-6">
+        <div className="max-w-md rounded-lg border border-destructive/40 bg-card p-5 space-y-2">
+          <h1 className="text-sm font-semibold text-destructive">Conduit Daemon Unreachable</h1>
+          <p className="text-xs text-muted-foreground">{bootError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const activeThreadSelection = nav.activeSelection.kind === 'thread' ? nav.activeSelection : null;
+  const activeBotSelection = nav.activeSelection.kind === 'bot' ? nav.activeSelection : null;
+
+  return (
+    <TooltipProvider delayDuration={200}>
+      <WorkbenchShell
+        locale={nav.locale}
+        onChangeLocale={(locale) => dispatch({ type: 'set_locale', locale })}
+        wsState={nav.wsState}
+        wsCursor={nav.wsCursor}
+        onReconnectWS={reconnect}
+        health={core.health}
+        startup={core.startup}
+        railSection={nav.railSection}
+        onSelectRailSection={(section) => dispatch({ type: 'set_rail_section', section })}
+        projects={core.projects}
+        threadsByProject={core.threadsByProject}
+        worktreesByProject={core.worktreesByProject}
+        prsByProject={core.prsByProject}
+        bots={core.bots}
+        groups={core.groups}
+        skills={core.skills}
+        activeSelection={nav.activeSelection}
+        initialBotSubTab={nav.botSubTab}
+        onSelectThread={(projectId, threadId, worktreeId) =>
+          dispatch({ type: 'select_thread', projectId, threadId, worktreeId })
+        }
+        onSelectBot={(botId, initialTab) => dispatch({ type: 'select_bot', botId, initialTab })}
+        onOpenBotsDirectory={() => dispatch({ type: 'open_bots_directory' })}
+        onToggleBotEnabled={(botId, enabled) => {
+          if (client) mutations.setBotEnabled.mutate({ botId, enabled });
+        }}
+        onToggleAllBuiltins={(enabled) => {
+          if (client) mutations.setAllBuiltinsEnabled.mutate({ bots: core.bots, enabled });
+        }}
+        onSaveBotProfile={(botId, payload) => {
+          if (client) mutations.upsertBot.mutate({ botId, payload });
+        }}
+        onCreateBot={(botId, payload) => {
+          if (!client) return;
+          mutations.upsertBot.mutate(
+            { botId, payload },
+            { onSuccess: () => dispatch({ type: 'select_bot', botId, initialTab: 'settings' }) },
+          );
+        }}
+        onDeleteOrResetBot={(botId) => {
+          if (!client) return;
+          mutations.deleteBot.mutate(botId, {
+            onSuccess: () => dispatch({ type: 'open_bots_directory' }),
+          });
+        }}
+        onCreateThread={(projectId) => {
+          if (!client) return;
+          const title = window.prompt('New thread title:');
+          if (title?.trim()) mutations.createThread.mutate({ projectId, title: title.trim() });
+        }}
+        chatMode={nav.chatMode}
+        activeDMBotId={nav.activeDMBotId}
+        onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
+        messages={threadCtx.messages}
+        botHomeMessages={botHome.botHomeMessages}
+        slashCommands={activeBotSelection ? botHome.botSlashCommands : threadCtx.slashCommands}
+        threadSettings={threadCtx.threadSettings}
+        pendingAttachments={nav.pendingAttachments}
+        onAttachFile={(file) => {
+          if (!client || !threadCtx.conversation) return;
+          const convId = threadCtx.conversation.id;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const raw = typeof reader.result === 'string' ? reader.result : '';
+            const dataBase64 = raw.includes(',') ? raw.split(',')[1] : raw;
+            mutations.uploadAttachment.mutate(
+              {
+                conversationId: convId,
+                fileName: file.name,
+                mediaType: file.type || 'application/octet-stream',
+                dataBase64,
+              },
+              {
+                onSuccess: (att) =>
+                  dispatch({
+                    type: 'add_attachment',
+                    attachment: {
+                      id: att.id,
+                      fileName: att.file_name,
+                      mediaType: att.media_type,
+                      sizeBytes: att.size_bytes,
+                    },
+                  }),
+              },
+            );
+          };
+          reader.readAsDataURL(file);
+        }}
+        onRemoveAttachment={(id) => dispatch({ type: 'remove_attachment', id })}
+        onSendMessage={(content) => {
+          if (!client || !threadCtx.conversation) return;
+          const attachmentIds = nav.pendingAttachments.map((a) => a.id);
+          dispatch({ type: 'clear_attachments' });
+          mutations.sendMessage.mutate({
+            conversationId: threadCtx.conversation.id,
+            content,
+            attachmentIds,
+          });
+        }}
+        onSendBotHomeMessage={(content) => {
+          if (!client || !botHome.botHomeConv) return;
+          mutations.sendMessage.mutate({ conversationId: botHome.botHomeConv.id, content });
+        }}
+        onPauseThread={() => {
+          if (client && activeThreadSelection) {
+            mutations.pauseThread.mutate({
+              projectId: activeThreadSelection.projectId,
+              threadId: activeThreadSelection.threadId,
+            });
+          }
+        }}
+        onResumeThread={() => {
+          if (client && activeThreadSelection) {
+            mutations.resumeThread.mutate({
+              projectId: activeThreadSelection.projectId,
+              threadId: activeThreadSelection.threadId,
+            });
+          }
+        }}
+        approvals={core.approvals}
+        notifications={core.notifications}
+        onApproveCard={(id) => {
+          if (client) mutations.approveCard.mutate(id);
+        }}
+        onDismissCard={(id) => {
+          if (client) mutations.dismissCard.mutate(id);
+        }}
+        onMarkNotificationRead={(id) => {
+          if (client) mutations.markNotificationRead.mutate(id);
+        }}
+        onDismissNotification={(id) => {
+          if (client) mutations.dismissNotification.mutate(id);
+        }}
+        botMemoryDoc={botHome.botMemoryDoc}
+        botMemoryRevisions={botHome.botMemoryRevisions}
+        botMemoryScope={nav.botMemoryScope}
+        onChangeBotMemoryScope={(scope) => dispatch({ type: 'set_bot_memory_scope', scope })}
+        onSaveBotSoul={(content) => {
+          if (client && activeBotSelection) {
+            mutations.updateBotSoul.mutate({ botId: activeBotSelection.botId, content });
+          }
+        }}
+        onSaveBotMemory={(content, summary) => {
+          if (client && activeBotSelection) {
+            mutations.updateBotMemory.mutate({
+              botId: activeBotSelection.botId,
+              scope: nav.botMemoryScope,
+              projectId: core.projects[0]?.project.id,
+              content,
+              summary,
+            });
+          }
+        }}
+        onRollbackBotMemory={(version) => {
+          if (client && activeBotSelection) {
+            mutations.rollbackBotMemory.mutate({
+              botId: activeBotSelection.botId,
+              scope: nav.botMemoryScope,
+              projectId: core.projects[0]?.project.id,
+              version,
+            });
+          }
+        }}
+        fileTree={threadCtx.fileTree}
+        selectedFilePath={nav.selectedFilePath}
+        fileContent={threadCtx.fileContent}
+        onSelectFile={(path) => dispatch({ type: 'select_file', path })}
+        changes={threadCtx.changes}
+        selectedDiffPath={threadCtx.effectiveDiffPath}
+        fileDiff={threadCtx.fileDiff}
+        onSelectDiffFile={(path) => dispatch({ type: 'select_diff', path })}
+        onRefreshFiles={() => void threadCtx.refetchThreadContext()}
+        editorViewMode={nav.editorViewMode}
+        onChangeEditorViewMode={(mode) => dispatch({ type: 'set_editor_mode', mode })}
+        todos={threadCtx.todos}
+        handovers={threadCtx.handovers}
+        memoryRecords={threadCtx.memoryRecords}
+        onCreateTodo={(title) => {
+          if (client && activeThreadSelection) {
+            mutations.createTodo.mutate({
+              projectId: activeThreadSelection.projectId,
+              threadId: activeThreadSelection.threadId,
+              title,
+            });
+          }
+        }}
+        onToggleTodo={(todo) => {
+          if (client && activeThreadSelection) {
+            mutations.toggleTodo.mutate({
+              projectId: activeThreadSelection.projectId,
+              threadId: activeThreadSelection.threadId,
+              todo,
+            });
+          }
+        }}
+        onDeleteTodo={(todoId) => {
+          if (client && activeThreadSelection) {
+            mutations.deleteTodo.mutate({
+              projectId: activeThreadSelection.projectId,
+              threadId: activeThreadSelection.threadId,
+              todoId,
+            });
+          }
+        }}
+        notes={threadCtx.notes}
+        onCreateNote={(title, content) => {
+          if (client && activeThreadSelection) {
+            mutations.createNote.mutate({
+              projectId: activeThreadSelection.projectId,
+              threadId: activeThreadSelection.threadId,
+              title,
+              content,
+            });
+          }
+        }}
+        onUpdateNote={(note, title, content) => {
+          if (client && activeThreadSelection) {
+            mutations.updateNote.mutate({
+              projectId: activeThreadSelection.projectId,
+              note,
+              title,
+              content,
+            });
+          }
+        }}
+        verifications={threadCtx.verifications}
+        crossLinks={threadCtx.crossLinks}
+        quota={core.quota}
+        quotaWindow={nav.quotaWindow}
+        onChangeQuotaWindow={(window) => dispatch({ type: 'set_quota_window', window })}
+        onRefreshQuota={() => void core.refetchQuota()}
+      />
+    </TooltipProvider>
+  );
+}

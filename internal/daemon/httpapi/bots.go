@@ -17,6 +17,7 @@ func (s *Server) registerBotRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/bots/mappings", s.requireBearer(http.HandlerFunc(s.handleGetBotMappings)))
 	mux.Handle("PUT /api/v1/bots/mappings", s.requireBearer(http.HandlerFunc(s.handleSetBotMappings)))
 	mux.Handle("GET /api/v1/bots/{botId}", s.requireBearer(http.HandlerFunc(s.handleGetBot)))
+	(botProfileCommandController{server: s}).register(mux)
 	mux.Handle("PUT /api/v1/bots/{botId}/soul", s.requireBearer(http.HandlerFunc(s.handleUpdateBotSoul)))
 	mux.Handle("GET /api/v1/bots/{botId}/memory", s.requireBearer(http.HandlerFunc(s.handleReadBotMemory)))
 	mux.Handle("PUT /api/v1/bots/{botId}/memory", s.requireBearer(http.HandlerFunc(s.handleUpdateBotMemory)))

@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-rail: var(--rail);
+  --color-sidebar: var(--sidebar);
+  --color-panel: var(--panel);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root,
+.dark {
+  --background: #11141a;
+  --foreground: #eceef3;
+  --rail: #0d1015;
+  --sidebar: #141820;
+  --panel: #161b24;
+  --card: #181e28;
+  --card-foreground: #eceef3;
+  --popover: #1a202c;
+  --popover-foreground: #eceef3;
+  --primary: #8b52f5;
+  --primary-foreground: #ffffff;
+  --secondary: #1e2532;
+  --secondary-foreground: #d8dee9;
+  --muted: #1b212c;
+  --muted-foreground: #8b98ac;
+  --accent: #222a38;
+  --accent-foreground: #f4f6fa;
+  --destructive: #ef6461;
+  --destructive-foreground: #ffffff;
+  --success: #34d399;
+  --warning: #f5b942;
+  --border: #242c3a;
+  --input: #262f3e;
+  --ring: #8b52f5;
+  color-scheme: dark;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+/* Subtle compact scrollbars matching Orca/shadcn desktop aesthetic */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 152, 172, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 152, 172, 0.4);
+}

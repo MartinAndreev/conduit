@@ -110,8 +110,11 @@ func ValidateBotProfile(p BotProfile) error {
 	if _, ok := rules.NormalizeBotID(string(p.ID)); !ok {
 		return fmt.Errorf("%w: invalid bot id %q", ErrInvalidDefinition, p.ID)
 	}
-	if containsControlChars(p.Name) || containsControlChars(p.Description) || containsControlChars(p.Avatar) {
+	if containsControlChars(p.Name) || containsControlChars(p.Description) || containsControlChars(p.Avatar) || containsControlChars(p.AvatarImage) {
 		return fmt.Errorf("%w: bot metadata contains control characters", ErrInvalidDefinition)
+	}
+	if len(p.AvatarImage) > 48*1024 {
+		return fmt.Errorf("%w: avatar_image exceeds 48 KiB limit", ErrSizeExceeded)
 	}
 	if p.Role != "" && !domainmcp.ValidRole(p.Role) {
 		return fmt.Errorf("%w: unknown bot role %q", ErrInvalidDefinition, p.Role)

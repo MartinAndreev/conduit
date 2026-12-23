@@ -1,0 +1,360 @@
+// Package workspaceinfra implements bounded filesystem tree/file reading and
+// live Git changes/diff inspection for Conduit's Workbench UI.
+package workspaceinfra
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/MartinAndreev/conduit/internal/workspace"
+	"github.com/MartinAndreev/conduit/internal/workspace/rules"
+	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
+)
+
+// FSAdapter reads worktree file trees and bounded file previews with strict
+// canonical containment checks.
+type FSAdapter struct {
+	MaxPreviewBytes int64
+	MaxTreeEntries  int
+}
+
+var _ workspace.FilesystemPort = FSAdapter{}
+
+func (f FSAdapter) maxPreviewBytes() int64 {
+	if f.MaxPreviewBytes > 0 {
+		return f.MaxPreviewBytes
+	}
+	return workspace.DefaultMaxPreviewBytes
+}
+
+func (f FSAdapter) maxTreeEntries() int {
+	if f.MaxTreeEntries > 0 {
+		return f.MaxTreeEntries
+	}
+	return workspace.DefaultMaxTreeEntries
+}
+
+// ListTree walks a bounded directory subtree inside rootDir.
+func (f FSAdapter) ListTree(ctx context.Context, rootDir, relPath string, maxDepth int) (workspace.FileTreeResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return workspace.FileTreeResponse{}, err
+	}
+	canonRoot, err := worktreeinfra.CanonicalizeExistingPath(ctx, rootDir)
+	if err != nil {
+		return workspace.FileTreeResponse{}, fmt.Errorf("%w: %w", workspace.ErrNotFound, err)
+	}
+	decision := rules.DecidePathContainment(rules.PathContainmentFacts{
+		CanonicalRoot:     canonRoot,
+		RequestedRelative: relPath,
+	})
+	if decision.Kind != rules.PathAllowed {
+		return workspace.FileTreeResponse{}, fmt.Errorf("%w: %s", workspace.ErrPathDenied, decision.Reason)
+	}
+
+	target := canonRoot
+	if decision.Normalized != "" {
+		target = filepath.Join(canonRoot, filepath.FromSlash(decision.Normalized))
+	}
+	canonTarget, err := worktreeinfra.CanonicalizeExistingPath(ctx, target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return workspace.FileTreeResponse{}, fmt.Errorf("%w: %s", workspace.ErrNotFound, decision.Normalized)
+		}
+		return workspace.FileTreeResponse{}, fmt.Errorf("resolve directory %q: %w", decision.Normalized, err)
+	}
+	resolvedDecision := rules.DecidePathContainment(rules.PathContainmentFacts{
+		CanonicalRoot:     canonRoot,
+		RequestedRelative: relPath,
+		ResolvedTarget:    canonTarget,
+	})
+	if resolvedDecision.Kind != rules.PathAllowed {
+		return workspace.FileTreeResponse{}, fmt.Errorf("%w: %s", workspace.ErrPathDenied, resolvedDecision.Reason)
+	}
+	info, err := os.Stat(canonTarget)
+	if err != nil {
+		return workspace.FileTreeResponse{}, fmt.Errorf("stat directory %q: %w", decision.Normalized, err)
+	}
+	if !info.IsDir() {
+		return workspace.FileTreeResponse{}, fmt.Errorf("%w: path is not a directory", workspace.ErrInvalidRequest)
+	}
+
+	if maxDepth <= 0 {
+		maxDepth = workspace.DefaultTreeDepth
+	}
+	if maxDepth > 8 {
+		maxDepth = 8
+	}
+
+	count := 0
+	truncated := false
+	entries, err := f.walkDir(ctx, canonRoot, canonTarget, decision.Normalized, maxDepth, &count, &truncated)
+	if err != nil {
+		return workspace.FileTreeResponse{}, err
+	}
+	return workspace.FileTreeResponse{
+		RootPath:  canonRoot,
+		BasePath:  decision.Normalized,
+		Entries:   entries,
+		Truncated: truncated,
+	}, nil
+}
+
+func (f FSAdapter) walkDir(ctx context.Context, canonRoot, absDir, relDir string, remainingDepth int, count *int, truncated *bool) ([]*workspace.TreeEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	dirEntries, err := os.ReadDir(absDir)
+	if err != nil {
+		return nil, fmt.Errorf("read directory %q: %w", relDir, err)
+	}
+	sort.Slice(dirEntries, func(i, j int) bool {
+		di, dj := dirEntries[i].IsDir(), dirEntries[j].IsDir()
+		if di != dj {
+			return di
+		}
+		return strings.ToLower(dirEntries[i].Name()) < strings.ToLower(dirEntries[j].Name())
+	})
+
+	maxEntries := f.maxTreeEntries()
+	result := make([]*workspace.TreeEntry, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := de.Name()
+		if name == ".git" || name == ".DS_Store" {
+			continue
+		}
+		if *count >= maxEntries {
+			*truncated = true
+			break
+		}
+
+		childRel := name
+		if relDir != "" {
+			childRel = relDir + "/" + name
+		}
+		childAbs := filepath.Join(absDir, name)
+
+		// Skip symlinks pointing outside the canonical root.
+		if de.Type()&os.ModeSymlink != 0 {
+			resolved, rerr := canonicalizeAnyPath(childAbs)
+			if rerr != nil {
+				continue
+			}
+			d := rules.DecidePathContainment(rules.PathContainmentFacts{
+				CanonicalRoot:     canonRoot,
+				RequestedRelative: childRel,
+				ResolvedTarget:    resolved,
+			})
+			if d.Kind != rules.PathAllowed {
+				continue
+			}
+		}
+
+		info, ierr := de.Info()
+		if ierr != nil {
+			continue
+		}
+
+		*count++
+		if de.IsDir() {
+			node := &workspace.TreeEntry{
+				Name:        name,
+				Path:        childRel,
+				Kind:        workspace.EntryDir,
+				ModTime:     info.ModTime().UTC(),
+				HasChildren: true,
+			}
+			if remainingDepth > 1 && !shouldCollapseByDefault(name) {
+				children, cerr := f.walkDir(ctx, canonRoot, childAbs, childRel, remainingDepth-1, count, truncated)
+				if cerr == nil {
+					node.Children = children
+					node.HasChildren = len(children) > 0
+				}
+			}
+			result = append(result, node)
+		} else {
+			result = append(result, &workspace.TreeEntry{
+				Name:      name,
+				Path:      childRel,
+				Kind:      workspace.EntryFile,
+				SizeBytes: info.Size(),
+				ModTime:   info.ModTime().UTC(),
+			})
+		}
+	}
+	return result, nil
+}
+
+func shouldCollapseByDefault(dirName string) bool {
+	switch dirName {
+	case "node_modules", ".pnpm-store", "vendor", "dist", "build", ".next", "target", ".turbo", ".idea":
+		return true
+	default:
+		return false
+	}
+}
+
+// ReadFile reads one containment-checked, size-bounded file preview.
+func (f FSAdapter) ReadFile(ctx context.Context, rootDir, relPath string) (workspace.FileContent, error) {
+	if err := ctx.Err(); err != nil {
+		return workspace.FileContent{}, err
+	}
+	if strings.TrimSpace(relPath) == "" {
+		return workspace.FileContent{}, fmt.Errorf("%w: file path is required", workspace.ErrInvalidRequest)
+	}
+	canonRoot, err := worktreeinfra.CanonicalizeExistingPath(ctx, rootDir)
+	if err != nil {
+		return workspace.FileContent{}, fmt.Errorf("%w: %w", workspace.ErrNotFound, err)
+	}
+	decision := rules.DecidePathContainment(rules.PathContainmentFacts{
+		CanonicalRoot:     canonRoot,
+		RequestedRelative: relPath,
+	})
+	if decision.Kind != rules.PathAllowed || decision.Normalized == "" {
+		return workspace.FileContent{}, fmt.Errorf("%w: %s", workspace.ErrPathDenied, decision.Reason)
+	}
+
+	target := filepath.Join(canonRoot, filepath.FromSlash(decision.Normalized))
+	canonTarget, err := canonicalizeAnyPath(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return workspace.FileContent{}, fmt.Errorf("%w: %s", workspace.ErrNotFound, decision.Normalized)
+		}
+		return workspace.FileContent{}, fmt.Errorf("resolve file %q: %w", decision.Normalized, err)
+	}
+	resolvedDecision := rules.DecidePathContainment(rules.PathContainmentFacts{
+		CanonicalRoot:     canonRoot,
+		RequestedRelative: relPath,
+		ResolvedTarget:    canonTarget,
+	})
+	if resolvedDecision.Kind != rules.PathAllowed {
+		return workspace.FileContent{}, fmt.Errorf("%w: %s", workspace.ErrPathDenied, resolvedDecision.Reason)
+	}
+
+	file, err := os.Open(canonTarget)
+	if err != nil {
+		return workspace.FileContent{}, fmt.Errorf("open file %q: %w", decision.Normalized, err)
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return workspace.FileContent{}, fmt.Errorf("stat file %q: %w", decision.Normalized, err)
+	}
+
+	maxBytes := f.maxPreviewBytes()
+	out := workspace.FileContent{
+		Path:      decision.Normalized,
+		Name:      filepath.Base(decision.Normalized),
+		Language:  DetectLanguage(decision.Normalized),
+		SizeBytes: info.Size(),
+		ModTime:   info.ModTime().UTC(),
+	}
+
+	if !info.Mode().IsRegular() {
+		d := rules.DecideFilePreview(rules.FilePreviewFacts{IsRegular: false})
+		out.Preview = d.Kind
+		out.Reason = d.Reason
+		return out, nil
+	}
+	if info.Size() > maxBytes {
+		d := rules.DecideFilePreview(rules.FilePreviewFacts{
+			IsRegular: true,
+			SizeBytes: info.Size(),
+			MaxBytes:  maxBytes,
+		})
+		out.Preview = d.Kind
+		out.Reason = d.Reason
+		return out, nil
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return workspace.FileContent{}, fmt.Errorf("read file %q: %w", decision.Normalized, err)
+	}
+	previewDecision := rules.DecideFilePreview(rules.FilePreviewFacts{
+		IsRegular: true,
+		SizeBytes: int64(len(data)),
+		MaxBytes:  maxBytes,
+		Sample:    data,
+	})
+	out.Preview = previewDecision.Kind
+	out.Reason = previewDecision.Reason
+	if previewDecision.Kind == rules.PreviewText {
+		text := string(data)
+		out.Content = text
+		if text == "" {
+			out.LineCount = 0
+		} else {
+			out.LineCount = strings.Count(text, "\n") + 1
+		}
+	}
+	return out, nil
+}
+
+func canonicalizeAnyPath(raw string) (string, error) {
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(resolved), nil
+}
+
+// DetectLanguage maps common file extensions to syntax highlighting identifiers.
+func DetectLanguage(relPath string) string {
+	base := strings.ToLower(filepath.Base(relPath))
+	switch base {
+	case "dockerfile":
+		return "dockerfile"
+	case "makefile":
+		return "makefile"
+	case "go.mod", "go.sum":
+		return "gomod"
+	}
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".go":
+		return "go"
+	case ".ts":
+		return "typescript"
+	case ".tsx":
+		return "tsx"
+	case ".js", ".mjs", ".cjs":
+		return "javascript"
+	case ".jsx":
+		return "jsx"
+	case ".json":
+		return "json"
+	case ".yaml", ".yml":
+		return "yaml"
+	case ".toml":
+		return "toml"
+	case ".md", ".mdx":
+		return "markdown"
+	case ".css":
+		return "css"
+	case ".html", ".htm":
+		return "html"
+	case ".sql":
+		return "sql"
+	case ".sh", ".bash", ".zsh":
+		return "bash"
+	case ".py":
+		return "python"
+	case ".rs":
+		return "rust"
+	default:
+		return "text"
+	}
+}

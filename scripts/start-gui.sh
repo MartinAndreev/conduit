@@ -3,6 +3,10 @@ set -eu
 fail() { echo "$*" >&2; exit 1; }
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 command -v go >/dev/null 2>&1 || fail "Go is required. Install Go and add it to PATH."
+if [ ! -f "$repo_dir/internal/presentation/gui/views/dist/index.html" ]; then
+    command -v pnpm >/dev/null 2>&1 || fail "pnpm is required to build the React SPA."
+    (cd "$repo_dir/internal/presentation/gui/frontend" && pnpm install --frozen-lockfile && pnpm build)
+fi
 tags=desktop,production
 case $(uname -s) in
     Darwin)
@@ -10,7 +14,7 @@ case $(uname -s) in
         if [ -z "${SDKROOT:-}" ]; then
             selected_sdk=$(xcrun --show-sdk-path) || fail "Cannot locate the selected macOS SDK."
             developer_dir=$(xcode-select -p) || fail "Cannot locate Xcode developer tools."
-            # SDK 27 can exceed the selected linker's TAPI support. Prefer installed 26.5.
+            # SDK 27 can exceed older linkers' TAPI support. Prefer installed 26.5 when needed.
             for sdk in "$developer_dir/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk" "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk" "$(dirname "$selected_sdk")/MacOSX26.5.sdk"; do
                 if [ -d "$sdk" ]; then selected_sdk=$sdk; break; fi
             done

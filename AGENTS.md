@@ -14,6 +14,7 @@ Read only the instruction files relevant to the current task, before doing the c
 | When | Read |
 | --- | --- |
 | Designing, implementing, or reviewing architecture/code | [Architecture](.agents/instructions/architecture.md) |
+| Building or refactoring React GUI components & hooks | [Frontend React Rules](.agents/instructions/frontend-react.md) |
 | Planning work, agreeing scope, or delegating to agents | [Collaboration](.agents/instructions/collaboration.md) |
 | Validating changes, reviewing delivery, or handing off | [Verification](.agents/instructions/verification.md) |
 

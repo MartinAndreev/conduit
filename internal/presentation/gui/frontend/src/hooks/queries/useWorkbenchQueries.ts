@@ -1,0 +1,270 @@
+import { useMemo } from 'react';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import type { DaemonClient } from '@/lib/daemon';
+import type { ActiveWorkbenchSelection } from '@/hooks/useWorkbenchNavigation';
+import type {
+  PullRequestDTO,
+  ThreadDTO,
+  WorktreeViewDTO,
+} from '@/lib/types';
+import { daemonKeys } from './keys';
+
+export function useCoreSnapshotQuery(client: DaemonClient | null, quotaWindow: 'day' | 'month') {
+  const enabled = Boolean(client);
+
+  const healthQuery = useQuery({
+    queryKey: daemonKeys.health(),
+    queryFn: () => client!.queries.health(),
+    enabled,
+  });
+
+  const startupQuery = useQuery({
+    queryKey: daemonKeys.startup(),
+    queryFn: () => client!.queries.startup(),
+    enabled,
+  });
+
+  const projectsQuery = useQuery({
+    queryKey: daemonKeys.projects(),
+    queryFn: async () => (await client!.queries.listProjects()).entries ?? [],
+    enabled,
+  });
+
+  const botsQuery = useQuery({
+    queryKey: daemonKeys.bots(),
+    queryFn: async () => (await client!.queries.listBots()).bots ?? [],
+    enabled,
+  });
+
+  const groupsQuery = useQuery({
+    queryKey: daemonKeys.groups(),
+    queryFn: async () => (await client!.queries.listGroups()).groups ?? [],
+    enabled,
+  });
+
+  const skillsQuery = useQuery({
+    queryKey: daemonKeys.skills(),
+    queryFn: async () => (await client!.queries.listSkills()).skills ?? [],
+    enabled,
+  });
+
+  const approvalsQuery = useQuery({
+    queryKey: daemonKeys.approvals(),
+    queryFn: async () => (await client!.queries.listApprovals()).approvals ?? [],
+    enabled,
+  });
+
+  const notificationsQuery = useQuery({
+    queryKey: daemonKeys.notifications(),
+    queryFn: async () => (await client!.queries.listNotifications()).notifications ?? [],
+    enabled,
+  });
+
+  const quotaQuery = useQuery({
+    queryKey: daemonKeys.quota(quotaWindow),
+    queryFn: () => client!.queries.summarizeQuota(quotaWindow),
+    enabled,
+  });
+
+  const projects = projectsQuery.data ?? [];
+
+  const threadQueries = useQueries({
+    queries: projects.map((entry) => ({
+      queryKey: daemonKeys.projectThreads(entry.project.id),
+      queryFn: async () => (await client!.queries.listThreads(entry.project.id)).threads ?? [],
+      enabled,
+    })),
+  });
+
+  const worktreeQueries = useQueries({
+    queries: projects.map((entry) => ({
+      queryKey: daemonKeys.projectWorktrees(entry.project.id),
+      queryFn: async () => (await client!.queries.listProjectWorktrees(entry.project.id)).worktrees ?? [],
+      enabled,
+    })),
+  });
+
+  const prQueries = useQueries({
+    queries: projects.map((entry) => ({
+      queryKey: daemonKeys.projectPRs(entry.project.id),
+      queryFn: async () => (await client!.queries.listPullRequests(entry.project.id)).pull_requests ?? [],
+      enabled,
+    })),
+  });
+
+  const threadsByProject = useMemo(() => {
+    const map: Record<string, ThreadDTO[]> = {};
+    projects.forEach((entry, idx) => {
+      map[entry.project.id] = threadQueries[idx]?.data ?? [];
+    });
+    return map;
+  }, [projects, threadQueries]);
+
+  const worktreesByProject = useMemo(() => {
+    const map: Record<string, WorktreeViewDTO[]> = {};
+    projects.forEach((entry, idx) => {
+      map[entry.project.id] = worktreeQueries[idx]?.data ?? [];
+    });
+    return map;
+  }, [projects, worktreeQueries]);
+
+  const prsByProject = useMemo(() => {
+    const map: Record<string, PullRequestDTO[]> = {};
+    projects.forEach((entry, idx) => {
+      map[entry.project.id] = prQueries[idx]?.data ?? [];
+    });
+    return map;
+  }, [projects, prQueries]);
+
+  return {
+    health: healthQuery.data ?? null,
+    startup: startupQuery.data ?? null,
+    projects,
+    threadsByProject,
+    worktreesByProject,
+    prsByProject,
+    bots: botsQuery.data ?? [],
+    groups: groupsQuery.data ?? [],
+    skills: skillsQuery.data ?? [],
+    approvals: approvalsQuery.data ?? [],
+    notifications: notificationsQuery.data ?? [],
+    quota: quotaQuery.data ?? null,
+    refetchQuota: quotaQuery.refetch,
+  };
+}
+
+export function useThreadContextQuery(
+  client: DaemonClient | null,
+  selection: ActiveWorkbenchSelection,
+  chatMode: 'group' | 'thread_dm',
+  activeDMBotId: string | undefined,
+  selectedFilePath: string | undefined,
+  selectedDiffPath: string | undefined,
+) {
+  const isThread = selection.kind === 'thread' && Boolean(selection.projectId && selection.threadId);
+  const projectId = isThread ? selection.projectId : '';
+  const threadId = isThread ? selection.threadId : '';
+  const worktreeId = isThread ? selection.worktreeId : undefined;
+
+  const contextQuery = useQuery({
+    queryKey: daemonKeys.threadContext(projectId, threadId, worktreeId, chatMode, activeDMBotId),
+    enabled: Boolean(client) && isThread,
+    queryFn: async () => {
+      const convPromise =
+        chatMode === 'thread_dm' && activeDMBotId
+          ? client!.commands.openThreadDM(projectId, threadId, activeDMBotId)
+          : client!.commands.openGroupChat(projectId, threadId);
+
+      const [convRes, settingsRes, slashRes, treeRes, chgRes, todoRes, hoRes, memRes, notesRes, verRes, lnkRes] =
+        await Promise.allSettled([
+          convPromise,
+          client!.queries.getThreadChatSettings(projectId, threadId),
+          client!.queries.listSlashCommands(chatMode, projectId),
+          client!.queries.listFiles(projectId, worktreeId),
+          client!.queries.listChanges(projectId, worktreeId),
+          client!.queries.listTodos(projectId, threadId),
+          client!.queries.listHandovers(projectId, threadId),
+          client!.queries.listProjectMemory(projectId),
+          client!.queries.listNotes(projectId, threadId),
+          client!.queries.listVerifications(projectId, threadId),
+          client!.queries.listThreadLinks(projectId, threadId),
+        ]);
+
+      const conversation = convRes.status === 'fulfilled' ? convRes.value : null;
+      const messages = conversation
+        ? (await client!.queries.listMessages(conversation.id)).messages ?? []
+        : [];
+
+      return {
+        conversation,
+        messages,
+        threadSettings: settingsRes.status === 'fulfilled' ? settingsRes.value : null,
+        slashCommands: slashRes.status === 'fulfilled' ? slashRes.value.commands ?? [] : [],
+        fileTree: treeRes.status === 'fulfilled' ? treeRes.value : null,
+        changes: chgRes.status === 'fulfilled' ? chgRes.value : null,
+        todos: todoRes.status === 'fulfilled' ? todoRes.value.todos ?? [] : [],
+        handovers: hoRes.status === 'fulfilled' ? hoRes.value.handovers ?? [] : [],
+        memoryRecords: memRes.status === 'fulfilled' ? memRes.value.records ?? [] : [],
+        notes: notesRes.status === 'fulfilled' ? notesRes.value.notes ?? [] : [],
+        verifications: verRes.status === 'fulfilled' ? verRes.value.verifications ?? [] : [],
+        crossLinks: lnkRes.status === 'fulfilled' ? lnkRes.value.links ?? [] : [],
+      };
+    },
+  });
+
+  const effectiveDiffPath = selectedDiffPath ?? contextQuery.data?.changes?.changes[0]?.path;
+
+  const fileContentQuery = useQuery({
+    queryKey: daemonKeys.fileContent(projectId, worktreeId, selectedFilePath ?? ''),
+    enabled: Boolean(client) && isThread && Boolean(selectedFilePath),
+    queryFn: () => client!.queries.readFile(projectId, selectedFilePath!, worktreeId),
+  });
+
+  const fileDiffQuery = useQuery({
+    queryKey: daemonKeys.fileDiff(projectId, worktreeId, effectiveDiffPath ?? ''),
+    enabled: Boolean(client) && isThread && Boolean(effectiveDiffPath),
+    queryFn: () => client!.queries.readFileDiff(projectId, effectiveDiffPath!, worktreeId),
+  });
+
+  return {
+    conversation: contextQuery.data?.conversation ?? null,
+    messages: contextQuery.data?.messages ?? [],
+    threadSettings: contextQuery.data?.threadSettings ?? null,
+    slashCommands: contextQuery.data?.slashCommands ?? [],
+    fileTree: contextQuery.data?.fileTree ?? null,
+    changes: contextQuery.data?.changes ?? null,
+    todos: contextQuery.data?.todos ?? [],
+    handovers: contextQuery.data?.handovers ?? [],
+    memoryRecords: contextQuery.data?.memoryRecords ?? [],
+    notes: contextQuery.data?.notes ?? [],
+    verifications: contextQuery.data?.verifications ?? [],
+    crossLinks: contextQuery.data?.crossLinks ?? [],
+    effectiveDiffPath,
+    fileContent: fileContentQuery.data ?? null,
+    fileDiff: fileDiffQuery.data ?? null,
+    refetchThreadContext: contextQuery.refetch,
+  };
+}
+
+export function useBotHomeContextQuery(
+  client: DaemonClient | null,
+  selection: ActiveWorkbenchSelection,
+  botMemoryScope: 'global' | 'project',
+  firstProjectId?: string,
+) {
+  const isBot = selection.kind === 'bot';
+  const botId = isBot ? selection.botId : '';
+  const scopedProjectId = botMemoryScope === 'project' ? firstProjectId : undefined;
+
+  const query = useQuery({
+    queryKey: daemonKeys.botHome(botId, botMemoryScope, scopedProjectId),
+    enabled: Boolean(client) && isBot,
+    queryFn: async () => {
+      const [convRes, memRes, histRes, slashRes] = await Promise.allSettled([
+        client!.commands.openGlobalHomeChat(botId),
+        client!.queries.readBotMemory(botId, botMemoryScope, scopedProjectId),
+        client!.queries.listBotMemoryHistory(botId, botMemoryScope, scopedProjectId),
+        client!.queries.listSlashCommands('global_home'),
+      ]);
+      const conversation = convRes.status === 'fulfilled' ? convRes.value : null;
+      const messages = conversation
+        ? (await client!.queries.listMessages(conversation.id)).messages ?? []
+        : [];
+      return {
+        conversation,
+        messages,
+        memoryDoc: memRes.status === 'fulfilled' ? memRes.value : null,
+        memoryRevisions: histRes.status === 'fulfilled' ? histRes.value.revisions ?? [] : [],
+        slashCommands: slashRes.status === 'fulfilled' ? slashRes.value.commands ?? [] : [],
+      };
+    },
+  });
+
+  return {
+    botHomeConv: query.data?.conversation ?? null,
+    botHomeMessages: query.data?.messages ?? [],
+    botMemoryDoc: query.data?.memoryDoc ?? null,
+    botMemoryRevisions: query.data?.memoryRevisions ?? [],
+    botSlashCommands: query.data?.slashCommands ?? [],
+  };
+}

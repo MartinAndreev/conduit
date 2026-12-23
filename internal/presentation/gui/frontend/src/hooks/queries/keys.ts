@@ -1,0 +1,24 @@
+export const daemonKeys = {
+  all: ['daemon'] as const,
+  bootstrap: () => [...daemonKeys.all, 'bootstrap'] as const,
+  health: () => [...daemonKeys.all, 'health'] as const,
+  startup: () => [...daemonKeys.all, 'startup'] as const,
+  projects: () => [...daemonKeys.all, 'projects'] as const,
+  projectThreads: (projectId: string) => [...daemonKeys.all, 'threads', projectId] as const,
+  projectWorktrees: (projectId: string) => [...daemonKeys.all, 'worktrees', projectId] as const,
+  projectPRs: (projectId: string) => [...daemonKeys.all, 'prs', projectId] as const,
+  bots: () => [...daemonKeys.all, 'bots'] as const,
+  groups: () => [...daemonKeys.all, 'groups'] as const,
+  skills: () => [...daemonKeys.all, 'skills'] as const,
+  approvals: () => [...daemonKeys.all, 'approvals'] as const,
+  notifications: () => [...daemonKeys.all, 'notifications'] as const,
+  quota: (window: 'day' | 'month') => [...daemonKeys.all, 'quota', window] as const,
+  threadContext: (projectId: string, threadId: string, worktreeId: string | undefined, chatMode: string, dmBotId?: string) =>
+    [...daemonKeys.all, 'thread-context', projectId, threadId, worktreeId ?? '', chatMode, dmBotId ?? ''] as const,
+  fileContent: (projectId: string, worktreeId: string | undefined, path: string) =>
+    [...daemonKeys.all, 'file-content', projectId, worktreeId ?? '', path] as const,
+  fileDiff: (projectId: string, worktreeId: string | undefined, path: string) =>
+    [...daemonKeys.all, 'file-diff', projectId, worktreeId ?? '', path] as const,
+  botHome: (botId: string, scope: 'global' | 'project', projectId?: string) =>
+    [...daemonKeys.all, 'bot-home', botId, scope, projectId ?? ''] as const,
+};

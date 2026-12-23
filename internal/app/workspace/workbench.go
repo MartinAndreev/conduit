@@ -1,0 +1,96 @@
+// Package workspace wires Conduit's Workbench CQRS query and command handlers
+// without becoming a second owner of their business flows.
+package workspace
+
+import (
+	"time"
+
+	"github.com/MartinAndreev/conduit/internal/app/workspace/commands"
+	"github.com/MartinAndreev/conduit/internal/app/workspace/queries"
+	"github.com/MartinAndreev/conduit/internal/memory/compose"
+	"github.com/MartinAndreev/conduit/internal/projectstate"
+	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
+	domain "github.com/MartinAndreev/conduit/internal/workspace"
+)
+
+// Config injects concrete ports for Workbench CQRS wiring.
+type Config struct {
+	Projects      queries.ProjectRootResolver
+	FS            domain.FilesystemPort
+	Git           domain.GitDiffPort
+	WorktreeCache projectstate.WorktreeCacheStore
+	Todos         projectstate.TodoStore
+	Handovers     projectstate.HandoverStore
+	Notes         projectstate.NoteStore
+	Verifications projectstate.VerificationStore
+	Telemetry     projectstate.TelemetryStore
+	CrossLinks    projectstate.CrossLinkStore
+	Memory        compose.MemoryReader
+	StateService  projectstatesvc.Service
+	Now           func() time.Time
+	PublishLive   func(kind string, payload any)
+}
+
+// Queries groups all read-only, side-effect-free Workbench query handlers.
+type Queries struct {
+	Files   queries.FilesHandler
+	Changes queries.ChangesHandler
+	Todos   queries.TodosHandler
+	Memory  queries.MemoryHandler
+	Notes   queries.NotesHandler
+	PRs     queries.PRsHandler
+	Quota   queries.QuotaHandler
+}
+
+// Commands groups all state-mutating Workbench command handlers.
+type Commands struct {
+	Todos commands.TodosHandler
+	Notes commands.NotesHandler
+}
+
+// Workbench exposes segregated Queries and Commands for HTTP/RPC controllers.
+type Workbench struct {
+	Queries  Queries
+	Commands Commands
+}
+
+// NewWorkbench wires the segregated Workbench query and command handlers.
+func NewWorkbench(cfg Config) *Workbench {
+	roots := queries.WorktreeRootResolver{
+		Projects:      cfg.Projects,
+		WorktreeCache: cfg.WorktreeCache,
+	}
+	return &Workbench{
+		Queries: Queries{
+			Files:   queries.FilesHandler{Roots: roots, FS: cfg.FS},
+			Changes: queries.ChangesHandler{Roots: roots, Git: cfg.Git},
+			Todos:   queries.TodosHandler{Todos: cfg.Todos, Handovers: cfg.Handovers},
+			Memory:  queries.MemoryHandler{Memory: cfg.Memory},
+			Notes:   queries.NotesHandler{Notes: cfg.Notes},
+			PRs: queries.PRsHandler{
+				WorktreeCache: cfg.WorktreeCache,
+				Verifications: cfg.Verifications,
+				CrossLinks:    cfg.CrossLinks,
+			},
+			Quota: queries.QuotaHandler{
+				Telemetry:    cfg.Telemetry,
+				StateService: cfg.StateService,
+				Now:          cfg.Now,
+			},
+		},
+		Commands: Commands{
+			Todos: commands.TodosHandler{
+				Todos:        cfg.Todos,
+				StateService: cfg.StateService,
+				Now:          cfg.Now,
+				PublishLive:  cfg.PublishLive,
+			},
+			Notes: commands.NotesHandler{
+				Notes:        cfg.Notes,
+				StateService: cfg.StateService,
+				Now:          cfg.Now,
+				PublishLive:  cfg.PublishLive,
+			},
+		},
+	}
+}

@@ -1,0 +1,599 @@
+import {
+  Columns2,
+  FileCode2,
+  GitBranch,
+  Globe,
+  MessageSquare,
+  PanelLeft,
+  PanelRight,
+  Terminal,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { useWorkbenchLayout } from '@/hooks/useWorkbenchLayout';
+import { ActivityRail } from './ActivityRail';
+import { Sidebar } from './Sidebar';
+import { ChatPanel } from './ChatPanel';
+import { FileDiffViewer } from './FileDiffViewer';
+import { InspectorPanel } from './InspectorPanel';
+import { BotHomeView } from './BotHomeView';
+import { BotsDirectoryView } from './BotsDirectoryView';
+import { NotificationsView } from './NotificationsView';
+import { SettingsView } from './SettingsView';
+import { TasksIntegrationsView } from './TasksIntegrationsView';
+import { AutomationsView } from './AutomationsView';
+import { ArtifactsView } from './ArtifactsView';
+import { SkillsCatalogView } from './SkillsCatalogView';
+import { BrowserPlaceholder, RailSectionPlaceholder, TerminalPlaceholder } from './PlaceholderViews';
+import type { PendingAttachment } from './Composer';
+import { cn } from '@/lib/utils';
+import { t } from '@/lib/i18n';
+import type {
+  ApprovalCardDTO,
+  ArtifactDTO,
+  AutomationDTO,
+  AutomationRunDTO,
+  BotGroupDTO,
+  BotMemoryDocument,
+  BotMemoryRevision,
+  CatalogEntryDTO,
+  CenterTab,
+  ChangesSummaryDTO,
+  ChatMessageDTO,
+  CrossLinkDTO,
+  EffectiveBotProfile,
+  ExternalTaskItem,
+  FileContentDTO,
+  FileDiffDTO,
+  FileTreeResponse,
+  HandoverDTO,
+  HarnessQuotaViewDTO,
+  HealthStatus,
+  InspectorTab,
+  Locale,
+  NoteDTO,
+  NotificationDTO,
+  ProjectMemoryItemDTO,
+  PullRequestDTO,
+  RailSection,
+  RegistrySkillItem,
+  SkillDTO,
+  SlashCommandItem,
+  StartupState,
+  ThreadDTO,
+  ThreadSettingsDTO,
+  TodoDTO,
+  UpsertBotPayload,
+  VerificationRunDTO,
+  WSConnectionState,
+  WorktreeViewDTO,
+} from '@/lib/types';
+
+export interface WorkbenchShellProps {
+  locale: Locale;
+  onChangeLocale: (locale: Locale) => void;
+  wsState: WSConnectionState;
+  wsCursor: number;
+  onReconnectWS?: () => void;
+  health: HealthStatus | null;
+  startup: StartupState | null;
+  railSection: RailSection;
+  onSelectRailSection: (section: RailSection) => void;
+  projects: CatalogEntryDTO[];
+  threadsByProject: Record<string, ThreadDTO[]>;
+  worktreesByProject: Record<string, WorktreeViewDTO[]>;
+  prsByProject: Record<string, PullRequestDTO[]>;
+  bots: EffectiveBotProfile[];
+  groups: BotGroupDTO[];
+  skills: SkillDTO[];
+  activeSelection:
+    | { kind: 'thread'; projectId: string; threadId: string; worktreeId?: string }
+    | { kind: 'bot'; botId: string }
+    | { kind: 'bots_directory' };
+  onSelectThread: (projectId: string, threadId: string, worktreeId?: string) => void;
+  onSelectBot: (botId: string, initialTab?: 'home_chat' | 'settings' | 'profile') => void;
+  onOpenBotsDirectory?: () => void;
+  onToggleBotEnabled?: (botId: string, enabled: boolean) => void;
+  onToggleAllBuiltins?: (enabled: boolean) => void;
+  onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void;
+  onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
+  onCreateBot?: (botId: string, payload: UpsertBotPayload) => void;
+  onCreateThread?: (projectId: string) => void;
+  chatMode: 'group' | 'thread_dm';
+  activeDMBotId?: string;
+  onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
+  messages: ChatMessageDTO[];
+  botHomeMessages?: ChatMessageDTO[];
+  slashCommands: SlashCommandItem[];
+  threadSettings: ThreadSettingsDTO | null;
+  pendingAttachments?: PendingAttachment[];
+  onAttachFile?: (file: File) => void;
+  onRemoveAttachment?: (id: string) => void;
+  onSendMessage: (content: string) => void;
+  onSendBotHomeMessage?: (content: string) => void;
+  onPauseThread?: () => void;
+  onResumeThread?: () => void;
+  approvals: ApprovalCardDTO[];
+  notifications: NotificationDTO[];
+  onApproveCard: (id: string) => void;
+  onDismissCard: (id: string) => void;
+  onMarkNotificationRead: (id: string) => void;
+  onDismissNotification: (id: string) => void;
+  botMemoryDoc: BotMemoryDocument | null;
+  botMemoryRevisions: BotMemoryRevision[];
+  botMemoryScope: 'global' | 'project';
+  onChangeBotMemoryScope: (scope: 'global' | 'project') => void;
+  onSaveBotSoul?: (content: string) => void;
+  onSaveBotMemory?: (content: string, summary: string) => void;
+  onRollbackBotMemory?: (version: number) => void;
+  fileTree: FileTreeResponse | null;
+  selectedFilePath?: string;
+  fileContent: FileContentDTO | null;
+  onSelectFile: (path: string) => void;
+  changes: ChangesSummaryDTO | null;
+  selectedDiffPath?: string;
+  fileDiff: FileDiffDTO | null;
+  onSelectDiffFile: (path: string) => void;
+  onRefreshFiles?: () => void;
+  editorViewMode: 'file' | 'diff';
+  onChangeEditorViewMode: (mode: 'file' | 'diff') => void;
+  todos: TodoDTO[];
+  handovers: HandoverDTO[];
+  memoryRecords: ProjectMemoryItemDTO[];
+  onCreateTodo?: (title: string) => void;
+  onToggleTodo?: (todo: TodoDTO) => void;
+  onDeleteTodo?: (todoId: string) => void;
+  notes: NoteDTO[];
+  onCreateNote?: (title: string, content: string) => void;
+  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void;
+  verifications: VerificationRunDTO[];
+  crossLinks: CrossLinkDTO[];
+  quota: HarnessQuotaViewDTO | null;
+  quotaWindow: 'day' | 'month';
+  onChangeQuotaWindow: (window: 'day' | 'month') => void;
+  onRefreshQuota?: () => void;
+  externalTasks?: ExternalTaskItem[];
+  onOpenExternalTask?: (task: ExternalTaskItem) => void;
+  initialTasksProvider?: 'linear' | 'github' | 'jira' | 'local';
+  initialTasksViewMode?: 'list' | 'board';
+  automations?: AutomationDTO[];
+  automationRuns?: AutomationRunDTO[];
+  initialShowCreateAutomation?: boolean;
+  onToggleAutomation?: (id: string, enabled: boolean) => void;
+  onCreateAutomation?: (item: Omit<AutomationDTO, 'id'>) => void;
+  onRunAutomationNow?: (id: string) => void;
+  artifacts?: ArtifactDTO[];
+  onRefreshArtifacts?: () => void;
+  onShareArtifact?: () => void;
+  registrySkills?: RegistrySkillItem[];
+  onInstallSkill?: (skillId: string) => void;
+  onAddSkillRepo?: (repoURL: string) => void;
+  initialCenterTab?: CenterTab;
+  initialSplitView?: boolean;
+  initialInspectorTab?: InspectorTab;
+  initialSidebarOpen?: boolean;
+  initialInspectorOpen?: boolean;
+  initialBotSubTab?: 'home_chat' | 'settings' | 'profile';
+}
+
+const CENTER_TABS: Array<{ id: CenterTab; labelKey: string; icon: typeof MessageSquare }> = [
+  { id: 'chat', labelKey: 'tabs.chat', icon: MessageSquare },
+  { id: 'editor', labelKey: 'tabs.editor', icon: FileCode2 },
+  { id: 'browser', labelKey: 'tabs.browser', icon: Globe },
+  { id: 'terminal', labelKey: 'tabs.terminal', icon: Terminal },
+];
+
+export function WorkbenchShell(props: WorkbenchShellProps) {
+  const {
+    locale,
+    wsState,
+    railSection,
+    projects,
+    threadsByProject,
+    worktreesByProject,
+    prsByProject,
+    bots,
+    activeSelection,
+    approvals,
+    notifications,
+  } = props;
+
+  const { state: layout, dispatch: layoutDispatch } = useWorkbenchLayout({
+    initialSidebarOpen: props.initialSidebarOpen,
+    initialInspectorOpen: props.initialInspectorOpen,
+    initialCenterTab: props.initialCenterTab,
+    initialSplitView: props.initialSplitView,
+    initialInspectorTab: props.initialInspectorTab,
+  });
+  const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab } = layout;
+
+  const pendingApprovalsCount = approvals.filter((a) => a.status === 'pending').length;
+  const unreadNotifsCount = notifications.filter((n) => !n.read_at && !n.dismissed_at).length;
+
+  const activeProject =
+    activeSelection.kind === 'thread'
+      ? projects.find((p) => p.project.id === activeSelection.projectId)?.project
+      : undefined;
+  const activeThread =
+    activeSelection.kind === 'thread'
+      ? (threadsByProject[activeSelection.projectId] ?? []).find((th) => th.id === activeSelection.threadId)
+      : undefined;
+  const activeWorktree =
+    activeSelection.kind === 'thread'
+      ? (worktreesByProject[activeSelection.projectId] ?? []).find(
+          (w) =>
+            (activeSelection.worktreeId && w.worktree.ID === activeSelection.worktreeId) ||
+            (!activeSelection.worktreeId && w.worktree.ThreadID === activeSelection.threadId && w.worktree.Role === 'integration'),
+        )
+      : undefined;
+  const activeBot =
+    activeSelection.kind === 'bot' ? bots.find((b) => b.id === activeSelection.botId) : undefined;
+
+  const handleOpenFile = (path: string) => {
+    props.onSelectFile(path);
+    props.onChangeEditorViewMode('file');
+    layoutDispatch({ type: 'open_editor_if_single' });
+  };
+
+  const handleOpenDiff = (path: string) => {
+    props.onSelectDiffFile(path);
+    props.onChangeEditorViewMode('diff');
+    layoutDispatch({ type: 'open_editor_if_single' });
+  };
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+      {/* Zone 1: Thin Activity Rail (~44px) */}
+      <ActivityRail
+        activeSection={railSection}
+        onSelectSection={props.onSelectRailSection}
+        unreadNotifications={unreadNotifsCount}
+        pendingApprovals={pendingApprovalsCount}
+        wsState={wsState}
+        locale={locale}
+      />
+
+      {/* Zone 2: Collapsible Left Sidebar (~264px) */}
+      {sidebarOpen && railSection === 'workspace' && (
+        <Sidebar
+          projects={projects}
+          threadsByProject={threadsByProject}
+          worktreesByProject={worktreesByProject}
+          prsByProject={prsByProject}
+          bots={bots}
+          activeSelection={activeSelection}
+          onSelectThread={props.onSelectThread}
+          onSelectBot={(botId) => props.onSelectBot(botId, 'home_chat')}
+          onCreateThread={props.onCreateThread}
+          onManageBots={props.onOpenBotsDirectory}
+          quota={props.quota}
+          quotaWindow={props.quotaWindow}
+          onChangeQuotaWindow={props.onChangeQuotaWindow}
+          onRefreshQuota={props.onRefreshQuota}
+          locale={locale}
+        />
+      )}
+
+      {/* Zone 3 + Zone 4 Container */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {railSection === 'notifications' ? (
+          <NotificationsView
+            approvals={approvals}
+            notifications={notifications}
+            onApproveCard={props.onApproveCard}
+            onDismissCard={props.onDismissCard}
+            onMarkRead={props.onMarkNotificationRead}
+            onDismissNotification={props.onDismissNotification}
+            locale={locale}
+          />
+        ) : railSection === 'settings' ? (
+          <SettingsView
+            locale={locale}
+            onChangeLocale={props.onChangeLocale}
+            health={props.health}
+            startup={props.startup}
+            bots={bots}
+            wsState={wsState}
+            wsCursor={props.wsCursor}
+            onReconnectWS={props.onReconnectWS}
+          />
+        ) : railSection === 'kanban' ? (
+          <TasksIntegrationsView
+            tasks={props.externalTasks ?? []}
+            initialProvider={props.initialTasksProvider ?? 'linear'}
+            initialViewMode={props.initialTasksViewMode ?? 'list'}
+            onOpenTaskWorkspace={props.onOpenExternalTask}
+          />
+        ) : railSection === 'automations' ? (
+          <AutomationsView
+            automations={props.automations ?? []}
+            runs={props.automationRuns ?? []}
+            initialShowCreateModal={props.initialShowCreateAutomation}
+            onToggleAutomation={props.onToggleAutomation}
+            onCreateAutomation={props.onCreateAutomation}
+            onRunNow={props.onRunAutomationNow}
+          />
+        ) : railSection === 'artifacts' ? (
+          <ArtifactsView
+            artifacts={props.artifacts ?? []}
+            onRefresh={props.onRefreshArtifacts}
+            onShareFile={props.onShareArtifact}
+          />
+        ) : railSection === 'skills' ? (
+          <SkillsCatalogView
+            skills={
+              props.registrySkills ??
+              props.skills.map((s) => ({
+                id: s.id,
+                name: s.name,
+                slashCommand: `/${s.id}`,
+                description: s.description ?? '',
+                repoURL: s.source === 'project' ? '.conduit/skills' : '~/.conduit/skills',
+                author: s.source === 'project' ? 'workspace' : 'local',
+                tags: s.source ? [s.source] : [],
+                installed: true,
+                body: s.body ?? '',
+              }))
+            }
+            onInstallSkill={props.onInstallSkill}
+            onAddRepoSource={props.onAddSkillRepo}
+          />
+        ) : railSection !== 'workspace' ? (
+          <RailSectionPlaceholder section={railSection} />
+        ) : (
+          <>
+            {/* Compact Top Workbench Bar */}
+            <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/75 px-2.5 select-none">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Button
+                  size="icon-sm"
+                  variant={sidebarOpen ? 'secondary' : 'ghost'}
+                  onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
+                  aria-label="Toggle sidebar"
+                  title="Toggle sidebar"
+                >
+                  <PanelLeft className="h-3.5 w-3.5" />
+                </Button>
+
+                {activeSelection.kind === 'bots_directory' ? (
+                  <div className="flex items-center gap-1.5 min-w-0 pl-1">
+                    <span className="text-xs font-semibold truncate">Bots Directory</span>
+                    <Badge variant="secondary" className="text-[10px]">
+                      {bots.filter((b) => b.enabled).length}/{bots.length} active
+                    </Badge>
+                  </div>
+                ) : activeSelection.kind === 'bot' && activeBot ? (
+                  <div className="flex items-center gap-1.5 min-w-0 pl-1">
+                    <span className="text-xs font-semibold truncate">{activeBot.name}</span>
+                    <Badge variant="default" className="font-mono text-[10px]">
+                      Home DM
+                    </Badge>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 min-w-0 pl-1">
+                    <span className="text-xs text-muted-foreground truncate">{activeProject?.name ?? 'Workspace'}</span>
+                    <span className="text-muted-foreground/50">/</span>
+                    <span className="text-xs font-semibold text-foreground truncate">
+                      {activeThread?.title ?? 'Select a thread'}
+                    </span>
+                    {activeWorktree && (
+                      <Badge variant="outline" className="hidden md:inline-flex font-mono text-[10px] max-w-[190px] truncate">
+                        <GitBranch className="h-2.5 w-2.5 shrink-0 text-sky-400" />
+                        <span className="truncate">{activeWorktree.worktree.BranchName}</span>
+                      </Badge>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Center Tab Switcher + Split Toggle + Inspector Toggle */}
+              {activeSelection.kind === 'thread' && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <div className="inline-flex items-center rounded-md border border-border bg-background/80 p-0.5">
+                    {CENTER_TABS.map(({ id, labelKey, icon: Icon }) => {
+                      const active = centerTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => layoutDispatch({ type: 'set_center_tab', tab: id })}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                            active
+                              ? 'bg-accent text-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <Icon className="h-3 w-3" />
+                          <span className="hidden lg:inline">{t(locale, labelKey)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <Button
+                    size="sm"
+                    variant={splitView ? 'default' : 'outline'}
+                    onClick={() => layoutDispatch({ type: 'toggle_split_view' })}
+                    aria-pressed={splitView}
+                    title="Split View (Chat + Editor/Diff)"
+                  >
+                    <Columns2 className="h-3 w-3" />
+                    <span className="hidden sm:inline">{t(locale, 'action.split')}</span>
+                  </Button>
+
+                  <Button
+                    size="icon-sm"
+                    variant={inspectorOpen ? 'secondary' : 'ghost'}
+                    onClick={() => layoutDispatch({ type: 'toggle_inspector' })}
+                    aria-label="Toggle right inspector"
+                    title="Toggle right inspector"
+                  >
+                    <PanelRight className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              )}
+            </header>
+
+            {/* Main Split Body + Right Inspector */}
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              {/* Zone 3: Spacious Central Canvas */}
+              <main className="flex min-w-0 flex-1 overflow-hidden">
+                {activeSelection.kind === 'bots_directory' ? (
+                  <div className="flex-1 min-w-0 h-full">
+                    <BotsDirectoryView
+                      bots={bots}
+                      onToggleBotEnabled={(id, en) => props.onToggleBotEnabled?.(id, en)}
+                      onToggleAllBuiltins={props.onToggleAllBuiltins}
+                      onOpenBotSettings={(id) => props.onSelectBot(id, 'settings')}
+                      onOpenBotChat={(id) => props.onSelectBot(id, 'home_chat')}
+                      onCreateBot={(id, payload) => props.onCreateBot?.(id, payload)}
+                    />
+                  </div>
+                ) : activeSelection.kind === 'bot' && activeBot ? (
+                  <div className="flex-1 min-w-0 h-full">
+                    <BotHomeView
+                      bot={activeBot}
+                      allBots={bots}
+                      projects={projects}
+                      messages={props.botHomeMessages ?? []}
+                      slashCommands={props.slashCommands}
+                      memoryDoc={props.botMemoryDoc}
+                      memoryRevisions={props.botMemoryRevisions}
+                      memoryScope={props.botMemoryScope}
+                      onChangeMemoryScope={props.onChangeBotMemoryScope}
+                      skills={props.skills}
+                      onSendMessage={(content) => props.onSendBotHomeMessage?.(content)}
+                      onSaveSoul={props.onSaveBotSoul}
+                      onSaveMemory={props.onSaveBotMemory}
+                      onRollbackMemory={props.onRollbackBotMemory}
+                      onSaveBotProfile={props.onSaveBotProfile}
+                      onDeleteOrResetBot={props.onDeleteOrResetBot}
+                      locale={locale}
+                      initialSubTab={props.initialBotSubTab}
+                    />
+                  </div>
+                ) : splitView ? (
+                  <div className="grid h-full w-full grid-cols-1 xl:grid-cols-2 divide-x divide-border overflow-hidden">
+                    <div className="min-w-0 min-h-0 h-full">
+                      <ChatPanel
+                        mode={props.chatMode}
+                        activeDMBotId={props.activeDMBotId}
+                        onSelectMode={props.onSelectChatMode}
+                        messages={props.messages}
+                        approvals={approvals.filter(
+                          (a) =>
+                            activeSelection.kind === 'thread' &&
+                            (!a.thread_id || a.thread_id === activeSelection.threadId),
+                        )}
+                        bots={bots}
+                        groups={props.groups}
+                        slashCommands={props.slashCommands}
+                        threadSettings={props.threadSettings}
+                        pendingAttachments={props.pendingAttachments}
+                        onAttachFile={props.onAttachFile}
+                        onRemoveAttachment={props.onRemoveAttachment}
+                        onSendMessage={props.onSendMessage}
+                        onPauseThread={props.onPauseThread}
+                        onResumeThread={props.onResumeThread}
+                        onApproveCard={props.onApproveCard}
+                        onDismissCard={props.onDismissCard}
+                        locale={locale}
+                      />
+                    </div>
+                    <div className="min-w-0 min-h-0 h-full">
+                      <FileDiffViewer
+                        mode={props.editorViewMode}
+                        onChangeMode={props.onChangeEditorViewMode}
+                        file={props.fileContent}
+                        diff={props.fileDiff}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 min-w-0 h-full">
+                    {centerTab === 'chat' && (
+                      <ChatPanel
+                        mode={props.chatMode}
+                        activeDMBotId={props.activeDMBotId}
+                        onSelectMode={props.onSelectChatMode}
+                        messages={props.messages}
+                        approvals={approvals.filter(
+                          (a) =>
+                            activeSelection.kind === 'thread' &&
+                            (!a.thread_id || a.thread_id === activeSelection.threadId),
+                        )}
+                        bots={bots}
+                        groups={props.groups}
+                        slashCommands={props.slashCommands}
+                        threadSettings={props.threadSettings}
+                        pendingAttachments={props.pendingAttachments}
+                        onAttachFile={props.onAttachFile}
+                        onRemoveAttachment={props.onRemoveAttachment}
+                        onSendMessage={props.onSendMessage}
+                        onPauseThread={props.onPauseThread}
+                        onResumeThread={props.onResumeThread}
+                        onApproveCard={props.onApproveCard}
+                        onDismissCard={props.onDismissCard}
+                        locale={locale}
+                      />
+                    )}
+                    {centerTab === 'editor' && (
+                      <FileDiffViewer
+                        mode={props.editorViewMode}
+                        onChangeMode={props.onChangeEditorViewMode}
+                        file={props.fileContent}
+                        diff={props.fileDiff}
+                      />
+                    )}
+                    {centerTab === 'browser' && <BrowserPlaceholder />}
+                    {centerTab === 'terminal' && (
+                      <TerminalPlaceholder
+                        branch={activeWorktree?.worktree.BranchName}
+                        rootPath={activeWorktree?.worktree.CanonicalPath || activeProject?.canonical_path}
+                      />
+                    )}
+                  </div>
+                )}
+              </main>
+
+              {/* Zone 4: Collapsible Right Inspector */}
+              {inspectorOpen && activeSelection.kind === 'thread' && (
+                <InspectorPanel
+                  activeTab={inspectorTab}
+                  onSelectTab={(tab) => layoutDispatch({ type: 'set_inspector_tab', tab })}
+                  fileTree={props.fileTree}
+                  selectedFilePath={props.selectedFilePath}
+                  onSelectFile={handleOpenFile}
+                  changes={props.changes}
+                  selectedDiffPath={props.selectedDiffPath}
+                  onSelectDiffFile={handleOpenDiff}
+                  onRefreshFiles={props.onRefreshFiles}
+                  todos={props.todos}
+                  handovers={props.handovers}
+                  memoryRecords={props.memoryRecords}
+                  onCreateTodo={props.onCreateTodo}
+                  onToggleTodo={props.onToggleTodo}
+                  onDeleteTodo={props.onDeleteTodo}
+                  notes={props.notes}
+                  onCreateNote={props.onCreateNote}
+                  onUpdateNote={props.onUpdateNote}
+                  pullRequests={
+                    activeSelection.kind === 'thread'
+                      ? (prsByProject[activeSelection.projectId] ?? []).filter(
+                          (pr) => !pr.ThreadID || pr.ThreadID === activeSelection.threadId,
+                        )
+                      : []
+                  }
+                  verifications={props.verifications}
+                  crossLinks={props.crossLinks}
+                  locale={locale}
+                />
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
