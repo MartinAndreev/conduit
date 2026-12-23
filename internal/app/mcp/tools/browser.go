@@ -9,6 +9,7 @@ import (
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	domain "github.com/MartinAndreev/conduit/internal/browser"
 	"github.com/MartinAndreev/conduit/internal/mcp"
+	"github.com/MartinAndreev/conduit/internal/mcp/protocol"
 )
 
 // BrowserPort is the consumer-side port satisfied by internal/app/browser.Service
@@ -23,6 +24,7 @@ type BrowserPort interface {
 	Click(ctx context.Context, scope appbrowser.TabActionScope, selector string, x, y *float64) (domain.Tab, error)
 	Type(ctx context.Context, scope appbrowser.TabActionScope, selector, text string, clearFirst, submit bool) (domain.Tab, error)
 	Logs(ctx context.Context, scope appbrowser.TabActionScope, limit int) (domain.LogsSnapshot, error)
+	Snapshot(ctx context.Context, scope appbrowser.TabActionScope, selector string, includeHTML bool, maxTextBytes int) (domain.PageSnapshot, error)
 	Screenshot(ctx context.Context, scope appbrowser.TabActionScope, fullPage bool, format string) (domain.ScreenshotResult, error)
 	CloseTab(ctx context.Context, scope appbrowser.TabActionScope) error
 }
@@ -141,8 +143,28 @@ func browserTools() []ToolEntry {
 		},
 		{
 			Spec: mcp.ToolSpec{
+				Name:               mcp.ToolBrowserSnapshot,
+				Description:        "Read visible text, optional HTML, and interactive elements with CSS selectors from an embedded browser tab.",
+				RequiredCapability: mcp.CapBrowserRead,
+				Scope:              mcp.ToolScopeBotSelf,
+				InputSchema: json.RawMessage(`{
+					"type": "object",
+					"required": ["tab_id"],
+					"properties": {
+						"tab_id": {"type": "string"},
+						"selector": {"type": "string", "description": "Optional CSS selector to scope text/DOM extraction."},
+						"include_html": {"type": "boolean", "description": "Include bounded outerHTML (up to 16 KiB). Defaults to false."},
+						"max_chars": {"type": "integer", "minimum": 256, "maximum": 32768, "description": "Maximum text characters to return (default 16384)."}
+					}
+				}`),
+			},
+			PortAvailable: func(p Ports) bool { return p.Browser != nil },
+			Execute:       execBrowserSnapshot,
+		},
+		{
+			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolBrowserScreenshot,
-				Description:        "Capture a screenshot of an embedded browser tab (returns base64 JPEG plus URL and viewport metadata).",
+				Description:        "Capture a visual screenshot of an embedded browser tab (returned as a native MCP image block plus URL and viewport metadata).",
 				RequiredCapability: mcp.CapBrowserRead,
 				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
@@ -310,6 +332,27 @@ func execBrowserLogs(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 	return snap, nil
 }
 
+func execBrowserSnapshot(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		TabID       string `json:"tab_id"`
+		Selector    string `json:"selector"`
+		IncludeHTML bool   `json:"include_html"`
+		MaxChars    int    `json:"max_chars"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	scope := botBrowserScope(lease, args.TabID)
+	if scope.TabID == "" {
+		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
+	}
+	snap, err := ports.Browser.Snapshot(ctx, scope, args.Selector, args.IncludeHTML, args.MaxChars)
+	if err != nil {
+		return nil, mapBrowserToolErr(err)
+	}
+	return snap, nil
+}
+
 func execBrowserScreenshot(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
 	var args struct {
 		TabID    string `json:"tab_id"`
@@ -322,12 +365,32 @@ func execBrowserScreenshot(ctx context.Context, ports Ports, lease mcp.SessionLe
 	if scope.TabID == "" {
 		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
 	}
-	// Use JPEG for MCP responses to stay well within the 256 KiB MaxResponseBytes cap.
 	shot, err := ports.Browser.Screenshot(ctx, scope, args.FullPage, "jpeg")
 	if err != nil {
 		return nil, mapBrowserToolErr(err)
 	}
-	return shot, nil
+	mimeType := shot.MimeType
+	if mimeType == "" {
+		mimeType = "image/jpeg"
+	}
+	return RichResult{
+		Metadata: map[string]any{
+			"tab_id":          shot.TabID,
+			"url":             shot.URL,
+			"title":           shot.Title,
+			"mime_type":       mimeType,
+			"viewport_width":  shot.ViewportWidth,
+			"viewport_height": shot.ViewportHeight,
+			"captured_at":     shot.CapturedAt,
+		},
+		Content: []protocol.ContentItem{
+			{
+				Type:     "image",
+				Data:     shot.DataBase64,
+				MimeType: mimeType,
+			},
+		},
+	}, nil
 }
 
 func execBrowserClose(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {

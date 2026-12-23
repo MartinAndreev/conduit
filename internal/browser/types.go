@@ -163,6 +163,33 @@ type ElementInspection struct {
 	RedactionCount int               `json:"redaction_count,omitempty"`
 }
 
+// InteractiveElement summarizes a visible link, button, or form control on a page
+// with a stable CSS selector so bots can inspect and interact reliably.
+type InteractiveElement struct {
+	Tag         string `json:"tag"`
+	Role        string `json:"role,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Href        string `json:"href,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	InputType   string `json:"input_type,omitempty"`
+	Selector    string `json:"selector"`
+}
+
+// PageSnapshot captures redacted visible text, optional HTML, and interactive
+// elements for an embedded browser tab (used by conduit_browser_snapshot).
+type PageSnapshot struct {
+	TabID          TabID                `json:"tab_id"`
+	URL            string               `json:"url"`
+	Title          string               `json:"title,omitempty"`
+	Text           string               `json:"text"`
+	HTML           string               `json:"html,omitempty"`
+	Truncated      bool                 `json:"truncated,omitempty"`
+	Elements       []InteractiveElement `json:"elements,omitempty"`
+	ViewportWidth  int                  `json:"viewport_width"`
+	ViewportHeight int                  `json:"viewport_height"`
+	CapturedAt     time.Time            `json:"captured_at"`
+}
+
 // Re-export rule constants and helpers so consumers depend on internal/browser.
 const (
 	DefaultViewportWidth  = rules.DefaultViewportWidth

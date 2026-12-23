@@ -399,6 +399,16 @@ func (s *Service) InspectElement(ctx context.Context, scope TabActionScope, x, y
 	return mt.handle.InspectElement(ctx, x, y)
 }
 
+// Snapshot extracts redacted visible page text, optional HTML, and interactive
+// elements with CSS selectors for a tab.
+func (s *Service) Snapshot(ctx context.Context, scope TabActionScope, selector string, includeHTML bool, maxTextBytes int) (domain.PageSnapshot, error) {
+	mt, err := s.resolveTab(scope)
+	if err != nil {
+		return domain.PageSnapshot{}, err
+	}
+	return mt.handle.PageSnapshot(ctx, selector, includeHTML, maxTextBytes)
+}
+
 // Screenshot captures a PNG or JPEG screenshot of the tab.
 func (s *Service) Screenshot(ctx context.Context, scope TabActionScope, fullPage bool, format string) (domain.ScreenshotResult, error) {
 	mt, err := s.resolveTab(scope)

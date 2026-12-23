@@ -130,6 +130,7 @@ const (
 	ToolBrowserType        ToolName = "conduit_browser_type"
 	ToolBrowserLogs        ToolName = "conduit_browser_logs"
 	ToolBrowserScreenshot  ToolName = "conduit_browser_screenshot"
+	ToolBrowserSnapshot    ToolName = "conduit_browser_snapshot"
 	ToolBrowserClose       ToolName = "conduit_browser_close"
 	ToolRenderVisual       ToolName = "conduit_render_visual"
 	// ToolPRMerge is never registered and always hard-denied by DecideMCPCall.

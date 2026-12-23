@@ -977,9 +977,34 @@ func (a *activeLease) CallTool(ctx context.Context, params protocol.CallToolPara
 	if execErr != nil {
 		return a.handleExecutionError(callID, spec, activeIntentID, adapterTurnID, toolName, decision.Kind, params.Arguments, execErr, a.rt.now().Sub(start))
 	}
-	encoded, encErr := tools.EncodeBoundedResponse(val)
+
+	var (
+		structuredVal any = val
+		extraContent  []protocol.ContentItem
+	)
+	switch rich := val.(type) {
+	case tools.RichResult:
+		structuredVal = rich.Metadata
+		extraContent = rich.Content
+	case *tools.RichResult:
+		if rich != nil {
+			structuredVal = rich.Metadata
+			extraContent = rich.Content
+		}
+	}
+
+	encoded, encErr := tools.EncodeBoundedResponse(structuredVal)
 	if encErr != nil {
 		return a.handleExecutionError(callID, spec, activeIntentID, adapterTurnID, toolName, decision.Kind, params.Arguments, encErr, a.rt.now().Sub(start))
+	}
+
+	const maxMediaBytes = 4 * 1024 * 1024
+	mediaTotal := 0
+	for _, item := range extraContent {
+		mediaTotal += len(item.Data) + len(item.Text)
+	}
+	if mediaTotal > maxMediaBytes {
+		return a.handleExecutionError(callID, spec, activeIntentID, adapterTurnID, toolName, decision.Kind, params.Arguments, fmt.Errorf("%w: media content %d bytes exceeds limit %d", domain.ErrResultTooLarge, mediaTotal, maxMediaBytes), a.rt.now().Sub(start))
 	}
 
 	a.recordAudit(auditInput{
@@ -988,9 +1013,12 @@ func (a *activeLease) CallTool(ctx context.Context, params protocol.CallToolPara
 		rawArgs: string(params.Arguments), rawResult: encoded, duration: a.rt.now().Sub(start),
 		eventKind: EventToolCallCompleted,
 	})
+	content := make([]protocol.ContentItem, 0, 1+len(extraContent))
+	content = append(content, protocol.ContentItem{Type: "text", Text: encoded})
+	content = append(content, extraContent...)
 	return protocol.CallToolResult{
-		Content:           []protocol.ContentItem{{Type: "text", Text: encoded}},
-		StructuredContent: val,
+		Content:           content,
+		StructuredContent: structuredVal,
 		IsError:           false,
 	}, nil
 }

@@ -839,6 +839,157 @@ func (t *CDPTab) evalRaw(ctx context.Context, expression string) (json.RawMessag
 	return resp.Result.Value, nil
 }
 
+// PageSnapshot extracts redacted visible page text, optional HTML, and interactive
+// elements (with CSS selectors) from the current document or a target selector.
+func (t *CDPTab) PageSnapshot(ctx context.Context, selector string, includeHTML bool, maxTextBytes int) (domain.PageSnapshot, error) {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return domain.PageSnapshot{}, domain.ErrTabClosed
+	}
+	w, h, u, title := t.width, t.height, t.url, t.title
+	t.mu.Unlock()
+
+	if maxTextBytes <= 0 {
+		maxTextBytes = 16 * 1024
+	}
+	if maxTextBytes > 32*1024 {
+		maxTextBytes = 32 * 1024
+	}
+
+	selJSON, _ := json.Marshal(strings.TrimSpace(selector))
+	expr := fmt.Sprintf(`(() => {
+		const sel = %s;
+		const includeHTML = %v;
+		const maxChars = %d;
+		const root = sel ? document.querySelector(sel) : (document.body || document.documentElement);
+		if (sel && !root) return { not_found: true };
+		const esc = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([!"#$%%&'()*+,./:;<=>?@[\\\]^`+"`"+`{|}~])/g, '\\$1');
+		const buildSel = (el) => {
+			if (!el || el.nodeType !== 1) return '';
+			const tag = el.tagName.toLowerCase();
+			if (el.id) return '#' + esc(el.id);
+			for (const attr of ['data-testid', 'data-test-id', 'aria-label', 'name']) {
+				const v = el.getAttribute(attr);
+				if (v && v.length <= 80) {
+					const cand = tag + '[' + attr + '="' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
+					try { if (document.querySelectorAll(cand).length === 1) return cand; } catch (_) {}
+				}
+			}
+			const parts = [];
+			let cur = el;
+			while (cur && cur.nodeType === 1 && parts.length < 5) {
+				let seg = cur.tagName.toLowerCase();
+				if (cur.id) { parts.unshift('#' + esc(cur.id)); break; }
+				const parent = cur.parentElement;
+				if (parent) {
+					const siblings = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+					if (siblings.length > 1) seg += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
+				}
+				parts.unshift(seg);
+				cur = parent;
+			}
+			return parts.join(' > ');
+		};
+		const rawText = root ? String(root.innerText || root.textContent || '') : '';
+		const cleanText = rawText.replace(/\n{3,}/g, '\n\n').trim();
+		const truncated = cleanText.length > maxChars;
+		const text = truncated ? cleanText.slice(0, maxChars) : cleanText;
+		let html = '';
+		if (includeHTML && root) {
+			const rawHTML = String(root.outerHTML || '');
+			html = rawHTML.length > 16384 ? rawHTML.slice(0, 16384) : rawHTML;
+		}
+		const elements = [];
+		if (root) {
+			const nodes = root.querySelectorAll('a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"]');
+			for (const el of nodes) {
+				if (elements.length >= 60) break;
+				const rect = el.getBoundingClientRect();
+				if (rect.width === 0 && rect.height === 0) continue;
+				const label = String(el.innerText || el.getAttribute('aria-label') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+				const href = el.tagName === 'A' ? String(el.href || '').slice(0, 240) : '';
+				elements.push({
+					tag: el.tagName.toLowerCase(),
+					role: String(el.getAttribute('role') || ''),
+					text: label,
+					href,
+					placeholder: String(el.getAttribute('placeholder') || '').slice(0, 80),
+					input_type: el.tagName === 'INPUT' ? String(el.getAttribute('type') || 'text') : '',
+					selector: buildSel(el),
+				});
+			}
+		}
+		return {
+			url: String(location.href || ''),
+			title: String(document.title || ''),
+			text,
+			html,
+			truncated,
+			elements,
+		};
+	})()`, string(selJSON), includeHTML, maxTextBytes)
+
+	raw, err := t.evalRaw(ctx, expr)
+	if err != nil {
+		return domain.PageSnapshot{}, err
+	}
+	var parsed struct {
+		NotFound  bool                        `json:"not_found"`
+		URL       string                      `json:"url"`
+		Title     string                      `json:"title"`
+		Text      string                      `json:"text"`
+		HTML      string                      `json:"html"`
+		Truncated bool                        `json:"truncated"`
+		Elements  []domain.InteractiveElement `json:"elements"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return domain.PageSnapshot{}, err
+	}
+	if parsed.NotFound {
+		return domain.PageSnapshot{}, fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
+	}
+
+	pageURL := parsed.URL
+	if strings.TrimSpace(pageURL) == "" {
+		pageURL = u
+	}
+	cleanURL, _ := rules.RedactURL(pageURL, t.redactor)
+	pageTitle := parsed.Title
+	if strings.TrimSpace(pageTitle) == "" {
+		pageTitle = title
+	}
+	cleanText := parsed.Text
+	cleanHTML := parsed.HTML
+	if t.redactor != nil {
+		cleanText = t.redactor.Redact(cleanText).Text
+		if cleanHTML != "" {
+			cleanHTML = t.redactor.Redact(cleanHTML).Text
+		}
+		for i := range parsed.Elements {
+			if parsed.Elements[i].Href != "" {
+				parsed.Elements[i].Href, _ = rules.RedactURL(parsed.Elements[i].Href, t.redactor)
+			}
+			if parsed.Elements[i].Text != "" {
+				parsed.Elements[i].Text = t.redactor.Redact(parsed.Elements[i].Text).Text
+			}
+		}
+	}
+
+	return domain.PageSnapshot{
+		TabID:          t.tabID,
+		URL:            cleanURL,
+		Title:          pageTitle,
+		Text:           cleanText,
+		HTML:           cleanHTML,
+		Truncated:      parsed.Truncated,
+		Elements:       parsed.Elements,
+		ViewportWidth:  w,
+		ViewportHeight: h,
+		CapturedAt:     time.Now().UTC(),
+	}, nil
+}
+
 // Screenshot captures a PNG (default) or JPEG screenshot of the tab viewport (or full page).
 func (t *CDPTab) Screenshot(ctx context.Context, fullPage bool, format string) (domain.ScreenshotResult, error) {
 	t.mu.Lock()

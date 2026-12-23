@@ -112,6 +112,7 @@ const (
 	ToolBrowserType        = rules.ToolBrowserType
 	ToolBrowserLogs        = rules.ToolBrowserLogs
 	ToolBrowserScreenshot  = rules.ToolBrowserScreenshot
+	ToolBrowserSnapshot    = rules.ToolBrowserSnapshot
 	ToolBrowserClose       = rules.ToolBrowserClose
 	ToolRenderVisual       = rules.ToolRenderVisual
 	ToolPRMerge            = rules.ToolPRMerge
