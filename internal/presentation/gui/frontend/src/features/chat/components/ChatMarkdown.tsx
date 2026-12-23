@@ -1,4 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { Children, isValidElement, useMemo, useState, type ReactNode } from 'react';
+import Markdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
 import type { DaemonTransport } from '@/shared/api/http';
 import { openExternalURL } from '@/shared/lib/openExternal';
@@ -38,297 +40,163 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()]+|(?:^|(?<=\s))@[a-zA-Z0-9_-]+)/g;
+const MENTION_RE = /((?:^|(?<=\s))@[a-zA-Z0-9_-]+)/g;
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  let lastIndex = 0;
-  let idx = 0;
-
-  for (const match of text.matchAll(INLINE_TOKEN_RE)) {
-    const start = match.index ?? 0;
-    const token = match[0];
-    if (start > lastIndex) {
-      nodes.push(text.slice(lastIndex, start));
-    }
-
-    const key = `${keyPrefix}-${idx++}`;
-    if (token.startsWith('`') && token.endsWith('`')) {
-      nodes.push(
-        <code
-          key={key}
-          className="rounded bg-background/80 border border-border/60 px-1 py-0.5 font-mono text-violet-200"
-          style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}
-        >
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      nodes.push(
-        <strong key={key} className="font-semibold text-foreground">
-          {renderInline(token.slice(2, -2), `${key}-b`)}
-        </strong>,
-      );
-    } else if (token.startsWith('~~') && token.endsWith('~~')) {
-      nodes.push(
-        <del key={key} className="line-through text-muted-foreground">
-          {token.slice(2, -2)}
-        </del>,
-      );
-    } else if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
-      nodes.push(
-        <em key={key} className="italic">
-          {token.slice(1, -1)}
-        </em>,
-      );
-    } else if (token.startsWith('[')) {
-      const m = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token);
-      if (m) {
-        const [, label, href] = m;
-        nodes.push(
-          <a
-            key={key}
-            href={href}
-            onClick={(e) => {
-              e.preventDefault();
-              void openExternalURL(href);
-            }}
-            className="text-violet-300 underline decoration-violet-400/50 underline-offset-2 hover:text-violet-200"
-          >
-            {label}
-          </a>,
-        );
-      } else {
-        nodes.push(token);
-      }
-    } else if (token.startsWith('http://') || token.startsWith('https://')) {
-      const cleaned = token.replace(/[.,;:!?]+$/, '');
-      const trailing = token.slice(cleaned.length);
-      nodes.push(
-        <a
-          key={key}
-          href={cleaned}
-          onClick={(e) => {
-            e.preventDefault();
-            void openExternalURL(cleaned);
-          }}
-          className="text-violet-300 underline decoration-violet-400/50 underline-offset-2 hover:text-violet-200 break-all"
-        >
-          {cleaned}
-        </a>,
-      );
-      if (trailing) nodes.push(trailing);
-    } else if (token.startsWith('@')) {
-      nodes.push(
+function highlightMentions(nodes: ReactNode): ReactNode {
+  return Children.map(nodes, (child, idx) => {
+    if (typeof child !== 'string') return child;
+    if (!child.includes('@')) return child;
+    const parts = child.split(MENTION_RE);
+    if (parts.length === 1) return child;
+    return parts.map((part, pIdx) =>
+      part.startsWith('@') && /^@[a-zA-Z0-9_-]+$/.test(part) ? (
         <span
-          key={key}
+          key={`m-${idx}-${pIdx}`}
           className="rounded bg-primary/20 px-1 py-0.5 font-mono font-medium text-violet-200"
           style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}
         >
-          {token}
-        </span>,
-      );
-    } else {
-      nodes.push(token);
-    }
-    lastIndex = start + token.length;
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-  return nodes;
+          {part}
+        </span>
+      ) : (
+        part
+      ),
+    );
+  });
 }
 
-type TableAlign = 'left' | 'center' | 'right';
-
-type Block =
-  | { kind: 'code'; lang: string; code: string }
-  | { kind: 'visual'; id: string; title: string }
-  | { kind: 'table'; headers: string[]; aligns: TableAlign[]; rows: string[][] }
-  | { kind: 'heading'; level: number; text: string }
-  | { kind: 'quote'; lines: string[] }
-  | { kind: 'ul'; items: string[] }
-  | { kind: 'ol'; items: string[] }
-  | { kind: 'hr' }
-  | { kind: 'paragraph'; lines: string[] };
-
-function splitTableRow(line: string): string[] {
-  let trimmed = line.trim();
-  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
-  const cells: string[] = [];
-  let current = '';
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
-      current += '|';
-      i++;
-    } else if (trimmed[i] === '|') {
-      cells.push(current.trim());
-      current = '';
-    } else {
-      current += trimmed[i];
-    }
+function safeUrlTransform(url: string): string {
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
+    return trimmed;
   }
-  cells.push(current.trim());
-  return cells;
+  return '';
 }
 
-function parseTableSeparator(line: string): TableAlign[] | null {
-  const trimmed = line.trim();
-  if (!trimmed.includes('|') || !trimmed.includes('-')) return null;
-  const cells = splitTableRow(trimmed);
-  if (cells.length === 0) return null;
-  const aligns: TableAlign[] = [];
-  for (const cell of cells) {
-    if (!/^:?-{3,}:?$/.test(cell)) return null;
-    if (cell.startsWith(':') && cell.endsWith(':')) aligns.push('center');
-    else if (cell.endsWith(':')) aligns.push('right');
-    else aligns.push('left');
-  }
-  return aligns;
-}
+type Segment =
+  | { kind: 'markdown'; text: string }
+  | { kind: 'visual'; id: string; title: string };
 
-function isTableStart(lines: string[], idx: number): boolean {
-  if (idx + 1 >= lines.length) return false;
-  if (!lines[idx].includes('|')) return false;
-  const aligns = parseTableSeparator(lines[idx + 1]);
-  if (!aligns) return false;
-  const headers = splitTableRow(lines[idx]);
-  return headers.length > 0 && headers.length === aligns.length;
-}
-
-function parseBlocks(markdown: string): Block[] {
+function splitVisualSegments(markdown: string): Segment[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const blocks: Block[] = [];
+  const segments: Segment[] = [];
+  let buffer: string[] = [];
+  let inFence = false;
   let visualCount = 0;
-  let i = 0;
 
-  while (i < lines.length) {
-    const line = lines[i];
+  const flush = () => {
+    const joined = buffer.join('\n').trim();
+    if (joined) {
+      segments.push({ kind: 'markdown', text: joined });
+    }
+    buffer = [];
+  };
 
-    // Blank line
-    if (line.trim() === '') {
-      i++;
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) {
+      inFence = !inFence;
+      buffer.push(line);
       continue;
     }
-
-    // Fenced code block
-    const fence = /^```([a-zA-Z0-9_+-]*)\s*$/.exec(line.trim());
-    if (fence) {
-      const lang = fence[1] || '';
-      const codeLines: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) {
-        codeLines.push(lines[i]);
-        i++;
-      }
-      if (i < lines.length) i++;
-      blocks.push({ kind: 'code', lang, code: codeLines.join('\n') });
-      continue;
-    }
-
-    // Standalone inline visual directive (capped per message)
-    if (visualCount < MAX_VISUALS_PER_MESSAGE) {
+    if (!inFence && visualCount < MAX_VISUALS_PER_MESSAGE) {
       const directive = parseVisualDirectiveLine(line);
       if (directive) {
+        flush();
         visualCount++;
-        blocks.push({ kind: 'visual', id: directive.id, title: directive.title });
-        i++;
+        segments.push({ kind: 'visual', id: directive.id, title: directive.title });
         continue;
       }
     }
-
-    // GFM Markdown pipe table
-    if (isTableStart(lines, i)) {
-      const headers = splitTableRow(lines[i]);
-      const aligns = parseTableSeparator(lines[i + 1]) ?? headers.map(() => 'left' as const);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].trim() !== '' && lines[i].includes('|')) {
-        const rowCells = splitTableRow(lines[i]);
-        // Normalize row cell count to header count.
-        const padded = headers.map((_, cIdx) => rowCells[cIdx] ?? '');
-        rows.push(padded);
-        i++;
-      }
-      blocks.push({ kind: 'table', headers, aligns, rows });
-      continue;
-    }
-
-    // Horizontal rule
-    if (/^(?:---|\*\*\*|___)\s*$/.test(line.trim())) {
-      blocks.push({ kind: 'hr' });
-      i++;
-      continue;
-    }
-
-    // Heading
-    const heading = /^(#{1,4})\s+(.+)$/.exec(line);
-    if (heading) {
-      blocks.push({ kind: 'heading', level: heading[1].length, text: heading[2].trim() });
-      i++;
-      continue;
-    }
-
-    // Blockquote
-    if (/^\s*>\s?/.test(line)) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
-        i++;
-      }
-      blocks.push({ kind: 'quote', lines: quoteLines });
-      continue;
-    }
-
-    // Unordered list
-    if (/^\s*[-*•]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*•]\s+/, ''));
-        i++;
-      }
-      blocks.push({ kind: 'ul', items });
-      continue;
-    }
-
-    // Ordered list
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
-        i++;
-      }
-      blocks.push({ kind: 'ol', items });
-      continue;
-    }
-
-    // Paragraph (stop on next blank line or structural block)
-    const paraLines: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() !== '' &&
-      !/^```/.test(lines[i].trim()) &&
-      !/^(#{1,4})\s+/.test(lines[i]) &&
-      !/^\s*>\s?/.test(lines[i]) &&
-      !/^\s*[-*•]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i]) &&
-      !/^(?:---|\*\*\*|___)\s*$/.test(lines[i].trim()) &&
-      !isTableStart(lines, i) &&
-      !(visualCount < MAX_VISUALS_PER_MESSAGE && parseVisualDirectiveLine(lines[i]))
-    ) {
-      paraLines.push(lines[i]);
-      i++;
-    }
-    if (paraLines.length > 0) {
-      blocks.push({ kind: 'paragraph', lines: paraLines });
-    }
+    buffer.push(line);
   }
-
-  return blocks;
+  flush();
+  return segments;
 }
+
+const markdownComponents: Components = {
+  h1: ({ children }) => <h1 className="text-[1.12em] font-bold text-foreground pt-1">{highlightMentions(children)}</h1>,
+  h2: ({ children }) => <h2 className="text-[1.06em] font-semibold text-foreground pt-1">{highlightMentions(children)}</h2>,
+  h3: ({ children }) => <h3 className="text-[1em] font-semibold text-foreground/95 pt-0.5">{highlightMentions(children)}</h3>,
+  h4: ({ children }) => <h4 className="text-[0.96em] font-semibold text-foreground/90">{highlightMentions(children)}</h4>,
+  p: ({ children }) => <p className="whitespace-pre-wrap">{highlightMentions(children)}</p>,
+  strong: ({ children }) => <strong className="font-semibold text-foreground">{highlightMentions(children)}</strong>,
+  em: ({ children }) => <em className="italic">{highlightMentions(children)}</em>,
+  del: ({ children }) => <del className="line-through text-muted-foreground">{children}</del>,
+  hr: () => <hr className="border-border/60 my-2" />,
+  blockquote: ({ children }) => (
+    <blockquote className="border-l-2 border-primary/55 bg-background/40 pl-3 pr-2 py-1.5 rounded-r-md text-foreground/85 space-y-1">
+      {children}
+    </blockquote>
+  ),
+  ul: ({ children }) => <ul className="list-disc pl-5 space-y-1">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1">{children}</ol>,
+  li: ({ children }) => <li className="leading-relaxed">{highlightMentions(children)}</li>,
+  input: ({ type, checked }) =>
+    type === 'checkbox' ? (
+      <input
+        type="checkbox"
+        checked={Boolean(checked)}
+        readOnly
+        className="mr-1.5 align-middle accent-violet-500"
+      />
+    ) : null,
+  a: ({ href, children }) => {
+    const target = href ?? '';
+    if (!target) return <span>{children}</span>;
+    return (
+      <a
+        href={target}
+        onClick={(e) => {
+          e.preventDefault();
+          void openExternalURL(target);
+        }}
+        className="text-violet-300 underline decoration-violet-400/50 underline-offset-2 hover:text-violet-200 break-words"
+      >
+        {children}
+      </a>
+    );
+  },
+  pre: ({ children }) => {
+    if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+      const className = children.props.className ?? '';
+      const langMatch = /language-([a-zA-Z0-9_+-]+)/.exec(className);
+      const rawCode = String(children.props.children ?? '').replace(/\n$/, '');
+      return <CodeBlock lang={langMatch?.[1] ?? ''} code={rawCode} />;
+    }
+    return <CodeBlock lang="" code={String(children ?? '')} />;
+  },
+  code: ({ className, children }) => {
+    // Fenced code blocks are rendered by the `pre` component above; inline code lands here.
+    if (className && /language-/.test(className)) {
+      return <code className={className}>{children}</code>;
+    }
+    return (
+      <code
+        className="rounded bg-background/80 border border-border/60 px-1 py-0.5 font-mono text-violet-200"
+        style={{ fontSize: 'var(--conduit-code-font-size, 12.5px)' }}
+      >
+        {children}
+      </code>
+    );
+  },
+  table: ({ children }) => (
+    <div className="my-2 overflow-x-auto rounded-lg border border-border/80 bg-background/55">
+      <table className="w-full border-collapse text-left">{children}</table>
+    </div>
+  ),
+  thead: ({ children }) => <thead className="border-b border-border/80 bg-panel/80">{children}</thead>,
+  tbody: ({ children }) => <tbody className="divide-y divide-border/60">{children}</tbody>,
+  tr: ({ children }) => <tr className="hover:bg-accent/25 transition-colors">{children}</tr>,
+  th: ({ style, children }) => (
+    <th className="px-3 py-2 font-semibold text-foreground/95 whitespace-nowrap" style={style}>
+      {highlightMentions(children)}
+    </th>
+  ),
+  td: ({ style, children }) => (
+    <td className="px-3 py-2 align-top text-foreground/90" style={style}>
+      {highlightMentions(children)}
+    </td>
+  ),
+};
 
 export function ChatMarkdown({
   content,
@@ -337,131 +205,33 @@ export function ChatMarkdown({
   content: string;
   transport?: DaemonTransport | null;
 }) {
-  const blocks = parseBlocks(content);
-  if (blocks.length === 0) return null;
+  const segments = useMemo(() => splitVisualSegments(content), [content]);
+  if (segments.length === 0) return null;
 
   return (
     <div
       className="space-y-2 leading-relaxed break-words"
       style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
     >
-      {blocks.map((block, bIdx) => {
-        const key = `b-${bIdx}`;
-        switch (block.kind) {
-          case 'code':
-            return <CodeBlock key={key} lang={block.lang} code={block.code} />;
-          case 'visual':
-            return (
-              <InlineVisualCard
-                key={`${key}-${block.id}`}
-                visualId={block.id}
-                fallbackTitle={block.title}
-                transport={transport}
-              />
-            );
-          case 'table':
-            return (
-              <div
-                key={key}
-                className="my-2 overflow-x-auto rounded-lg border border-border/80 bg-background/55"
-              >
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-border/80 bg-panel/80">
-                      {block.headers.map((header, hIdx) => {
-                        const align = block.aligns[hIdx] ?? 'left';
-                        return (
-                          <th
-                            key={`${key}-th-${hIdx}`}
-                            className="px-3 py-2 font-semibold text-foreground/95 whitespace-nowrap"
-                            style={{ textAlign: align }}
-                          >
-                            {renderInline(header, `${key}-th-${hIdx}`)}
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60">
-                    {block.rows.map((row, rIdx) => (
-                      <tr key={`${key}-tr-${rIdx}`} className="hover:bg-accent/25 transition-colors">
-                        {row.map((cell, cIdx) => {
-                          const align = block.aligns[cIdx] ?? 'left';
-                          return (
-                            <td
-                              key={`${key}-td-${rIdx}-${cIdx}`}
-                              className="px-3 py-2 align-top text-foreground/90"
-                              style={{ textAlign: align }}
-                            >
-                              {renderInline(cell, `${key}-td-${rIdx}-${cIdx}`)}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          case 'hr':
-            return <hr key={key} className="border-border/60 my-2" />;
-          case 'heading': {
-            const cls =
-              block.level === 1
-                ? 'text-sm font-bold text-foreground pt-1'
-                : block.level === 2
-                  ? 'text-[13px] font-semibold text-foreground pt-1'
-                  : 'text-[12.5px] font-semibold text-foreground/95';
-            return (
-              <div key={key} className={cls}>
-                {renderInline(block.text, key)}
-              </div>
-            );
-          }
-          case 'quote':
-            return (
-              <blockquote
-                key={key}
-                className="border-l-2 border-primary/55 bg-background/40 pl-3 pr-2 py-1.5 rounded-r-md text-foreground/85 space-y-1"
-              >
-                {block.lines.map((ql, qIdx) =>
-                  ql.trim() === '' ? (
-                    <div key={`${key}-q-${qIdx}`} className="h-1" />
-                  ) : (
-                    <p key={`${key}-q-${qIdx}`}>{renderInline(ql, `${key}-q-${qIdx}`)}</p>
-                  ),
-                )}
-              </blockquote>
-            );
-          case 'ul':
-            return (
-              <ul key={key} className="list-disc pl-5 space-y-1">
-                {block.items.map((item, iIdx) => (
-                  <li key={`${key}-li-${iIdx}`}>{renderInline(item, `${key}-li-${iIdx}`)}</li>
-                ))}
-              </ul>
-            );
-          case 'ol':
-            return (
-              <ol key={key} className="list-decimal pl-5 space-y-1">
-                {block.items.map((item, iIdx) => (
-                  <li key={`${key}-oli-${iIdx}`}>{renderInline(item, `${key}-oli-${iIdx}`)}</li>
-                ))}
-              </ol>
-            );
-          case 'paragraph':
-            return (
-              <p key={key} className="whitespace-pre-wrap">
-                {block.lines.map((pl, pIdx) => (
-                  <span key={`${key}-p-${pIdx}`}>
-                    {pIdx > 0 && '\n'}
-                    {renderInline(pl, `${key}-p-${pIdx}`)}
-                  </span>
-                ))}
-              </p>
-            );
-        }
-      })}
+      {segments.map((seg, idx) =>
+        seg.kind === 'visual' ? (
+          <InlineVisualCard
+            key={`v-${idx}-${seg.id}`}
+            visualId={seg.id}
+            fallbackTitle={seg.title}
+            transport={transport}
+          />
+        ) : (
+          <Markdown
+            key={`md-${idx}`}
+            remarkPlugins={[remarkGfm]}
+            components={markdownComponents}
+            urlTransform={safeUrlTransform}
+          >
+            {seg.text}
+          </Markdown>
+        ),
+      )}
     </div>
   );
 }
