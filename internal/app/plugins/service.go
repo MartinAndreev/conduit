@@ -63,11 +63,12 @@ type Service struct {
 	autoRestart    bool
 	now            func() time.Time
 
-	mu        sync.Mutex
-	plugins   map[string]*managedPlugin
-	persisted map[string]persistedPluginState
-	warnings  []string
-	closing   bool
+	mu              sync.Mutex
+	plugins         map[string]*managedPlugin
+	builtinGitHosts map[string]domain.GitHostProvider
+	persisted       map[string]persistedPluginState
+	warnings        []string
+	closing         bool
 }
 
 // NewService constructs the plugin platform service, loads persisted
@@ -89,8 +90,9 @@ func NewService(cfg Config) *Service {
 		publishLive:    cfg.PublishLive,
 		autoRestart:    cfg.AutoRestart,
 		now:            nowFn,
-		plugins:        make(map[string]*managedPlugin),
-		persisted:      make(map[string]persistedPluginState),
+		plugins:         make(map[string]*managedPlugin),
+		builtinGitHosts: make(map[string]domain.GitHostProvider),
+		persisted:       make(map[string]persistedPluginState),
 	}
 	s.loadPersistedState()
 	_, _ = s.Reload(context.Background(), "")
@@ -464,11 +466,57 @@ func (s *Service) PMProvider(pluginID string) (domain.PMProvider, error) {
 	return pluginsinfra.NewRPCProvider(host), nil
 }
 
-// GitHostProvider returns a typed GitHostProvider bound to pluginID's isolated process host.
+// RegisterBuiltinGitHost binds an official in-process GitHostProvider
+// implementation (e.g. conduit.github or conduit.gitlab) so callers of
+// GitHostProvider receive a live provider rather than an unstarted RPC stub.
+func (s *Service) RegisterBuiltinGitHost(pluginID string, provider domain.GitHostProvider) {
+	if pluginID == "" || provider == nil {
+		return
+	}
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.builtinGitHosts[pluginID] = provider
+		return nil
+	})
+}
+
+// GitHostProvider returns a typed GitHostProvider bound to either a registered
+// official built-in provider or pluginID's isolated process host.
 func (s *Service) GitHostProvider(pluginID string) (domain.GitHostProvider, error) {
-	host, err := s.hostForCapability(pluginID, domain.CapabilityGitHost)
+	var builtin domain.GitHostProvider
+	var host *pluginsinfra.ProcessHost
+	err := lockscope.WithMutexLock(&s.mu, func() error {
+		mp, ok := s.plugins[pluginID]
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrPluginNotFound, pluginID)
+		}
+		if mp.discovered.Manifest.Backend == nil {
+			return fmt.Errorf("plugin %s does not declare a backend layer", pluginID)
+		}
+		hasCap := false
+		for _, capName := range mp.discovered.Manifest.Backend.Capabilities {
+			if capName == domain.CapabilityGitHost {
+				hasCap = true
+				break
+			}
+		}
+		if !hasCap {
+			return fmt.Errorf("plugin %s does not declare capability %s", pluginID, domain.CapabilityGitHost)
+		}
+		if !mp.enabled {
+			return fmt.Errorf("plugin %s is disabled", pluginID)
+		}
+		if p, ok := s.builtinGitHosts[pluginID]; ok && !mp.host.HasOutOfProcessRuntime() {
+			builtin = p
+			return nil
+		}
+		host = mp.host
+		return nil
+	})
 	if err != nil {
 		return nil, err
+	}
+	if builtin != nil {
+		return builtin, nil
 	}
 	return pluginsinfra.NewRPCProvider(host), nil
 }

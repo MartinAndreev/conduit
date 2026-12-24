@@ -7,6 +7,8 @@ export const daemonKeys = {
   projectThreads: (projectId: string) => [...daemonKeys.all, 'threads', projectId] as const,
   projectWorktrees: (projectId: string) => [...daemonKeys.all, 'worktrees', projectId] as const,
   projectPRs: (projectId: string) => [...daemonKeys.all, 'prs', projectId] as const,
+  prMonitor: (projectId: string, threadId?: string, worktreeId?: string) =>
+    [...daemonKeys.all, 'pr-monitor', projectId, threadId ?? '', worktreeId ?? ''] as const,
   bots: () => [...daemonKeys.all, 'bots'] as const,
   groups: () => [...daemonKeys.all, 'groups'] as const,
   skills: () => [...daemonKeys.all, 'skills'] as const,

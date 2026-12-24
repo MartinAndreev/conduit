@@ -99,6 +99,7 @@ type PullRequest struct {
 	State          string     `json:"state"`
 	Draft          bool       `json:"draft"`
 	HeadBranch     string     `json:"head_branch"`
+	HeadSHA        string     `json:"head_sha,omitempty"`
 	BaseBranch     string     `json:"base_branch"`
 	Author         string     `json:"author,omitempty"`
 	URL            string     `json:"url,omitempty"`
@@ -110,13 +111,15 @@ type PullRequest struct {
 
 // ReviewComment is a normalized PR/MR review discussion comment.
 type ReviewComment struct {
-	ID        string    `json:"id"`
-	Author    string    `json:"author"`
-	Path      string    `json:"path,omitempty"`
-	Line      int       `json:"line,omitempty"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
-	URL       string    `json:"url,omitempty"`
+	ID           string    `json:"id"`
+	DiscussionID string    `json:"discussion_id,omitempty"`
+	Author       string    `json:"author"`
+	Path         string    `json:"path,omitempty"`
+	Line         int       `json:"line,omitempty"`
+	Body         string    `json:"body"`
+	Resolved     bool      `json:"resolved,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	URL          string    `json:"url,omitempty"`
 }
 
 // CICheck describes an individual CI pipeline job or check run.
@@ -133,10 +136,12 @@ type CIStatus struct {
 	Repo    string    `json:"repo"`
 	Ref     string    `json:"ref"`
 	Overall string    `json:"overall"`
+	Partial bool      `json:"partial,omitempty"`
+	Warning string    `json:"warning,omitempty"`
 	Checks  []CICheck `json:"checks,omitempty"`
 }
 
-// CreatePullRequestRequest creates or updates a PR/MR from an active thread.
+// CreatePullRequestRequest creates a PR/MR from an active thread.
 type CreatePullRequestRequest struct {
 	Repo       string `json:"repo"`
 	Title      string `json:"title"`
@@ -146,11 +151,31 @@ type CreatePullRequestRequest struct {
 	Draft      bool   `json:"draft"`
 }
 
+// UpdatePullRequestRequest updates metadata on an existing PR/MR.
+// Body uses a pointer so an explicit empty string clears the remote description
+// while nil leaves it untouched.
+type UpdatePullRequestRequest struct {
+	Repo       string  `json:"repo"`
+	Number     int     `json:"number"`
+	Title      string  `json:"title,omitempty"`
+	Body       *string `json:"body,omitempty"`
+	BaseBranch string  `json:"base_branch,omitempty"`
+	State      string  `json:"state,omitempty"`
+	Draft      *bool   `json:"draft,omitempty"`
+}
+
+// PullRequestUpdater is an optional capability interface implemented by
+// GitHostProvider adapters that support updating an existing PR/MR in place.
+type PullRequestUpdater interface {
+	UpdatePullRequest(ctx context.Context, req UpdatePullRequestRequest) (PullRequest, error)
+}
+
 // MergePullRequestRequest carries explicit actor attribution so the daemon
 // can enforce Spec 020's human-only Merge invariant before touching the remote host.
 type MergePullRequestRequest struct {
 	Repo        string    `json:"repo"`
 	Number      int       `json:"number"`
+	HeadSHA     string    `json:"head_sha,omitempty"`
 	Method      string    `json:"method,omitempty"` // merge | squash | rebase
 	Actor       ActorType `json:"actor"`
 	ActorID     string    `json:"actor_id,omitempty"`

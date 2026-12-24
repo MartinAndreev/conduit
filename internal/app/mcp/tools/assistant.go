@@ -191,7 +191,9 @@ func externalApprovalTools() []ToolEntry {
 					"type":"object",
 					"properties":{
 						"provider":{"type":"string","enum":["github","gitlab"]},
+						"repo":{"type":"string"},
 						"pr_id":{"type":"string"},
+						"comment_id":{"type":"string"},
 						"body":{"type":"string"},
 						"rationale":{"type":"string"},
 						"project_id":{"type":"string"},
@@ -492,7 +494,9 @@ func handleCancelDeferredTask(ctx context.Context, ports Ports, lease mcp.Sessio
 func validatePRCommentArgs(raw json.RawMessage) (json.RawMessage, string, error) {
 	var args struct {
 		Provider  string `json:"provider,omitempty"`
+		Repo      string `json:"repo,omitempty"`
 		PRID      string `json:"pr_id"`
+		CommentID string `json:"comment_id,omitempty"`
 		Body      string `json:"body"`
 		Rationale string `json:"rationale,omitempty"`
 		ProjectID string `json:"project_id,omitempty"`
@@ -507,11 +511,18 @@ func validatePRCommentArgs(raw json.RawMessage) (json.RawMessage, string, error)
 	if p := strings.TrimSpace(args.Provider); p != "" && p != "github" && p != "gitlab" {
 		return nil, "", &ToolError{Code: "invalid_arguments", Message: "provider must be github or gitlab"}
 	}
-	clean, err := json.Marshal(map[string]any{
+	canonical := map[string]any{
 		"provider": strings.TrimSpace(args.Provider),
 		"pr_id":    strings.TrimSpace(args.PRID),
 		"body":     strings.TrimSpace(args.Body),
-	})
+	}
+	if repo := strings.TrimSpace(args.Repo); repo != "" {
+		canonical["repo"] = repo
+	}
+	if cid := strings.TrimSpace(args.CommentID); cid != "" {
+		canonical["comment_id"] = cid
+	}
+	clean, err := json.Marshal(canonical)
 	return clean, strings.TrimSpace(args.Rationale), err
 }
 

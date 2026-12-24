@@ -27,8 +27,13 @@ export class DaemonTransport {
     this.authToken = cfg.auth_token;
   }
 
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = {};
+  async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>,
+  ): Promise<T> {
+    const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
     if (this.authToken) {
       headers['Authorization'] = `Bearer ${this.authToken}`;
     }

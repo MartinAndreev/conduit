@@ -3,6 +3,7 @@ import type {
   CrossLinkDTO,
   HandoverDTO,
   NoteDTO,
+  PRMonitorViewDTO,
   ProjectMemoryItemDTO,
   PullRequestDTO,
   TodoDTO,
@@ -45,6 +46,16 @@ export function createInspectorQueries(transport: DaemonTransport) {
       return transport.request<{ pull_requests: PullRequestDTO[] }>(
         'GET',
         `/api/v1/projects/${encodeURIComponent(projectId)}/pull-requests${q}`,
+      );
+    },
+    getPRMonitor: (projectId: string, threadId?: string, worktreeId?: string) => {
+      const params = new URLSearchParams();
+      if (threadId) params.set('thread_id', threadId);
+      if (worktreeId) params.set('worktree_id', worktreeId);
+      const q = params.toString() ? `?${params}` : '';
+      return transport.request<PRMonitorViewDTO>(
+        'GET',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/pr-monitor${q}`,
       );
     },
     listVerifications: (projectId: string, threadId: string) =>
