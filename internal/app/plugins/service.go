@@ -66,6 +66,7 @@ type Service struct {
 	mu              sync.Mutex
 	plugins         map[string]*managedPlugin
 	builtinGitHosts map[string]domain.GitHostProvider
+	builtinPMs      map[string]domain.PMProvider
 	persisted       map[string]persistedPluginState
 	warnings        []string
 	closing         bool
@@ -92,6 +93,7 @@ func NewService(cfg Config) *Service {
 		now:            nowFn,
 		plugins:         make(map[string]*managedPlugin),
 		builtinGitHosts: make(map[string]domain.GitHostProvider),
+		builtinPMs:      make(map[string]domain.PMProvider),
 		persisted:       make(map[string]persistedPluginState),
 	}
 	s.loadPersistedState()
@@ -457,11 +459,57 @@ func (s *Service) HealthCheck(ctx context.Context, pluginID string) (domain.Runt
 	return s.Get(pluginID)
 }
 
-// PMProvider returns a typed PMProvider bound to pluginID's isolated process host.
+// RegisterBuiltinPM binds an official built-in PMProvider implementation
+// (e.g. conduit.linear, conduit.speckit, conduit.jira, conduit.clickup) so
+// callers of PMProvider receive a live provider rather than an unstarted RPC stub.
+func (s *Service) RegisterBuiltinPM(pluginID string, provider domain.PMProvider) {
+	if pluginID == "" || provider == nil {
+		return
+	}
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.builtinPMs[pluginID] = provider
+		return nil
+	})
+}
+
+// PMProvider returns a typed PMProvider bound to either a registered official
+// built-in provider or pluginID's isolated process host.
 func (s *Service) PMProvider(pluginID string) (domain.PMProvider, error) {
-	host, err := s.hostForCapability(pluginID, domain.CapabilityPM)
+	var builtin domain.PMProvider
+	var host *pluginsinfra.ProcessHost
+	err := lockscope.WithMutexLock(&s.mu, func() error {
+		mp, ok := s.plugins[pluginID]
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrPluginNotFound, pluginID)
+		}
+		if mp.discovered.Manifest.Backend == nil {
+			return fmt.Errorf("plugin %s does not declare a backend layer", pluginID)
+		}
+		hasCap := false
+		for _, capName := range mp.discovered.Manifest.Backend.Capabilities {
+			if capName == domain.CapabilityPM {
+				hasCap = true
+				break
+			}
+		}
+		if !hasCap {
+			return fmt.Errorf("plugin %s does not declare capability %s", pluginID, domain.CapabilityPM)
+		}
+		if !mp.enabled {
+			return fmt.Errorf("plugin %s is disabled", pluginID)
+		}
+		if p, ok := s.builtinPMs[pluginID]; ok && !mp.host.HasOutOfProcessRuntime() {
+			builtin = p
+			return nil
+		}
+		host = mp.host
+		return nil
+	})
 	if err != nil {
 		return nil, err
+	}
+	if builtin != nil {
+		return builtin, nil
 	}
 	return pluginsinfra.NewRPCProvider(host), nil
 }

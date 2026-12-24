@@ -79,4 +79,23 @@ describe('TasksIntegrationsView (CON-16 Kanban Board)', () => {
       }),
     );
   });
+
+  it('exposes Spec Kit and ClickUp provider tabs and opens StoryViewerDrawer on card click', () => {
+    renderWithProviders(
+      <TasksIntegrationsView
+        tasks={mockExternalTasks}
+        bots={mockBots}
+        groups={mockGroups}
+        initialProvider="local"
+        initialViewMode="board"
+      />,
+    );
+
+    expect(screen.getByRole('tab', { name: 'Spec Kit' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'ClickUp' })).toBeInTheDocument();
+
+    const firstTitle = mockExternalTasks[0].title;
+    fireEvent.click(screen.getByRole('button', { name: firstTitle }));
+    expect(screen.getByTestId('story-viewer-drawer')).toBeInTheDocument();
+  });
 });

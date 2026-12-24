@@ -210,14 +210,14 @@ func externalApprovalTools() []ToolEntry {
 		{
 			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolPMUpdate,
-				Description:        "Request human 1-click approval to comment on or update an external PM issue (Linear/Jira/ClickUp).",
+				Description:        "Request human 1-click approval to comment on or update an external PM issue (Linear/Spec Kit/Jira/ClickUp).",
 				RequiredCapability: mcp.CapPMWrite,
 				Scope:              mcp.ToolScopeProject,
 				RequiresApproval:   true,
 				InputSchema: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"provider":{"type":"string","enum":["linear","jira","clickup"]},
+						"provider":{"type":"string","enum":["linear","speckit","jira","clickup"]},
 						"issue_id":{"type":"string"},
 						"action":{"type":"string","enum":["comment","set_status","update"]},
 						"status":{"type":"string"},
@@ -542,14 +542,23 @@ func validatePMUpdateArgs(raw json.RawMessage) (json.RawMessage, string, error) 
 	}
 	provider := strings.TrimSpace(args.Provider)
 	action := strings.TrimSpace(args.Action)
-	if provider != "linear" && provider != "jira" && provider != "clickup" {
-		return nil, "", &ToolError{Code: "invalid_arguments", Message: "provider must be linear, jira, or clickup"}
+	if provider != "linear" && provider != "speckit" && provider != "jira" && provider != "clickup" {
+		return nil, "", &ToolError{Code: "invalid_arguments", Message: "provider must be linear, speckit, jira, or clickup"}
 	}
 	if strings.TrimSpace(args.IssueID) == "" {
 		return nil, "", &ToolError{Code: "invalid_arguments", Message: "issue_id is required"}
 	}
 	if action != "comment" && action != "set_status" && action != "update" {
 		return nil, "", &ToolError{Code: "invalid_arguments", Message: "action must be comment, set_status, or update"}
+	}
+	if action == "comment" && strings.TrimSpace(args.Comment) == "" {
+		return nil, "", &ToolError{Code: "invalid_arguments", Message: "comment is required when action is comment"}
+	}
+	if action == "set_status" && strings.TrimSpace(args.Status) == "" {
+		return nil, "", &ToolError{Code: "invalid_arguments", Message: "status is required when action is set_status"}
+	}
+	if action == "update" && strings.TrimSpace(args.Status) == "" && strings.TrimSpace(args.Comment) == "" {
+		return nil, "", &ToolError{Code: "invalid_arguments", Message: "status or comment is required when action is update"}
 	}
 	payload := map[string]any{
 		"provider": provider,

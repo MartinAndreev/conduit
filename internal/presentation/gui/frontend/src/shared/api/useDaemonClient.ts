@@ -129,6 +129,9 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (env.kind.startsWith('kanban.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+      } else if (env.kind.startsWith('pm.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'pm'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (env.kind.startsWith('pr.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'pr-monitor'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'prs'] });

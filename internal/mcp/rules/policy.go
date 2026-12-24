@@ -83,6 +83,7 @@ const (
 	CapCollabPingBot      Capability = "collab.ping_bot"
 	CapChatDeferTask      Capability = "chat.defer_task"
 	CapPRComment          Capability = "pr.comment"
+	CapPMRead             Capability = "pm.read"
 	CapPMWrite            Capability = "pm.write"
 	CapWorktreeDelete     Capability = "worktree.delete"
 	CapScheduleWrite      Capability = "schedule.write"
@@ -117,6 +118,8 @@ const (
 	ToolListDeferredTasks  ToolName = "conduit_list_deferred_tasks"
 	ToolCancelDeferredTask ToolName = "conduit_cancel_deferred_task"
 	ToolPRComment          ToolName = "conduit_pr_comment"
+	ToolPMListStories      ToolName = "conduit_pm_list_stories"
+	ToolPMGetStory         ToolName = "conduit_pm_get_story"
 	ToolPMUpdate           ToolName = "conduit_pm_update"
 	ToolWorktreeDelete     ToolName = "conduit_worktree_delete"
 	ToolScheduleEdit       ToolName = "conduit_schedule_edit"
@@ -171,6 +174,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapPMRead,
 		},
 	},
 	RoleCoder: {
@@ -192,6 +196,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapPMRead,
 		},
 	},
 	RoleReviewer: {
@@ -210,6 +215,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapPMRead,
 			CapPRComment,
 		},
 		ApprovalRequired: []Capability{
@@ -234,6 +240,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapPMRead,
 		},
 	},
 	RoleAssistant: {
@@ -258,6 +265,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserControl,
 			CapVisualRender,
 			CapPRComment,
+			CapPMRead,
 			CapPMWrite,
 			CapWorktreeDelete,
 			CapScheduleWrite,

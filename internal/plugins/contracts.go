@@ -81,6 +81,30 @@ type PMProvider interface {
 	TransitionStory(ctx context.Context, storyID string, status string) (Story, error)
 }
 
+// RateLimitSnapshot is a read-only summary of a provider's outbound API budget
+// and active 429 cooldown state.
+type RateLimitSnapshot struct {
+	Provider      string     `json:"provider"`
+	WindowLimit   int        `json:"window_limit,omitempty"`
+	WindowUsed    int        `json:"window_used,omitempty"`
+	DailyLimit    int        `json:"daily_limit,omitempty"`
+	DailyUsed     int        `json:"daily_used,omitempty"`
+	RemoteLeft    *int       `json:"remote_remaining,omitempty"`
+	CooldownUntil *time.Time `json:"cooldown_until,omitempty"`
+}
+
+// RateLimitInspector is an optional capability implemented by PMProvider
+// adapters that expose live rate-limit budget and cooldown status.
+type RateLimitInspector interface {
+	RateLimitStatus() RateLimitSnapshot
+}
+
+// SpecTaskToggler is an optional capability implemented by file-based spec
+// providers (GitHub Spec Kit) that support toggling tasks.md checklist items.
+type SpecTaskToggler interface {
+	ToggleTask(ctx context.Context, storyID string, taskIndex int, done bool) (Story, error)
+}
+
 // PullRequestFilter filters pull/merge requests from a GitHostProvider.
 type PullRequestFilter struct {
 	Repo   string `json:"repo"`

@@ -71,6 +71,7 @@ const (
 	CapCollabPingBot      = rules.CapCollabPingBot
 	CapChatDeferTask      = rules.CapChatDeferTask
 	CapPRComment          = rules.CapPRComment
+	CapPMRead             = rules.CapPMRead
 	CapPMWrite            = rules.CapPMWrite
 	CapWorktreeDelete     = rules.CapWorktreeDelete
 	CapScheduleWrite      = rules.CapScheduleWrite
@@ -99,6 +100,8 @@ const (
 	ToolListDeferredTasks  = rules.ToolListDeferredTasks
 	ToolCancelDeferredTask = rules.ToolCancelDeferredTask
 	ToolPRComment          = rules.ToolPRComment
+	ToolPMListStories      = rules.ToolPMListStories
+	ToolPMGetStory         = rules.ToolPMGetStory
 	ToolPMUpdate           = rules.ToolPMUpdate
 	ToolWorktreeDelete     = rules.ToolWorktreeDelete
 	ToolScheduleEdit       = rules.ToolScheduleEdit
