@@ -235,6 +235,16 @@ type BotGroup struct {
 	Source      ProfileSource `yaml:"-" json:"source"`
 }
 
+// SkillScope identifies whether a user-managed SKILL.md is shared globally
+// across all bots (~/.conduit/skills/) or private to a single bot
+// (~/.conduit/bots/<bot-id>/skills/).
+type SkillScope string
+
+const (
+	SkillScopeGlobal SkillScope = "global"
+	SkillScopeBot    SkillScope = "bot"
+)
+
 // Skill represents one parsed SKILL.md document (YAML frontmatter + Markdown body).
 type Skill struct {
 	ID           SkillID          `yaml:"id,omitempty" json:"id"`
@@ -245,6 +255,7 @@ type Skill struct {
 	Tags         []string         `yaml:"tags,omitempty" json:"tags,omitempty"`
 	Body         string           `yaml:"-" json:"body"`
 	Source       ProfileSource    `yaml:"-" json:"source"`
+	OwnerBotID   BotID            `yaml:"-" json:"owner_bot_id,omitempty"`
 }
 
 // BotMemoryDocument represents the current state of one layer of Bot Memory.

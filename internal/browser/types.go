@@ -166,6 +166,7 @@ type ElementInspection struct {
 // InteractiveElement summarizes a visible link, button, or form control on a page
 // with a stable CSS selector so bots can inspect and interact reliably.
 type InteractiveElement struct {
+	Ref         string `json:"ref,omitempty"`
 	Tag         string `json:"tag"`
 	Role        string `json:"role,omitempty"`
 	Text        string `json:"text,omitempty"`
@@ -219,7 +220,8 @@ var (
 	ErrBrowserNotFound   = errors.New("chromium/chrome executable not found")
 	ErrInvalidURL        = errors.New("invalid or disallowed browser url")
 	ErrTabLimitReached   = errors.New("maximum open browser tabs reached for project")
-	ErrPermissionDenied  = errors.New("browser tab access denied")
-	ErrSelectorNotFound  = errors.New("element not found for selector")
+	ErrPermissionDenied   = errors.New("browser tab access denied")
+	ErrSelectorNotFound   = errors.New("element not found for selector")
+	ErrAmbiguousSelector  = errors.New("selector matched multiple elements")
 	ErrBrowserUnavailable = errors.New("embedded browser service is not configured")
 )

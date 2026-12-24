@@ -216,13 +216,32 @@ func (s LocalStore) LoadUserSkills(ctx context.Context) ([]bots.Skill, error) {
 	if err != nil {
 		return nil, err
 	}
-	skillsRoot := filepath.Join(root, "skills")
+	return s.loadSkillsFromDir(ctx, filepath.Join(root, "skills"), "")
+}
+
+func (s LocalStore) LoadBotSkills(ctx context.Context, botID bots.BotID) ([]bots.Skill, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	root, err := s.requireRoot()
+	if err != nil {
+		return nil, err
+	}
+	bDir, err := s.botDir(root, botID)
+	if err != nil {
+		return nil, err
+	}
+	normBotID, _ := rules.NormalizeBotID(string(botID))
+	return s.loadSkillsFromDir(ctx, filepath.Join(bDir, "skills"), normBotID)
+}
+
+func (s LocalStore) loadSkillsFromDir(ctx context.Context, skillsRoot string, ownerBotID bots.BotID) ([]bots.Skill, error) {
 	entries, err := os.ReadDir(skillsRoot)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("read user skills directory: %w", err)
+		return nil, fmt.Errorf("read skills directory: %w", err)
 	}
 	var out []bots.Skill
 	for _, entry := range entries {
@@ -247,6 +266,7 @@ func (s LocalStore) LoadUserSkills(ctx context.Context) ([]bots.Skill, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decode user skill %q: %w", sid, err)
 		}
+		sk.OwnerBotID = ownerBotID
 		out = append(out, sk)
 	}
 	slices.SortFunc(out, func(a, b bots.Skill) int {
@@ -316,6 +336,33 @@ func (s LocalStore) WriteUserSkill(ctx context.Context, skill bots.Skill) (strin
 		return "", err
 	}
 	target := filepath.Join(dir, "SKILL.md")
+	if err := atomicPublishFile(target, raw); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func (s LocalStore) WriteBotSkill(ctx context.Context, botID bots.BotID, skill bots.Skill) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	raw, err := bots.EncodeSkillMarkdown(skill)
+	if err != nil {
+		return "", err
+	}
+	root, err := s.requireRoot()
+	if err != nil {
+		return "", err
+	}
+	bDir, err := s.botDir(root, botID)
+	if err != nil {
+		return "", err
+	}
+	normSkill, ok := rules.NormalizeSkillID(string(skill.ID))
+	if !ok {
+		return "", fmt.Errorf("%w: invalid skill id %q", bots.ErrInvalidDefinition, skill.ID)
+	}
+	target := filepath.Join(bDir, "skills", string(normSkill), "SKILL.md")
 	if err := atomicPublishFile(target, raw); err != nil {
 		return "", err
 	}

@@ -136,8 +136,14 @@ func TestMCPBotMemorySoulAndSkillTools(t *testing.T) {
 	if !ok {
 		t.Fatal("conduit_update_skill not registered")
 	}
-	if _, err := skillEntry.Execute(ctx, reg.Ports(), globalHomeLease, json.RawMessage(`{"id":"fast-check","name":"Fast Check","description":"Quick sanity check","body":"Run go vet."}`)); err != nil {
-		t.Fatalf("conduit_update_skill: %v", err)
+	// Missing scope must fail closed so bots cannot silently overwrite global skills.
+	if _, err := skillEntry.Execute(ctx, reg.Ports(), globalHomeLease, json.RawMessage(`{"id":"fast-check","name":"Fast Check","description":"Quick sanity check","body":"Run go vet."}`)); err == nil {
+		t.Fatal("expected conduit_update_skill without scope to fail")
+	}
+
+	// Global scope writes to shared ~/.conduit/skills/.
+	if _, err := skillEntry.Execute(ctx, reg.Ports(), globalHomeLease, json.RawMessage(`{"scope":"global","id":"fast-check","name":"Fast Check","description":"Quick sanity check","body":"Run go vet."}`)); err != nil {
+		t.Fatalf("conduit_update_skill(global): %v", err)
 	}
 	skills, err := botsSvc.ListSkills(ctx, appbots.ProjectRef{})
 	if err != nil {
@@ -150,6 +156,30 @@ func TestMCPBotMemorySoulAndSkillTools(t *testing.T) {
 		}
 	}
 	if !foundSkill {
-		t.Fatal("newly written user skill fast-check not found in ListSkills")
+		t.Fatal("newly written global user skill fast-check not found in ListSkills")
+	}
+
+	// Bot scope writes a private copy under ~/.conduit/bots/coder/skills/ that
+	// overrides the skill ONLY for @coder and does NOT leak to @reviewer or ListSkills.
+	botSkillRes, err := skillEntry.Execute(ctx, reg.Ports(), globalHomeLease, json.RawMessage(`{"scope":"bot","id":"code-review","name":"Coder Review","description":"Coder private review checklist","body":"Coder-only checklist."}`))
+	if err != nil {
+		t.Fatalf("conduit_update_skill(bot): %v", err)
+	}
+	if botSkillRes.(map[string]any)["scope"] != domainbots.SkillScopeBot {
+		t.Fatalf("expected scope=bot, got %+v", botSkillRes)
+	}
+	coderCtx, _, err := botsSvc.ComposeBotContext(ctx, appbots.ComposeContextRequest{BotID: "coder"})
+	if err != nil {
+		t.Fatalf("ComposeBotContext(coder): %v", err)
+	}
+	if !strings.Contains(coderCtx.Text, "Coder-only checklist.") || !strings.Contains(coderCtx.Text, "[bot-private]") {
+		t.Fatalf("expected coder context to include private skill override, got:\n%s", coderCtx.Text)
+	}
+	reviewerCtx, _, err := botsSvc.ComposeBotContext(ctx, appbots.ComposeContextRequest{BotID: "reviewer"})
+	if err != nil {
+		t.Fatalf("ComposeBotContext(reviewer): %v", err)
+	}
+	if strings.Contains(reviewerCtx.Text, "Coder-only checklist.") {
+		t.Fatalf("coder private skill leaked into reviewer context:\n%s", reviewerCtx.Text)
 	}
 }

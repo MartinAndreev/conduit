@@ -18,6 +18,8 @@ type fakeBrowserPort struct {
 	snapshot      domain.PageSnapshot
 	logs          domain.LogsSnapshot
 	lastSnapOpts  *domain.PageSnapshotOptions
+	lastClickSel  string
+	clickErr      error
 }
 
 func (f *fakeBrowserPort) ListTabs(context.Context, appbrowser.ListTabsFilter) []domain.Tab {
@@ -38,7 +40,11 @@ func (f *fakeBrowserPort) Forward(context.Context, appbrowser.TabActionScope) (d
 func (f *fakeBrowserPort) Reload(context.Context, appbrowser.TabActionScope) (domain.Tab, error) {
 	return domain.Tab{}, nil
 }
-func (f *fakeBrowserPort) Click(context.Context, appbrowser.TabActionScope, string, *float64, *float64) (domain.Tab, error) {
+func (f *fakeBrowserPort) Click(_ context.Context, _ appbrowser.TabActionScope, selector string, _ *float64, _ *float64) (domain.Tab, error) {
+	f.lastClickSel = selector
+	if f.clickErr != nil {
+		return domain.Tab{}, f.clickErr
+	}
 	return domain.Tab{}, nil
 }
 func (f *fakeBrowserPort) Type(context.Context, appbrowser.TabActionScope, string, string, bool, bool) (domain.Tab, error) {
@@ -223,5 +229,22 @@ func TestBrowserLogsFiltersErrorsAndStripsHeadersByDefault(t *testing.T) {
 	}
 	if len(errSnap.Network) != 1 || errSnap.Network[0].Status != 500 || errSnap.Network[0].Headers["x-err"] != "trace" {
 		t.Fatalf("expected only 500 network entry with headers, got %+v", errSnap.Network)
+	}
+}
+
+func TestBrowserClickResolvesElementRefAndMapsAmbiguousSelector(t *testing.T) {
+	fake := &fakeBrowserPort{}
+	if _, err := execBrowserClick(context.Background(), Ports{Browser: fake}, mcp.SessionLease{}, json.RawMessage(`{"tab_id":"tab-1","ref":"e12"}`)); err != nil {
+		t.Fatalf("execBrowserClick(ref) failed: %v", err)
+	}
+	if fake.lastClickSel != `[data-conduit-ref="e12"]` {
+		t.Fatalf("expected ref e12 to resolve to [data-conduit-ref=\"e12\"], got %q", fake.lastClickSel)
+	}
+
+	fake.clickErr = domain.ErrAmbiguousSelector
+	_, err := execBrowserClick(context.Background(), Ports{Browser: fake}, mcp.SessionLease{}, json.RawMessage(`{"tab_id":"tab-1","selector":"a"}`))
+	toolErr, ok := err.(*ToolError)
+	if !ok || toolErr.Code != "ambiguous_selector" {
+		t.Fatalf("expected ambiguous_selector ToolError, got %#v", err)
 	}
 }

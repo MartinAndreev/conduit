@@ -96,7 +96,11 @@ func RenderBotContext(req RenderContextRequest) (RenderedBotContext, error) {
 		b.WriteString("\n## Active Skills (SKILL.md)\n")
 		for _, sk := range req.ActiveSkills {
 			includedSkills = append(includedSkills, sk.ID)
-			fmt.Fprintf(&b, "\n### Skill: %s (%s)\n", sanitize(sk.Name), sanitize(sk.SlashCommand))
+			scopeTag := "shared"
+			if sk.OwnerBotID != "" {
+				scopeTag = "bot-private"
+			}
+			fmt.Fprintf(&b, "\n### Skill: %s (%s) [%s]\n", sanitize(sk.Name), sanitize(sk.SlashCommand), scopeTag)
 			b.WriteString(sanitize(strings.TrimSpace(sk.Body)))
 			b.WriteString("\n")
 		}

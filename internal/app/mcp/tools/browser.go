@@ -85,7 +85,7 @@ func browserTools() []ToolEntry {
 		{
 			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolBrowserClick,
-				Description:        "Click an element in an embedded browser tab by CSS selector or viewport x/y coordinates.",
+				Description:        "Click an element in an embedded browser tab by element ref (from conduit_browser_snapshot), unique CSS selector, or viewport x/y coordinates. Fails closed if a CSS selector matches multiple elements.",
 				RequiredCapability: mcp.CapBrowserControl,
 				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
@@ -93,9 +93,10 @@ func browserTools() []ToolEntry {
 					"required": ["tab_id"],
 					"properties": {
 						"tab_id": {"type": "string"},
-						"selector": {"type": "string", "description": "CSS selector to scroll into view and click."},
-						"x": {"type": "number", "description": "Viewport X coordinate (used when selector is omitted)."},
-						"y": {"type": "number", "description": "Viewport Y coordinate (used when selector is omitted)."}
+						"ref": {"type": "string", "description": "Element ref from conduit_browser_snapshot (e.g. e12). Preferred over raw CSS selectors."},
+						"selector": {"type": "string", "description": "Unique CSS selector to scroll into view and click."},
+						"x": {"type": "number", "description": "Viewport X coordinate (used when ref and selector are omitted)."},
+						"y": {"type": "number", "description": "Viewport Y coordinate (used when ref and selector are omitted)."}
 					}
 				}`),
 			},
@@ -105,7 +106,7 @@ func browserTools() []ToolEntry {
 		{
 			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolBrowserType,
-				Description:        "Type text into an element matching a CSS selector (or the focused element) in an embedded browser tab.",
+				Description:        "Type text into an element matching an element ref (from conduit_browser_snapshot), unique CSS selector, or the focused element in an embedded browser tab. Fails closed if a CSS selector matches multiple elements.",
 				RequiredCapability: mcp.CapBrowserControl,
 				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
@@ -113,10 +114,11 @@ func browserTools() []ToolEntry {
 					"required": ["tab_id", "text"],
 					"properties": {
 						"tab_id": {"type": "string"},
-						"selector": {"type": "string", "description": "Optional CSS selector to focus before typing."},
+						"ref": {"type": "string", "description": "Optional element ref from conduit_browser_snapshot (e.g. e4) to focus before typing."},
+						"selector": {"type": "string", "description": "Optional unique CSS selector to focus before typing."},
 						"text": {"type": "string"},
 						"clear": {"type": "boolean", "description": "Clear existing input value before typing."},
-						"submit": {"type": "boolean", "description": "Press Enter after typing."}
+						"submit": {"type": "boolean", "description": "Press Enter after typing and wait briefly for navigation to settle."}
 					}
 				}`),
 			},
@@ -274,9 +276,22 @@ func execBrowserNavigate(ctx context.Context, ports Ports, lease mcp.SessionLeas
 	return map[string]any{"tab": tab}, nil
 }
 
+func resolveRefOrSelector(ref, selector string) (string, error) {
+	if r := strings.TrimSpace(ref); r != "" {
+		for _, ch := range r {
+			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+				return "", &ToolError{Code: "invalid_arguments", Message: "invalid element ref format"}
+			}
+		}
+		return `[data-conduit-ref="` + r + `"]`, nil
+	}
+	return strings.TrimSpace(selector), nil
+}
+
 func execBrowserClick(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
 	var args struct {
 		TabID    string   `json:"tab_id"`
+		Ref      string   `json:"ref"`
 		Selector string   `json:"selector"`
 		X        *float64 `json:"x"`
 		Y        *float64 `json:"y"`
@@ -288,7 +303,11 @@ func execBrowserClick(ctx context.Context, ports Ports, lease mcp.SessionLease, 
 	if scope.TabID == "" {
 		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
 	}
-	tab, err := ports.Browser.Click(ctx, scope, args.Selector, args.X, args.Y)
+	sel, err := resolveRefOrSelector(args.Ref, args.Selector)
+	if err != nil {
+		return nil, err
+	}
+	tab, err := ports.Browser.Click(ctx, scope, sel, args.X, args.Y)
 	if err != nil {
 		return nil, mapBrowserToolErr(err)
 	}
@@ -298,6 +317,7 @@ func execBrowserClick(ctx context.Context, ports Ports, lease mcp.SessionLease, 
 func execBrowserType(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
 	var args struct {
 		TabID    string `json:"tab_id"`
+		Ref      string `json:"ref"`
 		Selector string `json:"selector"`
 		Text     string `json:"text"`
 		Clear    bool   `json:"clear"`
@@ -310,7 +330,11 @@ func execBrowserType(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 	if scope.TabID == "" {
 		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
 	}
-	tab, err := ports.Browser.Type(ctx, scope, args.Selector, args.Text, args.Clear, args.Submit)
+	sel, err := resolveRefOrSelector(args.Ref, args.Selector)
+	if err != nil {
+		return nil, err
+	}
+	tab, err := ports.Browser.Type(ctx, scope, sel, args.Text, args.Clear, args.Submit)
 	if err != nil {
 		return nil, mapBrowserToolErr(err)
 	}
@@ -475,6 +499,8 @@ func mapBrowserToolErr(err error) error {
 		return &ToolError{Code: "permission_denied", Message: err.Error()}
 	case errors.Is(err, domain.ErrSelectorNotFound):
 		return &ToolError{Code: "selector_not_found", Message: err.Error()}
+	case errors.Is(err, domain.ErrAmbiguousSelector):
+		return &ToolError{Code: "ambiguous_selector", Message: err.Error()}
 	case errors.Is(err, domain.ErrTabLimitReached):
 		return &ToolError{Code: "tab_limit_reached", Message: err.Error()}
 	case errors.Is(err, domain.ErrBrowserNotFound):

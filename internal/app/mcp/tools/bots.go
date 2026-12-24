@@ -88,13 +88,18 @@ func botTools() []ToolEntry {
 		},
 		{
 			Spec: mcp.ToolSpec{
-				Name:               mcp.ToolUpdateSkill,
-				Description:        "Create or update a user-local SKILL.md skill under ~/.conduit/skills/ (Global Home Chat only).",
+				Name: mcp.ToolUpdateSkill,
+				Description: "Create or update a SKILL.md skill (Global Home Chat only). " +
+					"IMPORTANT: Before updating or overriding a skill, ALWAYS ask the user whether they want " +
+					"a private bot-only copy (scope='bot', saved under ~/.conduit/bots/<bot-id>/skills/ and affecting only this bot) " +
+					"or an update to the shared global skill (scope='global', saved under ~/.conduit/skills/ and affecting all bots). " +
+					"Never overwrite a global skill without explicit user confirmation of scope.",
 				RequiredCapability: mcp.CapBotUpdateSkill,
 				Scope:              mcp.ToolScopeGlobalHome,
 				InputSchema: json.RawMessage(`{
 					"type":"object",
 					"properties":{
+						"scope":{"type":"string","enum":["bot","global"],"description":"'bot' saves a private copy only for this bot; 'global' updates the shared skill for all bots. Ask the user first if they have not explicitly specified scope."},
 						"id":{"type":"string"},
 						"name":{"type":"string"},
 						"description":{"type":"string"},
@@ -103,7 +108,7 @@ func botTools() []ToolEntry {
 						"tags":{"type":"array","items":{"type":"string"}},
 						"body":{"type":"string"}
 					},
-					"required":["id","name","description","body"],
+					"required":["scope","id","name","description","body"],
 					"additionalProperties":false
 				}`),
 			},
@@ -229,6 +234,7 @@ func handleUpdateSkill(ctx context.Context, ports Ports, lease mcp.SessionLease,
 		return nil, mcp.ErrServiceUnavailable
 	}
 	var args struct {
+		Scope        string   `json:"scope"`
 		ID           string   `json:"id"`
 		Name         string   `json:"name"`
 		Description  string   `json:"description"`
@@ -240,11 +246,20 @@ func handleUpdateSkill(ctx context.Context, ports Ports, lease mcp.SessionLease,
 	if err := decodeStrictArgs(rawArgs, &args); err != nil {
 		return nil, err
 	}
+	scope := domainbots.SkillScope(strings.TrimSpace(args.Scope))
+	if scope != domainbots.SkillScopeBot && scope != domainbots.SkillScopeGlobal {
+		return nil, &ToolError{
+			Code:    "invalid_arguments",
+			Message: "scope is required and must be 'bot' (private copy for this bot) or 'global' (shared skill for all bots); ask the user before overwriting a global skill",
+		}
+	}
 	roles := make([]mcp.Role, 0, len(args.Roles))
 	for _, r := range args.Roles {
 		roles = append(roles, mcp.Role(strings.TrimSpace(r)))
 	}
 	sk, path, err := ports.BotProfiles.UpsertUserSkill(ctx, appbots.UpsertUserSkillRequest{
+		Scope: scope,
+		BotID: lease.BotID,
 		Skill: domainbots.Skill{
 			ID:           domainbots.SkillID(strings.TrimSpace(args.ID)),
 			Name:         strings.TrimSpace(args.Name),
@@ -259,6 +274,8 @@ func handleUpdateSkill(ctx context.Context, ports Ports, lease mcp.SessionLease,
 		return nil, mapBotsErr(err)
 	}
 	return map[string]any{
+		"scope":         scope,
+		"owner_bot_id":  sk.OwnerBotID,
 		"skill_id":      sk.ID,
 		"name":          sk.Name,
 		"slash_command": sk.SlashCommand,

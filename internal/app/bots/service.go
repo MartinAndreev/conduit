@@ -336,12 +336,17 @@ func (s Service) UpdateBotSoul(ctx context.Context, req UpdateBotSoulRequest) (U
 	return res, nil
 }
 
-// UpsertUserSkillRequest creates or updates a user-local SKILL.md.
+// UpsertUserSkillRequest creates or updates a user-local SKILL.md either
+// globally (~/.conduit/skills/) or privately for one bot
+// (~/.conduit/bots/<bot-id>/skills/).
 type UpsertUserSkillRequest struct {
 	Skill domain.Skill
+	Scope domain.SkillScope
+	BotID string
 }
 
-// UpsertUserSkill validates and persists a user-local SKILL.md under ~/.conduit/skills/.
+// UpsertUserSkill validates and persists a user-local SKILL.md under either
+// ~/.conduit/skills/ (global) or ~/.conduit/bots/<bot-id>/skills/ (bot-private).
 func (s Service) UpsertUserSkill(ctx context.Context, req UpsertUserSkillRequest) (domain.Skill, string, error) {
 	if s.Local == nil {
 		return domain.Skill{}, "", errors.New("app/bots: local store is required")
@@ -360,12 +365,35 @@ func (s Service) UpsertUserSkill(ctx context.Context, req UpsertUserSkillRequest
 	if err := domain.ValidateSkill(sk); err != nil {
 		return domain.Skill{}, "", err
 	}
-	path, err := s.Local.WriteUserSkill(ctx, sk)
-	if err != nil {
-		return domain.Skill{}, "", err
+
+	scope := req.Scope
+	if scope == "" {
+		scope = domain.SkillScopeGlobal
 	}
-	s.emit(EventBotsUpdated, map[string]any{"action": "skill_updated", "skill_id": sid})
-	return sk, path, nil
+	switch scope {
+	case domain.SkillScopeBot:
+		bid, validBot := rules.NormalizeBotID(req.BotID)
+		if !validBot {
+			return domain.Skill{}, "", fmt.Errorf("%w: bot-scoped skill requires valid bot_id", domain.ErrInvalidDefinition)
+		}
+		sk.OwnerBotID = bid
+		path, err := s.Local.WriteBotSkill(ctx, bid, sk)
+		if err != nil {
+			return domain.Skill{}, "", err
+		}
+		s.emit(EventBotsUpdated, map[string]any{"action": "skill_updated", "skill_id": sid, "scope": scope, "bot_id": bid})
+		return sk, path, nil
+	case domain.SkillScopeGlobal:
+		sk.OwnerBotID = ""
+		path, err := s.Local.WriteUserSkill(ctx, sk)
+		if err != nil {
+			return domain.Skill{}, "", err
+		}
+		s.emit(EventBotsUpdated, map[string]any{"action": "skill_updated", "skill_id": sid, "scope": scope})
+		return sk, path, nil
+	default:
+		return domain.Skill{}, "", fmt.Errorf("%w: invalid skill scope %q (must be 'bot' or 'global')", domain.ErrInvalidDefinition, scope)
+	}
 }
 
 // GetLocalMappings reads ~/.conduit/bot-mappings.yaml.
@@ -440,10 +468,25 @@ func (s Service) ComposeBotContext(ctx context.Context, req ComposeContextReques
 	for _, sk := range allSkills {
 		skillByID[sk.ID] = sk
 	}
-	wantedIDs := make([]domain.SkillID, 0, len(profile.Skills)+len(req.ExtraSkillIDs))
+	var botPrivateSkills []domain.Skill
+	if s.Local != nil {
+		botPrivateSkills, err = s.Local.LoadBotSkills(ctx, profile.ID)
+		if err != nil {
+			return domain.RenderedBotContext{}, profile, err
+		}
+		for _, sk := range botPrivateSkills {
+			skillByID[sk.ID] = sk
+		}
+	}
+	wantedIDs := make([]domain.SkillID, 0, len(profile.Skills)+len(req.ExtraSkillIDs)+len(botPrivateSkills))
 	for _, sid := range append(slices.Clone(profile.Skills), req.ExtraSkillIDs...) {
 		if !slices.Contains(wantedIDs, sid) {
 			wantedIDs = append(wantedIDs, sid)
+		}
+	}
+	for _, sk := range botPrivateSkills {
+		if !slices.Contains(wantedIDs, sk.ID) {
+			wantedIDs = append(wantedIDs, sk.ID)
 		}
 	}
 	activeSkills := make([]domain.Skill, 0, len(wantedIDs))

@@ -580,28 +580,38 @@ func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
 	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	selJSON, _ := json.Marshal(selector)
 	expr := fmt.Sprintf(`(() => {
-		const el = document.querySelector(%s);
-		if (!el) return null;
+		const matches = document.querySelectorAll(%s);
+		if (matches.length === 0) return { status: 'not_found' };
+		if (matches.length > 1) return { status: 'ambiguous', count: matches.length };
+		const el = matches[0];
 		el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
 		const r = el.getBoundingClientRect();
 		window.__conduitLastClickHit = false;
 		el.addEventListener('click', () => { window.__conduitLastClickHit = true; }, { once: true, capture: true });
-		return { x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName };
+		return { status: 'ok', x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName };
 	})()`, string(selJSON))
 
 	raw, err := t.evalRaw(ctx, expr)
 	if err != nil {
 		return err
 	}
-	if len(raw) == 0 || string(raw) == "null" {
-		return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
-	}
 	var pt struct {
-		X float64 `json:"x"`
-		Y float64 `json:"y"`
+		Status string  `json:"status"`
+		Count  int     `json:"count"`
+		X      float64 `json:"x"`
+		Y      float64 `json:"y"`
 	}
 	if err := json.Unmarshal(raw, &pt); err != nil {
 		return err
+	}
+	switch pt.Status {
+	case "not_found":
+		return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
+	case "ambiguous":
+		return fmt.Errorf("%w: %q matched %d elements (pass a unique selector or ref from conduit_browser_snapshot)", domain.ErrAmbiguousSelector, selector, pt.Count)
+	case "ok":
+	default:
+		return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
 	}
 	_ = t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_move", X: pt.X, Y: pt.Y})
 	if err := t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_down", X: pt.X, Y: pt.Y, Button: "left", ClickCount: 1}); err != nil {
@@ -634,21 +644,34 @@ func (t *CDPTab) TypeSelector(ctx context.Context, selector, text string, clearF
 			clearFlag = "true"
 		}
 		expr := fmt.Sprintf(`(() => {
-			const el = document.querySelector(%s);
-			if (!el) return false;
+			const matches = document.querySelectorAll(%s);
+			if (matches.length === 0) return { status: 'not_found' };
+			if (matches.length > 1) return { status: 'ambiguous', count: matches.length };
+			const el = matches[0];
 			el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
 			el.focus();
 			if (%s && 'value' in el) {
 				el.value = '';
 				el.dispatchEvent(new Event('input', { bubbles: true }));
 			}
-			return true;
+			return { status: 'ok' };
 		})()`, string(selJSON), clearFlag)
 		raw, err := t.evalRaw(ctx, expr)
 		if err != nil {
 			return err
 		}
-		if string(raw) != "true" {
+		var res struct {
+			Status string `json:"status"`
+			Count  int    `json:"count"`
+		}
+		if err := json.Unmarshal(raw, &res); err != nil {
+			return err
+		}
+		switch res.Status {
+		case "ambiguous":
+			return fmt.Errorf("%w: %q matched %d elements (pass a unique selector or ref from conduit_browser_snapshot)", domain.ErrAmbiguousSelector, selector, res.Count)
+		case "ok":
+		default:
 			return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
 		}
 	}
@@ -727,8 +750,10 @@ func (t *CDPTab) WaitForPostActionNavigation(ctx context.Context, prevURL string
 			cleanURL, _ := rules.RedactURL(meta.URL, t.redactor)
 			t.mu.Lock()
 			t.url = cleanURL
-			if meta.Title != "" {
+			if strings.TrimSpace(meta.Title) != "" {
 				t.title = meta.Title
+			} else if cleanURL != "" && cleanURL != "about:blank" {
+				t.title = cleanURL
 			}
 			t.mu.Unlock()
 		}
@@ -951,31 +976,52 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 		const root = sel ? document.querySelector(sel) : (document.body || document.documentElement);
 		if (sel && !root) return { not_found: true };
 		const esc = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([!"#$%%&'()*+,./:;<=>?@[\\\]^`+"`"+`{|}~])/g, '\\$1');
-		const buildSel = (el) => {
+		const isUnique = (cand) => {
+			if (!cand) return false;
+			try { return document.querySelectorAll(cand).length === 1; } catch (_) { return false; }
+		};
+		const buildSel = (el, ref) => {
 			if (!el || el.nodeType !== 1) return '';
 			const tag = el.tagName.toLowerCase();
-			if (el.id) return '#' + esc(el.id);
+			if (el.id) {
+				const byId = '#' + esc(el.id);
+				if (isUnique(byId)) return byId;
+			}
 			for (const attr of ['data-testid', 'data-test-id', 'aria-label', 'name']) {
 				const v = el.getAttribute(attr);
-				if (v && v.length <= 80) {
+				if (v && v.length <= 120) {
 					const cand = tag + '[' + attr + '="' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
-					try { if (document.querySelectorAll(cand).length === 1) return cand; } catch (_) {}
+					if (isUnique(cand)) return cand;
+				}
+			}
+			if (tag === 'a') {
+				const rawHref = el.getAttribute('href');
+				if (rawHref && rawHref.length <= 240) {
+					const cand = 'a[href="' + rawHref.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
+					if (isUnique(cand)) return cand;
 				}
 			}
 			const parts = [];
 			let cur = el;
-			while (cur && cur.nodeType === 1 && parts.length < 5) {
+			while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
 				let seg = cur.tagName.toLowerCase();
-				if (cur.id) { parts.unshift('#' + esc(cur.id)); break; }
+				if (cur.id) {
+					parts.unshift('#' + esc(cur.id));
+					const joined = parts.join(' > ');
+					if (isUnique(joined)) return joined;
+					break;
+				}
 				const parent = cur.parentElement;
 				if (parent) {
 					const siblings = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
 					if (siblings.length > 1) seg += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
 				}
 				parts.unshift(seg);
+				const joined = parts.join(' > ');
+				if (isUnique(joined)) return joined;
 				cur = parent;
 			}
-			return parts.join(' > ');
+			return '[data-conduit-ref="' + ref + '"]';
 		};
 		const isVisible = (el) => {
 			if (!el || el.nodeType !== 1) return false;
@@ -998,6 +1044,9 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 			const rawHTML = String(root.outerHTML || '');
 			html = rawHTML.length > 16384 ? rawHTML.slice(0, 16384) : rawHTML;
 		}
+		for (const stale of document.querySelectorAll('[data-conduit-ref]')) {
+			stale.removeAttribute('data-conduit-ref');
+		}
 		const primary = [];
 		const secondary = [];
 		const chrome = [];
@@ -1010,30 +1059,44 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 				const rect = el.getBoundingClientRect();
 				const label = String(el.innerText || el.getAttribute('aria-label') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
 				const href = el.tagName === 'A' ? String(el.href || '').slice(0, 240) : '';
-				const item = {
+				const entry = {
+					el,
 					tag: el.tagName.toLowerCase(),
 					role: String(el.getAttribute('role') || ''),
 					text: label,
 					href,
 					placeholder: String(el.getAttribute('placeholder') || '').slice(0, 80),
 					input_type: el.tagName === 'INPUT' ? String(el.getAttribute('type') || 'text') : '',
-					selector: buildSel(el),
 				};
 				const inChrome = Boolean(el.closest('header, nav, footer, [role="navigation"], [role="banner"]'));
 				const inMain = !inChrome && Boolean(el.closest('main, [role="main"], article, [role="dialog"]'));
 				const inViewport = rect.bottom >= 0 && rect.top <= vh && rect.right >= 0 && rect.left <= vw;
 				if (inMain) {
-					primary.push(item);
+					primary.push(entry);
 				} else if (!inChrome && inViewport) {
-					secondary.push(item);
+					secondary.push(entry);
 				} else {
-					chrome.push(item);
+					chrome.push(entry);
 				}
 			}
 		}
 		const ranked = primary.concat(secondary, chrome);
 		const totalElements = ranked.length;
-		const elements = ranked.slice(0, maxElements);
+		const chosen = ranked.slice(0, maxElements);
+		const elements = chosen.map((entry, idx) => {
+			const ref = 'e' + (idx + 1);
+			entry.el.setAttribute('data-conduit-ref', ref);
+			return {
+				ref,
+				tag: entry.tag,
+				role: entry.role,
+				text: entry.text,
+				href: entry.href,
+				placeholder: entry.placeholder,
+				input_type: entry.input_type,
+				selector: buildSel(entry.el, ref),
+			};
+		});
 		const elementsTruncated = totalElements > elements.length;
 		return {
 			url: String(location.href || ''),
@@ -1080,9 +1143,13 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 		pageURL = u
 	}
 	cleanURL, _ := rules.RedactURL(pageURL, t.redactor)
-	pageTitle := parsed.Title
-	if strings.TrimSpace(pageTitle) == "" {
-		pageTitle = title
+	pageTitle := strings.TrimSpace(parsed.Title)
+	if pageTitle == "" {
+		if cleanURL != "" && cleanURL != "about:blank" {
+			pageTitle = cleanURL
+		} else {
+			pageTitle = title
+		}
 	}
 	cleanText := parsed.Text
 	cleanHTML := parsed.HTML
@@ -1615,8 +1682,11 @@ func (t *CDPTab) refreshHistoryAsync() {
 		if cur.URL != "" {
 			t.url = cur.URL
 		}
-		if cur.Title != "" {
+		if strings.TrimSpace(cur.Title) != "" {
 			t.title = cur.Title
+		} else if cur.URL != "" && cur.URL != "about:blank" {
+			cleanURL, _ := rules.RedactURL(cur.URL, t.redactor)
+			t.title = cleanURL
 		}
 		t.canBack = hist.CurrentIndex > 0
 		t.canForward = hist.CurrentIndex < len(hist.Entries)-1
