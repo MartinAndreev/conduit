@@ -174,6 +174,7 @@ type ChatService interface {
 	ListSlashCommands(ctx context.Context, req appchat.SlashPaletteRequest) ([]domainchat.SlashCommandItem, error)
 	CompactConversation(ctx context.Context, req appchat.CompactRequest) (appchat.CompactResult, error)
 	SendMessage(ctx context.Context, req appchat.SendMessageRequest) (appchat.SendMessageResult, error)
+	StopConversation(ctx context.Context, conversationID string) (int, error)
 	AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcptools.AskBotResult, error)
 	Shutdown(ctx context.Context) error
 }

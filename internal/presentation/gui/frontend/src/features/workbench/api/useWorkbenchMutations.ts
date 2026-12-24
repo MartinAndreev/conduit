@@ -93,6 +93,10 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     },
   });
 
+  const stopConversation = useMutation({
+    mutationFn: (conversationId: string) => client!.commands.stopConversation(conversationId),
+  });
+
   const uploadAttachment = useMutation({
     mutationFn: ({
       conversationId,
@@ -270,6 +274,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     deleteBot,
     createThread,
     sendMessage,
+    stopConversation,
     uploadAttachment,
     pauseThread,
     resumeThread,

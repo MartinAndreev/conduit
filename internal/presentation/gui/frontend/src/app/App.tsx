@@ -33,7 +33,22 @@ export function App() {
     [dispatch],
   );
 
-  const botActivity = useBotTurnActivity();
+  const activeChatView = useMemo(
+    () =>
+      nav.railSection !== 'workspace'
+        ? ({ kind: 'other' } as const)
+        : nav.activeSelection.kind === 'bot'
+          ? ({ kind: 'bot', botId: nav.activeSelection.botId } as const)
+          : nav.activeSelection.kind === 'thread' && nav.activeSelection.projectId && nav.activeSelection.threadId
+            ? ({
+                kind: 'thread',
+                projectId: nav.activeSelection.projectId,
+                threadId: nav.activeSelection.threadId,
+              } as const)
+            : ({ kind: 'other' } as const),
+    [nav.railSection, nav.activeSelection],
+  );
+  const botActivity = useBotTurnActivity(activeChatView);
   const { reconnect } = useDaemonEventSync(
     transport,
     handleWSState,
@@ -124,6 +139,11 @@ export function App() {
         worktreesByProject={core.worktreesByProject}
         prsByProject={core.prsByProject}
         bots={core.bots}
+        botUnreadCounts={botActivity.botUnreadCounts}
+        botLastSnippet={botActivity.botLastSnippet}
+        botWorkingIds={botActivity.botWorkingIds}
+        threadUnreadCounts={botActivity.threadUnreadCounts}
+        threadWorkingKeys={botActivity.threadWorkingKeys}
         groups={core.groups}
         skills={core.skills}
         harnessesCatalog={core.harnessesCatalog}
@@ -273,6 +293,19 @@ export function App() {
             attachmentIds,
           });
         }}
+        onStopGeneration={() => {
+          const convId = threadCtx.conversation?.id;
+          if (!client || !convId) return;
+          botActivity.clearActiveForConversation(convId);
+          mutations.stopConversation.mutate(convId);
+        }}
+        onStopBotHomeGeneration={() => {
+          const convId = botHome.botHomeConv?.id;
+          if (!client || !convId) return;
+          botActivity.clearActiveForConversation(convId);
+          mutations.stopConversation.mutate(convId);
+        }}
+        stoppingGeneration={mutations.stopConversation.isPending}
         onSendBrowserContext={
           client && threadCtx.conversation
             ? async ({ content, screenshotBase64, fileName }) => {

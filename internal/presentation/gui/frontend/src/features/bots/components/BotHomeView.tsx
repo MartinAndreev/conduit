@@ -61,6 +61,8 @@ export interface BotHomeViewProps {
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
   onSendMessage: (content: string) => void;
+  onStopGeneration?: () => void;
+  stopping?: boolean;
   onSaveSoul?: (content: string) => void | Promise<unknown>;
   onSaveMemory?: (content: string, summary: string) => void | Promise<unknown>;
   onRollbackMemory?: (targetVersion: number) => void | Promise<unknown>;
@@ -93,6 +95,8 @@ export function BotHomeView({
   skills,
   harnessesCatalog,
   onSendMessage,
+  onStopGeneration,
+  stopping = false,
   onSaveSoul,
   onSaveMemory,
   onRollbackMemory,
@@ -193,6 +197,8 @@ export function BotHomeView({
             onAttachFile={onAttachFile}
             onRemoveAttachment={onRemoveAttachment}
             onSendMessage={onSendMessage}
+            onStopGeneration={onStopGeneration}
+            stopping={stopping}
             locale={locale}
           />
         </div>

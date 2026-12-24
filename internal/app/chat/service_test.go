@@ -976,3 +976,69 @@ func TestSubChatSharesParentWorktreeWithIsolatedMembers(t *testing.T) {
 		t.Fatalf("expected only the 2 sub-chat bots to reply, got %v", repliedBots)
 	}
 }
+
+func TestStopConversationCancelsActiveBotTurnAndEmitsCanceledStatus(t *testing.T) {
+	ctx := context.Background()
+	started := make(chan struct{}, 1)
+	h := newTestHarness(t, func(turnCtx context.Context, _ appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-turnCtx.Done()
+		return appchat.BotTurnResult{}, turnCtx.Err()
+	})
+
+	var mu sync.Mutex
+	var lastStatus string
+	h.chatSvc.PublishLive = func(kind string, payload any) {
+		if kind == appchat.EventChatBotTurnComplete {
+			if m, ok := payload.(map[string]any); ok {
+				mu.Lock()
+				lastStatus, _ = m["status"].(string)
+				mu.Unlock()
+			}
+		}
+	}
+
+	conv, err := h.chatSvc.OpenGlobalHomeChat(ctx, "coder")
+	if err != nil {
+		t.Fatalf("OpenGlobalHomeChat: %v", err)
+	}
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: conv.ID,
+		AuthorID:       "martin",
+		Content:        "Long running task",
+		Async:          true,
+	}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("bot turn never started")
+	}
+
+	canceled, err := h.chatSvc.StopConversation(ctx, conv.ID)
+	if err != nil {
+		t.Fatalf("StopConversation: %v", err)
+	}
+	if canceled != 1 {
+		t.Fatalf("expected 1 canceled turn, got %d", canceled)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		st := lastStatus
+		mu.Unlock()
+		if st == "canceled" {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Fatalf("expected chat.bot_turn_completed status='canceled', got %q", lastStatus)
+}

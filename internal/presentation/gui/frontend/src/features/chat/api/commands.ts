@@ -28,6 +28,11 @@ export function createChatCommands(transport: DaemonTransport) {
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
         { async: true, ...payload },
       ),
+    stopConversation: (conversationId: string) =>
+      transport.request<{ conversation_id: string; canceled_turns: number }>(
+        'POST',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/stop`,
+      ),
     uploadAttachment: (
       conversationId: string,
       payload: { file_name: string; media_type: string; data_base64: string },

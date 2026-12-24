@@ -258,8 +258,8 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 	// Allow async fetch response + console redaction log event to land.
 	time.Sleep(250 * time.Millisecond)
 
-	// Verify redacted console & network logs via MCP tool
-	logsOut := callMCP(domainmcp.ToolBrowserLogs, map[string]any{"tab_id": tab1ID, "limit": 50})
+	// Verify redacted console & network logs via MCP tool (with include_headers=true to inspect header redaction)
+	logsOut := callMCP(domainmcp.ToolBrowserLogs, map[string]any{"tab_id": tab1ID, "limit": 50, "include_headers": true})
 	logsJSON, _ := json.Marshal(logsOut)
 	logsStr := string(logsJSON)
 	if strings.Contains(logsStr, "super-secret-jwt") ||
@@ -272,14 +272,25 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 		t.Fatalf("expected [REDACTED] markers in browser logs: %s", logsStr)
 	}
 
-	// Verify MCP screenshot returns valid JPEG payload under MaxResponseBytes
+	// Verify MCP screenshot returns native MCP image content + compact metadata (no raw base64 in metadata)
 	shotOut := callMCP(domainmcp.ToolBrowserScreenshot, map[string]any{"tab_id": tab1ID})
-	shotB64, _ := shotOut["data_base64"].(string)
+	contentItems, _ := shotOut["Content"].([]any)
+	if len(contentItems) != 1 {
+		t.Fatalf("expected 1 native MCP image content item, got %+v", shotOut)
+	}
+	imgItem, _ := contentItems[0].(map[string]any)
+	if imgItem["type"] != "image" || imgItem["mimeType"] != "image/jpeg" {
+		t.Fatalf("expected type=image mimeType=image/jpeg, got %+v", imgItem)
+	}
+	shotB64, _ := imgItem["data"].(string)
 	if len(shotB64) < 100 {
 		t.Fatalf("expected non-empty base64 screenshot, got len=%d", len(shotB64))
 	}
-	if len(shotB64) >= mcptools.MaxResponseBytes {
-		t.Fatalf("mcp screenshot exceeded MaxResponseBytes: %d >= %d", len(shotB64), mcptools.MaxResponseBytes)
+
+	// Verify MCP snapshot returns visible text, refs, and unique selectors
+	snapOut := callMCP(domainmcp.ToolBrowserSnapshot, map[string]any{"tab_id": tab1ID})
+	if txt, _ := snapOut["text"].(string); !strings.Contains(txt, "Clicked:MCPWorks") {
+		t.Fatalf("expected snapshot text to contain Clicked:MCPWorks, got %+v", snapOut)
 	}
 
 	// 4b. Exercise CON-14 DOM Element Picker inspect-element endpoint

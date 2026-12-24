@@ -109,6 +109,8 @@ export interface ChatPanelProps {
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
   onSendMessage: (content: string) => void;
+  onStopGeneration?: () => void;
+  stopping?: boolean;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
@@ -157,6 +159,8 @@ export function ChatPanel({
   onAttachFile,
   onRemoveAttachment,
   onSendMessage,
+  onStopGeneration,
+  stopping = false,
   onPauseThread,
   onResumeThread,
   onApproveCard,
@@ -839,6 +843,9 @@ export function ChatPanel({
         onAttachFile={onAttachFile}
         onRemoveAttachment={onRemoveAttachment}
         onSend={handleSendFromComposer}
+        isGenerating={activeBots.length > 0}
+        onStop={onStopGeneration}
+        stopping={stopping}
         sending={sending}
         disabled={isPaused}
         locale={locale}

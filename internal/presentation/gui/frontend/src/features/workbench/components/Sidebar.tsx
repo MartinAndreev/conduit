@@ -40,6 +40,9 @@ export interface SidebarProps {
   bots: EffectiveBotProfile[];
   botUnreadCounts?: Record<string, number>;
   botLastSnippet?: Record<string, string>;
+  botWorkingIds?: Record<string, boolean>;
+  threadUnreadCounts?: Record<string, number>;
+  threadWorkingKeys?: Record<string, boolean>;
   activeSelection:
     | { kind: 'thread'; projectId: string; threadId: string; worktreeId?: string }
     | { kind: 'bot'; botId: string }
@@ -72,6 +75,9 @@ export function Sidebar({
   bots,
   botUnreadCounts = {},
   botLastSnippet = {},
+  botWorkingIds = {},
+  threadUnreadCounts = {},
+  threadWorkingKeys = {},
   activeSelection,
   onSelectThread,
   onSelectBot,
@@ -138,7 +144,10 @@ export function Sidebar({
               {filteredBots.map((bot) => {
                 const selected = activeSelection.kind === 'bot' && activeSelection.botId === bot.id;
                 const unread = botUnreadCounts[bot.id] ?? 0;
-                const snippet = botLastSnippet[bot.id] ?? bot.description ?? bot.handle;
+                const working = Boolean(botWorkingIds[bot.id]);
+                const snippet = working
+                  ? 'Thinking…'
+                  : botLastSnippet[bot.id] ?? bot.description ?? bot.handle;
                 return (
                   <button
                     key={bot.id}
@@ -148,7 +157,9 @@ export function Sidebar({
                       'w-full flex items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors cursor-pointer group',
                       selected
                         ? 'bg-accent text-foreground'
-                        : 'text-foreground/85 hover:bg-accent/50',
+                        : unread > 0
+                          ? 'bg-primary/10 text-foreground hover:bg-primary/15'
+                          : 'text-foreground/85 hover:bg-accent/50',
                     )}
                   >
                     <Avatar
@@ -160,19 +171,45 @@ export function Sidebar({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-xs font-medium leading-tight">{bot.name}</span>
-                        {bot.mapping?.harness && (
-                          <span className="shrink-0 font-mono text-[9px] text-muted-foreground/80">
-                            {bot.mapping.harness}
-                          </span>
+                        <span
+                          className={cn(
+                            'truncate text-xs leading-tight',
+                            unread > 0 ? 'font-semibold text-foreground' : 'font-medium',
+                          )}
+                        >
+                          {bot.name}
+                        </span>
+                        {working ? (
+                          <span
+                            className="inline-flex h-2 w-2 shrink-0 rounded-full bg-violet-400 animate-pulse"
+                            title="Working..."
+                          />
+                        ) : (
+                          bot.mapping?.harness && (
+                            <span className="shrink-0 font-mono text-[9px] text-muted-foreground/80">
+                              {bot.mapping.harness}
+                            </span>
+                          )
                         )}
                       </div>
-                      <p className="truncate text-[11px] text-muted-foreground leading-tight mt-0.5">
+                      <p
+                        className={cn(
+                          'truncate text-[11px] leading-tight mt-0.5',
+                          working
+                            ? 'text-violet-300'
+                            : unread > 0
+                              ? 'text-foreground/90 font-medium'
+                              : 'text-muted-foreground',
+                        )}
+                      >
                         {snippet}
                       </p>
                     </div>
                     {unread > 0 && (
-                      <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-white">
+                      <span
+                        aria-label={`${unread} unread`}
+                        className="flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[9.5px] font-semibold text-primary-foreground"
+                      >
                         {unread}
                       </span>
                     )}
@@ -246,6 +283,9 @@ export function Sidebar({
                     activeSelection.kind === 'thread' &&
                     activeSelection.projectId === GLOBAL_GROUP_PROJECT_ID &&
                     activeSelection.threadId === room.id;
+                  const roomKey = `${GLOBAL_GROUP_PROJECT_ID}:${room.id}`;
+                  const roomUnread = threadUnreadCounts[roomKey] ?? 0;
+                  const roomWorking = Boolean(threadWorkingKeys[roomKey]);
                   return (
                     <button
                       key={room.id}
@@ -255,11 +295,34 @@ export function Sidebar({
                         'w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
                         isActive
                           ? 'bg-accent text-foreground ring-1 ring-primary/35'
-                          : 'text-foreground/85 hover:bg-accent/50',
+                          : roomUnread > 0
+                            ? 'bg-primary/10 text-foreground hover:bg-primary/15'
+                            : 'text-foreground/85 hover:bg-accent/50',
                       )}
                     >
                       <Users className="h-3.5 w-3.5 shrink-0 text-violet-400" />
-                      <span className="truncate text-xs font-medium">{room.title}</span>
+                      <span
+                        className={cn(
+                          'truncate text-xs flex-1',
+                          roomUnread > 0 ? 'font-semibold text-foreground' : 'font-medium',
+                        )}
+                      >
+                        {room.title}
+                      </span>
+                      {roomWorking && (
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full bg-violet-400 animate-pulse"
+                          title="Bot working..."
+                        />
+                      )}
+                      {roomUnread > 0 && (
+                        <span
+                          aria-label={`${roomUnread} unread`}
+                          className="flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[9.5px] font-semibold text-primary-foreground"
+                        >
+                          {roomUnread}
+                        </span>
+                      )}
                     </button>
                   );
                 })
@@ -338,6 +401,10 @@ export function Sidebar({
                             (!activeSelection.worktreeId ||
                               activeSelection.worktreeId === integrationWt?.worktree.ID);
 
+                          const threadKey = `${pid}:${th.id}`;
+                          const threadUnread = threadUnreadCounts[threadKey] ?? 0;
+                          const threadWorking = Boolean(threadWorkingKeys[threadKey]);
+
                           return (
                             <div key={th.id} className="space-y-0.5">
                               <button
@@ -347,7 +414,9 @@ export function Sidebar({
                                   'w-full flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
                                   isThreadActive
                                     ? 'bg-accent text-foreground ring-1 ring-primary/35'
-                                    : 'text-foreground/85 hover:bg-accent/50',
+                                    : threadUnread > 0
+                                      ? 'bg-primary/10 text-foreground hover:bg-primary/15'
+                                      : 'text-foreground/85 hover:bg-accent/50',
                                 )}
                               >
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -356,7 +425,28 @@ export function Sidebar({
                                   ) : (
                                     <MessageSquare className="h-3 w-3 shrink-0 text-muted-foreground" />
                                   )}
-                                  <span className="truncate text-xs font-medium">{th.title}</span>
+                                  <span
+                                    className={cn(
+                                      'truncate text-xs flex-1',
+                                      threadUnread > 0 ? 'font-semibold text-foreground' : 'font-medium',
+                                    )}
+                                  >
+                                    {th.title}
+                                  </span>
+                                  {threadWorking && (
+                                    <span
+                                      className="h-2 w-2 shrink-0 rounded-full bg-violet-400 animate-pulse"
+                                      title="Bot working..."
+                                    />
+                                  )}
+                                  {threadUnread > 0 && (
+                                    <span
+                                      aria-label={`${threadUnread} unread`}
+                                      className="flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[9.5px] font-semibold text-primary-foreground"
+                                    >
+                                      {threadUnread}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-1.5 pl-4 text-[10px] text-muted-foreground">
                                   <span className="inline-flex items-center gap-0.5 text-violet-300/90">

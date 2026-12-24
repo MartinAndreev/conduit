@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ClipboardEvent, type DragEvent } from 'react';
-import { AtSign, Paperclip, Send, Slash, X } from 'lucide-react';
+import { AtSign, Loader2, Paperclip, Send, Slash, Square, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { HintTooltip } from '@/shared/ui/tooltip';
@@ -23,6 +23,9 @@ export interface ComposerProps {
   slashCommands: SlashCommandItem[];
   disabled?: boolean;
   sending?: boolean;
+  isGenerating?: boolean;
+  stopping?: boolean;
+  onStop?: () => void;
   attachments?: PendingAttachment[];
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
@@ -38,6 +41,9 @@ export function Composer({
   slashCommands,
   disabled = false,
   sending = false,
+  isGenerating = false,
+  stopping = false,
+  onStop,
   attachments = [],
   onAttachFile,
   onRemoveAttachment,
@@ -438,6 +444,25 @@ export function Composer({
 
           <div className="flex items-center gap-2">
             <span className="hidden sm:inline text-[10px] text-muted-foreground/70">Shift+Enter newline</span>
+            {isGenerating && onStop && (
+              <HintTooltip label="Stop running bot turn" side="top">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={stopping}
+                  onClick={onStop}
+                  aria-label="Stop running bot"
+                >
+                  {stopping ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                  )}
+                  <span>Stop</span>
+                </Button>
+              </HintTooltip>
+            )}
             <Button
               type="button"
               size="sm"

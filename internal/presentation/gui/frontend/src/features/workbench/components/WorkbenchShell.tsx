@@ -99,6 +99,11 @@ export interface WorkbenchShellProps {
   worktreesByProject: Record<string, WorktreeViewDTO[]>;
   prsByProject: Record<string, PullRequestDTO[]>;
   bots: EffectiveBotProfile[];
+  botUnreadCounts?: Record<string, number>;
+  botLastSnippet?: Record<string, string>;
+  botWorkingIds?: Record<string, boolean>;
+  threadUnreadCounts?: Record<string, number>;
+  threadWorkingKeys?: Record<string, boolean>;
   groups: BotGroupDTO[];
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
@@ -144,6 +149,9 @@ export interface WorkbenchShellProps {
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
   onSendMessage: (content: string) => void;
+  onStopGeneration?: () => void;
+  onStopBotHomeGeneration?: () => void;
+  stoppingGeneration?: boolean;
   onSendBrowserContext?: (payload: BrowserContextChatPayload) => void | Promise<void>;
   onSendBotHomeMessage?: (content: string) => void;
   onPauseThread?: () => void;
@@ -335,6 +343,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           worktreesByProject={worktreesByProject}
           prsByProject={prsByProject}
           bots={bots}
+          botUnreadCounts={props.botUnreadCounts}
+          botLastSnippet={props.botLastSnippet}
+          botWorkingIds={props.botWorkingIds}
+          threadUnreadCounts={props.threadUnreadCounts}
+          threadWorkingKeys={props.threadWorkingKeys}
           activeSelection={activeSelection}
           onSelectThread={props.onSelectThread}
           onSelectBot={(botId) => props.onSelectBot(botId, 'home_chat')}
@@ -592,6 +605,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       skills={props.skills}
                       harnessesCatalog={props.harnessesCatalog}
                       onSendMessage={(content) => props.onSendBotHomeMessage?.(content)}
+                      onStopGeneration={props.onStopBotHomeGeneration}
+                      stopping={props.stoppingGeneration}
                       onSaveSoul={props.onSaveBotSoul}
                       onSaveMemory={props.onSaveBotMemory}
                       onRollbackMemory={props.onRollbackBotMemory}
@@ -630,6 +645,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onAttachFile={props.onAttachFile}
                       onRemoveAttachment={props.onRemoveAttachment}
                       onSendMessage={props.onSendMessage}
+                      onStopGeneration={props.onStopGeneration}
+                      stopping={props.stoppingGeneration}
                       onPauseThread={props.onPauseThread}
                       onResumeThread={props.onResumeThread}
                       onApproveCard={props.onApproveCard}
@@ -672,6 +689,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}
                         onSendMessage={props.onSendMessage}
+                        onStopGeneration={props.onStopGeneration}
+                        stopping={props.stoppingGeneration}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
@@ -782,6 +801,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}
                         onSendMessage={props.onSendMessage}
+                        onStopGeneration={props.onStopGeneration}
+                        stopping={props.stoppingGeneration}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
