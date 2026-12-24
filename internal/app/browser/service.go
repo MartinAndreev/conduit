@@ -341,6 +341,7 @@ func (s *Service) Click(ctx context.Context, scope TabActionScope, selector stri
 	if err != nil {
 		return domain.Tab{}, err
 	}
+	_, prevURL, _, _, _, _, _ := mt.handle.Snapshot()
 	if strings.TrimSpace(selector) != "" {
 		if err := mt.handle.ClickSelector(ctx, selector); err != nil {
 			return domain.Tab{}, err
@@ -356,6 +357,7 @@ func (s *Service) Click(ctx context.Context, scope TabActionScope, selector stri
 	} else {
 		return domain.Tab{}, errors.New("either selector or x/y coordinates is required")
 	}
+	mt.handle.WaitForPostActionNavigation(ctx, prevURL, 3*time.Second)
 	return s.syncTabSnapshot(mt), nil
 }
 
@@ -399,14 +401,14 @@ func (s *Service) InspectElement(ctx context.Context, scope TabActionScope, x, y
 	return mt.handle.InspectElement(ctx, x, y)
 }
 
-// Snapshot extracts redacted visible page text, optional HTML, and interactive
-// elements with CSS selectors for a tab.
-func (s *Service) Snapshot(ctx context.Context, scope TabActionScope, selector string, includeHTML bool, maxTextBytes int) (domain.PageSnapshot, error) {
+// Snapshot extracts redacted visible page text (with offset pagination),
+// optional HTML, and prioritized visible interactive elements with CSS selectors.
+func (s *Service) Snapshot(ctx context.Context, scope TabActionScope, opts domain.PageSnapshotOptions) (domain.PageSnapshot, error) {
 	mt, err := s.resolveTab(scope)
 	if err != nil {
 		return domain.PageSnapshot{}, err
 	}
-	return mt.handle.PageSnapshot(ctx, selector, includeHTML, maxTextBytes)
+	return mt.handle.PageSnapshot(ctx, opts)
 }
 
 // Screenshot captures a PNG or JPEG screenshot of the tab.

@@ -658,10 +658,81 @@ func (t *CDPTab) TypeSelector(ctx context.Context, selector, text string, clearF
 		}
 	}
 	if submit {
+		t.mu.Lock()
+		prevURL := t.url
+		t.mu.Unlock()
 		_ = t.DispatchInput(ctx, domain.InputEvent{Kind: "key_down", Key: "Enter", Code: "Enter", Text: "\r"})
 		_ = t.DispatchInput(ctx, domain.InputEvent{Kind: "key_up", Key: "Enter", Code: "Enter"})
+		t.WaitForPostActionNavigation(ctx, prevURL, 3*time.Second)
 	}
 	return nil
+}
+
+// WaitForPostActionNavigation waits briefly after a click or Enter submit to
+// detect whether the action triggered a page navigation, and if so waits up to
+// maxWait for loading to settle and refreshes the tab's live URL and title.
+func (t *CDPTab) WaitForPostActionNavigation(ctx context.Context, prevURL string, maxWait time.Duration) {
+	if maxWait <= 0 {
+		maxWait = 3 * time.Second
+	}
+	detectDeadline := time.Now().Add(250 * time.Millisecond)
+	navDetected := false
+	for time.Now().Before(detectDeadline) {
+		t.mu.Lock()
+		loading := t.loading
+		curURL := t.url
+		closed := t.closed
+		t.mu.Unlock()
+		if closed {
+			return
+		}
+		if loading || (prevURL != "" && curURL != prevURL) {
+			navDetected = true
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	if !navDetected {
+		return
+	}
+
+	settleDeadline := time.Now().Add(maxWait)
+	for time.Now().Before(settleDeadline) {
+		t.mu.Lock()
+		loading := t.loading
+		closed := t.closed
+		t.mu.Unlock()
+		if closed || !loading {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	// Pull fresh location.href and document.title so SPA / form navigations
+	// never return stale metadata even before Page.frameNavigated arrives.
+	if raw, err := t.evalRaw(ctx, `({url: String(location.href || ''), title: String(document.title || '')})`); err == nil {
+		var meta struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		}
+		if json.Unmarshal(raw, &meta) == nil && meta.URL != "" {
+			cleanURL, _ := rules.RedactURL(meta.URL, t.redactor)
+			t.mu.Lock()
+			t.url = cleanURL
+			if meta.Title != "" {
+				t.title = meta.Title
+			}
+			t.mu.Unlock()
+		}
+	}
 }
 
 // HitTest inspects the DOM element at viewport (x, y) for right-click menu actions.
@@ -839,9 +910,10 @@ func (t *CDPTab) evalRaw(ctx context.Context, expression string) (json.RawMessag
 	return resp.Result.Value, nil
 }
 
-// PageSnapshot extracts redacted visible page text, optional HTML, and interactive
-// elements (with CSS selectors) from the current document or a target selector.
-func (t *CDPTab) PageSnapshot(ctx context.Context, selector string, includeHTML bool, maxTextBytes int) (domain.PageSnapshot, error) {
+// PageSnapshot extracts redacted visible page text (with offset pagination),
+// optional HTML, and prioritized visible interactive elements (main content
+// first, hidden elements excluded) from the current document or selector.
+func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptions) (domain.PageSnapshot, error) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -850,18 +922,32 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, selector string, includeHTML 
 	w, h, u, title := t.width, t.height, t.url, t.title
 	t.mu.Unlock()
 
+	maxTextBytes := opts.MaxChars
 	if maxTextBytes <= 0 {
 		maxTextBytes = 16 * 1024
 	}
 	if maxTextBytes > 32*1024 {
 		maxTextBytes = 32 * 1024
 	}
+	offset := opts.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	maxElements := opts.MaxElements
+	if maxElements <= 0 {
+		maxElements = 60
+	}
+	if maxElements > 150 {
+		maxElements = 150
+	}
 
-	selJSON, _ := json.Marshal(strings.TrimSpace(selector))
+	selJSON, _ := json.Marshal(strings.TrimSpace(opts.Selector))
 	expr := fmt.Sprintf(`(() => {
 		const sel = %s;
 		const includeHTML = %v;
 		const maxChars = %d;
+		const offset = %d;
+		const maxElements = %d;
 		const root = sel ? document.querySelector(sel) : (document.body || document.documentElement);
 		if (sel && !root) return { not_found: true };
 		const esc = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([!"#$%%&'()*+,./:;<=>?@[\\\]^`+"`"+`{|}~])/g, '\\$1');
@@ -891,25 +977,40 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, selector string, includeHTML 
 			}
 			return parts.join(' > ');
 		};
+		const isVisible = (el) => {
+			if (!el || el.nodeType !== 1) return false;
+			if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+			const rect = el.getBoundingClientRect();
+			if (rect.width <= 0 || rect.height <= 0) return false;
+			const cs = window.getComputedStyle(el);
+			if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') === 0) return false;
+			return true;
+		};
 		const rawText = root ? String(root.innerText || root.textContent || '') : '';
 		const cleanText = rawText.replace(/\n{3,}/g, '\n\n').trim();
-		const truncated = cleanText.length > maxChars;
-		const text = truncated ? cleanText.slice(0, maxChars) : cleanText;
+		const totalChars = cleanText.length;
+		const safeOffset = Math.min(offset, totalChars);
+		const text = cleanText.slice(safeOffset, safeOffset + maxChars);
+		const nextOffset = safeOffset + text.length;
+		const truncated = nextOffset < totalChars;
 		let html = '';
 		if (includeHTML && root) {
 			const rawHTML = String(root.outerHTML || '');
 			html = rawHTML.length > 16384 ? rawHTML.slice(0, 16384) : rawHTML;
 		}
-		const elements = [];
+		const primary = [];
+		const secondary = [];
+		const chrome = [];
 		if (root) {
 			const nodes = root.querySelectorAll('a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"]');
+			const vw = window.innerWidth || 1280;
+			const vh = window.innerHeight || 800;
 			for (const el of nodes) {
-				if (elements.length >= 60) break;
+				if (!isVisible(el)) continue;
 				const rect = el.getBoundingClientRect();
-				if (rect.width === 0 && rect.height === 0) continue;
 				const label = String(el.innerText || el.getAttribute('aria-label') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
 				const href = el.tagName === 'A' ? String(el.href || '').slice(0, 240) : '';
-				elements.push({
+				const item = {
 					tag: el.tagName.toLowerCase(),
 					role: String(el.getAttribute('role') || ''),
 					text: label,
@@ -917,37 +1018,61 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, selector string, includeHTML 
 					placeholder: String(el.getAttribute('placeholder') || '').slice(0, 80),
 					input_type: el.tagName === 'INPUT' ? String(el.getAttribute('type') || 'text') : '',
 					selector: buildSel(el),
-				});
+				};
+				const inChrome = Boolean(el.closest('header, nav, footer, [role="navigation"], [role="banner"]'));
+				const inMain = !inChrome && Boolean(el.closest('main, [role="main"], article, [role="dialog"]'));
+				const inViewport = rect.bottom >= 0 && rect.top <= vh && rect.right >= 0 && rect.left <= vw;
+				if (inMain) {
+					primary.push(item);
+				} else if (!inChrome && inViewport) {
+					secondary.push(item);
+				} else {
+					chrome.push(item);
+				}
 			}
 		}
+		const ranked = primary.concat(secondary, chrome);
+		const totalElements = ranked.length;
+		const elements = ranked.slice(0, maxElements);
+		const elementsTruncated = totalElements > elements.length;
 		return {
 			url: String(location.href || ''),
 			title: String(document.title || ''),
 			text,
 			html,
+			offset: safeOffset,
+			total_chars: totalChars,
+			next_offset: truncated ? nextOffset : 0,
 			truncated,
 			elements,
+			total_elements: totalElements,
+			elements_truncated: elementsTruncated,
 		};
-	})()`, string(selJSON), includeHTML, maxTextBytes)
+	})()`, string(selJSON), opts.IncludeHTML, maxTextBytes, offset, maxElements)
 
 	raw, err := t.evalRaw(ctx, expr)
 	if err != nil {
 		return domain.PageSnapshot{}, err
 	}
 	var parsed struct {
-		NotFound  bool                        `json:"not_found"`
-		URL       string                      `json:"url"`
-		Title     string                      `json:"title"`
-		Text      string                      `json:"text"`
-		HTML      string                      `json:"html"`
-		Truncated bool                        `json:"truncated"`
-		Elements  []domain.InteractiveElement `json:"elements"`
+		NotFound          bool                        `json:"not_found"`
+		URL               string                      `json:"url"`
+		Title             string                      `json:"title"`
+		Text              string                      `json:"text"`
+		HTML              string                      `json:"html"`
+		Offset            int                         `json:"offset"`
+		TotalChars        int                         `json:"total_chars"`
+		NextOffset        int                         `json:"next_offset"`
+		Truncated         bool                        `json:"truncated"`
+		Elements          []domain.InteractiveElement `json:"elements"`
+		TotalElements     int                         `json:"total_elements"`
+		ElementsTruncated bool                        `json:"elements_truncated"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return domain.PageSnapshot{}, err
 	}
 	if parsed.NotFound {
-		return domain.PageSnapshot{}, fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
+		return domain.PageSnapshot{}, fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, opts.Selector)
 	}
 
 	pageURL := parsed.URL
@@ -977,16 +1102,21 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, selector string, includeHTML 
 	}
 
 	return domain.PageSnapshot{
-		TabID:          t.tabID,
-		URL:            cleanURL,
-		Title:          pageTitle,
-		Text:           cleanText,
-		HTML:           cleanHTML,
-		Truncated:      parsed.Truncated,
-		Elements:       parsed.Elements,
-		ViewportWidth:  w,
-		ViewportHeight: h,
-		CapturedAt:     time.Now().UTC(),
+		TabID:             t.tabID,
+		URL:               cleanURL,
+		Title:             pageTitle,
+		Text:              cleanText,
+		HTML:              cleanHTML,
+		Offset:            parsed.Offset,
+		TotalChars:        parsed.TotalChars,
+		NextOffset:        parsed.NextOffset,
+		Truncated:         parsed.Truncated,
+		Elements:          parsed.Elements,
+		TotalElements:     parsed.TotalElements,
+		ElementsTruncated: parsed.ElementsTruncated,
+		ViewportWidth:     w,
+		ViewportHeight:    h,
+		CapturedAt:        time.Now().UTC(),
 	}, nil
 }
 

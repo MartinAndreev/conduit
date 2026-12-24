@@ -24,7 +24,7 @@ type BrowserPort interface {
 	Click(ctx context.Context, scope appbrowser.TabActionScope, selector string, x, y *float64) (domain.Tab, error)
 	Type(ctx context.Context, scope appbrowser.TabActionScope, selector, text string, clearFirst, submit bool) (domain.Tab, error)
 	Logs(ctx context.Context, scope appbrowser.TabActionScope, limit int) (domain.LogsSnapshot, error)
-	Snapshot(ctx context.Context, scope appbrowser.TabActionScope, selector string, includeHTML bool, maxTextBytes int) (domain.PageSnapshot, error)
+	Snapshot(ctx context.Context, scope appbrowser.TabActionScope, opts domain.PageSnapshotOptions) (domain.PageSnapshot, error)
 	Screenshot(ctx context.Context, scope appbrowser.TabActionScope, fullPage bool, format string) (domain.ScreenshotResult, error)
 	CloseTab(ctx context.Context, scope appbrowser.TabActionScope) error
 }
@@ -126,7 +126,7 @@ func browserTools() []ToolEntry {
 		{
 			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolBrowserLogs,
-				Description:        "Read redacted console messages and network request/response logs from an embedded browser tab.",
+				Description:        "Read redacted console messages and network request/response logs from an embedded browser tab (headers omitted by default to keep output compact).",
 				RequiredCapability: mcp.CapBrowserRead,
 				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
@@ -134,7 +134,9 @@ func browserTools() []ToolEntry {
 					"required": ["tab_id"],
 					"properties": {
 						"tab_id": {"type": "string"},
-						"limit": {"type": "integer", "minimum": 1, "maximum": 250}
+						"limit": {"type": "integer", "minimum": 1, "maximum": 250},
+						"errors_only": {"type": "boolean", "description": "Return only console errors/warnings and failed or HTTP >=400 network requests."},
+						"include_headers": {"type": "boolean", "description": "Include redacted request/response headers on network entries (default false)."}
 					}
 				}`),
 			},
@@ -144,7 +146,7 @@ func browserTools() []ToolEntry {
 		{
 			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolBrowserSnapshot,
-				Description:        "Read visible text, optional HTML, and interactive elements with CSS selectors from an embedded browser tab.",
+				Description:        "Read visible text (with offset pagination for large pages/diffs), optional HTML, and visible interactive elements (main content prioritized) with CSS selectors from an embedded browser tab.",
 				RequiredCapability: mcp.CapBrowserRead,
 				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
@@ -152,9 +154,11 @@ func browserTools() []ToolEntry {
 					"required": ["tab_id"],
 					"properties": {
 						"tab_id": {"type": "string"},
-						"selector": {"type": "string", "description": "Optional CSS selector to scope text/DOM extraction."},
+						"selector": {"type": "string", "description": "Optional CSS selector to scope text/DOM extraction (e.g. main, article)."},
 						"include_html": {"type": "boolean", "description": "Include bounded outerHTML (up to 16 KiB). Defaults to false."},
-						"max_chars": {"type": "integer", "minimum": 256, "maximum": 32768, "description": "Maximum text characters to return (default 16384)."}
+						"max_chars": {"type": "integer", "minimum": 256, "maximum": 32768, "description": "Maximum text characters per chunk (default 16384)."},
+						"offset": {"type": "integer", "minimum": 0, "description": "Character offset into page text for paginating large pages/diffs (use next_offset from prior response)."},
+						"max_elements": {"type": "integer", "minimum": 1, "maximum": 150, "description": "Maximum visible interactive elements to return (default 60)."}
 					}
 				}`),
 			},
@@ -315,8 +319,10 @@ func execBrowserType(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 
 func execBrowserLogs(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error) {
 	var args struct {
-		TabID string `json:"tab_id"`
-		Limit int    `json:"limit"`
+		TabID          string `json:"tab_id"`
+		Limit          int    `json:"limit"`
+		ErrorsOnly     bool   `json:"errors_only"`
+		IncludeHeaders bool   `json:"include_headers"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
 		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
@@ -329,6 +335,32 @@ func execBrowserLogs(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 	if err != nil {
 		return nil, mapBrowserToolErr(err)
 	}
+	if args.ErrorsOnly {
+		filteredConsole := make([]domain.ConsoleEntry, 0, len(snap.Console))
+		for _, c := range snap.Console {
+			lvl := strings.ToLower(strings.TrimSpace(c.Level))
+			if lvl == "error" || lvl == "warning" {
+				filteredConsole = append(filteredConsole, c)
+			}
+		}
+		snap.Console = filteredConsole
+
+		filteredNet := make([]domain.NetworkEntry, 0, len(snap.Network))
+		for _, n := range snap.Network {
+			if n.Failed || n.Status >= 400 {
+				filteredNet = append(filteredNet, n)
+			}
+		}
+		snap.Network = filteredNet
+	}
+	if !args.IncludeHeaders && len(snap.Network) > 0 {
+		trimmed := make([]domain.NetworkEntry, len(snap.Network))
+		for i, n := range snap.Network {
+			n.Headers = nil
+			trimmed[i] = n
+		}
+		snap.Network = trimmed
+	}
 	return snap, nil
 }
 
@@ -338,6 +370,8 @@ func execBrowserSnapshot(ctx context.Context, ports Ports, lease mcp.SessionLeas
 		Selector    string `json:"selector"`
 		IncludeHTML bool   `json:"include_html"`
 		MaxChars    int    `json:"max_chars"`
+		Offset      int    `json:"offset"`
+		MaxElements int    `json:"max_elements"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil {
 		return nil, &ToolError{Code: "invalid_arguments", Message: err.Error()}
@@ -346,7 +380,13 @@ func execBrowserSnapshot(ctx context.Context, ports Ports, lease mcp.SessionLeas
 	if scope.TabID == "" {
 		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
 	}
-	snap, err := ports.Browser.Snapshot(ctx, scope, args.Selector, args.IncludeHTML, args.MaxChars)
+	snap, err := ports.Browser.Snapshot(ctx, scope, domain.PageSnapshotOptions{
+		Selector:    args.Selector,
+		IncludeHTML: args.IncludeHTML,
+		MaxChars:    args.MaxChars,
+		Offset:      args.Offset,
+		MaxElements: args.MaxElements,
+	})
 	if err != nil {
 		return nil, mapBrowserToolErr(err)
 	}

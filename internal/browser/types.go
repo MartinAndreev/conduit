@@ -175,19 +175,34 @@ type InteractiveElement struct {
 	Selector    string `json:"selector"`
 }
 
+// PageSnapshotOptions configures bounded text pagination, optional HTML, and
+// interactive element limits for PageSnapshot.
+type PageSnapshotOptions struct {
+	Selector    string
+	IncludeHTML bool
+	MaxChars    int
+	Offset      int
+	MaxElements int
+}
+
 // PageSnapshot captures redacted visible text, optional HTML, and interactive
 // elements for an embedded browser tab (used by conduit_browser_snapshot).
 type PageSnapshot struct {
-	TabID          TabID                `json:"tab_id"`
-	URL            string               `json:"url"`
-	Title          string               `json:"title,omitempty"`
-	Text           string               `json:"text"`
-	HTML           string               `json:"html,omitempty"`
-	Truncated      bool                 `json:"truncated,omitempty"`
-	Elements       []InteractiveElement `json:"elements,omitempty"`
-	ViewportWidth  int                  `json:"viewport_width"`
-	ViewportHeight int                  `json:"viewport_height"`
-	CapturedAt     time.Time            `json:"captured_at"`
+	TabID             TabID                `json:"tab_id"`
+	URL               string               `json:"url"`
+	Title             string               `json:"title,omitempty"`
+	Text              string               `json:"text"`
+	HTML              string               `json:"html,omitempty"`
+	Offset            int                  `json:"offset"`
+	TotalChars        int                  `json:"total_chars"`
+	NextOffset        int                  `json:"next_offset,omitempty"`
+	Truncated         bool                 `json:"truncated,omitempty"`
+	Elements          []InteractiveElement `json:"elements,omitempty"`
+	TotalElements     int                  `json:"total_elements"`
+	ElementsTruncated bool                 `json:"elements_truncated,omitempty"`
+	ViewportWidth     int                  `json:"viewport_width"`
+	ViewportHeight    int                  `json:"viewport_height"`
+	CapturedAt        time.Time            `json:"captured_at"`
 }
 
 // Re-export rule constants and helpers so consumers depend on internal/browser.
