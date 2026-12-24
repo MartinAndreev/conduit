@@ -24,6 +24,7 @@ import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { Switch } from '@/shared/ui/switch';
 import type { DaemonTransport } from '@/shared/api/http';
+import { openExternalURL } from '@/shared/lib/openExternal';
 import { useRemoteStatus } from '../api/queries';
 import { useRemoteMutations } from '../api/commands';
 import type { IssuedRemoteTokenDTO, RemoteStatusDTO, RemoteTransportMode } from '../api/types';
@@ -40,7 +41,7 @@ interface RemoteUIState {
   deviceLabel: string;
   portDraft: string;
   issued: IssuedRemoteTokenDTO | null;
-  copiedField: 'token' | 'url' | 'brew' | null;
+  copiedField: 'token' | 'url' | 'brew' | 'serve_url' | null;
   showAccessQR: boolean;
   qrHostMode: 'auto' | 'ip' | 'dns';
   setupGuideOverride: boolean | null;
@@ -169,7 +170,7 @@ export function RemoteAccessPanel({
     }
   };
 
-  const handleCopy = async (text: string, field: 'token' | 'url' | 'brew') => {
+  const handleCopy = async (text: string, field: 'token' | 'url' | 'brew' | 'serve_url') => {
     try {
       await navigator.clipboard.writeText(text);
       dispatch({ type: 'patch', patch: { copiedField: field } });
@@ -257,15 +258,33 @@ export function RemoteAccessPanel({
               {(() => {
                 const match = status.https_warning.match(/https:\/\/login\.tailscale\.com\/\S+/);
                 if (!match) return null;
+                const enableURL = match[0];
                 return (
-                  <a
-                    href={match[0]}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-200 underline underline-offset-2 hover:bg-amber-500/30"
-                  >
-                    Open Tailscale Serve Enablement Page →
-                  </a>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => openExternalURL(enableURL)}
+                      className="h-7 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 border border-amber-500/35"
+                    >
+                      Open Tailscale Serve Enablement Page →
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void handleCopy(enableURL, 'serve_url')}
+                      className="h-7 text-amber-200/90 hover:text-amber-100"
+                    >
+                      {ui.copiedField === 'serve_url' ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{ui.copiedField === 'serve_url' ? 'Copied' : 'Copy link'}</span>
+                    </Button>
+                  </div>
                 );
               })()}
             </div>
