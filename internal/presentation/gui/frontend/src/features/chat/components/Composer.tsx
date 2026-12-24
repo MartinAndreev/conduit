@@ -370,15 +370,15 @@ export function Composer({
       >
         <textarea
           ref={textareaRef}
-          rows={2}
+          rows={1}
           disabled={disabled}
           value={text}
           onChange={(e) => dispatch({ type: 'set_text', text: e.target.value })}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder={placeholder ?? 'Message @bot, @group, paste screenshots, or type / for commands... (Enter to send)'}
+          placeholder={placeholder ?? 'Message @bot, @group, or type /...'}
           style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
-          className="w-full resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+          className="w-full min-h-[38px] md:min-h-[52px] max-h-[140px] resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
         />
 
         <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">

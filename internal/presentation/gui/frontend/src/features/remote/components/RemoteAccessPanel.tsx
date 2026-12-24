@@ -41,6 +41,7 @@ interface RemoteUIState {
   issued: IssuedRemoteTokenDTO | null;
   copiedField: 'token' | 'url' | 'brew' | null;
   showAccessQR: boolean;
+  qrHostMode: 'ip' | 'dns';
   setupGuideOverride: boolean | null;
   error: string | null;
 }
@@ -76,6 +77,7 @@ export function RemoteAccessPanel({
     issued: initialIssuedToken,
     copiedField: null,
     showAccessQR: false,
+    qrHostMode: 'ip',
     setupGuideOverride: null,
     error: null,
   });
@@ -161,6 +163,26 @@ export function RemoteAccessPanel({
     (status.tailscale.available ? 1 : 0) +
     (status.running ? 1 : 0) +
     (status.active_sessions.length > 0 ? 1 : 0);
+
+  // Build both direct Tailscale IP URL (immune to Android Chrome Secure DNS NXDOMAIN)
+  // and MagicDNS URL when available.
+  const portMatch = status.access_url?.match(/:(\d+)(?:\/|$)/);
+  const activePort = portMatch ? portMatch[1] : String(status.config.port || 47821);
+  const scheme = status.access_url?.startsWith('https://') ? 'https' : 'http';
+  const ipBaseUrl = status.tailscale.ipv4 ? `${scheme}://${status.tailscale.ipv4}:${activePort}` : null;
+  const dnsBaseUrl = status.tailscale.dns_name
+    ? `${scheme}://${status.tailscale.dns_name}:${activePort}`
+    : null;
+  const preferredAccessUrl =
+    (ui.qrHostMode === 'ip' ? ipBaseUrl : dnsBaseUrl) || status.access_url || ipBaseUrl || '';
+  const hasBothHostModes = Boolean(ipBaseUrl && dnsBaseUrl);
+  const issuedQrValue = ui.issued
+    ? ui.issued.pairing_url
+      ? preferredAccessUrl
+        ? `${preferredAccessUrl}/#pair=${ui.issued.token}`
+        : ui.issued.pairing_url
+      : ui.issued.token
+    : '';
 
   return (
     <div
@@ -452,12 +474,38 @@ export function RemoteAccessPanel({
               {ui.showAccessQR && (
                 <div className="flex flex-col sm:flex-row items-center gap-4 rounded-lg border border-emerald-500/25 bg-background/60 p-3">
                   <PairingQRCode
-                    value={status.access_url}
+                    value={preferredAccessUrl}
                     size={140}
                     label="Mobile PWA URL QR code"
                   />
-                  <div className="space-y-1 text-[11.5px] text-muted-foreground">
+                  <div className="space-y-2 text-[11.5px] text-muted-foreground">
                     <div className="font-medium text-foreground">Open Conduit PWA on your phone</div>
+                    {hasBothHostModes && (
+                      <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[10.5px]">
+                        <button
+                          type="button"
+                          onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'ip' } })}
+                          className={
+                            ui.qrHostMode === 'ip'
+                              ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
+                              : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
+                          }
+                        >
+                          Tailscale IP (Android-safe)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'dns' } })}
+                          className={
+                            ui.qrHostMode === 'dns'
+                              ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
+                              : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
+                          }
+                        >
+                          MagicDNS
+                        </button>
+                      </div>
+                    )}
                     <p>
                       Scan with your phone camera while connected to Tailscale, then add to Home Screen.
                       Use <span className="text-foreground font-medium">Generate Pairing Token</span> below
@@ -507,7 +555,7 @@ export function RemoteAccessPanel({
             <div className="rounded-lg border border-violet-500/35 bg-violet-500/10 p-3.5 text-xs">
               <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
                 <PairingQRCode
-                  value={ui.issued.pairing_url || ui.issued.token}
+                  value={issuedQrValue}
                   size={152}
                   label={`Pairing QR code for ${ui.issued.session.label}`}
                   caption={
@@ -517,26 +565,50 @@ export function RemoteAccessPanel({
                   }
                 />
                 <div className="min-w-0 flex-1 w-full space-y-2.5">
-                  <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-medium text-violet-200">
                       One-time pairing code for {ui.issued.session.label} (shown once)
                     </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                      {ui.issued.pairing_url
-                        ? 'Scan the QR code on your phone (connected to Tailscale) to open Conduit PWA and auto-pair in one step. The token is stripped from the URL bar immediately.'
-                        : 'Enable the Tailscale listener above and generate a new token to get a 1-scan auto-pairing link QR. You can still paste this token manually on the login screen.'}
-                    </p>
+                    {hasBothHostModes && ui.issued.pairing_url && (
+                      <div className="inline-flex rounded-md border border-border bg-background/70 p-0.5 text-[10.5px]">
+                        <button
+                          type="button"
+                          onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'ip' } })}
+                          className={
+                            ui.qrHostMode === 'ip'
+                              ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
+                              : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
+                          }
+                        >
+                          Tailscale IP
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'dns' } })}
+                          className={
+                            ui.qrHostMode === 'dns'
+                              ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
+                              : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
+                          }
+                        >
+                          MagicDNS
+                        </button>
+                      </div>
+                    )}
                   </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    {ui.issued.pairing_url
+                      ? 'Scan the QR code on your phone (connected to Tailscale) to open Conduit PWA and auto-pair in one step. Tailscale IP avoids Android Chrome Secure DNS issues.'
+                      : 'Enable the Tailscale listener above and generate a new token to get a 1-scan auto-pairing link QR. You can still paste this token manually on the login screen.'}
+                  </p>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 truncate rounded bg-background/80 px-2 py-1.5 font-mono text-[11px]">
-                      {ui.issued.pairing_url || ui.issued.token}
+                      {issuedQrValue}
                     </code>
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() =>
-                        void handleCopy(ui.issued!.pairing_url || ui.issued!.token, 'token')
-                      }
+                      onClick={() => void handleCopy(issuedQrValue, 'token')}
                     >
                       {ui.copiedField === 'token' ? (
                         <Check className="h-3.5 w-3.5" />

@@ -130,13 +130,27 @@ describe('WorkbenchShell Mobile 360px PWA layout (CON-22)', () => {
     const mobileNav = screen.getByRole('navigation', { name: /Mobile navigation/i });
     expect(mobileNav).toBeInTheDocument();
 
-    // Open mobile sidebar drawer ("Threads")
-    fireEvent.click(screen.getByRole('button', { name: /Threads/i }));
+    // Starts on Orca-style Mobile Feed with Bots strip, Threads, and Computers
+    expect(screen.getByRole('heading', { name: 'Feed' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Bots')).toBeInTheDocument();
+    expect(screen.getByLabelText('Computers')).toBeInTheDocument();
+
+    // Tap Chat tab to enter clean mobile Chat view with Back to Feed button
+    fireEvent.click(screen.getByRole('button', { name: /^Chat$/i }));
+    expect(screen.getByRole('button', { name: /Back to Feed/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back to Feed/i }));
+    expect(screen.getByRole('heading', { name: 'Feed' })).toBeInTheDocument();
+
+    // Open More bottom sheet -> All Projects drawer
+    fireEvent.click(screen.getByRole('button', { name: /^More$/i }));
+    expect(screen.getByRole('dialog', { name: /More options/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /All Projects/i }));
     expect(screen.getByRole('dialog', { name: /Mobile workspace drawer/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Close mobile drawer/i }));
 
-    // Open mobile PR / Info inspector drawer
-    fireEvent.click(screen.getByRole('button', { name: /PR \/ Info/i }));
+    // Open More -> PR Monitor inspector drawer
+    fireEvent.click(screen.getByRole('button', { name: /^More$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /PR Monitor/i }));
     expect(screen.getByRole('dialog', { name: /Mobile inspector drawer/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Close inspector drawer/i }));
 

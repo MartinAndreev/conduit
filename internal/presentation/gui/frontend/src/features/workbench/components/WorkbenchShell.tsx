@@ -1,19 +1,26 @@
 import { useEffect, useState } from 'react';
 import {
   Bell,
+  Bot,
   Brain,
+  ChevronLeft,
   Columns2,
   FileCode2,
   GitBranch,
   GitPullRequest,
   Globe,
+  Inbox,
   KanbanSquare,
+  ListChecks,
   MessageSquare,
+  MoreHorizontal,
   PanelLeft,
   PanelRight,
+  Settings,
   StickyNote,
   Terminal,
   Users,
+  Workflow,
   X,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
@@ -21,6 +28,7 @@ import { Button } from '@/shared/ui/button';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
+import { MobileFeedView } from './MobileFeedView';
 import { CreateChatModal, type CreateChatModalInput } from './CreateChatModal';
 import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjectModal';
 import { UsageStatusBar } from '@/features/usage';
@@ -266,14 +274,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [isMobile, setIsMobile] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false,
   );
-  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sidebar' | 'inspector'>('none');
+  const [mobileView, setMobileView] = useState<'feed' | 'chat'>('feed');
+  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sidebar' | 'inspector' | 'more'>('none');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onResize = () => {
-      const compact = window.innerWidth < 768;
+      const compact = window.innerWidth < 640;
       setIsMobile(compact);
       if (!compact) setMobileDrawer('none');
     };
@@ -349,7 +358,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     /Mac/i.test(navigator.platform || navigator.userAgent);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       {isMacDesktop && (
         <div
           style={{ ['--wails-draggable' as string]: 'drag' }}
@@ -535,25 +544,75 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           <RemoteAccessPanel transport={props.daemonTransport} />
         ) : railSection !== 'workspace' ? (
           <RailSectionPlaceholder section={railSection} />
+        ) : isMobile && mobileView === 'feed' ? (
+          <MobileFeedView
+            bots={bots}
+            botWorkingIds={props.botWorkingIds}
+            botUnreadCounts={props.botUnreadCounts}
+            projects={projects}
+            threadsByProject={threadsByProject}
+            worktreesByProject={worktreesByProject}
+            threadWorkingKeys={props.threadWorkingKeys}
+            threadUnreadCounts={props.threadUnreadCounts}
+            approvals={props.approvals}
+            wsState={wsState}
+            onSelectBot={(botId) => {
+              props.onSelectBot(botId, 'home_chat');
+              setMobileView('chat');
+            }}
+            onSelectThread={(projectId, threadId, worktreeId) => {
+              props.onSelectThread(projectId, threadId, worktreeId);
+              layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+              setMobileView('chat');
+            }}
+            onOpenApprovals={() => {
+              setMobileDrawer('none');
+              props.onSelectRailSection('notifications');
+            }}
+            onOpenSettings={() => {
+              setMobileDrawer('none');
+              handleOpenSettings('remote');
+            }}
+            onOpenNewChat={() => {
+              const targetProject =
+                activeSelection.kind === 'thread'
+                  ? activeSelection.projectId
+                  : projects[0]?.project.id ?? GLOBAL_GROUP_PROJECT_ID;
+              setCreateModalProjectId(targetProject);
+            }}
+            onOpenBotsDirectory={() => {
+              props.onOpenBotsDirectory?.();
+              setMobileView('chat');
+            }}
+          />
         ) : (
           <>
             {/* Compact Top Workbench Bar */}
-            <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/75 px-2.5 select-none">
+            <header className="flex h-11 md:h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/75 px-2.5 select-none">
               <div className="flex items-center gap-1.5 min-w-0">
-                {!isMacDesktop && (
+                {isMobile ? (
                   <Button
                     size="icon-sm"
-                    variant={isMobile ? (mobileDrawer === 'sidebar' ? 'secondary' : 'ghost') : sidebarOpen ? 'secondary' : 'ghost'}
-                    onClick={() =>
-                      isMobile
-                        ? setMobileDrawer((cur) => (cur === 'sidebar' ? 'none' : 'sidebar'))
-                        : layoutDispatch({ type: 'toggle_sidebar' })
-                    }
-                    aria-label="Toggle sidebar"
-                    title="Toggle sidebar"
+                    variant="ghost"
+                    onClick={() => setMobileView('feed')}
+                    aria-label="Back to Feed"
+                    title="Back to Feed"
+                    className="h-8 w-8 shrink-0"
                   >
-                    <PanelLeft className="h-3.5 w-3.5" />
+                    <ChevronLeft className="h-4 w-4" />
                   </Button>
+                ) : (
+                  !isMacDesktop && (
+                    <Button
+                      size="icon-sm"
+                      variant={sidebarOpen ? 'secondary' : 'ghost'}
+                      onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
+                      aria-label="Toggle sidebar"
+                      title="Toggle sidebar"
+                    >
+                      <PanelLeft className="h-3.5 w-3.5" />
+                    </Button>
+                  )
                 )}
 
                 {activeSelection.kind === 'bots_directory' ? (
@@ -597,52 +656,70 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 )}
               </div>
 
-              {/* Center Tab Switcher + Split Toggle + Inspector Toggle (hidden for Global Group rooms) */}
+              {/* Center Tab Switcher + Split Toggle + Inspector Toggle (desktop) or compact Inspector trigger (mobile) */}
               {activeSelection.kind === 'thread' && !isGlobalGroupChat && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <div className="inline-flex items-center rounded-md border border-border bg-background/80 p-0.5">
-                    {CENTER_TABS.map(({ id, labelKey, icon: Icon }) => {
-                      const active = centerTab === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => layoutDispatch({ type: 'set_center_tab', tab: id })}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
-                            active
-                              ? 'bg-accent text-foreground shadow-xs'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          <Icon className="h-3 w-3" />
-                          <span className="hidden lg:inline">{t(locale, labelKey)}</span>
-                        </button>
-                      );
-                    })}
+                isMobile ? (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      size="icon-sm"
+                      variant={mobileDrawer === 'inspector' ? 'secondary' : 'ghost'}
+                      onClick={() => {
+                        layoutDispatch({ type: 'set_inspector_tab', tab: 'pr' });
+                        setMobileDrawer((cur) => (cur === 'inspector' ? 'none' : 'inspector'));
+                      }}
+                      aria-label="Open PR and info inspector"
+                      title="PR & Info"
+                      className="h-8 w-8"
+                    >
+                      <PanelRight className="h-4 w-4" />
+                    </Button>
                   </div>
+                ) : (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <div className="inline-flex items-center rounded-md border border-border bg-background/80 p-0.5">
+                      {CENTER_TABS.map(({ id, labelKey, icon: Icon }) => {
+                        const active = centerTab === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => layoutDispatch({ type: 'set_center_tab', tab: id })}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                              active
+                                ? 'bg-accent text-foreground shadow-xs'
+                                : 'text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            <Icon className="h-3 w-3" />
+                            <span className="hidden lg:inline">{t(locale, labelKey)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                  <Button
-                    size="sm"
-                    variant={splitView ? 'default' : 'outline'}
-                    onClick={() => layoutDispatch({ type: 'toggle_split_view' })}
-                    aria-pressed={splitView}
-                    title="Split View (Chat + Editor/Diff)"
-                  >
-                    <Columns2 className="h-3 w-3" />
-                    <span className="hidden sm:inline">{t(locale, 'action.split')}</span>
-                  </Button>
+                    <Button
+                      size="sm"
+                      variant={splitView ? 'default' : 'outline'}
+                      onClick={() => layoutDispatch({ type: 'toggle_split_view' })}
+                      aria-pressed={splitView}
+                      title="Split View (Chat + Editor/Diff)"
+                    >
+                      <Columns2 className="h-3 w-3" />
+                      <span className="hidden sm:inline">{t(locale, 'action.split')}</span>
+                    </Button>
 
-                  <Button
-                    size="icon-sm"
-                    variant={inspectorOpen ? 'secondary' : 'ghost'}
-                    onClick={() => layoutDispatch({ type: 'toggle_inspector' })}
-                    aria-label="Toggle right inspector"
-                    title="Toggle right inspector"
-                  >
-                    <PanelRight className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
+                    <Button
+                      size="icon-sm"
+                      variant={inspectorOpen ? 'secondary' : 'ghost'}
+                      onClick={() => layoutDispatch({ type: 'toggle_inspector' })}
+                      aria-label="Toggle right inspector"
+                      title="Toggle right inspector"
+                    >
+                      <PanelRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )
               )}
             </header>
 
@@ -1059,11 +1136,14 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 onSelectThread={(pid, tid, wtId) => {
                   props.onSelectThread(pid, tid, wtId);
                   props.onSelectRailSection('workspace');
+                  layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+                  setMobileView('chat');
                   setMobileDrawer('none');
                 }}
                 onSelectBot={(botId) => {
                   props.onSelectBot(botId, 'home_chat');
                   props.onSelectRailSection('workspace');
+                  setMobileView('chat');
                   setMobileDrawer('none');
                 }}
                 onCreateProject={
@@ -1180,22 +1260,124 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         </div>
       )}
 
-      {/* Mobile Bottom Navigation Bar (<768px / 360px PWA) */}
+      {/* Mobile More Bottom Sheet (PR Monitor, Files, TODOs, Automations, Settings) */}
+      {isMobile && mobileDrawer === 'more' && (
+        <div
+          role="dialog"
+          aria-label="More options"
+          className="fixed inset-0 z-40 flex items-end bg-black/60 backdrop-blur-[1px]"
+          onClick={() => setMobileDrawer('none')}
+        >
+          <div
+            className="w-full rounded-t-2xl border-t border-border bg-panel p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-1">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                More
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close more menu"
+                onClick={() => setMobileDrawer('none')}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  layoutDispatch({ type: 'set_inspector_tab', tab: 'pr' });
+                  setMobileDrawer('inspector');
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+              >
+                <GitPullRequest className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span>PR Monitor</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  layoutDispatch({ type: 'set_inspector_tab', tab: 'todo' });
+                  setMobileDrawer('inspector');
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+              >
+                <ListChecks className="h-4 w-4 text-sky-400 shrink-0" />
+                <span>TODOs & Handover</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileDrawer('sidebar')}
+                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+              >
+                <PanelLeft className="h-4 w-4 text-violet-400 shrink-0" />
+                <span>All Projects</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawer('none');
+                  props.onSelectRailSection('workspace');
+                  props.onOpenBotsDirectory?.();
+                  setMobileView('chat');
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+              >
+                <Bot className="h-4 w-4 text-amber-400 shrink-0" />
+                <span>Bots Directory</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawer('none');
+                  props.onSelectRailSection('automations');
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+              >
+                <Workflow className="h-4 w-4 text-cyan-400 shrink-0" />
+                <span>Automations</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawer('none');
+                  handleOpenSettings('remote');
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+              >
+                <Settings className="h-4 w-4 text-muted-foreground shrink-0" />
+                <span>Settings</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation Bar (<768px / 360px PWA — Orca Mobile style) */}
       {isMobile && (
         <nav
           aria-label="Mobile navigation"
-          className="flex h-12 shrink-0 items-center justify-around border-t border-border bg-panel/95 px-1 pb-[env(safe-area-inset-bottom)]"
+          className="flex min-h-[54px] shrink-0 items-center justify-around border-t border-border bg-panel/95 px-1 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))]"
         >
           <button
             type="button"
-            onClick={() => setMobileDrawer((cur) => (cur === 'sidebar' ? 'none' : 'sidebar'))}
+            onClick={() => {
+              setMobileDrawer('none');
+              props.onSelectRailSection('workspace');
+              setMobileView('feed');
+            }}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
-              mobileDrawer === 'sidebar' ? 'text-primary font-semibold' : 'text-muted-foreground',
+              'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 text-[10.5px] cursor-pointer',
+              railSection === 'workspace' && mobileView === 'feed' && mobileDrawer === 'none'
+                ? 'text-foreground font-semibold'
+                : 'text-muted-foreground',
             )}
           >
-            <PanelLeft className="h-4 w-4" />
-            <span>Threads</span>
+            <Inbox className="h-4 w-4" />
+            <span>Feed</span>
           </button>
           <button
             type="button"
@@ -1203,11 +1385,12 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               setMobileDrawer('none');
               props.onSelectRailSection('workspace');
               layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+              setMobileView('chat');
             }}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
-              railSection === 'workspace' && mobileDrawer === 'none'
-                ? 'text-primary font-semibold'
+              'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 text-[10.5px] cursor-pointer',
+              railSection === 'workspace' && mobileView === 'chat' && mobileDrawer === 'none'
+                ? 'text-foreground font-semibold'
                 : 'text-muted-foreground',
             )}
           >
@@ -1221,14 +1404,16 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               props.onSelectRailSection('notifications');
             }}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
-              railSection === 'notifications' ? 'text-primary font-semibold' : 'text-muted-foreground',
+              'relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 text-[10.5px] cursor-pointer',
+              railSection === 'notifications' && mobileDrawer === 'none'
+                ? 'text-foreground font-semibold'
+                : 'text-muted-foreground',
             )}
           >
             <Bell className="h-4 w-4" />
             <span>Approvals</span>
             {pendingApprovalsCount > 0 && (
-              <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-black">
+              <span className="absolute right-0.5 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-black">
                 {pendingApprovalsCount}
               </span>
             )}
@@ -1240,8 +1425,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               props.onSelectRailSection('kanban');
             }}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
-              railSection === 'kanban' ? 'text-primary font-semibold' : 'text-muted-foreground',
+              'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 text-[10.5px] cursor-pointer',
+              railSection === 'kanban' && mobileDrawer === 'none'
+                ? 'text-foreground font-semibold'
+                : 'text-muted-foreground',
             )}
           >
             <KanbanSquare className="h-4 w-4" />
@@ -1249,17 +1436,16 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           </button>
           <button
             type="button"
-            onClick={() => {
-              layoutDispatch({ type: 'set_inspector_tab', tab: 'pr' });
-              setMobileDrawer((cur) => (cur === 'inspector' ? 'none' : 'inspector'));
-            }}
+            onClick={() => setMobileDrawer((cur) => (cur === 'more' ? 'none' : 'more'))}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
-              mobileDrawer === 'inspector' ? 'text-primary font-semibold' : 'text-muted-foreground',
+              'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 text-[10.5px] cursor-pointer',
+              mobileDrawer === 'more' || mobileDrawer === 'inspector' || mobileDrawer === 'sidebar'
+                ? 'text-foreground font-semibold'
+                : 'text-muted-foreground',
             )}
           >
-            <GitPullRequest className="h-4 w-4" />
-            <span>PR / Info</span>
+            <MoreHorizontal className="h-4 w-4" />
+            <span>More</span>
           </button>
         </nav>
       )}

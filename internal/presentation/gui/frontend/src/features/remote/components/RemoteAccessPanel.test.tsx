@@ -152,6 +152,14 @@ describe('RemoteAccessPanel & RemotePairingGate (CON-22)', () => {
     expect(qr.tagName.toLowerCase()).toBe('svg');
     expect(qr.querySelector('path')?.getAttribute('d')).toBeTruthy();
     expect(screen.getByText(/Scan with phone camera to pair/i)).toBeInTheDocument();
+    // Defaults to direct Tailscale IP (immune to Android Chrome Secure DNS NXDOMAIN), with toggle to MagicDNS.
+    expect(
+      screen.getByText('http://100.88.12.5:47821/#pair=cnd_rem_secret123456'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^MagicDNS$/i }));
+    expect(
+      screen.getByText('http://macbook.tailnet.ts.net:47821/#pair=cnd_rem_secret123456'),
+    ).toBeInTheDocument();
   });
 
   it('submits device token in RemotePairingGate and handles 401 vs 200 cleanly', async () => {
