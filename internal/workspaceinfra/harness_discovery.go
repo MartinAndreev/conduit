@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,19 +19,32 @@ import (
 )
 
 // HarnessInspector discovers installed local CLI harnesses, their real models,
-// supported permission modes, and read-only local session usage telemetry
-// without ever accessing credential files or undocumented host services.
+// supported permission modes, local session usage telemetry, and live
+// subscription rate limits (Claude OAuth, Codex sessions, Antigravity CLI,
+// OpenCode Go).
 type HarnessInspector struct {
 	HomeDir func() (string, error)
 	Now     func() time.Time
 
-	mu              sync.Mutex
-	cachedAt        time.Time
-	cachedCatalog   []queries.HarnessCatalogItem
-	probeCacheAt    time.Time
-	cachedAgyUsage  *queries.HarnessQuotaSummaryView
-	cachedClaudePln string
-	cachedOCPlan    string
+	// Optional test hooks for deterministic live-usage unit testing.
+	HTTPClient         *http.Client
+	ClaudeUsageURL     string
+	OpenCodeGoUsageURL string
+	ClaudeTokenLookup  func(ctx context.Context) (token, plan string, ok bool)
+	OpenCodeKeyLookup  func(ctx context.Context) (key, orgID string, ok bool)
+
+	mu               sync.Mutex
+	cachedAt         time.Time
+	cachedCatalog    []queries.HarnessCatalogItem
+	probeCacheAt     time.Time
+	agyCacheAt       time.Time
+	cachedAgyUsage   *queries.HarnessQuotaSummaryView
+	claudeLiveAt     time.Time
+	cachedClaudeLive *queries.HarnessQuotaSummaryView
+	ocLiveAt         time.Time
+	cachedOCLive     *queries.HarnessQuotaSummaryView
+	cachedClaudePln  string
+	cachedOCPlan     string
 }
 
 func (h *HarnessInspector) home() string {
@@ -317,10 +331,9 @@ func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatal
 	}
 }
 
-// ReadLocalHarnessUsage aggregates strictly read-only token usage and rate-limit
-// metadata from user-owned local CLI session logs (~/.claude/projects,
-// ~/.codex/sessions, ~/.local/share/opencode/opencode.db) within [since, until].
-// Never reads auth/credential files or tables.
+// ReadLocalHarnessUsage aggregates local CLI session usage telemetry together
+// with live subscription quota percentages (Claude OAuth, Codex rate_limits,
+// Antigravity CLI, OpenCode Go) concurrently across all detected harnesses.
 func (h *HarnessInspector) ReadLocalHarnessUsage(
 	ctx context.Context,
 	since, until time.Time,
@@ -330,38 +343,118 @@ func (h *HarnessInspector) ReadLocalHarnessUsage(
 	if h.Now != nil {
 		now = h.Now().UTC()
 	}
+
+	var (
+		slots   [4]queries.HarnessQuotaSummaryView
+		present [4]bool
+		wg      sync.WaitGroup
+	)
+
+	// 0: Claude (live OAuth usage merged with local JSONL telemetry)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, claudeInstalled := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
+		localSummary, localOK := readClaudeLocalUsage(ctx, home, now, since, until, claudeInstalled)
+		liveSummary, liveOK := h.fetchClaudeLiveUsage(ctx, home, now)
+		if liveOK {
+			merged := localSummary
+			merged.HarnessID = "claude"
+			merged.Installed = claudeInstalled || liveSummary.Installed
+			merged.Source = liveSummary.Source
+			merged.UsedPercent = liveSummary.UsedPercent
+			merged.PrimaryResetsAt = liveSummary.PrimaryResetsAt
+			merged.ExtraUsage = liveSummary.ExtraUsage
+			merged.UpdatedAt = liveSummary.UpdatedAt
+			if len(liveSummary.Windows) > 0 {
+				merged.Windows = liveSummary.Windows
+			}
+			if liveSummary.PlanType != "" {
+				merged.PlanType = liveSummary.PlanType
+			} else if claudeInstalled {
+				if plan := h.probeClaudePlan(ctx, home); plan != "" {
+					merged.PlanType = plan
+				}
+			}
+			slots[0] = merged
+			present[0] = true
+			return
+		}
+		if localOK {
+			if claudeInstalled && localSummary.PlanType == "" {
+				if plan := h.probeClaudePlan(ctx, home); plan != "" {
+					localSummary.PlanType = plan
+				}
+			}
+			slots[0] = localSummary
+			present[0] = true
+		}
+	}()
+
+	// 1: Codex (local session logs + live rate_limits & credits)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, codexInstalled := findExecutable("codex")
+		if codexSummary, ok := readCodexLocalUsage(ctx, home, now, since, until, codexInstalled); ok {
+			slots[1] = codexSummary
+			present[1] = true
+		}
+	}()
+
+	// 2: Antigravity (official `agy usage --json`)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		agyExe, agyInstalled := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
+		if agyInstalled {
+			slots[2] = h.readAntigravityLocalUsage(ctx, agyExe, now)
+			present[2] = true
+		}
+	}()
+
+	// 3: OpenCode Go (live OpenCode Go usage merged with local opencode.db telemetry)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ocExe, openCodeInstalled := findExecutable("opencode", filepath.Join(home, ".opencode", "bin", "opencode"), filepath.Join(home, ".local", "bin", "opencode"))
+		localSummary, localOK := readOpenCodeLocalUsage(ctx, home, now, since, until, openCodeInstalled)
+		liveSummary, liveOK := h.fetchOpenCodeGoLiveUsage(ctx, home, now)
+		if liveOK {
+			merged := localSummary
+			merged.HarnessID = "opencode"
+			merged.Installed = openCodeInstalled || liveSummary.Installed
+			merged.Source = liveSummary.Source
+			merged.PlanType = liveSummary.PlanType
+			merged.UsedPercent = liveSummary.UsedPercent
+			merged.PrimaryResetsAt = liveSummary.PrimaryResetsAt
+			merged.UpdatedAt = liveSummary.UpdatedAt
+			if len(liveSummary.Windows) > 0 {
+				merged.Windows = liveSummary.Windows
+			}
+			slots[3] = merged
+			present[3] = true
+			return
+		}
+		if localOK {
+			if openCodeInstalled && localSummary.PlanType == "" {
+				if plan := h.probeOpenCodePlan(ctx, ocExe); plan != "" {
+					localSummary.PlanType = plan
+				}
+			}
+			slots[3] = localSummary
+			present[3] = true
+		}
+	}()
+
+	wg.Wait()
+
 	out := make([]queries.HarnessQuotaSummaryView, 0, 4)
-
-	_, claudeInstalled := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
-	if claudeSummary, ok := readClaudeLocalUsage(ctx, home, now, since, until, claudeInstalled); ok {
-		if claudeInstalled {
-			if plan := h.probeClaudePlan(ctx, home); plan != "" && claudeSummary.PlanType == "" {
-				claudeSummary.PlanType = plan
-			}
+	for i := range slots {
+		if present[i] {
+			out = append(out, slots[i])
 		}
-		out = append(out, claudeSummary)
 	}
-
-	_, codexInstalled := findExecutable("codex")
-	if codexSummary, ok := readCodexLocalUsage(ctx, home, now, since, until, codexInstalled); ok {
-		out = append(out, codexSummary)
-	}
-
-	agyExe, agyInstalled := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
-	if agyInstalled {
-		out = append(out, h.readAntigravityLocalUsage(ctx, agyExe, now))
-	}
-
-	ocExe, openCodeInstalled := findExecutable("opencode", filepath.Join(home, ".opencode", "bin", "opencode"), filepath.Join(home, ".local", "bin", "opencode"))
-	if openCodeSummary, ok := readOpenCodeLocalUsage(ctx, home, now, since, until, openCodeInstalled); ok {
-		if openCodeInstalled && openCodeSummary.PlanType == "" {
-			if plan := h.probeOpenCodePlan(ctx, ocExe); plan != "" {
-				openCodeSummary.PlanType = plan
-			}
-		}
-		out = append(out, openCodeSummary)
-	}
-
 	return out, nil
 }
 
@@ -467,7 +560,7 @@ func ParseAntigravityUsageJSON(raw []byte, now time.Time) (queries.HarnessQuotaS
 func (h *HarnessInspector) readAntigravityLocalUsage(ctx context.Context, exe string, now time.Time) queries.HarnessQuotaSummaryView {
 	var cached *queries.HarnessQuotaSummaryView
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		if h.cachedAgyUsage != nil && now.Sub(h.probeCacheAt) < 45*time.Second {
+		if h.cachedAgyUsage != nil && now.Sub(h.agyCacheAt) < liveUsageCacheTTL {
 			cp := *h.cachedAgyUsage
 			cached = &cp
 		}
@@ -501,7 +594,7 @@ func (h *HarnessInspector) readAntigravityLocalUsage(ctx context.Context, exe st
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		cp := parsed
 		h.cachedAgyUsage = &cp
-		h.probeCacheAt = now
+		h.agyCacheAt = now
 		return nil
 	})
 	return parsed

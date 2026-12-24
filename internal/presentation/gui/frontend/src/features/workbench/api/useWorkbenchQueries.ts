@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useMemo, useCallback } from 'react';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useChatMessages } from '@/features/chat';
 import type { WorkbenchClient } from './client';
 import type { ActiveWorkbenchSelection } from '../hooks/useWorkbenchNavigation';
@@ -62,11 +62,18 @@ export function useCoreSnapshotQuery(client: WorkbenchClient | null, quotaWindow
     enabled,
   });
 
+  const queryClient = useQueryClient();
   const quotaQuery = useQuery({
     queryKey: daemonKeys.quota(quotaWindow),
     queryFn: () => client!.queries.summarizeQuota(quotaWindow),
     enabled,
   });
+
+  const refetchQuota = useCallback(async () => {
+    if (!client) return;
+    const fresh = await client.queries.summarizeQuota(quotaWindow, undefined, true);
+    queryClient.setQueryData(daemonKeys.quota(quotaWindow), fresh);
+  }, [client, quotaWindow, queryClient]);
 
   const harnessesCatalogQuery = useQuery({
     queryKey: daemonKeys.harnessesCatalog(),
@@ -147,7 +154,7 @@ export function useCoreSnapshotQuery(client: WorkbenchClient | null, quotaWindow
     notifications: notificationsQuery.data ?? [],
     quota: quotaQuery.data ?? null,
     harnessesCatalog: harnessesCatalogQuery.data ?? [],
-    refetchQuota: quotaQuery.refetch,
+    refetchQuota,
   };
 }
 

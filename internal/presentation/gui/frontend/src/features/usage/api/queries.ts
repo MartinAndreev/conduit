@@ -3,9 +3,10 @@ import type { HarnessCatalogItemDTO, HarnessQuotaViewDTO } from '@/shared/api/ty
 
 export function createUsageQueries(transport: DaemonTransport) {
   return {
-    summarizeQuota: (window: 'day' | 'month' = 'day', projectId?: string) => {
+    summarizeQuota: (window: 'day' | 'month' = 'day', projectId?: string, forceRefresh = false) => {
       const params = new URLSearchParams({ window });
       if (projectId) params.set('project_id', projectId);
+      if (forceRefresh) params.set('refresh', '1');
       return transport.request<HarnessQuotaViewDTO>('GET', `/api/v1/telemetry/quota?${params}`);
     },
     listHarnessesCatalog: () =>
