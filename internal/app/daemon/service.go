@@ -24,6 +24,7 @@ import (
 	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
+	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
@@ -93,6 +94,9 @@ var ErrKanbanUnavailable = errors.New("kanban service is not configured")
 
 // ErrPMUnavailable reports that the daemon has no configured PM Story Viewer service.
 var ErrPMUnavailable = errors.New("pm service is not configured")
+
+// ErrSchedulesUnavailable reports that the daemon has no configured scheduled tasks service.
+var ErrSchedulesUnavailable = errors.New("schedules service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -246,6 +250,7 @@ type Config struct {
 	Kanban          *appkanban.Service
 	PullRequests    *apppullrequests.Service
 	PM              *apppm.Service
+	Schedules       *appschedules.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -275,6 +280,7 @@ type Service struct {
 	kanban          *appkanban.Service
 	pullRequests    *apppullrequests.Service
 	pm              *apppm.Service
+	schedules       *appschedules.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -357,6 +363,7 @@ func New(cfg Config) (*Service, error) {
 		kanban:          cfg.Kanban,
 		pullRequests:    cfg.PullRequests,
 		pm:              cfg.PM,
+		schedules:       cfg.Schedules,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -660,6 +667,24 @@ func (s *Service) SetPM(p *apppm.Service) {
 	})
 }
 
+// Schedules returns the global & project scheduled tasks service if configured.
+func (s *Service) Schedules() *appschedules.Service {
+	var sc *appschedules.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		sc = s.schedules
+		return nil
+	})
+	return sc
+}
+
+// SetSchedules attaches or replaces the scheduled tasks service during initialization.
+func (s *Service) SetSchedules(sc *appschedules.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.schedules = sc
+		return nil
+	})
+}
+
 // RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
 func (s *Service) RuntimeInfo() domain.RuntimeInfo {
 	var info domain.RuntimeInfo
@@ -947,9 +972,14 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		pluginsDrainErr = p.Shutdown(shutdownCtx)
 	}
 
+	var schedulesDrainErr error
+	if sc := s.Schedules(); sc != nil {
+		schedulesDrainErr = sc.Shutdown(shutdownCtx)
+	}
+
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, browserDrainErr, pluginsDrainErr, startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, browserDrainErr, pluginsDrainErr, schedulesDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {

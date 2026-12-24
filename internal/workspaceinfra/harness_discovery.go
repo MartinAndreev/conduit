@@ -24,9 +24,13 @@ type HarnessInspector struct {
 	HomeDir func() (string, error)
 	Now     func() time.Time
 
-	mu           sync.Mutex
-	cachedAt     time.Time
-	cachedCatalog []queries.HarnessCatalogItem
+	mu              sync.Mutex
+	cachedAt        time.Time
+	cachedCatalog   []queries.HarnessCatalogItem
+	probeCacheAt    time.Time
+	cachedAgyUsage  *queries.HarnessQuotaSummaryView
+	cachedClaudePln string
+	cachedOCPlan    string
 }
 
 func (h *HarnessInspector) home() string {
@@ -330,6 +334,11 @@ func (h *HarnessInspector) ReadLocalHarnessUsage(
 
 	_, claudeInstalled := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
 	if claudeSummary, ok := readClaudeLocalUsage(ctx, home, now, since, until, claudeInstalled); ok {
+		if claudeInstalled {
+			if plan := h.probeClaudePlan(ctx, home); plan != "" && claudeSummary.PlanType == "" {
+				claudeSummary.PlanType = plan
+			}
+		}
 		out = append(out, claudeSummary)
 	}
 
@@ -338,23 +347,248 @@ func (h *HarnessInspector) ReadLocalHarnessUsage(
 		out = append(out, codexSummary)
 	}
 
-	_, agyInstalled := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
+	agyExe, agyInstalled := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
 	if agyInstalled {
-		ts := now
-		out = append(out, queries.HarnessQuotaSummaryView{
-			HarnessID: "antigravity",
-			Installed: true,
-			Source:    "local_cli",
-			UpdatedAt: &ts,
-		})
+		out = append(out, h.readAntigravityLocalUsage(ctx, agyExe, now))
 	}
 
-	_, openCodeInstalled := findExecutable("opencode", filepath.Join(home, ".opencode", "bin", "opencode"))
+	ocExe, openCodeInstalled := findExecutable("opencode", filepath.Join(home, ".opencode", "bin", "opencode"), filepath.Join(home, ".local", "bin", "opencode"))
 	if openCodeSummary, ok := readOpenCodeLocalUsage(ctx, home, now, since, until, openCodeInstalled); ok {
+		if openCodeInstalled && openCodeSummary.PlanType == "" {
+			if plan := h.probeOpenCodePlan(ctx, ocExe); plan != "" {
+				openCodeSummary.PlanType = plan
+			}
+		}
 		out = append(out, openCodeSummary)
 	}
 
 	return out, nil
+}
+
+// ParseAntigravityUsageJSON parses the official `agy usage --json` output into a
+// normalized HarnessQuotaSummaryView with live subscription used percentages
+// and exact bucket reset timestamps.
+func ParseAntigravityUsageJSON(raw []byte, now time.Time) (queries.HarnessQuotaSummaryView, bool) {
+	var doc struct {
+		Status  string `json:"status"`
+		Command struct {
+			Name string `json:"name"`
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						ID                string  `json:"id"`
+						Name              string  `json:"name"`
+						Window            string  `json:"window"`
+						RemainingFraction float64 `json:"remaining_fraction"`
+						ResetTime         string  `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Command.Data.Groups) == 0 {
+		return queries.HarnessQuotaSummaryView{}, false
+	}
+
+	ts := now.UTC()
+	summary := queries.HarnessQuotaSummaryView{
+		HarnessID: "antigravity",
+		Installed: true,
+		Source:    "cli_usage",
+		UpdatedAt: &ts,
+	}
+
+	var headlinePct *float64
+	var headlineReset *time.Time
+	var headlineGroup string
+	var windows []queries.HarnessQuotaWindowView
+
+	for _, grp := range doc.Command.Data.Groups {
+		shortGroup := grp.Name
+		if strings.HasPrefix(strings.ToLower(shortGroup), "gemini") {
+			shortGroup = "Gemini"
+		} else if strings.Contains(strings.ToLower(shortGroup), "claude") {
+			shortGroup = "Claude/GPT"
+		}
+		for _, b := range grp.Buckets {
+			rem := b.RemainingFraction
+			if rem < 0 {
+				rem = 0
+			}
+			if rem > 1 {
+				rem = 1
+			}
+			usedPct := (1.0 - rem) * 100.0
+			winMins := 10080
+			winLabel := shortGroup + " · Weekly"
+			if strings.EqualFold(b.Window, "5h") {
+				winMins = 300
+				winLabel = shortGroup + " · 5h"
+			}
+			pctCopy := usedPct
+			w := queries.HarnessQuotaWindowView{
+				ID:            b.ID,
+				Label:         winLabel,
+				WindowMinutes: winMins,
+				UsedPercent:   &pctCopy,
+			}
+			if strings.TrimSpace(b.ResetTime) != "" {
+				if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(b.ResetTime)); err == nil {
+					rt := parsed.UTC()
+					w.ResetsAt = &rt
+				}
+			}
+			windows = append(windows, w)
+
+			// Pick the weekly bucket with highest consumption (preferring Gemini on tie).
+			if strings.EqualFold(b.Window, "weekly") {
+				if headlinePct == nil || usedPct > *headlinePct || (usedPct == *headlinePct && shortGroup == "Gemini") {
+					p := usedPct
+					headlinePct = &p
+					headlineReset = w.ResetsAt
+					headlineGroup = shortGroup
+				}
+			}
+		}
+	}
+
+	if headlinePct != nil {
+		summary.UsedPercent = headlinePct
+		summary.PrimaryResetsAt = headlineReset
+		if headlineGroup != "" {
+			summary.PlanType = headlineGroup
+		}
+	}
+	summary.Windows = windows
+	return summary, true
+}
+
+func (h *HarnessInspector) readAntigravityLocalUsage(ctx context.Context, exe string, now time.Time) queries.HarnessQuotaSummaryView {
+	var cached *queries.HarnessQuotaSummaryView
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if h.cachedAgyUsage != nil && now.Sub(h.probeCacheAt) < 45*time.Second {
+			cp := *h.cachedAgyUsage
+			cached = &cp
+		}
+		return nil
+	})
+	if cached != nil {
+		return *cached
+	}
+
+	ts := now
+	fallback := queries.HarnessQuotaSummaryView{
+		HarnessID: "antigravity",
+		Installed: true,
+		Source:    "local_cli",
+		UpdatedAt: &ts,
+	}
+	if exe == "" {
+		return fallback
+	}
+
+	runCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, exe, "usage", "--json").Output()
+	if err != nil {
+		return fallback
+	}
+	parsed, ok := ParseAntigravityUsageJSON(out, now)
+	if !ok {
+		return fallback
+	}
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		cp := parsed
+		h.cachedAgyUsage = &cp
+		h.probeCacheAt = now
+		return nil
+	})
+	return parsed
+}
+
+func (h *HarnessInspector) probeClaudePlan(ctx context.Context, home string) string {
+	now := h.now()
+	var cached string
+	var fresh bool
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if !h.probeCacheAt.IsZero() && now.Sub(h.probeCacheAt) < 60*time.Second && h.cachedClaudePln != "" {
+			cached = h.cachedClaudePln
+			fresh = true
+		}
+		return nil
+	})
+	if fresh {
+		return cached
+	}
+	exe, ok := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
+	if !ok {
+		return ""
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, exe, "auth", "status").Output()
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		LoggedIn         bool   `json:"loggedIn"`
+		SubscriptionType string `json:"subscriptionType"`
+		PlanTier         string `json:"planTier"`
+	}
+	if json.Unmarshal(out, &doc) != nil || !doc.LoggedIn {
+		return ""
+	}
+	plan := strings.TrimSpace(doc.SubscriptionType)
+	if plan == "" {
+		plan = strings.TrimSpace(doc.PlanTier)
+	}
+	if plan != "" {
+		_ = lockscope.WithMutexLock(&h.mu, func() error {
+			h.cachedClaudePln = plan
+			h.probeCacheAt = now
+			return nil
+		})
+	}
+	return plan
+}
+
+func (h *HarnessInspector) probeOpenCodePlan(ctx context.Context, exe string) string {
+	now := h.now()
+	var cached string
+	var fresh bool
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if !h.probeCacheAt.IsZero() && now.Sub(h.probeCacheAt) < 60*time.Second && h.cachedOCPlan != "" {
+			cached = h.cachedOCPlan
+			fresh = true
+		}
+		return nil
+	})
+	if fresh {
+		return cached
+	}
+	if exe == "" {
+		return ""
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, exe, "auth", "list").Output()
+	if err != nil {
+		return ""
+	}
+	lower := strings.ToLower(string(out))
+	plan := ""
+	if strings.Contains(lower, "opencode") && strings.Contains(lower, "stored") {
+		plan = "Go"
+	}
+	if plan != "" {
+		_ = lockscope.WithMutexLock(&h.mu, func() error {
+			h.cachedOCPlan = plan
+			h.probeCacheAt = now
+			return nil
+		})
+	}
+	return plan
 }
 
 type timedFile struct {

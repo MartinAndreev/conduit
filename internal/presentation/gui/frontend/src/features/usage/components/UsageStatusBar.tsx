@@ -108,6 +108,24 @@ export function UsageStatusBar({
   onOpenSettings,
 }: UsageStatusBarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const cancelHoverClose = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleHoverClose = () => {
+    cancelHoverClose();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      dispatch({ type: 'select_harness', harnessId: null });
+    }, 140);
+  };
+
+  useEffect(() => () => cancelHoverClose(), []);
 
   const rawSummaries = quota?.summaries ?? [];
   const orderedSummaries = [...rawSummaries].sort((a, b) => {
@@ -234,11 +252,13 @@ export function UsageStatusBar({
         )}
       </div>
 
-      {/* Two-pane Orca-style Usage Popover */}
+      {/* Two-pane Orca-style Usage Popover (right detail pane appears strictly on hover) */}
       {state.open && (
         <div
           role="dialog"
           aria-label="Usage across all agents"
+          onMouseEnter={cancelHoverClose}
+          onMouseLeave={scheduleHoverClose}
           className="absolute bottom-9 left-2.5 z-50 flex items-end gap-2.5"
         >
           {/* Left Pane: Usage · all agents */}
@@ -355,8 +375,18 @@ export function UsageStatusBar({
                     <button
                       key={item.harness_id}
                       type="button"
-                      onMouseEnter={() => dispatch({ type: 'select_harness', harnessId: item.harness_id })}
-                      onClick={() => dispatch({ type: 'select_harness', harnessId: item.harness_id })}
+                      onMouseEnter={() => {
+                        cancelHoverClose();
+                        dispatch({ type: 'select_harness', harnessId: item.harness_id });
+                      }}
+                      onFocus={() => {
+                        cancelHoverClose();
+                        dispatch({ type: 'select_harness', harnessId: item.harness_id });
+                      }}
+                      onClick={() => {
+                        cancelHoverClose();
+                        dispatch({ type: 'select_harness', harnessId: item.harness_id });
+                      }}
                       className={cn(
                         'flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors cursor-pointer',
                         selected ? 'bg-accent/80 text-foreground' : 'hover:bg-accent/45 text-foreground/90',
@@ -396,7 +426,10 @@ export function UsageStatusBar({
             </div>
 
             {/* Popover Footer Links */}
-            <div className="border-t border-border/70 py-1">
+            <div
+              className="border-t border-border/70 py-1"
+              onMouseEnter={() => dispatch({ type: 'select_harness', harnessId: null })}
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -422,9 +455,13 @@ export function UsageStatusBar({
             </div>
           </div>
 
-          {/* Right Flyout Pane: Selected Harness Breakdown */}
+          {/* Right Flyout Pane: Selected Harness Breakdown (shown strictly on hover) */}
           {activeHarness && (
-            <div className="w-[330px] rounded-xl border border-border bg-panel/98 shadow-2xl backdrop-blur-md overflow-hidden">
+            <div
+              data-testid="usage-detail-flyout"
+              onMouseEnter={cancelHoverClose}
+              className="w-[330px] rounded-xl border border-border bg-panel/98 shadow-2xl backdrop-blur-md overflow-hidden"
+            >
               <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <HarnessGlyph harnessId={activeHarness.harness_id} className="h-3.5 w-3.5" />

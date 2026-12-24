@@ -240,6 +240,7 @@ func (s *Server) routes() http.Handler {
 	registerKanbanControllers(s, mux)
 	registerPullRequestControllers(s, mux)
 	registerPMControllers(s, mux)
+	registerScheduleControllers(s, mux)
 	mux.Handle("POST /api/v1/ws-tickets", s.requireBearer(http.HandlerFunc(s.handleIssueWSTicket)))
 	mux.Handle("POST /api/v1/shutdown", s.requireBearer(http.HandlerFunc(s.handleShutdown)))
 	mux.HandleFunc("GET /api/v1/events", s.handleEventsWS)

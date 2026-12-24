@@ -25,6 +25,7 @@ import (
 	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
+	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
@@ -452,6 +453,19 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetKanban(kanbanSvc)
+			schedulesSvc := appschedules.NewService(appschedules.Config{
+				Store: store.Schedules(),
+				Executor: &appschedules.DaemonExecutor{
+					Threads: threadsSvc,
+					Chat:    chatSvc,
+					PRs:     prSvc,
+				},
+				Telemetry:   store.Telemetry(),
+				PublishLive: publishLive,
+			})
+			execReg.Register(domainmcp.ToolScheduleEdit, schedulesSvc.ScheduleEditApprovalExecutor())
+			schedulesSvc.StartLoop(15 * time.Second)
+			svc.SetSchedules(schedulesSvc)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc)
 			return nil
 		},

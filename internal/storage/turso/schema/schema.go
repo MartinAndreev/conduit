@@ -7,12 +7,13 @@
 // Version5Statements are the frozen additive 4 -> 5 migration (CON-6);
 // Version6Statements are the frozen additive 5 -> 6 migration (CON-7);
 // Version7Statements are the frozen additive 6 -> 7 migration (CON-8);
-// Version8Statements are the additive 7 -> 8 migration (CON-16).
+// Version8Statements are the frozen additive 7 -> 8 migration (CON-16);
+// Version9Statements are the additive 8 -> 9 migration (CON-19).
 package schema
 
 import "slices"
 
-const Version = "8"
+const Version = "9"
 
 // Byte bounds of the memory_*, context_* and v3 project-state tables'
 // free-text columns, as their CHECKs state. MaxIdentityBytes and
@@ -809,7 +810,62 @@ var Version8Statements = []string{
 	`CREATE UNIQUE INDEX kanban_cards_project_external ON kanban_cards (project_id, external_provider, external_id) WHERE external_provider IS NOT NULL AND external_id IS NOT NULL`,
 }
 
+// Version9Statements add durable global & project scheduled tasks and run
+// history with token/cost accounting for CON-19 / spec 021. They are strictly
+// additive and do not alter v1-v8 tables.
+var Version9Statements = []string{
+	`CREATE TABLE scheduled_tasks (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		scope TEXT NOT NULL CHECK (scope IN ('global', 'project')),
+		project_id TEXT CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		name TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 256),
+		prompt TEXT NOT NULL CHECK (length(CAST(prompt AS BLOB)) BETWEEN 1 AND 16384),
+		target_bot_id TEXT NOT NULL CHECK (length(CAST(target_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		target_thread_id TEXT CHECK (length(CAST(target_thread_id AS BLOB)) BETWEEN 1 AND 256),
+		harness_id TEXT CHECK (length(CAST(harness_id AS BLOB)) BETWEEN 1 AND 64),
+		execution_mode TEXT NOT NULL CHECK (execution_mode IN ('read_only', 'action_worktree')),
+		schedule_spec_json TEXT NOT NULL CHECK (length(CAST(schedule_spec_json AS BLOB)) BETWEEN 2 AND 4096),
+		wake_policy TEXT NOT NULL CHECK (wake_policy IN ('skip', 'run_on_wake')),
+		wake_grace_seconds INTEGER NOT NULL CHECK (typeof(wake_grace_seconds) = 'integer' AND wake_grace_seconds >= 0),
+		enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+		next_run_at TEXT CHECK (length(CAST(next_run_at AS BLOB)) BETWEEN 1 AND 64),
+		last_run_at TEXT CHECK (length(CAST(last_run_at AS BLOB)) BETWEEN 1 AND 64),
+		last_run_status TEXT CHECK (last_run_status IN ('running', 'completed', 'failed', 'skipped')),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK ((scope = 'global' AND project_id IS NULL) OR (scope = 'project' AND project_id IS NOT NULL)),
+		CHECK (NOT (execution_mode = 'action_worktree' AND scope <> 'project'))
+	)`,
+	`CREATE INDEX scheduled_tasks_scope_project ON scheduled_tasks (scope, project_id, updated_at)`,
+	`CREATE INDEX scheduled_tasks_enabled_next ON scheduled_tasks (enabled, next_run_at)`,
+	`CREATE TABLE schedule_runs (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		schedule_id TEXT NOT NULL CHECK (length(CAST(schedule_id AS BLOB)) BETWEEN 1 AND 256),
+		schedule_name TEXT NOT NULL CHECK (length(CAST(schedule_name AS BLOB)) BETWEEN 1 AND 256),
+		scope TEXT NOT NULL CHECK (scope IN ('global', 'project')),
+		project_id TEXT CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		target_bot_id TEXT NOT NULL CHECK (length(CAST(target_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('scheduled', 'wake_catchup', 'manual')),
+		execution_mode TEXT NOT NULL CHECK (execution_mode IN ('read_only', 'action_worktree')),
+		status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'skipped')),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		worktree_id TEXT CHECK (length(CAST(worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		draft_pr_url TEXT CHECK (length(CAST(draft_pr_url AS BLOB)) BETWEEN 1 AND 2048),
+		summary TEXT CHECK (length(CAST(summary AS BLOB)) <= 8192),
+		error_reason TEXT CHECK (length(CAST(error_reason AS BLOB)) <= 4096),
+		input_tokens INTEGER NOT NULL CHECK (typeof(input_tokens) = 'integer' AND input_tokens >= 0),
+		output_tokens INTEGER NOT NULL CHECK (typeof(output_tokens) = 'integer' AND output_tokens >= 0),
+		cost_micro_usd INTEGER NOT NULL CHECK (typeof(cost_micro_usd) = 'integer' AND cost_micro_usd >= 0),
+		scheduled_for TEXT CHECK (length(CAST(scheduled_for AS BLOB)) BETWEEN 1 AND 64),
+		started_at TEXT NOT NULL CHECK (length(CAST(started_at AS BLOB)) BETWEEN 1 AND 64),
+		finished_at TEXT CHECK (length(CAST(finished_at AS BLOB)) BETWEEN 1 AND 64)
+	)`,
+	`CREATE INDEX schedule_runs_schedule_started ON schedule_runs (schedule_id, started_at)`,
+	`CREATE INDEX schedule_runs_project_started ON schedule_runs (project_id, started_at)`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. Migrated v1-v7 databases execute the corresponding additive
+// generation. Migrated v1-v8 databases execute the corresponding additive
 // slices in order.
-var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements, Version7Statements, Version8Statements)
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements, Version7Statements, Version8Statements, Version9Statements)

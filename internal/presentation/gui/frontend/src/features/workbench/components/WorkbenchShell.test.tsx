@@ -238,8 +238,8 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
       automationRuns: mockAutomationRuns,
       initialShowCreateAutomation: true,
     });
-    expect(screen.getByText('Create automation')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Weekday repo audit')).toBeInTheDocument();
+    expect(screen.getByText('Create Scheduled Task')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Weekday PR & CI Digest')).toBeInTheDocument();
     unmount();
 
     const { unmount: unmountSkills } = renderShell({
