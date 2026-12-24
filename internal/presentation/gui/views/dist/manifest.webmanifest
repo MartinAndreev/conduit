@@ -1,0 +1,19 @@
+{
+  "name": "Conduit — AI Engineering Workbench",
+  "short_name": "Conduit",
+  "description": "Mobile-friendly remote access to your local Conduit Go daemon over Tailscale.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

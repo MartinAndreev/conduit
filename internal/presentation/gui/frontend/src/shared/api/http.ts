@@ -22,8 +22,10 @@ export class DaemonTransport {
 
   constructor(cfg: DaemonBootstrapConfig) {
     const remoteURL = (cfg.http_url ?? '').replace(/\/+$/, '');
-    this.baseURL = cfg.mode === 'wails' || cfg.mode === 'proxy' ? '' : remoteURL;
-    this.wsBaseURL = remoteURL;
+    const sameOriginMode = cfg.mode === 'wails' || cfg.mode === 'proxy' || cfg.mode === 'remote';
+    this.baseURL = sameOriginMode ? '' : remoteURL;
+    this.wsBaseURL =
+      cfg.mode === 'remote' && typeof window !== 'undefined' ? window.location.origin : remoteURL;
     this.authToken = cfg.auth_token;
   }
 

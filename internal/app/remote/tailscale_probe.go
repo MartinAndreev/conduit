@@ -1,0 +1,113 @@
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os/exec"
+	"strings"
+	"time"
+
+	domain "github.com/MartinAndreev/conduit/internal/remote"
+)
+
+// TailscaleProbe inspects the host for a live Tailscale interface and tailnet
+// identity (MagicDNS name, CGNAT IP, login user).
+type TailscaleProbe interface {
+	Probe(ctx context.Context) domain.TailscaleInfo
+}
+
+// OSTailscaleProbe detects Tailscale using `tailscale status --json` (when
+// installed) and falls back to scanning local network interfaces for Tailscale's
+// 100.64.0.0/10 CGNAT or fd7a:115c:a1e0::/48 IPv6 addresses.
+type OSTailscaleProbe struct{}
+
+func (OSTailscaleProbe) Probe(ctx context.Context) domain.TailscaleInfo {
+	var info domain.TailscaleInfo
+
+	// 1. Try `tailscale status --json` for rich MagicDNS + user identity.
+	if bin, err := exec.LookPath("tailscale"); err == nil {
+		pCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		out, runErr := exec.CommandContext(pCtx, bin, "status", "--json").Output()
+		cancel()
+		if runErr == nil && len(out) > 0 {
+			var parsed struct {
+				BackendState string `json:"BackendState"`
+				Self         struct {
+					DNSName      string   `json:"DNSName"`
+					TailscaleIPs []string `json:"TailscaleIPs"`
+					UserID       int64    `json:"UserID"`
+				} `json:"Self"`
+				User map[string]struct {
+					LoginName string `json:"LoginName"`
+				} `json:"User"`
+			}
+			if json.Unmarshal(out, &parsed) == nil {
+				info.Backend = parsed.BackendState
+				info.DNSName = strings.TrimSuffix(strings.TrimSpace(parsed.Self.DNSName), ".")
+				for _, ip := range parsed.Self.TailscaleIPs {
+					if domain.IsTailscaleIP(ip) {
+						if strings.Contains(ip, ":") && info.IPv6 == "" {
+							info.IPv6 = ip
+						} else if !strings.Contains(ip, ":") && info.IPv4 == "" {
+							info.IPv4 = ip
+						}
+					}
+				}
+				for _, u := range parsed.User {
+					if strings.TrimSpace(u.LoginName) != "" {
+						info.LoginName = strings.TrimSpace(u.LoginName)
+						break
+					}
+				}
+				if (info.IPv4 != "" || info.IPv6 != "") && (parsed.BackendState == "" || strings.EqualFold(parsed.BackendState, "Running")) {
+					info.Available = true
+					return info
+				}
+			}
+		}
+	}
+
+	// 2. Fallback: scan OS network interfaces for Tailscale CGNAT / ULA IPs.
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return info
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, aerr := iface.Addrs()
+		if aerr != nil {
+			continue
+		}
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil {
+				continue
+			}
+			ipStr := ip.String()
+			if !domain.IsTailscaleIP(ipStr) {
+				continue
+			}
+			if ip.To4() != nil && info.IPv4 == "" {
+				info.IPv4 = ipStr
+			} else if ip.To4() == nil && info.IPv6 == "" {
+				info.IPv6 = ipStr
+			}
+		}
+	}
+	if info.IPv4 != "" || info.IPv6 != "" {
+		info.Available = true
+		if info.Backend == "" {
+			info.Backend = "Running"
+		}
+	}
+	return info
+}

@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
 import {
+  Bell,
   Brain,
   Columns2,
   FileCode2,
   GitBranch,
+  GitPullRequest,
   Globe,
+  KanbanSquare,
   MessageSquare,
   PanelLeft,
   PanelRight,
   StickyNote,
   Terminal,
   Users,
+  X,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -34,6 +38,7 @@ import { TerminalPanel } from '@/features/terminal';
 import { BrowserPanel } from '@/features/browser';
 import { NotesEditorView } from '@/features/notes';
 import { ProjectMemoryInspectorView } from '@/features/memory';
+import { RemoteAccessPanel } from '@/features/remote';
 import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
@@ -260,6 +265,21 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection, activeNoteId } = layout;
   const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
+  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sidebar' | 'inspector'>('none');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      const compact = window.innerWidth < 768;
+      setIsMobile(compact);
+      if (!compact) setMobileDrawer('none');
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const handleOpenSettings = (section: SettingsSectionId = 'general') => {
     layoutDispatch({ type: 'set_settings_section', section });
@@ -370,21 +390,23 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           </div>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* Zone 1: Thin Activity Rail (~44px) */}
-      <ActivityRail
-        activeSection={railSection}
-        onSelectSection={props.onSelectRailSection}
-        onOpenSettingsSection={handleOpenSettings}
-        onReconnectWS={props.onReconnectWS}
-        unreadNotifications={unreadNotifsCount}
-        pendingApprovals={pendingApprovalsCount}
-        wsState={wsState}
-        locale={locale}
-      />
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      {/* Zone 1: Thin Activity Rail (~44px) — hidden on compact mobile viewports (<768px) */}
+      {!isMobile && (
+        <ActivityRail
+          activeSection={railSection}
+          onSelectSection={props.onSelectRailSection}
+          onOpenSettingsSection={handleOpenSettings}
+          onReconnectWS={props.onReconnectWS}
+          unreadNotifications={unreadNotifsCount}
+          pendingApprovals={pendingApprovalsCount}
+          wsState={wsState}
+          locale={locale}
+        />
+      )}
 
-      {/* Zone 2: Collapsible Left Sidebar (~264px) */}
-      {sidebarOpen && railSection === 'workspace' && (
+      {/* Zone 2: Collapsible Left Sidebar (~264px) — inline on desktop, slide-over drawer on mobile */}
+      {!isMobile && sidebarOpen && railSection === 'workspace' && (
         <Sidebar
           projects={projects}
           threadsByProject={threadsByProject}
@@ -509,6 +531,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             onInstallSkill={props.onInstallSkill}
             onAddRepoSource={props.onAddSkillRepo}
           />
+        ) : railSection === 'remote' ? (
+          <RemoteAccessPanel transport={props.daemonTransport} />
         ) : railSection !== 'workspace' ? (
           <RailSectionPlaceholder section={railSection} />
         ) : (
@@ -519,8 +543,12 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 {!isMacDesktop && (
                   <Button
                     size="icon-sm"
-                    variant={sidebarOpen ? 'secondary' : 'ghost'}
-                    onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
+                    variant={isMobile ? (mobileDrawer === 'sidebar' ? 'secondary' : 'ghost') : sidebarOpen ? 'secondary' : 'ghost'}
+                    onClick={() =>
+                      isMobile
+                        ? setMobileDrawer((cur) => (cur === 'sidebar' ? 'none' : 'sidebar'))
+                        : layoutDispatch({ type: 'toggle_sidebar' })
+                    }
                     aria-label="Toggle sidebar"
                     title="Toggle sidebar"
                   >
@@ -937,8 +965,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 )}
               </main>
 
-              {/* Zone 4: Collapsible Right Inspector */}
-              {inspectorOpen && activeSelection.kind === 'thread' && !isGlobalGroupChat && (
+              {/* Zone 4: Collapsible Right Inspector — inline on desktop */}
+              {!isMobile && inspectorOpen && activeSelection.kind === 'thread' && !isGlobalGroupChat && (
                 <InspectorPanel
                   activeTab={inspectorTab}
                   onSelectTab={(tab) => layoutDispatch({ type: 'set_inspector_tab', tab })}
@@ -992,6 +1020,250 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
       </div>
       </div>
 
+      {/* Mobile Slide-Over Sidebar Drawer (360px PWA) */}
+      {isMobile && mobileDrawer === 'sidebar' && (
+        <div
+          role="dialog"
+          aria-label="Mobile workspace drawer"
+          className="fixed inset-0 z-40 flex bg-black/60 backdrop-blur-[1px]"
+          onClick={() => setMobileDrawer('none')}
+        >
+          <div
+            className="relative flex h-full w-[min(86vw,300px)] flex-col bg-panel shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-10 items-center justify-between border-b border-border px-3">
+              <span className="text-xs font-semibold">Projects, Threads & Bots</span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close mobile drawer"
+                onClick={() => setMobileDrawer('none')}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <Sidebar
+                projects={projects}
+                threadsByProject={threadsByProject}
+                worktreesByProject={worktreesByProject}
+                prsByProject={prsByProject}
+                bots={bots}
+                botUnreadCounts={props.botUnreadCounts}
+                botLastSnippet={props.botLastSnippet}
+                botWorkingIds={props.botWorkingIds}
+                threadUnreadCounts={props.threadUnreadCounts}
+                threadWorkingKeys={props.threadWorkingKeys}
+                activeSelection={activeSelection}
+                onSelectThread={(pid, tid, wtId) => {
+                  props.onSelectThread(pid, tid, wtId);
+                  props.onSelectRailSection('workspace');
+                  setMobileDrawer('none');
+                }}
+                onSelectBot={(botId) => {
+                  props.onSelectBot(botId, 'home_chat');
+                  props.onSelectRailSection('workspace');
+                  setMobileDrawer('none');
+                }}
+                onCreateProject={
+                  props.onCreateProject
+                    ? () => {
+                        setMobileDrawer('none');
+                        setCreateProjectOpen(true);
+                      }
+                    : undefined
+                }
+                onCreateThread={(projectId) => {
+                  setMobileDrawer('none');
+                  if (props.onCreateChatRoom) {
+                    setCreateModalProjectId(projectId);
+                  } else {
+                    props.onCreateThread?.(projectId);
+                  }
+                }}
+                onManageBots={() => {
+                  setMobileDrawer('none');
+                  props.onOpenBotsDirectory?.();
+                }}
+                quota={props.quota}
+                quotaWindow={props.quotaWindow}
+                onChangeQuotaWindow={props.onChangeQuotaWindow}
+                onRefreshQuota={props.onRefreshQuota}
+                locale={locale}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Slide-Over Inspector Drawer (PR Merge, TODOs, Files) */}
+      {isMobile && mobileDrawer === 'inspector' && activeSelection.kind === 'thread' && !isGlobalGroupChat && (
+        <div
+          role="dialog"
+          aria-label="Mobile inspector drawer"
+          className="fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-[1px]"
+          onClick={() => setMobileDrawer('none')}
+        >
+          <div
+            className="relative flex h-full w-[min(92vw,360px)] flex-col bg-panel shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-10 items-center justify-between border-b border-border px-3">
+              <span className="text-xs font-semibold">PR Monitor, TODOs & Files</span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close inspector drawer"
+                onClick={() => setMobileDrawer('none')}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <InspectorPanel
+                activeTab={inspectorTab}
+                onSelectTab={(tab) => layoutDispatch({ type: 'set_inspector_tab', tab })}
+                fileTree={props.fileTree}
+                selectedFilePath={props.selectedFilePath}
+                onSelectFile={(p) => {
+                  handleOpenFile(p);
+                  setMobileDrawer('none');
+                }}
+                changes={props.changes}
+                selectedDiffPath={props.selectedDiffPath}
+                onSelectDiffFile={(p) => {
+                  handleOpenDiff(p);
+                  setMobileDrawer('none');
+                }}
+                onRefreshFiles={props.onRefreshFiles}
+                todos={props.todos}
+                handovers={props.handovers}
+                memoryRecords={props.memoryRecords}
+                onCreateTodo={props.onCreateTodo}
+                onToggleTodo={props.onToggleTodo}
+                onDeleteTodo={props.onDeleteTodo}
+                notes={props.notes}
+                onCreateNote={props.onCreateNote}
+                onUpdateNote={props.onUpdateNote}
+                onOpenNotesEditor={(noteId) => {
+                  layoutDispatch({ type: 'open_notes', noteId });
+                  setMobileDrawer('none');
+                }}
+                onOpenMemoryInspector={() => {
+                  layoutDispatch({ type: 'open_memory' });
+                  setMobileDrawer('none');
+                }}
+                pullRequests={(prsByProject[activeSelection.projectId] ?? []).filter(
+                  (pr) => !pr.ThreadID || pr.ThreadID === activeSelection.threadId,
+                )}
+                verifications={props.verifications}
+                crossLinks={props.crossLinks}
+                transport={props.daemonTransport}
+                projectId={activeSelection.projectId}
+                threadId={activeSelection.threadId}
+                worktreeId={activeWorktree?.worktree.ID || activeSelection.worktreeId}
+                bots={bots}
+                onForwardPRToChat={(prompt) => {
+                  layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+                  setMobileDrawer('none');
+                  props.onSendMessage(prompt);
+                }}
+                onOpenCredentialsSettings={() => {
+                  setMobileDrawer('none');
+                  handleOpenSettings('plugins');
+                }}
+                locale={locale}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation Bar (<768px / 360px PWA) */}
+      {isMobile && (
+        <nav
+          aria-label="Mobile navigation"
+          className="flex h-12 shrink-0 items-center justify-around border-t border-border bg-panel/95 px-1 pb-[env(safe-area-inset-bottom)]"
+        >
+          <button
+            type="button"
+            onClick={() => setMobileDrawer((cur) => (cur === 'sidebar' ? 'none' : 'sidebar'))}
+            className={cn(
+              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
+              mobileDrawer === 'sidebar' ? 'text-primary font-semibold' : 'text-muted-foreground',
+            )}
+          >
+            <PanelLeft className="h-4 w-4" />
+            <span>Threads</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileDrawer('none');
+              props.onSelectRailSection('workspace');
+              layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+            }}
+            className={cn(
+              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
+              railSection === 'workspace' && mobileDrawer === 'none'
+                ? 'text-primary font-semibold'
+                : 'text-muted-foreground',
+            )}
+          >
+            <MessageSquare className="h-4 w-4" />
+            <span>Chat</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileDrawer('none');
+              props.onSelectRailSection('notifications');
+            }}
+            className={cn(
+              'relative flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
+              railSection === 'notifications' ? 'text-primary font-semibold' : 'text-muted-foreground',
+            )}
+          >
+            <Bell className="h-4 w-4" />
+            <span>Approvals</span>
+            {pendingApprovalsCount > 0 && (
+              <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-black">
+                {pendingApprovalsCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileDrawer('none');
+              props.onSelectRailSection('kanban');
+            }}
+            className={cn(
+              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
+              railSection === 'kanban' ? 'text-primary font-semibold' : 'text-muted-foreground',
+            )}
+          >
+            <KanbanSquare className="h-4 w-4" />
+            <span>Board</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              layoutDispatch({ type: 'set_inspector_tab', tab: 'pr' });
+              setMobileDrawer((cur) => (cur === 'inspector' ? 'none' : 'inspector'));
+            }}
+            className={cn(
+              'flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] cursor-pointer',
+              mobileDrawer === 'inspector' ? 'text-primary font-semibold' : 'text-muted-foreground',
+            )}
+          >
+            <GitPullRequest className="h-4 w-4" />
+            <span>PR / Info</span>
+          </button>
+        </nav>
+      )}
+
       {/* Create Project Modal */}
       {props.onCreateProject && (
         <CreateProjectModal
@@ -1018,17 +1290,19 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         />
       )}
 
-      {/* Global Orca-style Bottom Usage Bar + Two-Pane Popover */}
-      <UsageStatusBar
-        quota={props.quota}
-        windowKind={props.quotaWindow}
-        onChangeWindow={props.onChangeQuotaWindow}
-        onRefresh={props.onRefreshQuota}
-        wsState={wsState}
-        wsCursor={props.wsCursor}
-        activeBranch={activeWorktree?.worktree.BranchName}
-        onOpenSettings={handleOpenSettings}
-      />
+      {/* Global Orca-style Bottom Usage Bar + Two-Pane Popover (desktop) */}
+      {!isMobile && (
+        <UsageStatusBar
+          quota={props.quota}
+          windowKind={props.quotaWindow}
+          onChangeWindow={props.onChangeQuotaWindow}
+          onRefresh={props.onRefreshQuota}
+          wsState={wsState}
+          wsCursor={props.wsCursor}
+          activeBranch={activeWorktree?.worktree.BranchName}
+          onOpenSettings={handleOpenSettings}
+        />
+      )}
     </div>
   );
 }

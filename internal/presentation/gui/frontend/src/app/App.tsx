@@ -10,11 +10,12 @@ import {
   WorkbenchShell,
 } from '@/features/workbench';
 import { useBotTurnActivity } from '@/features/chat';
+import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
 
 export function App() {
   const [nav, dispatch] = useWorkbenchNavigation();
-  const { bootstrap, transport, bootError } = useDaemonBootstrap();
+  const { bootstrap, transport, bootError, refetchBootstrap } = useDaemonBootstrap();
   const client = useMemo(() => (transport ? createWorkbenchClient(transport) : null), [transport]);
 
   // Sync locale from daemon bootstrap once available.
@@ -93,6 +94,17 @@ export function App() {
       }
     }
   }, [core.projects, core.threadsByProject, dispatch, nav.activeSelection]);
+
+  if (bootstrap?.mode === 'remote' && !bootstrap.remote_authenticated) {
+    return (
+      <RemotePairingGate
+        machineName={bootstrap.machine_name}
+        onPaired={() => {
+          void refetchBootstrap();
+        }}
+      />
+    );
+  }
 
   if (bootError) {
     return (

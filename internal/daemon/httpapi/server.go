@@ -101,6 +101,13 @@ func NewServer(service *appdaemon.Service, opts Options) *Server {
 	return s
 }
 
+// Handler returns the daemon's authenticated HTTP/WS router so optional
+// authenticated remote listeners (CON-22 Tailscale PWA) can forward verified
+// requests without duplicating business logic.
+func (s *Server) Handler() http.Handler {
+	return s.httpServer.Handler
+}
+
 // Start validates that listenAddr is strictly loopback, binds the loopback TCP
 // listener and (when unixSocketPath != "") the private 0600 Unix domain socket,
 // and begins serving requests.
@@ -242,6 +249,7 @@ func (s *Server) routes() http.Handler {
 	registerPMControllers(s, mux)
 	registerScheduleControllers(s, mux)
 	registerAutomationControllers(s, mux)
+	registerRemoteControllers(s, mux)
 	mux.Handle("POST /api/v1/ws-tickets", s.requireBearer(http.HandlerFunc(s.handleIssueWSTicket)))
 	mux.Handle("POST /api/v1/shutdown", s.requireBearer(http.HandlerFunc(s.handleShutdown)))
 	mux.HandleFunc("GET /api/v1/events", s.handleEventsWS)

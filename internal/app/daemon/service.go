@@ -25,6 +25,7 @@ import (
 	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
+	appremote "github.com/MartinAndreev/conduit/internal/app/remote"
 	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
@@ -101,6 +102,9 @@ var ErrSchedulesUnavailable = errors.New("schedules service is not configured")
 
 // ErrAutomationsUnavailable reports that the daemon has no configured event-driven automations service.
 var ErrAutomationsUnavailable = errors.New("automations service is not configured")
+
+// ErrRemoteUnavailable reports that the daemon has no configured optional Tailscale remote service.
+var ErrRemoteUnavailable = errors.New("remote access service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -256,6 +260,7 @@ type Config struct {
 	PM              *apppm.Service
 	Schedules       *appschedules.Service
 	Automations     *appautomations.Service
+	Remote          *appremote.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -287,6 +292,7 @@ type Service struct {
 	pm              *apppm.Service
 	schedules       *appschedules.Service
 	automations     *appautomations.Service
+	remote          *appremote.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -371,6 +377,7 @@ func New(cfg Config) (*Service, error) {
 		pm:              cfg.PM,
 		schedules:       cfg.Schedules,
 		automations:     cfg.Automations,
+		remote:          cfg.Remote,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -710,6 +717,24 @@ func (s *Service) SetAutomations(a *appautomations.Service) {
 	})
 }
 
+// Remote returns the optional CON-22 Tailscale remote access service if configured.
+func (s *Service) Remote() *appremote.Service {
+	var r *appremote.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		r = s.remote
+		return nil
+	})
+	return r
+}
+
+// SetRemote attaches or replaces the optional Tailscale remote service during initialization.
+func (s *Service) SetRemote(r *appremote.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.remote = r
+		return nil
+	})
+}
+
 // RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
 func (s *Service) RuntimeInfo() domain.RuntimeInfo {
 	var info domain.RuntimeInfo
@@ -1002,9 +1027,14 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		schedulesDrainErr = sc.Shutdown(shutdownCtx)
 	}
 
+	var remoteDrainErr error
+	if rm := s.Remote(); rm != nil {
+		remoteDrainErr = rm.Shutdown(shutdownCtx)
+	}
+
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
-	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, browserDrainErr, pluginsDrainErr, schedulesDrainErr, startupDrainErr, procCleanupErr)
+	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, browserDrainErr, pluginsDrainErr, schedulesDrainErr, remoteDrainErr, startupDrainErr, procCleanupErr)
 
 	var closerErrs []error
 	for _, c := range closers {

@@ -29,6 +29,7 @@ import { Switch } from '@/shared/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
+import { RemoteAccessPanel } from '@/features/remote';
 import {
   SETTINGS_NAV_ITEMS,
   useSettingsState,
@@ -756,35 +757,7 @@ export function SettingsView({
             {activeSection === 'remote' && (
               <section className="space-y-2">
                 <h2 className="text-xs font-medium text-muted-foreground">Tailscale Mobile PWA (Spec 021)</h2>
-                <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
-                  <SettingRow
-                    title="Enable Tailscale listener"
-                    description="By default the daemon binds only to localhost/Unix socket. Enable to access Conduit from your phone over Tailscale."
-                  >
-                    <Switch
-                      checked={prefs.tailscaleEnabled}
-                      onCheckedChange={(v) => setPref({ tailscaleEnabled: v })}
-                      aria-label="Enable Tailscale listener"
-                    />
-                  </SettingRow>
-                  <SettingRow
-                    title="Transport mode"
-                    description="Embedded tsnet (zero-config HTTPS in tailnet) or system tailscale0 bind"
-                  >
-                    <Select
-                      value={prefs.tailscaleTransport}
-                      onValueChange={(v) => setPref({ tailscaleTransport: v as 'tsnet' | 'tailscale0' })}
-                    >
-                      <SelectTrigger className="w-36 h-8 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="tsnet">tsnet (HTTPS)</SelectItem>
-                        <SelectItem value="tailscale0">tailscale0</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </SettingRow>
-                </div>
+                <RemoteAccessPanel transport={daemonTransport} embeddedInSettings />
               </section>
             )}
 

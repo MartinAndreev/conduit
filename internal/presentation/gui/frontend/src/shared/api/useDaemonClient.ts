@@ -78,15 +78,19 @@ export function useDaemonBootstrap() {
     staleTime: Infinity,
   });
 
-  const transport = useMemo(
-    () => (query.data ? new DaemonTransport(query.data) : null),
-    [query.data],
-  );
+  const transport = useMemo(() => {
+    if (!query.data) return null;
+    if (query.data.mode === 'remote' && !query.data.remote_authenticated) {
+      return null;
+    }
+    return new DaemonTransport(query.data);
+  }, [query.data]);
 
   return {
     bootstrap: query.data ?? null,
     transport,
     bootError: query.error instanceof Error ? query.error.message : null,
+    refetchBootstrap: query.refetch,
   };
 }
 
@@ -137,6 +141,8 @@ export function useDaemonEventSync(
       } else if (env.kind.startsWith('automation.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'automations'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'schedules'] });
+      } else if (env.kind.startsWith('remote.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'remote'] });
       } else if (env.kind.startsWith('pr.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'pr-monitor'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'prs'] });
