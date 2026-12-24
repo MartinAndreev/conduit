@@ -171,6 +171,7 @@ type InteractiveElement struct {
 	Tag         string `json:"tag"`
 	Role        string `json:"role,omitempty"`
 	Text        string `json:"text,omitempty"`
+	Context     string `json:"context,omitempty"`
 	Href        string `json:"href,omitempty"`
 	Placeholder string `json:"placeholder,omitempty"`
 	InputType   string `json:"input_type,omitempty"`
@@ -226,5 +227,6 @@ var (
 	ErrPermissionDenied   = errors.New("browser tab access denied")
 	ErrSelectorNotFound   = errors.New("element not found for selector")
 	ErrAmbiguousSelector  = errors.New("selector matched multiple elements")
+	ErrStaleRef           = errors.New("element ref is stale from a previous snapshot")
 	ErrBrowserUnavailable = errors.New("embedded browser service is not configured")
 )

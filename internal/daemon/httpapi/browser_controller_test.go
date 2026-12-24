@@ -287,10 +287,30 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 		t.Fatalf("expected non-empty base64 screenshot, got len=%d", len(shotB64))
 	}
 
-	// Verify MCP snapshot returns visible text, refs, and unique selectors
+	// Verify MCP snapshot returns visible text, refs, and unique selectors, and
+	// that refs advance monotonically so clicking a stale ref fails with stale_ref.
 	snapOut := callMCP(domainmcp.ToolBrowserSnapshot, map[string]any{"tab_id": tab1ID})
 	if txt, _ := snapOut["text"].(string); !strings.Contains(txt, "Clicked:MCPWorks") {
 		t.Fatalf("expected snapshot text to contain Clicked:MCPWorks, got %+v", snapOut)
+	}
+	elems1, _ := snapOut["elements"].([]any)
+	if len(elems1) == 0 {
+		t.Fatalf("expected interactive elements in snapshot #1, got %+v", snapOut)
+	}
+	firstRef, _ := elems1[0].(map[string]any)["ref"].(string)
+	snapOut2 := callMCP(domainmcp.ToolBrowserSnapshot, map[string]any{"tab_id": tab1ID})
+	elems2, _ := snapOut2["elements"].([]any)
+	if len(elems2) == 0 {
+		t.Fatalf("expected interactive elements in snapshot #2, got %+v", snapOut2)
+	}
+	secondRef, _ := elems2[0].(map[string]any)["ref"].(string)
+	if firstRef == "" || secondRef == "" || firstRef == secondRef {
+		t.Fatalf("expected monotonic ref numbers across snapshots, got #1=%q #2=%q", firstRef, secondRef)
+	}
+	clickEntry, _ := reg.Lookup(domainmcp.ToolBrowserClick)
+	staleArgs, _ := json.Marshal(map[string]any{"tab_id": tab1ID, "ref": firstRef})
+	if _, staleErr := clickEntry.Execute(context.Background(), mcptools.Ports{Browser: browserSvc}, lease, staleArgs); staleErr == nil || !strings.Contains(staleErr.Error(), "stale_ref") {
+		t.Fatalf("expected stale_ref error clicking old ref %q after second snapshot, got %v", firstRef, staleErr)
 	}
 
 	// 4b. Exercise CON-14 DOM Element Picker inspect-element endpoint

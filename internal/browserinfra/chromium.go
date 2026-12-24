@@ -337,6 +337,37 @@ type CDPTab struct {
 	pendingReqs     map[string]int // requestId -> index in network slice
 	totalRedactions int
 	lastError       string
+	refCounter      uint64
+	activeRefStart  uint64
+	activeRefEnd    uint64
+}
+
+// checkRefFreshness rejects element refs issued by an older snapshot so a stale
+// ref can never silently click or type into a different element.
+func (t *CDPTab) checkRefFreshness(selector string) error {
+	const prefix = `[data-conduit-ref="e`
+	const suffix = `"]`
+	if !strings.HasPrefix(selector, prefix) || !strings.HasSuffix(selector, suffix) {
+		return nil
+	}
+	numStr := selector[len(prefix) : len(selector)-len(suffix)]
+	var refNum uint64
+	for _, ch := range numStr {
+		if ch < '0' || ch > '9' {
+			return nil
+		}
+		refNum = refNum*10 + uint64(ch-'0')
+	}
+	if refNum == 0 {
+		return nil
+	}
+	t.mu.Lock()
+	total, start, end := t.refCounter, t.activeRefStart, t.activeRefEnd
+	t.mu.Unlock()
+	if refNum <= total && (start == 0 || refNum < start || refNum > end) {
+		return fmt.Errorf("%w: e%d is from an older snapshot (latest refs: e%d..e%d); call conduit_browser_snapshot again", domain.ErrStaleRef, refNum, start, end)
+	}
+	return nil
 }
 
 // LastError returns the most recent top-level navigation error, if any.
@@ -596,6 +627,9 @@ func (t *CDPTab) DispatchInput(ctx context.Context, ev domain.InputEvent) error 
 // using real CDP mouse events, falling back to DOM el.click() only if the
 // headless compositor drops the synthetic mouse event.
 func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
+	if err := t.checkRefFreshness(selector); err != nil {
+		return err
+	}
 	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	selJSON, _ := json.Marshal(selector)
 	expr := fmt.Sprintf(`(() => {
@@ -657,6 +691,9 @@ func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
 func (t *CDPTab) TypeSelector(ctx context.Context, selector, text string, clearFirst, submit bool) error {
 	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	if strings.TrimSpace(selector) != "" {
+		if err := t.checkRefFreshness(selector); err != nil {
+			return err
+		}
 		selJSON, _ := json.Marshal(selector)
 		clearFlag := "false"
 		if clearFirst {
@@ -964,6 +1001,7 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 		return domain.PageSnapshot{}, domain.ErrTabClosed
 	}
 	w, h, u, title := t.width, t.height, t.url, t.title
+	startRef := t.refCounter + 1
 	t.mu.Unlock()
 
 	maxTextBytes := opts.MaxChars
@@ -992,6 +1030,7 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 		const maxChars = %d;
 		const offset = %d;
 		const maxElements = %d;
+		const startRef = %d;
 		const root = sel ? document.querySelector(sel) : (document.body || document.documentElement);
 		if (sel && !root) return { not_found: true };
 		const esc = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([!"#$%%&'()*+,./:;<=>?@[\\\]^`+"`"+`{|}~])/g, '\\$1');
@@ -1099,11 +1138,18 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 				}
 				const href = tag === 'a' ? String(el.href || '').slice(0, 240) : '';
 				const isCheckable = (tag === 'input' && (inputType === 'checkbox' || inputType === 'radio')) || el.getAttribute('role') === 'checkbox';
+				let rowCtx = '';
+				const container = el.closest('li, tr, [role="listitem"], [role="row"], article');
+				if (container) {
+					const rawCtx = String(container.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+					if (rawCtx && rawCtx !== label) rowCtx = rawCtx;
+				}
 				const entry = {
 					el,
 					tag,
 					role: String(el.getAttribute('role') || ''),
 					text: label,
+					context: rowCtx,
 					href,
 					placeholder: String(el.getAttribute('placeholder') || '').slice(0, 80),
 					input_type: inputType,
@@ -1130,13 +1176,14 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 		const totalElements = ranked.length;
 		const chosen = ranked.slice(0, maxElements);
 		const elements = chosen.map((entry, idx) => {
-			const ref = 'e' + (idx + 1);
+			const ref = 'e' + (startRef + idx);
 			entry.el.setAttribute('data-conduit-ref', ref);
 			const out = {
 				ref,
 				tag: entry.tag,
 				role: entry.role,
 				text: entry.text,
+				context: entry.context,
 				href: entry.href,
 				placeholder: entry.placeholder,
 				input_type: entry.input_type,
@@ -1160,7 +1207,7 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 			total_elements: totalElements,
 			elements_truncated: elementsTruncated,
 		};
-	})()`, string(selJSON), opts.IncludeHTML, maxTextBytes, offset, maxElements)
+	})()`, string(selJSON), opts.IncludeHTML, maxTextBytes, offset, maxElements, startRef)
 
 	raw, err := t.evalRaw(ctx, expr)
 	if err != nil {
@@ -1185,6 +1232,22 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 	}
 	if parsed.NotFound {
 		return domain.PageSnapshot{}, fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, opts.Selector)
+	}
+
+	if n := uint64(len(parsed.Elements)); n > 0 {
+		t.mu.Lock()
+		endRef := startRef + n - 1
+		if endRef > t.refCounter {
+			t.refCounter = endRef
+		}
+		t.activeRefStart = startRef
+		t.activeRefEnd = endRef
+		t.mu.Unlock()
+	} else {
+		t.mu.Lock()
+		t.activeRefStart = 0
+		t.activeRefEnd = 0
+		t.mu.Unlock()
 	}
 
 	pageURL := parsed.URL
@@ -1213,6 +1276,9 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 			}
 			if parsed.Elements[i].Text != "" {
 				parsed.Elements[i].Text = t.redactor.Redact(parsed.Elements[i].Text).Text
+			}
+			if parsed.Elements[i].Context != "" {
+				parsed.Elements[i].Context = t.redactor.Redact(parsed.Elements[i].Context).Text
 			}
 		}
 	}

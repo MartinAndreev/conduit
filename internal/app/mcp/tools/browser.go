@@ -502,6 +502,8 @@ func mapBrowserToolErr(err error) error {
 		return &ToolError{Code: "selector_not_found", Message: err.Error()}
 	case errors.Is(err, domain.ErrAmbiguousSelector):
 		return &ToolError{Code: "ambiguous_selector", Message: err.Error()}
+	case errors.Is(err, domain.ErrStaleRef):
+		return &ToolError{Code: "stale_ref", Message: err.Error()}
 	case errors.Is(err, domain.ErrTabLimitReached):
 		return &ToolError{Code: "tab_limit_reached", Message: err.Error()}
 	case errors.Is(err, domain.ErrBrowserNotFound):

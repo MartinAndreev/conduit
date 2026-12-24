@@ -250,4 +250,11 @@ func TestBrowserClickResolvesElementRefAndMapsAmbiguousSelector(t *testing.T) {
 	if !ok || toolErr.Code != "ambiguous_selector" {
 		t.Fatalf("expected ambiguous_selector ToolError, got %#v", err)
 	}
+
+	fake.clickErr = domain.ErrStaleRef
+	_, err = execBrowserClick(context.Background(), Ports{Browser: fake}, mcp.SessionLease{}, json.RawMessage(`{"tab_id":"tab-1","ref":"e11"}`))
+	toolErr, ok = err.(*ToolError)
+	if !ok || toolErr.Code != "stale_ref" {
+		t.Fatalf("expected stale_ref ToolError, got %#v", err)
+	}
 }
