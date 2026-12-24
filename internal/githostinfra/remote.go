@@ -12,17 +12,20 @@ import (
 )
 
 // RemoteInfo describes a detected Git hosting remote for a local repository.
+// RemoteURL is always credential-free (userinfo, query, and fragment stripped).
 type RemoteInfo struct {
 	PluginID     string `json:"plugin_id"`     // conduit.github | conduit.gitlab
 	ProviderName string `json:"provider_name"` // github | gitlab
-	Host         string `json:"host"`          // e.g. github.com, gitlab.com
+	Host         string `json:"host"`          // github.com | gitlab.com
 	Repo         string `json:"repo"`          // owner/repo or group/subgroup/repo
-	RemoteURL    string `json:"remote_url"`
-	APIBaseURL   string `json:"api_base_url,omitempty"`
+	RemoteURL    string `json:"-"`
+	APIBaseURL   string `json:"-"`
 }
 
-// ParseRemoteURL parses SSH or HTTPS Git remote URLs for GitHub and GitLab
-// (including self-hosted instances whose hostname contains "gitlab" or "github").
+// ParseRemoteURL parses SSH or HTTPS Git remote URLs for public GitHub
+// (github.com) and GitLab (gitlab.com). Self-hosted enterprise hosts are
+// rejected unless explicitly supported so requests can never silently execute
+// against the public SaaS API with the wrong host or token.
 func ParseRemoteURL(rawURL string) (RemoteInfo, bool) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
@@ -43,6 +46,10 @@ func ParseRemoteURL(rawURL string) (RemoteInfo, bool) {
 		if err != nil || u.Host == "" {
 			return RemoteInfo{}, false
 		}
+		// Reject non-default ports on public SaaS hostnames.
+		if u.Port() != "" {
+			return RemoteInfo{}, false
+		}
 		host = strings.ToLower(u.Hostname())
 		path = strings.TrimPrefix(u.Path, "/")
 	} else {
@@ -54,42 +61,25 @@ func ParseRemoteURL(rawURL string) (RemoteInfo, bool) {
 		return RemoteInfo{}, false
 	}
 
-	switch {
-	case host == "github.com":
+	safeURL := sanitizeRemoteURL(trimmed)
+	switch host {
+	case "github.com":
 		return RemoteInfo{
 			PluginID:     "conduit.github",
 			ProviderName: "github",
 			Host:         host,
 			Repo:         path,
-			RemoteURL:    trimmed,
+			RemoteURL:    safeURL,
 			APIBaseURL:   defaultGitHubAPIBase,
 		}, true
-	case strings.Contains(host, "github"):
-		return RemoteInfo{
-			PluginID:     "conduit.github",
-			ProviderName: "github",
-			Host:         host,
-			Repo:         path,
-			RemoteURL:    trimmed,
-			APIBaseURL:   "https://" + host + "/api/v3",
-		}, true
-	case host == "gitlab.com":
+	case "gitlab.com":
 		return RemoteInfo{
 			PluginID:     "conduit.gitlab",
 			ProviderName: "gitlab",
 			Host:         host,
 			Repo:         path,
-			RemoteURL:    trimmed,
+			RemoteURL:    safeURL,
 			APIBaseURL:   defaultGitLabAPIBase,
-		}, true
-	case strings.Contains(host, "gitlab"):
-		return RemoteInfo{
-			PluginID:     "conduit.gitlab",
-			ProviderName: "gitlab",
-			Host:         host,
-			Repo:         path,
-			RemoteURL:    trimmed,
-			APIBaseURL:   "https://" + host + "/api/v4",
 		}, true
 	default:
 		return RemoteInfo{}, false
@@ -122,7 +112,7 @@ func (GitRemoteDetector) DetectRemote(ctx context.Context, repoRoot string) (Rem
 	}
 	info, ok := ParseRemoteURL(raw)
 	if !ok {
-		return RemoteInfo{}, fmt.Errorf("unsupported git hosting remote %q (expected GitHub or GitLab)", strings.TrimSpace(raw))
+		return RemoteInfo{}, fmt.Errorf("unsupported git hosting remote %q (supported hosts: github.com, gitlab.com)", sanitizeRemoteURL(raw))
 	}
 	return info, nil
 }

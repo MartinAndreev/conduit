@@ -2,19 +2,24 @@
 // monitoring and action service (CON-17 / Spec 020) strictly over consumer-side
 // ports: per-thread PR/MR status, review comments, CI pipeline checks + redacted
 // log excerpts, conflict detection, PR create/update, comment replies, and
-// human-only Merge enforcement.
+// target-bound human-only Merge enforcement.
 package pullrequests
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
+	"github.com/MartinAndreev/conduit/internal/id"
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/memory/redaction"
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	pluginrules "github.com/MartinAndreev/conduit/internal/plugins/rules"
@@ -22,22 +27,25 @@ import (
 )
 
 const (
-	EventPRUpdated = "pr.updated"
+	EventPRUpdated         = "pr.updated"
+	defaultMergeIntentTTL  = 60 * time.Second
 )
 
 var (
 	ErrRemoteNotDetected = errors.New("no supported GitHub or GitLab remote detected for project")
 	ErrProviderNotReady  = errors.New("git host provider unavailable")
 	ErrInvalidRequest    = errors.New("invalid pull request command")
+	ErrTargetMismatch    = errors.New("approved target does not match project repository")
+	ErrMergeConflict     = errors.New("pull request has merge conflicts or is not mergeable")
 )
 
 // DetectedRemote identifies the resolved Git hosting provider and repository.
+// It never exposes raw remote URLs so embedded URL credentials cannot leak.
 type DetectedRemote struct {
 	PluginID     string `json:"plugin_id"`     // conduit.github | conduit.gitlab
 	ProviderName string `json:"provider_name"` // github | gitlab
 	Host         string `json:"host"`
 	Repo         string `json:"repo"`
-	RemoteURL    string `json:"remote_url,omitempty"`
 }
 
 // ProjectRootPort resolves a registered project ID to its canonical local path.
@@ -66,22 +74,37 @@ type PRCachePort interface {
 
 // Config injects all consumer-side ports into the Pull Requests service.
 type Config struct {
-	Projects    ProjectRootPort
-	Remotes     RemoteDetectorPort
-	Plugins     GitHostRegistryPort
-	Cache       PRCachePort
-	PublishLive func(kind string, payload any)
-	Now         func() time.Time
+	Projects       ProjectRootPort
+	Remotes        RemoteDetectorPort
+	Plugins        GitHostRegistryPort
+	Cache          PRCachePort
+	PublishLive    func(kind string, payload any)
+	Now            func() time.Time
+	MergeIntentTTL time.Duration
+}
+
+type storedMergeIntent struct {
+	ProjectID string
+	Provider  string
+	Repo      string
+	Number    int
+	HeadSHA   string
+	Method    string
+	ExpiresAt time.Time
 }
 
 // Service coordinates PR/MR monitoring, actions, Turso cache sync, and human-only merge.
 type Service struct {
-	projects    ProjectRootPort
-	remotes     RemoteDetectorPort
-	plugins     GitHostRegistryPort
-	cache       PRCachePort
-	publishLive func(kind string, payload any)
-	now         func() time.Time
+	projects       ProjectRootPort
+	remotes        RemoteDetectorPort
+	plugins        GitHostRegistryPort
+	cache          PRCachePort
+	publishLive    func(kind string, payload any)
+	now            func() time.Time
+	mergeIntentTTL time.Duration
+
+	mu           sync.Mutex
+	mergeIntents map[string]storedMergeIntent
 }
 
 // NewService creates a Pull Requests application service.
@@ -90,13 +113,19 @@ func NewService(cfg Config) *Service {
 	if nowFn == nil {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
+	ttl := cfg.MergeIntentTTL
+	if ttl <= 0 {
+		ttl = defaultMergeIntentTTL
+	}
 	return &Service{
-		projects:    cfg.Projects,
-		remotes:     cfg.Remotes,
-		plugins:     cfg.Plugins,
-		cache:       cfg.Cache,
-		publishLive: cfg.PublishLive,
-		now:         nowFn,
+		projects:       cfg.Projects,
+		remotes:        cfg.Remotes,
+		plugins:        cfg.Plugins,
+		cache:          cfg.Cache,
+		publishLive:    cfg.PublishLive,
+		now:            nowFn,
+		mergeIntentTTL: ttl,
+		mergeIntents:   make(map[string]storedMergeIntent),
 	}
 }
 
@@ -114,9 +143,12 @@ type PullRequestDetail struct {
 	PR             plugins.PullRequest     `json:"pr"`
 	CI             plugins.CIStatus        `json:"ci"`
 	Comments       []plugins.ReviewComment `json:"comments"`
+	CommentsError  string                  `json:"comments_error,omitempty"`
 	Provider       string                  `json:"provider"` // github | gitlab
 	UnresolvedCnt  int                     `json:"unresolved_review_count"`
+	MatchesBranch  bool                    `json:"matches_branch"`
 	CachedID       string                  `json:"cached_id,omitempty"`
+	CacheWarning   string                  `json:"cache_warning,omitempty"`
 }
 
 // MonitorView is the complete response rendered by the Inspector PR Panel.
@@ -134,13 +166,14 @@ type MonitorView struct {
 }
 
 // CreateOrUpdatePRRequest creates a new PR/Draft PR or updates an existing one.
+// Body uses a pointer so clearing a PR description sends an explicit empty string.
 type CreateOrUpdatePRRequest struct {
 	ProjectID  string
 	ThreadID   string
 	WorktreeID string
 	Number     int // >0 updates an existing PR/MR
 	Title      string
-	Body       string
+	Body       *string
 	HeadBranch string
 	BaseBranch string
 	Draft      bool
@@ -155,17 +188,63 @@ type ReplyCommentRequest struct {
 	Body      string
 }
 
-// HumanMergeRequest enforces explicit human-only merge confirmation.
+// MergeIntentRequest prepares a single-use, target-bound human merge challenge.
+type MergeIntentRequest struct {
+	ProjectID       string
+	ThreadID        string
+	WorktreeID      string
+	Number          int
+	Method          string
+	ExpectedHeadSHA string
+	Actor           plugins.ActorType
+}
+
+// HumanMergeIntent is the single-use challenge bound to a reviewed PR head SHA.
+type HumanMergeIntent struct {
+	MergeToken string    `json:"merge_token"`
+	Provider   string    `json:"provider"`
+	Repo       string    `json:"repo"`
+	Number     int       `json:"number"`
+	HeadSHA    string    `json:"head_sha"`
+	Method     string    `json:"method"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// HumanMergeRequest enforces explicit target-bound human-only merge confirmation.
 type HumanMergeRequest struct {
-	ProjectID    string
-	ThreadID     string
-	WorktreeID   string
-	Number       int
-	Method       string // squash | merge | rebase
-	CommitTitle  string
-	Actor        plugins.ActorType
-	ActorID      string
-	ConfirmHuman bool
+	ProjectID       string
+	ThreadID        string
+	WorktreeID      string
+	Number          int
+	Method          string // squash | merge | rebase
+	CommitTitle     string
+	ExpectedHeadSHA string
+	MergeToken      string
+	Actor           plugins.ActorType
+	ActorID         string
+	ConfirmHuman    bool
+}
+
+// AssociationDecision is the deterministic policy deciding whether a hydrated
+// PR should be bound to the viewing thread/worktree in pull_request_cache.
+type AssociationDecision struct {
+	BindToViewingThread bool
+	Reason              string
+}
+
+// DecideThreadAssociation ensures repository-wide fallback listings never steal
+// or overwrite an existing thread/worktree association.
+func DecideThreadAssociation(prHeadBranch, viewingBranch string, isRepoFallback, explicitMutation bool) AssociationDecision {
+	if explicitMutation {
+		return AssociationDecision{BindToViewingThread: true, Reason: "explicit thread mutation"}
+	}
+	if isRepoFallback {
+		return AssociationDecision{BindToViewingThread: false, Reason: "repository fallback read does not own thread association"}
+	}
+	if strings.TrimSpace(viewingBranch) != "" && strings.TrimSpace(prHeadBranch) == strings.TrimSpace(viewingBranch) {
+		return AssociationDecision{BindToViewingThread: true, Reason: "pull request head branch matches viewing thread"}
+	}
+	return AssociationDecision{BindToViewingThread: false, Reason: "pull request branch does not match viewing thread"}
 }
 
 // GetMonitorView resolves the project's GitHub/GitLab remote and active branch,
@@ -225,8 +304,7 @@ func (s *Service) GetMonitorView(ctx context.Context, q MonitorQuery) (MonitorVi
 		return view, nil
 	}
 
-	// If branch-filtered lookup returned no open PRs, check all states for that branch
-	// (so merged/closed PRs on the thread's branch remain visible in the monitor!).
+	isFallback := false
 	if len(prs) == 0 && filter.Branch != "" && (filter.State == "" || filter.State == "open") {
 		allFilter := filter
 		allFilter.State = "all"
@@ -236,7 +314,6 @@ func (s *Service) GetMonitorView(ctx context.Context, q MonitorQuery) (MonitorVi
 		}
 	}
 
-	// If still empty (e.g. on base branch), list the latest open PRs for the repo.
 	if len(prs) == 0 && filter.Branch != "" {
 		if repoOpen, rerr := provider.ListPullRequests(ctx, plugins.PullRequestFilter{
 			Repo:  remote.Repo,
@@ -244,11 +321,13 @@ func (s *Service) GetMonitorView(ctx context.Context, q MonitorQuery) (MonitorVi
 			Limit: 5,
 		}); rerr == nil {
 			prs = repoOpen
+			isFallback = true
 		}
 	}
 
 	for _, summary := range prs {
-		detail := s.hydratePullRequest(ctx, provider, remote, summary, projectID, view.ThreadID, view.WorktreeID)
+		assoc := DecideThreadAssociation(summary.HeadBranch, branch, isFallback, false)
+		detail := s.hydratePullRequest(ctx, provider, remote, summary, projectID, view.ThreadID, view.WorktreeID, assoc.BindToViewingThread)
 		view.PullRequests = append(view.PullRequests, detail)
 	}
 	return view, nil
@@ -260,15 +339,24 @@ func (s *Service) GetPullRequestDetail(ctx context.Context, projectID string, nu
 	if strings.TrimSpace(projectID) == "" || number <= 0 {
 		return PullRequestDetail{}, fmt.Errorf("%w: project_id and positive PR number are required", ErrInvalidRequest)
 	}
-	provider, remote, err := s.resolveProvider(ctx, projectID, threadID, worktreeID)
+	repoRoot, branch, _, wtID, err := s.resolveWorkspaceContext(ctx, projectID, threadID, worktreeID, "")
 	if err != nil {
 		return PullRequestDetail{}, err
+	}
+	remote, err := s.remotes.DetectRemote(ctx, repoRoot)
+	if err != nil {
+		return PullRequestDetail{}, fmt.Errorf("%w: %v", ErrRemoteNotDetected, err)
+	}
+	provider, err := s.plugins.GitHostProvider(remote.PluginID)
+	if err != nil {
+		return PullRequestDetail{}, fmt.Errorf("%w: %v", ErrProviderNotReady, err)
 	}
 	pr, err := provider.GetPullRequest(ctx, remote.Repo, number)
 	if err != nil {
 		return PullRequestDetail{}, err
 	}
-	return s.hydratePullRequest(ctx, provider, remote, pr, projectID, threadID, worktreeID), nil
+	assoc := DecideThreadAssociation(pr.HeadBranch, branch, false, false)
+	return s.hydratePullRequest(ctx, provider, remote, pr, projectID, threadID, wtID, assoc.BindToViewingThread), nil
 }
 
 // CreateOrUpdatePullRequest creates a new PR/Draft PR or updates an existing one.
@@ -321,10 +409,14 @@ func (s *Service) CreateOrUpdatePullRequest(ctx context.Context, req CreateOrUpd
 		if head == "" || base == "" {
 			return PullRequestDetail{}, fmt.Errorf("%w: head_branch and base_branch are required", ErrInvalidRequest)
 		}
+		bodyText := ""
+		if req.Body != nil {
+			bodyText = *req.Body
+		}
 		pr, err = provider.CreatePullRequest(ctx, plugins.CreatePullRequestRequest{
 			Repo:       remote.Repo,
 			Title:      strings.TrimSpace(req.Title),
-			Body:       req.Body,
+			Body:       bodyText,
 			HeadBranch: head,
 			BaseBranch: base,
 			Draft:      req.Draft,
@@ -334,7 +426,7 @@ func (s *Service) CreateOrUpdatePullRequest(ctx context.Context, req CreateOrUpd
 		return PullRequestDetail{}, err
 	}
 
-	detail := s.hydratePullRequest(ctx, provider, remote, pr, projectID, req.ThreadID, wtID)
+	detail := s.hydratePullRequest(ctx, provider, remote, pr, projectID, req.ThreadID, wtID, true)
 	s.emitUpdated(projectID, req.ThreadID, remote.ProviderName, pr.Number, pr.State)
 	return detail, nil
 }
@@ -357,9 +449,75 @@ func (s *Service) ReplyComment(ctx context.Context, req ReplyCommentRequest) (pl
 	return comment, nil
 }
 
-// HumanMergePullRequest executes a merge strictly for an explicit human action.
-// Any bot, automation, empty actor, or missing human confirmation is rejected
-// with plugins.ErrHumanMergeRequired before calling any remote provider.
+// PrepareHumanMergeIntent inspects the live PR state and issues a short-lived,
+// single-use merge token cryptographically bound to (project, provider, repo,
+// PR number, head SHA, and merge method).
+func (s *Service) PrepareHumanMergeIntent(ctx context.Context, req MergeIntentRequest) (HumanMergeIntent, error) {
+	if req.Actor != plugins.ActorHuman {
+		return HumanMergeIntent{}, fmt.Errorf("%w: merge intent requires human actor", plugins.ErrHumanMergeRequired)
+	}
+	projectID := strings.TrimSpace(req.ProjectID)
+	if projectID == "" || req.Number <= 0 {
+		return HumanMergeIntent{}, fmt.Errorf("%w: project_id and positive PR number are required", ErrInvalidRequest)
+	}
+	method := normalizeMergeMethod(req.Method)
+	if method == "" {
+		return HumanMergeIntent{}, fmt.Errorf("%w: unsupported merge method %q", ErrInvalidRequest, req.Method)
+	}
+	provider, remote, err := s.resolveProvider(ctx, projectID, req.ThreadID, req.WorktreeID)
+	if err != nil {
+		return HumanMergeIntent{}, err
+	}
+	pr, err := provider.GetPullRequest(ctx, remote.Repo, req.Number)
+	if err != nil {
+		return HumanMergeIntent{}, err
+	}
+	if pr.Draft || pr.State == "draft" || pr.State == "merged" || pr.State == "closed" || pr.HasConflicts {
+		return HumanMergeIntent{}, fmt.Errorf("%w: PR #%d state=%s draft=%v conflicts=%v", ErrMergeConflict, pr.Number, pr.State, pr.Draft, pr.HasConflicts)
+	}
+	if exp := strings.TrimSpace(req.ExpectedHeadSHA); exp != "" && pr.HeadSHA != "" && exp != pr.HeadSHA {
+		return HumanMergeIntent{}, fmt.Errorf("%w: PR head SHA changed (expected %s, current %s)", ErrTargetMismatch, exp, pr.HeadSHA)
+	}
+
+	rawTok := make([]byte, 32)
+	if _, err := rand.Read(rawTok); err != nil {
+		return HumanMergeIntent{}, fmt.Errorf("generate merge intent token: %w", err)
+	}
+	token := hex.EncodeToString(rawTok)
+	now := s.now()
+	expiresAt := now.Add(s.mergeIntentTTL)
+
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		for k, v := range s.mergeIntents {
+			if now.After(v.ExpiresAt) {
+				delete(s.mergeIntents, k)
+			}
+		}
+		s.mergeIntents[token] = storedMergeIntent{
+			ProjectID: projectID,
+			Provider:  remote.ProviderName,
+			Repo:      remote.Repo,
+			Number:    req.Number,
+			HeadSHA:   pr.HeadSHA,
+			Method:    method,
+			ExpiresAt: expiresAt,
+		}
+		return nil
+	})
+
+	return HumanMergeIntent{
+		MergeToken: token,
+		Provider:   remote.ProviderName,
+		Repo:       remote.Repo,
+		Number:     req.Number,
+		HeadSHA:    pr.HeadSHA,
+		Method:     method,
+		ExpiresAt:  expiresAt,
+	}, nil
+}
+
+// HumanMergePullRequest executes a merge strictly for an explicit human action
+// backed by a server-issued, single-use, target-bound MergeToken.
 func (s *Service) HumanMergePullRequest(ctx context.Context, req HumanMergeRequest) (plugins.MergeResult, error) {
 	if !req.ConfirmHuman || req.Actor != plugins.ActorHuman {
 		return plugins.MergeResult{}, fmt.Errorf("%w: explicit human confirmation required", plugins.ErrHumanMergeRequired)
@@ -368,14 +526,50 @@ func (s *Service) HumanMergePullRequest(ctx context.Context, req HumanMergeReque
 	if projectID == "" || req.Number <= 0 {
 		return plugins.MergeResult{}, fmt.Errorf("%w: project_id and positive PR number are required", ErrInvalidRequest)
 	}
+	token := strings.TrimSpace(req.MergeToken)
+	if token == "" {
+		return plugins.MergeResult{}, fmt.Errorf("%w: single-use human merge_token is required", plugins.ErrHumanMergeRequired)
+	}
+	method := normalizeMergeMethod(req.Method)
+	if method == "" {
+		return plugins.MergeResult{}, fmt.Errorf("%w: unsupported merge method %q", ErrInvalidRequest, req.Method)
+	}
+
 	provider, remote, err := s.resolveProvider(ctx, projectID, req.ThreadID, req.WorktreeID)
 	if err != nil {
 		return plugins.MergeResult{}, err
 	}
+
+	// Atomically consume the single-use merge intent and verify exact target binding.
+	var intent storedMergeIntent
+	now := s.now()
+	err = lockscope.WithMutexLock(&s.mu, func() error {
+		found, ok := s.mergeIntents[token]
+		if !ok {
+			return fmt.Errorf("%w: invalid or already used merge_token", plugins.ErrHumanMergeRequired)
+		}
+		delete(s.mergeIntents, token)
+		if now.After(found.ExpiresAt) {
+			return fmt.Errorf("%w: merge_token expired", plugins.ErrHumanMergeRequired)
+		}
+		if found.ProjectID != projectID || found.Provider != remote.ProviderName || found.Repo != remote.Repo || found.Number != req.Number || found.Method != method {
+			return fmt.Errorf("%w: merge_token does not match requested PR target or method", ErrTargetMismatch)
+		}
+		if exp := strings.TrimSpace(req.ExpectedHeadSHA); exp != "" && found.HeadSHA != "" && exp != found.HeadSHA {
+			return fmt.Errorf("%w: head SHA mismatch", ErrTargetMismatch)
+		}
+		intent = found
+		return nil
+	})
+	if err != nil {
+		return plugins.MergeResult{}, err
+	}
+
 	mergeReq := plugins.MergePullRequestRequest{
 		Repo:        remote.Repo,
 		Number:      req.Number,
-		Method:      strings.TrimSpace(req.Method),
+		HeadSHA:     intent.HeadSHA,
+		Method:      method,
 		Actor:       req.Actor,
 		ActorID:     strings.TrimSpace(req.ActorID),
 		CommitTitle: strings.TrimSpace(req.CommitTitle),
@@ -389,7 +583,7 @@ func (s *Service) HumanMergePullRequest(ctx context.Context, req HumanMergeReque
 	}
 	if res.Merged {
 		if updated, gerr := provider.GetPullRequest(ctx, remote.Repo, req.Number); gerr == nil {
-			_ = s.syncPRCache(ctx, projectID, req.ThreadID, req.WorktreeID, remote.ProviderName, updated, 0)
+			_, _ = s.syncPRCache(ctx, projectID, req.ThreadID, req.WorktreeID, remote.ProviderName, updated, 0, false, false)
 		}
 		s.emitUpdated(projectID, req.ThreadID, remote.ProviderName, req.Number, "merged")
 	}
@@ -397,10 +591,12 @@ func (s *Service) HumanMergePullRequest(ctx context.Context, req HumanMergeReque
 }
 
 // PRCommentApprovalExecutor returns an approval-card executor for conduit_pr_comment
-// so human-approved bot comment proposals post directly to GitHub/GitLab.
+// that strictly validates the approved provider and repository before posting.
 func (s *Service) PRCommentApprovalExecutor() domainapprovals.ActionExecutor {
 	return domainapprovals.ExecutorFunc(func(ctx context.Context, card domainapprovals.ApprovalCard) (domainapprovals.ActionExecutionResult, error) {
 		var args struct {
+			Provider  string `json:"provider"`
+			Repo      string `json:"repo"`
 			PRID      string `json:"pr_id"`
 			Number    int    `json:"number"`
 			CommentID string `json:"comment_id"`
@@ -419,20 +615,27 @@ func (s *Service) PRCommentApprovalExecutor() domainapprovals.ActionExecutor {
 		if num <= 0 {
 			return domainapprovals.ActionExecutionResult{Summary: "missing PR number"}, fmt.Errorf("%w: missing PR number", ErrInvalidRequest)
 		}
-		created, err := s.ReplyComment(ctx, ReplyCommentRequest{
-			ProjectID: card.ProjectID,
-			ThreadID:  card.ThreadID,
-			Number:    num,
-			CommentID: args.CommentID,
-			Body:      args.Body,
-		})
+		provider, remote, err := s.resolveProvider(ctx, card.ProjectID, card.ThreadID, "")
 		if err != nil {
 			return domainapprovals.ActionExecutionResult{Summary: err.Error()}, err
 		}
+		if approvedProv := strings.ToLower(strings.TrimSpace(args.Provider)); approvedProv != "" && approvedProv != strings.ToLower(remote.ProviderName) {
+			mismatchErr := fmt.Errorf("%w: approval bound to provider %q, but project uses %q", ErrTargetMismatch, approvedProv, remote.ProviderName)
+			return domainapprovals.ActionExecutionResult{Summary: mismatchErr.Error()}, mismatchErr
+		}
+		if approvedRepo := strings.TrimSpace(args.Repo); approvedRepo != "" && !strings.EqualFold(approvedRepo, remote.Repo) {
+			mismatchErr := fmt.Errorf("%w: approval bound to repo %q, but project uses %q", ErrTargetMismatch, approvedRepo, remote.Repo)
+			return domainapprovals.ActionExecutionResult{Summary: mismatchErr.Error()}, mismatchErr
+		}
+		created, err := provider.ReplyReviewComment(ctx, remote.Repo, num, strings.TrimSpace(args.CommentID), strings.TrimSpace(args.Body))
+		if err != nil {
+			return domainapprovals.ActionExecutionResult{Summary: err.Error()}, err
+		}
+		s.emitUpdated(card.ProjectID, card.ThreadID, remote.ProviderName, num, "commented")
 		outJSON, _ := json.Marshal(created)
 		return domainapprovals.ActionExecutionResult{
 			OutputJSON: string(outJSON),
-			Summary:    fmt.Sprintf("Posted comment %s on PR #%d", created.ID, num),
+			Summary:    fmt.Sprintf("Posted comment %s on %s %s PR #%d", created.ID, remote.ProviderName, remote.Repo, num),
 		}, nil
 	})
 }
@@ -443,6 +646,7 @@ func (s *Service) hydratePullRequest(
 	remote DetectedRemote,
 	summary plugins.PullRequest,
 	projectID, threadID, worktreeID string,
+	bindThread bool,
 ) PullRequestDetail {
 	pr := summary
 	if full, err := provider.GetPullRequest(ctx, remote.Repo, summary.Number); err == nil {
@@ -464,14 +668,22 @@ func (s *Service) hydratePullRequest(
 			if fetchedCI.Overall != "" {
 				pr.CIState = fetchedCI.Overall
 			}
+		} else {
+			ci.Partial = true
+			ci.Warning = "CI status unavailable: " + err.Error()
 		}
 	}
 	if ci.Overall == "" {
 		ci.Overall = "unknown"
 	}
 
-	comments, err := provider.ListReviewComments(ctx, remote.Repo, pr.Number)
-	if err != nil || comments == nil {
+	comments, commentsErr := provider.ListReviewComments(ctx, remote.Repo, pr.Number)
+	commentsLoaded := commentsErr == nil
+	var commentsErrMsg string
+	if commentsErr != nil {
+		commentsErrMsg = commentsErr.Error()
+		comments = []plugins.ReviewComment{}
+	} else if comments == nil {
 		comments = []plugins.ReviewComment{}
 	}
 	unresolved := 0
@@ -481,14 +693,21 @@ func (s *Service) hydratePullRequest(
 		}
 	}
 
-	cachedID := s.syncPRCache(ctx, projectID, threadID, worktreeID, remote.ProviderName, pr, unresolved)
+	cachedID, cacheErr := s.syncPRCache(ctx, projectID, threadID, worktreeID, remote.ProviderName, pr, unresolved, commentsLoaded, bindThread)
+	cacheWarn := ""
+	if cacheErr != nil {
+		cacheWarn = cacheErr.Error()
+	}
 	return PullRequestDetail{
 		PR:            pr,
 		CI:            ci,
 		Comments:      comments,
+		CommentsError: commentsErrMsg,
 		Provider:      remote.ProviderName,
 		UnresolvedCnt: unresolved,
+		MatchesBranch: bindThread,
 		CachedID:      cachedID,
+		CacheWarning:  cacheWarn,
 	}
 }
 
@@ -497,9 +716,11 @@ func (s *Service) syncPRCache(
 	projectID, threadID, worktreeID, providerName string,
 	pr plugins.PullRequest,
 	unresolved int,
-) string {
+	commentsLoaded bool,
+	bindThread bool,
+) (string, error) {
 	if s.cache == nil || pr.Number <= 0 {
-		return ""
+		return "", nil
 	}
 	prov := projectstate.PRProviderGitHub
 	if strings.EqualFold(providerName, "gitlab") {
@@ -516,24 +737,47 @@ func (s *Service) syncPRCache(
 		}
 	}
 
-	id := fmt.Sprintf("pr_%s_%s", prov, extID)
+	var rowID string
 	var expectedVersion int64
+	resolvedThreadID := ""
+	resolvedWorktreeID := ""
+	unresolvedCount := int64(unresolved)
+
 	if existing != nil {
-		id = existing.ID
+		rowID = existing.ID
 		expectedVersion = existing.Version
-		if threadID == "" {
-			threadID = existing.ThreadID
+		// Preserve existing thread/worktree ownership unless this PR has no owner yet
+		// and the current thread explicitly matched/created it.
+		resolvedThreadID = existing.ThreadID
+		resolvedWorktreeID = existing.WorktreeID
+		if bindThread {
+			if resolvedThreadID == "" && threadID != "" {
+				resolvedThreadID = threadID
+			}
+			if resolvedWorktreeID == "" && worktreeID != "" {
+				resolvedWorktreeID = worktreeID
+			}
 		}
-		if worktreeID == "" {
-			worktreeID = existing.WorktreeID
+		if !commentsLoaded {
+			unresolvedCount = existing.UnresolvedReviewCount
+		}
+	} else {
+		genID, err := id.New("pr")
+		if err != nil {
+			return "", fmt.Errorf("generate pr cache id: %w", err)
+		}
+		rowID = genID
+		if bindThread {
+			resolvedThreadID = threadID
+			resolvedWorktreeID = worktreeID
 		}
 	}
 
 	row := projectstate.PullRequestCache{
-		ID:                     id,
+		ID:                     rowID,
 		ProjectID:              projectID,
-		ThreadID:               threadID,
-		WorktreeID:             worktreeID,
+		ThreadID:               resolvedThreadID,
+		WorktreeID:             resolvedWorktreeID,
 		Provider:               prov,
 		ExternalID:             extID,
 		URL:                    pr.URL,
@@ -543,15 +787,15 @@ func (s *Service) syncPRCache(
 		State:                  mapPRState(pr),
 		CIStatus:               mapCIStatus(pr.CIState),
 		HasMergeConflicts:      pr.HasConflicts,
-		UnresolvedReviewCount:  int64(unresolved),
+		UnresolvedReviewCount:  unresolvedCount,
 		RedactionPolicyVersion: redaction.PolicyVersion,
 		SyncedAt:               s.now(),
 	}
 	saved, err := s.cache.UpsertPullRequest(ctx, row, expectedVersion)
 	if err != nil {
-		return id
+		return "", fmt.Errorf("cache pull request #%d: %w", pr.Number, err)
 	}
-	return saved.ID
+	return saved.ID, nil
 }
 
 func (s *Service) resolveProvider(ctx context.Context, projectID, threadID, worktreeID string) (plugins.GitHostProvider, DetectedRemote, error) {
@@ -643,6 +887,19 @@ func (s *Service) emitUpdated(projectID, threadID, provider string, number int, 
 		"number":     number,
 		"action":     action,
 	})
+}
+
+func normalizeMergeMethod(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "squash":
+		return "squash"
+	case "merge":
+		return "merge"
+	case "rebase":
+		return "rebase"
+	default:
+		return ""
+	}
 }
 
 func mapPRState(pr plugins.PullRequest) projectstate.PRState {

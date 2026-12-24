@@ -640,7 +640,6 @@ export interface DetectedRemoteDTO {
   provider_name: 'github' | 'gitlab';
   host: string;
   repo: string;
-  remote_url?: string;
 }
 
 export interface CICheckDTO {
@@ -655,6 +654,8 @@ export interface CIStatusDTO {
   repo: string;
   ref: string;
   overall: 'passing' | 'failing' | 'pending' | 'unknown' | string;
+  partial?: boolean;
+  warning?: string;
   checks?: CICheckDTO[];
 }
 
@@ -693,9 +694,12 @@ export interface PullRequestDetailDTO {
   pr: LivePullRequestDTO;
   ci: CIStatusDTO;
   comments: ReviewCommentDTO[];
+  comments_error?: string;
   provider: 'github' | 'gitlab' | string;
   unresolved_review_count: number;
+  matches_branch?: boolean;
   cached_id?: string;
+  cache_warning?: string;
 }
 
 export interface PRMonitorViewDTO {
@@ -728,11 +732,30 @@ export interface ReplyPRCommentPayload {
   body: string;
 }
 
+export interface MergeIntentPayload {
+  thread_id?: string;
+  worktree_id?: string;
+  method: 'squash' | 'merge' | 'rebase';
+  expected_head_sha?: string;
+}
+
+export interface HumanMergeIntentDTO {
+  merge_token: string;
+  provider: string;
+  repo: string;
+  number: number;
+  head_sha: string;
+  method: 'squash' | 'merge' | 'rebase';
+  expires_at: string;
+}
+
 export interface HumanMergePRPayload {
   thread_id?: string;
   worktree_id?: string;
   method: 'squash' | 'merge' | 'rebase';
   commit_title?: string;
+  expected_head_sha?: string;
+  merge_token: string;
   confirm_human: true;
 }
 

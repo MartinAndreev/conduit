@@ -23,9 +23,10 @@ func TestParseRemoteURL(t *testing.T) {
 	}{
 		{"git@github.com:MartinAndreev/conduit.git", true, "github", "MartinAndreev/conduit"},
 		{"https://github.com/MartinAndreev/conduit.git", true, "github", "MartinAndreev/conduit"},
-		{"https://github.company.internal/team/service", true, "github", "team/service"},
+		{"https://user:supersecret@github.com/MartinAndreev/conduit.git", true, "github", "MartinAndreev/conduit"},
+		{"https://github.company.internal/team/service", false, "", ""},
 		{"git@gitlab.com:acme/platform/backend.git", true, "gitlab", "acme/platform/backend"},
-		{"https://gitlab.example.org/org/sub/app.git", true, "gitlab", "org/sub/app"},
+		{"https://gitlab.example.org/org/sub/app.git", false, "", ""},
 		{"https://bitbucket.org/org/repo.git", false, "", ""},
 		{"", false, "", ""},
 	}
@@ -40,6 +41,12 @@ func TestParseRemoteURL(t *testing.T) {
 		if got.ProviderName != tc.provider || got.Repo != tc.repo {
 			t.Fatalf("ParseRemoteURL(%q) = %+v, want provider=%s repo=%s", tc.raw, got, tc.provider, tc.repo)
 		}
+		if strings.Contains(got.RemoteURL, "supersecret") {
+			t.Fatalf("ParseRemoteURL leaked credential in RemoteURL: %q", got.RemoteURL)
+		}
+	}
+	if safe := sanitizeRemoteURL("https://alice:topsecret@bitbucket.org/org/repo.git?token=abc#frag"); strings.Contains(safe, "topsecret") || strings.Contains(safe, "token=abc") {
+		t.Fatalf("sanitizeRemoteURL leaked sensitive info: %q", safe)
 	}
 }
 
@@ -464,5 +471,100 @@ func TestGitLabProviderStatesCommentsCILogsAndHumanOnlyMerge(t *testing.T) {
 	})
 	if err != nil || !res.Merged || res.SHA != "glmerge999" || mergeHits.Load() != 1 {
 		t.Fatalf("human merge failed: err=%v res=%+v hits=%d", err, res, mergeHits.Load())
+	}
+}
+
+func TestBoundaryRedactionEmptyBodyClearingAndGitLabFailedPipelinePagination(t *testing.T) {
+	// 1. Secret straddling the 4096-byte tail boundary must be redacted BEFORE truncation.
+	secretVal := "s3cr3tValueThatMustNeverLeak987654"
+	boundaryLog := "API_KEY=" + secretVal + "\n" + strings.Repeat("x", maxCILogExcerptBytes-10)
+	excerpt := redactThenTail(nil, boundaryLog, maxCILogExcerptBytes)
+	if strings.Contains(excerpt, secretVal) {
+		t.Fatalf("secret leaked across tail truncation boundary: %q", excerpt[:min(120, len(excerpt))])
+	}
+
+	// 2. Clearing PR description sends explicit empty body/description to GitHub & GitLab.
+	var ghGotBodyKey, glGotDescKey bool
+	var ghGotBodyVal, glGotDescVal string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/app/pulls/15":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if v, ok := payload["body"]; ok {
+				ghGotBodyKey = true
+				ghGotBodyVal, _ = v.(string)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 15, "number": 15, "title": "Updated", "body": "", "state": "open",
+				"head": map[string]any{"ref": "feat/x"}, "base": map[string]any{"ref": "main"},
+			})
+		case r.Method == http.MethodPut && r.URL.EscapedPath() == "/projects/acme%2Fapp/merge_requests/25":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if v, ok := payload["description"]; ok {
+				glGotDescKey = true
+				glGotDescVal, _ = v.(string)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 25, "iid": 25, "title": "Updated", "description": "", "state": "opened",
+				"source_branch": "feat/x", "target_branch": "main",
+			})
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/projects/acme%2Fapp/pipelines":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 90, "status": "failed"}})
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/projects/acme%2Fapp/pipelines/90/jobs":
+			if r.URL.Query().Get("page") == "2" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 51, "name": "failing-job", "status": "failed"}})
+				return
+			}
+			w.Header().Set("X-Next-Page", "2")
+			page1 := make([]map[string]any, 50)
+			for i := range page1 {
+				page1[i] = map[string]any{"id": i + 1, "name": "ok-job", "status": "success"}
+			}
+			_ = json.NewEncoder(w).Encode(page1)
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/projects/acme%2Fapp/jobs/51/trace":
+			_, _ = w.Write([]byte("boom"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	empty := ""
+	gh := NewGitHubProvider(ProviderOptions{
+		BaseURL: srv.URL, HTTPClient: srv.Client(),
+		ResolveToken: func(context.Context) (string, error) { return "tok", nil },
+	})
+	if _, err := gh.UpdatePullRequest(context.Background(), plugins.UpdatePullRequestRequest{
+		Repo: "acme/app", Number: 15, Body: &empty,
+	}); err != nil {
+		t.Fatalf("gh UpdatePullRequest empty body: %v", err)
+	}
+	if !ghGotBodyKey || ghGotBodyVal != "" {
+		t.Fatalf("expected explicit empty body on GitHub PATCH, got present=%v val=%q", ghGotBodyKey, ghGotBodyVal)
+	}
+
+	gl := NewGitLabProvider(ProviderOptions{
+		BaseURL: srv.URL, HTTPClient: srv.Client(),
+		ResolveToken: func(context.Context) (string, error) { return "tok", nil },
+	})
+	if _, err := gl.UpdatePullRequest(context.Background(), plugins.UpdatePullRequestRequest{
+		Repo: "acme/app", Number: 25, Body: &empty,
+	}); err != nil {
+		t.Fatalf("gl UpdatePullRequest empty body: %v", err)
+	}
+	if !glGotDescKey || glGotDescVal != "" {
+		t.Fatalf("expected explicit empty description on GitLab PUT, got present=%v val=%q", glGotDescKey, glGotDescVal)
+	}
+
+	// 3. GitLab failed pipeline with 51 jobs (failing job on page 2) MUST report failing.
+	ci, err := gl.GetCIStatus(context.Background(), "acme/app", "feat/x")
+	if err != nil {
+		t.Fatalf("gl GetCIStatus: %v", err)
+	}
+	if ci.Overall != "failing" || len(ci.Checks) != 51 {
+		t.Fatalf("expected overall=failing and 51 paginated jobs, got overall=%s len=%d", ci.Overall, len(ci.Checks))
 	}
 }

@@ -77,18 +77,19 @@ type prCommandController struct{ server *Server }
 func (c prCommandController) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests", c.server.requireBearer(http.HandlerFunc(c.createOrUpdate)))
 	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests/{number}/comments", c.server.requireBearer(http.HandlerFunc(c.replyComment)))
+	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests/{number}/merge-intent", c.server.requireBearer(http.HandlerFunc(c.prepareMergeIntent)))
 	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests/{number}/merge", c.server.requireBearer(http.HandlerFunc(c.mergeHumanOnly)))
 }
 
 type createOrUpdatePRCommand struct {
-	ThreadID   string `json:"thread_id" validate:"omitempty,max=256"`
-	WorktreeID string `json:"worktree_id" validate:"omitempty,max=256"`
-	Number     int    `json:"number" validate:"omitempty,min=1"`
-	Title      string `json:"title" validate:"omitempty,max=512"`
-	Body       string `json:"body" validate:"omitempty,max=65536"`
-	HeadBranch string `json:"head_branch" validate:"omitempty,max=256"`
-	BaseBranch string `json:"base_branch" validate:"omitempty,max=256"`
-	Draft      bool   `json:"draft"`
+	ThreadID   string  `json:"thread_id" validate:"omitempty,max=256"`
+	WorktreeID string  `json:"worktree_id" validate:"omitempty,max=256"`
+	Number     int     `json:"number" validate:"omitempty,min=1"`
+	Title      string  `json:"title" validate:"omitempty,max=512"`
+	Body       *string `json:"body" validate:"omitempty,max=65536"`
+	HeadBranch string  `json:"head_branch" validate:"omitempty,max=256"`
+	BaseBranch string  `json:"base_branch" validate:"omitempty,max=256"`
+	Draft      bool    `json:"draft"`
 }
 
 func (c prCommandController) createOrUpdate(w http.ResponseWriter, r *http.Request) {
@@ -160,20 +161,70 @@ func (c prCommandController) replyComment(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusCreated, comment)
 }
 
-type mergePRCommand struct {
-	ThreadID     string `json:"thread_id" validate:"omitempty,max=256"`
-	WorktreeID   string `json:"worktree_id" validate:"omitempty,max=256"`
-	Method       string `json:"method" validate:"omitempty,oneof=merge squash rebase"`
-	CommitTitle  string `json:"commit_title" validate:"omitempty,max=512"`
-	ConfirmHuman bool   `json:"confirm_human"`
+type mergeIntentCommand struct {
+	ThreadID        string `json:"thread_id" validate:"omitempty,max=256"`
+	WorktreeID      string `json:"worktree_id" validate:"omitempty,max=256"`
+	Method          string `json:"method" validate:"omitempty,oneof=merge squash rebase"`
+	ExpectedHeadSHA string `json:"expected_head_sha" validate:"omitempty,max=128"`
 }
 
-// mergeHumanOnly strictly enforces Spec 020's human-only Merge boundary at the
-// HTTP edge: requires BOTH header `X-Conduit-Actor: human` AND `confirm_human: true`.
+func (c prCommandController) prepareMergeIntent(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.PullRequests()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "pull_requests_unavailable", appdaemon.ErrPullRequestsUnavailable.Error())
+		return
+	}
+	if !c.checkHumanOriginAndActor(r) {
+		writeError(w, http.StatusForbidden, "human_merge_required", plugins.ErrHumanMergeRequired.Error())
+		return
+	}
+	num, err := strconv.Atoi(strings.TrimSpace(r.PathValue("number")))
+	if err != nil || num <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "pull request number must be a positive integer")
+		return
+	}
+	var cmd mergeIntentCommand
+	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	intent, err := svc.PrepareHumanMergeIntent(r.Context(), apppr.MergeIntentRequest{
+		ProjectID:       strings.TrimSpace(r.PathValue("projectId")),
+		ThreadID:        cmd.ThreadID,
+		WorktreeID:      cmd.WorktreeID,
+		Number:          num,
+		Method:          cmd.Method,
+		ExpectedHeadSHA: cmd.ExpectedHeadSHA,
+		Actor:           plugins.ActorHuman,
+	})
+	if err != nil {
+		writePRError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, intent)
+}
+
+type mergePRCommand struct {
+	ThreadID        string `json:"thread_id" validate:"omitempty,max=256"`
+	WorktreeID      string `json:"worktree_id" validate:"omitempty,max=256"`
+	Method          string `json:"method" validate:"omitempty,oneof=merge squash rebase"`
+	CommitTitle     string `json:"commit_title" validate:"omitempty,max=512"`
+	ExpectedHeadSHA string `json:"expected_head_sha" validate:"omitempty,max=128"`
+	MergeToken      string `json:"merge_token" validate:"omitempty,max=256"`
+	ConfirmHuman    bool   `json:"confirm_human"`
+}
+
+// mergeHumanOnly enforces Spec 020's human-only Merge boundary: requires a
+// trusted actor header, explicit human confirmation, AND a server-issued
+// single-use target-bound merge_token from /merge-intent.
 func (c prCommandController) mergeHumanOnly(w http.ResponseWriter, r *http.Request) {
 	svc := c.server.service.PullRequests()
 	if svc == nil {
 		writeError(w, http.StatusServiceUnavailable, "pull_requests_unavailable", appdaemon.ErrPullRequestsUnavailable.Error())
+		return
+	}
+	if !c.checkHumanOriginAndActor(r) {
+		writeError(w, http.StatusForbidden, "human_merge_required", plugins.ErrHumanMergeRequired.Error())
 		return
 	}
 	num, err := strconv.Atoi(strings.TrimSpace(r.PathValue("number")))
@@ -186,22 +237,23 @@ func (c prCommandController) mergeHumanOnly(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	actorHeader := plugins.ActorType(strings.ToLower(strings.TrimSpace(r.Header.Get("X-Conduit-Actor"))))
-	if actorHeader != plugins.ActorHuman || !cmd.ConfirmHuman {
+	if !cmd.ConfirmHuman || strings.TrimSpace(cmd.MergeToken) == "" {
 		writeError(w, http.StatusForbidden, "human_merge_required", plugins.ErrHumanMergeRequired.Error())
 		return
 	}
 
 	res, err := svc.HumanMergePullRequest(r.Context(), apppr.HumanMergeRequest{
-		ProjectID:    strings.TrimSpace(r.PathValue("projectId")),
-		ThreadID:     cmd.ThreadID,
-		WorktreeID:   cmd.WorktreeID,
-		Number:       num,
-		Method:       cmd.Method,
-		CommitTitle:  cmd.CommitTitle,
-		Actor:        actorHeader,
-		ActorID:      "human-ui",
-		ConfirmHuman: cmd.ConfirmHuman,
+		ProjectID:       strings.TrimSpace(r.PathValue("projectId")),
+		ThreadID:        cmd.ThreadID,
+		WorktreeID:      cmd.WorktreeID,
+		Number:          num,
+		Method:          cmd.Method,
+		CommitTitle:     cmd.CommitTitle,
+		ExpectedHeadSHA: cmd.ExpectedHeadSHA,
+		MergeToken:      cmd.MergeToken,
+		Actor:           plugins.ActorHuman,
+		ActorID:         "human-ui",
+		ConfirmHuman:    cmd.ConfirmHuman,
 	})
 	if err != nil {
 		writePRError(w, err)
@@ -210,10 +262,20 @@ func (c prCommandController) mergeHumanOnly(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (c prCommandController) checkHumanOriginAndActor(r *http.Request) bool {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !c.server.isAllowedOrigin(origin) {
+		return false
+	}
+	actorHeader := plugins.ActorType(strings.ToLower(strings.TrimSpace(r.Header.Get("X-Conduit-Actor"))))
+	return actorHeader == plugins.ActorHuman
+}
+
 func writePRError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, plugins.ErrHumanMergeRequired):
 		writeError(w, http.StatusForbidden, "human_merge_required", err.Error())
+	case errors.Is(err, apppr.ErrTargetMismatch), errors.Is(err, apppr.ErrMergeConflict):
+		writeError(w, http.StatusConflict, "merge_conflict", err.Error())
 	case errors.Is(err, apppr.ErrInvalidRequest):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, apppr.ErrRemoteNotDetected):

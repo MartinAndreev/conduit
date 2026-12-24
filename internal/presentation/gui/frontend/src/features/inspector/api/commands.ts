@@ -1,7 +1,9 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CreateOrUpdatePRPayload,
+  HumanMergeIntentDTO,
   HumanMergePRPayload,
+  MergeIntentPayload,
   MergePRResultDTO,
   NoteDTO,
   PullRequestDetailDTO,
@@ -57,6 +59,13 @@ export function createInspectorCommands(transport: DaemonTransport) {
         'POST',
         `/api/v1/projects/${encodeURIComponent(projectId)}/pull-requests/${number}/comments`,
         payload,
+      ),
+    prepareMergeIntent: (projectId: string, number: number, payload: MergeIntentPayload) =>
+      transport.request<HumanMergeIntentDTO>(
+        'POST',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/pull-requests/${number}/merge-intent`,
+        payload,
+        { 'X-Conduit-Actor': 'human' },
       ),
     mergePRHuman: (projectId: string, number: number, payload: HumanMergePRPayload) =>
       transport.request<MergePRResultDTO>(

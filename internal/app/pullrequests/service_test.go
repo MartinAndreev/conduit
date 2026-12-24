@@ -7,7 +7,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/projectstate"
+	"github.com/MartinAndreev/conduit/internal/storage/turso"
 )
 
 type fakeProjectRoot struct{ root string }
@@ -66,10 +69,11 @@ func (f *fakeCache) UpsertPullRequest(_ context.Context, pr projectstate.PullReq
 }
 
 type fakeGitHost struct {
-	prs       map[int]plugins.PullRequest
-	ciByRef   map[string]plugins.CIStatus
-	comments  map[int][]plugins.ReviewComment
-	mergeHits atomic.Int32
+	prs         map[int]plugins.PullRequest
+	ciByRef     map[string]plugins.CIStatus
+	comments    map[int][]plugins.ReviewComment
+	commentsErr error
+	mergeHits   atomic.Int32
 }
 
 func (f *fakeGitHost) ProviderInfo(context.Context) (plugins.ProviderInfo, error) {
@@ -93,6 +97,9 @@ func (f *fakeGitHost) GetPullRequest(_ context.Context, _ string, number int) (p
 	return pr, nil
 }
 func (f *fakeGitHost) ListReviewComments(_ context.Context, _ string, number int) ([]plugins.ReviewComment, error) {
+	if f.commentsErr != nil {
+		return nil, f.commentsErr
+	}
 	return f.comments[number], nil
 }
 func (f *fakeGitHost) ReplyReviewComment(_ context.Context, _ string, number int, commentID string, body string) (plugins.ReviewComment, error) {
@@ -217,22 +224,34 @@ func TestPullRequestsLifecycleSyncCommentsAndHumanOnlyMerge(t *testing.T) {
 		t.Fatalf("CreateOrUpdatePullRequest update failed: err=%v pr=%+v", err, updated.PR)
 	}
 
-	// Approval executor for conduit_pr_comment posts real comment
+	// Approval executor MUST reject mismatched provider (e.g. gitlab approval on github project)
+	_, mismatchErr := svc.PRCommentApprovalExecutor().ExecuteApprovedAction(ctx, domainapprovals.ApprovalCard{
+		ProjectID:         "proj_1",
+		ThreadID:          "thr_1",
+		ToolName:          domainmcp.ToolPRComment,
+		CanonicalArgsJSON: `{"provider":"gitlab","pr_id":"42","comment_id":"review:10","body":"Wrong target"}`,
+	})
+	if !errors.Is(mismatchErr, apppr.ErrTargetMismatch) {
+		t.Fatalf("expected ErrTargetMismatch for gitlab approval on github repo, got %v", mismatchErr)
+	}
+
+	// Approval executor for conduit_pr_comment with matching provider posts real comment
 	execRes, err := svc.PRCommentApprovalExecutor().ExecuteApprovedAction(ctx, domainapprovals.ApprovalCard{
 		ProjectID:         "proj_1",
 		ThreadID:          "thr_1",
 		ToolName:          domainmcp.ToolPRComment,
-		CanonicalArgsJSON: `{"pr_id":"42","comment_id":"review:10","body":"Handled!"}`,
+		CanonicalArgsJSON: `{"provider":"github","repo":"acme/app","pr_id":"42","comment_id":"review:10","body":"Handled!"}`,
 	})
 	if err != nil || execRes.OutputJSON == "" || len(host.comments[42]) != 2 {
 		t.Fatalf("PRCommentApprovalExecutor failed: err=%v res=%+v comments=%d", err, execRes, len(host.comments[42]))
 	}
 
-	// Merge MUST fail for bots, automations, or missing ConfirmHuman
+	// Merge MUST fail without a server-issued target-bound MergeToken or for non-human actors
 	for _, tc := range []apppr.HumanMergeRequest{
-		{ProjectID: "proj_1", Number: 42, Actor: plugins.ActorBot, ConfirmHuman: true},
-		{ProjectID: "proj_1", Number: 42, Actor: plugins.ActorAutomation, ConfirmHuman: true},
-		{ProjectID: "proj_1", Number: 42, Actor: plugins.ActorHuman, ConfirmHuman: false},
+		{ProjectID: "proj_1", Number: 42, Actor: plugins.ActorBot, ConfirmHuman: true, MergeToken: "bogus"},
+		{ProjectID: "proj_1", Number: 42, Actor: plugins.ActorAutomation, ConfirmHuman: true, MergeToken: "bogus"},
+		{ProjectID: "proj_1", Number: 42, Actor: plugins.ActorHuman, ConfirmHuman: false, MergeToken: "bogus"},
+		{ProjectID: "proj_1", Number: 42, Actor: plugins.ActorHuman, ConfirmHuman: true, MergeToken: ""},
 	} {
 		_, merr := svc.HumanMergePullRequest(ctx, tc)
 		if !errors.Is(merr, plugins.ErrHumanMergeRequired) {
@@ -243,19 +262,124 @@ func TestPullRequestsLifecycleSyncCommentsAndHumanOnlyMerge(t *testing.T) {
 		t.Fatalf("rejected merge hit provider %d times", host.mergeHits.Load())
 	}
 
-	// Explicit human merge succeeds and syncs cache to merged
+	// Clear conflict so human merge intent can be prepared
+	pr42 := host.prs[42]
+	pr42.HasConflicts = false
+	host.prs[42] = pr42
+
+	intent, err := svc.PrepareHumanMergeIntent(ctx, apppr.MergeIntentRequest{
+		ProjectID: "proj_1", ThreadID: "thr_1", Number: 42, Method: "squash",
+		ExpectedHeadSHA: "abc123", Actor: plugins.ActorHuman,
+	})
+	if err != nil || intent.MergeToken == "" {
+		t.Fatalf("PrepareHumanMergeIntent failed: err=%v intent=%+v", err, intent)
+	}
+
+	// Explicit human merge with target-bound MergeToken succeeds and syncs cache to merged
 	mres, err := svc.HumanMergePullRequest(ctx, apppr.HumanMergeRequest{
 		ProjectID: "proj_1", ThreadID: "thr_1", Number: 42, Method: "squash",
+		ExpectedHeadSHA: "abc123", MergeToken: intent.MergeToken,
 		Actor: plugins.ActorHuman, ActorID: "martin", ConfirmHuman: true,
 	})
 	if err != nil || !mres.Merged || host.mergeHits.Load() != 1 {
 		t.Fatalf("human merge failed: err=%v res=%+v", err, mres)
+	}
+	// Replaying the same MergeToken MUST fail
+	if _, replayErr := svc.HumanMergePullRequest(ctx, apppr.HumanMergeRequest{
+		ProjectID: "proj_1", ThreadID: "thr_1", Number: 42, Method: "squash",
+		MergeToken: intent.MergeToken, Actor: plugins.ActorHuman, ConfirmHuman: true,
+	}); !errors.Is(replayErr, plugins.ErrHumanMergeRequired) {
+		t.Fatalf("expected replay merge to fail with ErrHumanMergeRequired, got %v", replayErr)
 	}
 	if cache.prs[0].State != projectstate.PRStateMerged {
 		t.Fatalf("expected cached PR state merged, got %s", cache.prs[0].State)
 	}
 	if len(events) == 0 {
 		t.Fatalf("expected live pr.updated events")
+	}
+}
+
+func TestFallbackThreadPreservesOwnerCrossProjectCacheNoCollisionAndCommentErrors(t *testing.T) {
+	ctx := context.Background()
+	store, err := turso.Open(ctx, filepath.Join(t.TempDir(), "conduit.db"))
+	if err != nil {
+		t.Fatalf("turso.Open: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	host := &fakeGitHost{
+		prs: map[int]plugins.PullRequest{
+			42: {
+				ID: "42", Number: 42, Repo: "acme/app", Title: "Shared PR #42", State: "open",
+				HeadBranch: "feat/real", HeadSHA: "aaa111", BaseBranch: "main",
+				URL: "https://github.com/acme/app/pull/42",
+			},
+		},
+		comments: map[int][]plugins.ReviewComment{
+			42: {{ID: "review:1", Author: "kyle", Body: "Fix nil"}},
+		},
+	}
+	remotes := &fakeRemotes{
+		remote:     apppr.DetectedRemote{PluginID: "conduit.github", ProviderName: "github", Host: "github.com", Repo: "acme/app"},
+		branch:     "feat/real",
+		baseBranch: "main",
+	}
+	svc := apppr.NewService(apppr.Config{
+		Projects: fakeProjectRoot{root: "/tmp/repo"},
+		Remotes:  remotes,
+		Plugins:  fakePluginReg{provider: host},
+		Cache:    store.WorktreeCache(),
+	})
+
+	// 1. Project A views PR #42 on its real branch -> owns thread "thr_real"
+	viewA, err := svc.GetMonitorView(ctx, apppr.MonitorQuery{ProjectID: "proj_a", ThreadID: "thr_real", Branch: "feat/real"})
+	if err != nil || len(viewA.PullRequests) != 1 || viewA.PullRequests[0].CachedID == "" {
+		t.Fatalf("viewA failed: err=%v view=%+v", err, viewA)
+	}
+
+	// 2. Viewing an unrelated empty branch in Project A must NOT steal ThreadID!
+	viewEmpty, err := svc.GetMonitorView(ctx, apppr.MonitorQuery{ProjectID: "proj_a", ThreadID: "thr_empty", Branch: "feat/empty"})
+	if err != nil || len(viewEmpty.PullRequests) != 1 || viewEmpty.PullRequests[0].MatchesBranch {
+		t.Fatalf("expected repo fallback PR with MatchesBranch=false, got err=%v view=%+v", err, viewEmpty)
+	}
+	cachedA, err := store.WorktreeCache().ListPullRequests(ctx, projectstate.PRFilter{ProjectID: "proj_a"})
+	if err != nil || len(cachedA) != 1 || cachedA[0].ThreadID != "thr_real" {
+		t.Fatalf("expected ThreadID to stay thr_real, got err=%v cached=%+v", err, cachedA)
+	}
+
+	// 3. Project B ALSO has PR #42 -> distinct global PK, zero Turso collision!
+	viewB, err := svc.GetMonitorView(ctx, apppr.MonitorQuery{ProjectID: "proj_b", ThreadID: "thr_b", Branch: "feat/real"})
+	if err != nil || len(viewB.PullRequests) != 1 || viewB.PullRequests[0].CachedID == "" || viewB.PullRequests[0].CacheWarning != "" {
+		t.Fatalf("viewB failed: err=%v detail=%+v", err, viewB.PullRequests)
+	}
+	cachedB, err := store.WorktreeCache().ListPullRequests(ctx, projectstate.PRFilter{ProjectID: "proj_b"})
+	if err != nil || len(cachedB) != 1 || cachedB[0].ID == cachedA[0].ID {
+		t.Fatalf("expected distinct persisted PR cache row for proj_b, got A=%+v B=%+v", cachedA, cachedB)
+	}
+
+	// 4. Failed comment read surfaces CommentsError and preserves cached UnresolvedReviewCount!
+	host.commentsErr = errors.New("rate limit exceeded")
+	viewErr, err := svc.GetMonitorView(ctx, apppr.MonitorQuery{ProjectID: "proj_a", ThreadID: "thr_real", Branch: "feat/real"})
+	if err != nil || len(viewErr.PullRequests) != 1 {
+		t.Fatalf("viewErr failed: %v", err)
+	}
+	if !strings.Contains(viewErr.PullRequests[0].CommentsError, "rate limit") {
+		t.Fatalf("expected CommentsError to surface rate limit, got %q", viewErr.PullRequests[0].CommentsError)
+	}
+	cachedAAfter, _ := store.WorktreeCache().ListPullRequests(ctx, projectstate.PRFilter{ProjectID: "proj_a"})
+	if len(cachedAAfter) != 1 || cachedAAfter[0].UnresolvedReviewCount != 1 {
+		t.Fatalf("expected UnresolvedReviewCount=1 preserved on comment read failure, got %+v", cachedAAfter)
+	}
+
+	// 5. MCP conduit_pr_comment validator accepts comment_id and repo for inline replies
+	reg := tools.NewRegistry(tools.Ports{})
+	prTool, ok := reg.Lookup(domainmcp.ToolPRComment)
+	if !ok {
+		t.Fatal("expected conduit_pr_comment in MCP registry")
+	}
+	cleaned, _, err := prTool.ValidateApprovalArgs([]byte(`{"provider":"github","repo":"acme/app","pr_id":"42","comment_id":"review:1","body":"Fixed"}`))
+	if err != nil || !strings.Contains(string(cleaned), `"comment_id":"review:1"`) || !strings.Contains(string(cleaned), `"repo":"acme/app"`) {
+		t.Fatalf("expected validatePRCommentArgs to keep comment_id and repo, got err=%v cleaned=%s", err, string(cleaned))
 	}
 }
 

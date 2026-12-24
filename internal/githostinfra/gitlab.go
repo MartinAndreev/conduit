@@ -261,9 +261,39 @@ func (g *GitLabProvider) GetCIStatus(ctx context.Context, repo string, ref strin
 	}
 
 	latest := pipelines[0]
+	const maxJobPages = 5
+	const perPage = 100
 	var jobs []gitlabJob
-	jobsPath := fmt.Sprintf("/projects/%s/pipelines/%d/jobs?per_page=50", projectPath, latest.ID)
-	_ = g.doJSON(ctx, http.MethodGet, jobsPath, nil, &jobs)
+	partial := false
+	var warning string
+
+	for page := 1; page <= maxJobPages; page++ {
+		jobsPath := fmt.Sprintf("/projects/%s/pipelines/%d/jobs?per_page=%d&page=%d", projectPath, latest.ID, perPage, page)
+		rawPage, hdr, jerr := g.doRawWithHeaders(ctx, http.MethodGet, jobsPath, nil)
+		if jerr != nil {
+			partial = true
+			warning = "pipeline jobs incomplete: " + jerr.Error()
+			break
+		}
+		var pageJobs []gitlabJob
+		if uerr := json.Unmarshal(rawPage, &pageJobs); uerr != nil {
+			partial = true
+			warning = "decode pipeline jobs: " + uerr.Error()
+			break
+		}
+		jobs = append(jobs, pageJobs...)
+		nextPage := strings.TrimSpace(hdr.Get("X-Next-Page"))
+		if nextPage == "" && len(pageJobs) < perPage {
+			break
+		}
+		if nextPage == "" {
+			break
+		}
+		if page == maxJobPages {
+			partial = true
+			warning = fmt.Sprintf("pipeline jobs truncated at %d entries", len(jobs))
+		}
+	}
 
 	checks := make([]plugins.CICheck, 0, len(jobs))
 	failedLogsFetched := 0
@@ -285,11 +315,15 @@ func (g *GitLabProvider) GetCIStatus(ctx context.Context, repo string, ref strin
 		checks = append(checks, chk)
 	}
 
-	overall := aggregateCIState(checks, mapGitLabPipelineState(latest.Status))
+	// Preserve authoritative GitLab pipeline status (especially "failed") even
+	// if job pages were truncated or failed to load.
+	overall := aggregateCIState(checks, mapGitLabPipelineState(latest.Status), partial)
 	return plugins.CIStatus{
 		Repo:    repo,
 		Ref:     cleanRef,
 		Overall: overall,
+		Partial: partial,
+		Warning: warning,
 		Checks:  checks,
 	}, nil
 }
@@ -341,8 +375,8 @@ func (g *GitLabProvider) UpdatePullRequest(ctx context.Context, req plugins.Upda
 	if title != "" {
 		payload["title"] = title
 	}
-	if req.Body != "" {
-		payload["description"] = req.Body
+	if req.Body != nil {
+		payload["description"] = *req.Body
 	}
 	if strings.TrimSpace(req.BaseBranch) != "" {
 		payload["target_branch"] = strings.TrimSpace(req.BaseBranch)
@@ -380,6 +414,9 @@ func (g *GitLabProvider) MergePullRequest(ctx context.Context, req plugins.Merge
 		}
 	} else if strings.TrimSpace(req.CommitTitle) != "" {
 		payload["merge_commit_message"] = strings.TrimSpace(req.CommitTitle)
+	}
+	if strings.TrimSpace(req.HeadSHA) != "" {
+		payload["sha"] = strings.TrimSpace(req.HeadSHA)
 	}
 
 	path := fmt.Sprintf("/projects/%s/merge_requests/%d/merge", projectPath, req.Number)
@@ -431,21 +468,26 @@ func (g *GitLabProvider) doJSON(ctx context.Context, method, path string, body a
 }
 
 func (g *GitLabProvider) doRaw(ctx context.Context, method, path string, body any) ([]byte, error) {
+	raw, _, err := g.doRawWithHeaders(ctx, method, path, body)
+	return raw, err
+}
+
+func (g *GitLabProvider) doRawWithHeaders(ctx context.Context, method, path string, body any) ([]byte, http.Header, error) {
 	token, err := g.token(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var bodyReader io.Reader
 	if body != nil {
 		encoded, merr := json.Marshal(body)
 		if merr != nil {
-			return nil, fmt.Errorf("encode gitlab request: %w", merr)
+			return nil, nil, fmt.Errorf("encode gitlab request: %w", merr)
 		}
 		bodyReader = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, g.baseURL+path, bodyReader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("PRIVATE-TOKEN", token)
 	req.Header.Set("User-Agent", "conduit-githost/1.0")
@@ -454,13 +496,13 @@ func (g *GitLabProvider) doRaw(ctx context.Context, method, path string, body an
 	}
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return nil, errors.New(g.redactor.Redact(err.Error()).Text)
+		return nil, nil, errors.New(g.redactor.Redact(err.Error()).Text)
 	}
 	defer resp.Body.Close()
 
 	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
 	if rerr != nil {
-		return nil, fmt.Errorf("read gitlab response: %w", rerr)
+		return nil, nil, fmt.Errorf("read gitlab response: %w", rerr)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var glErr struct {
@@ -475,24 +517,14 @@ func (g *GitLabProvider) doRaw(ctx context.Context, method, path string, body an
 		if msg == "" {
 			msg = strings.TrimSpace(string(raw))
 		}
-		if len(msg) > 400 {
-			msg = msg[:400]
-		}
-		msg = g.redactor.Redact(msg).Text
-		return nil, fmt.Errorf("gitlab api %s %s failed (%d): %s", method, path, resp.StatusCode, msg)
+		msg = redactShortMessage(g.redactor, msg, 400)
+		return nil, nil, fmt.Errorf("gitlab api %s %s failed (%d): %s", method, path, resp.StatusCode, msg)
 	}
-	return raw, nil
+	return raw, resp.Header, nil
 }
 
 func (g *GitLabProvider) redactTail(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if len(trimmed) > g.maxLogExcerpt {
-		trimmed = "...(truncated)\n" + trimmed[len(trimmed)-g.maxLogExcerpt:]
-	}
-	return g.redactor.Redact(trimmed).Text
+	return redactThenTail(g.redactor, raw, g.maxLogExcerpt)
 }
 
 func encodeGitLabProject(repo string) (string, error) {

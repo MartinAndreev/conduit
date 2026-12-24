@@ -89,7 +89,6 @@ func (a prRemoteDetectorAdapter) DetectRemote(ctx context.Context, repoRoot stri
 		ProviderName: info.ProviderName,
 		Host:         info.Host,
 		Repo:         info.Repo,
-		RemoteURL:    info.RemoteURL,
 	}, nil
 }
 

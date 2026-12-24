@@ -136,6 +136,8 @@ type CIStatus struct {
 	Repo    string    `json:"repo"`
 	Ref     string    `json:"ref"`
 	Overall string    `json:"overall"`
+	Partial bool      `json:"partial,omitempty"`
+	Warning string    `json:"warning,omitempty"`
 	Checks  []CICheck `json:"checks,omitempty"`
 }
 
@@ -150,14 +152,16 @@ type CreatePullRequestRequest struct {
 }
 
 // UpdatePullRequestRequest updates metadata on an existing PR/MR.
+// Body uses a pointer so an explicit empty string clears the remote description
+// while nil leaves it untouched.
 type UpdatePullRequestRequest struct {
-	Repo       string `json:"repo"`
-	Number     int    `json:"number"`
-	Title      string `json:"title,omitempty"`
-	Body       string `json:"body,omitempty"`
-	BaseBranch string `json:"base_branch,omitempty"`
-	State      string `json:"state,omitempty"`
-	Draft      *bool  `json:"draft,omitempty"`
+	Repo       string  `json:"repo"`
+	Number     int     `json:"number"`
+	Title      string  `json:"title,omitempty"`
+	Body       *string `json:"body,omitempty"`
+	BaseBranch string  `json:"base_branch,omitempty"`
+	State      string  `json:"state,omitempty"`
+	Draft      *bool   `json:"draft,omitempty"`
 }
 
 // PullRequestUpdater is an optional capability interface implemented by
@@ -171,6 +175,7 @@ type PullRequestUpdater interface {
 type MergePullRequestRequest struct {
 	Repo        string    `json:"repo"`
 	Number      int       `json:"number"`
+	HeadSHA     string    `json:"head_sha,omitempty"`
 	Method      string    `json:"method,omitempty"` // merge | squash | rebase
 	Actor       ActorType `json:"actor"`
 	ActorID     string    `json:"actor_id,omitempty"`

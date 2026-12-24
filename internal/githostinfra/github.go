@@ -174,8 +174,9 @@ func (g *GitHubProvider) ListReviewComments(ctx context.Context, repoName string
 
 	var issueRaw []githubIssueComment
 	issuePath := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=100", url.PathEscape(owner), url.PathEscape(repo), number)
-	// Top-level conversation comments are best-effort if inline comments succeeded.
-	_ = g.doJSON(ctx, http.MethodGet, issuePath, nil, &issueRaw)
+	if err := g.doJSON(ctx, http.MethodGet, issuePath, nil, &issueRaw); err != nil {
+		return nil, fmt.Errorf("list issue comments: %w", err)
+	}
 
 	comments := make([]plugins.ReviewComment, 0, len(inlineRaw)+len(issueRaw))
 	for _, c := range inlineRaw {
@@ -300,12 +301,37 @@ func (g *GitHubProvider) GetCIStatus(ctx context.Context, repoName string, ref s
 		return plugins.CIStatus{}, errors.New("ref is required for CI status")
 	}
 
-	var checkRunsResp struct {
-		CheckRuns []githubCheckRun `json:"check_runs"`
+	const maxPages = 5
+	const perPage = 100
+	var allRuns []githubCheckRun
+	var checkErr error
+	partial := false
+	var warnings []string
+
+	for page := 1; page <= maxPages; page++ {
+		var pageResp struct {
+			TotalCount int              `json:"total_count"`
+			CheckRuns  []githubCheckRun `json:"check_runs"`
+		}
+		checkPath := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=%d&page=%d",
+			url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(cleanRef), perPage, page)
+		if err := g.doJSON(ctx, http.MethodGet, checkPath, nil, &pageResp); err != nil {
+			checkErr = err
+			if page > 1 {
+				partial = true
+				warnings = append(warnings, "check-runs pagination incomplete: "+err.Error())
+			}
+			break
+		}
+		allRuns = append(allRuns, pageResp.CheckRuns...)
+		if len(pageResp.CheckRuns) < perPage || (pageResp.TotalCount > 0 && len(allRuns) >= pageResp.TotalCount) {
+			break
+		}
+		if page == maxPages {
+			partial = true
+			warnings = append(warnings, fmt.Sprintf("check-runs truncated at %d entries", len(allRuns)))
+		}
 	}
-	checkPath := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=50",
-		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(cleanRef))
-	checkErr := g.doJSON(ctx, http.MethodGet, checkPath, nil, &checkRunsResp)
 
 	var combinedResp githubCombinedStatus
 	statusPath := fmt.Sprintf("/repos/%s/%s/commits/%s/status",
@@ -315,10 +341,18 @@ func (g *GitHubProvider) GetCIStatus(ctx context.Context, repoName string, ref s
 	if checkErr != nil && statusErr != nil {
 		return plugins.CIStatus{}, checkErr
 	}
+	if checkErr != nil {
+		partial = true
+		warnings = append(warnings, "check-runs unavailable: "+checkErr.Error())
+	}
+	if statusErr != nil {
+		partial = true
+		warnings = append(warnings, "commit status unavailable: "+statusErr.Error())
+	}
 
-	checks := make([]plugins.CICheck, 0, len(checkRunsResp.CheckRuns)+len(combinedResp.Statuses))
+	checks := make([]plugins.CICheck, 0, len(allRuns)+len(combinedResp.Statuses))
 	failedLogsFetched := 0
-	for _, run := range checkRunsResp.CheckRuns {
+	for _, run := range allRuns {
 		chk := plugins.CICheck{
 			Name:       run.Name,
 			Status:     normalizeCheckStatus(run.Status),
@@ -346,10 +380,13 @@ func (g *GitHubProvider) GetCIStatus(ctx context.Context, repoName string, ref s
 		})
 	}
 
+	overall := aggregateCIState(checks, combinedResp.State, partial)
 	return plugins.CIStatus{
 		Repo:    repoName,
 		Ref:     cleanRef,
-		Overall: aggregateCIState(checks, combinedResp.State),
+		Overall: overall,
+		Partial: partial,
+		Warning: strings.Join(warnings, "; "),
 		Checks:  checks,
 	}, nil
 }
@@ -389,8 +426,8 @@ func (g *GitHubProvider) UpdatePullRequest(ctx context.Context, req plugins.Upda
 	if strings.TrimSpace(req.Title) != "" {
 		payload["title"] = strings.TrimSpace(req.Title)
 	}
-	if req.Body != "" {
-		payload["body"] = req.Body
+	if req.Body != nil {
+		payload["body"] = *req.Body
 	}
 	if strings.TrimSpace(req.BaseBranch) != "" {
 		payload["base"] = strings.TrimSpace(req.BaseBranch)
@@ -428,6 +465,9 @@ func (g *GitHubProvider) MergePullRequest(ctx context.Context, req plugins.Merge
 	}
 	if strings.TrimSpace(req.CommitTitle) != "" {
 		payload["commit_title"] = strings.TrimSpace(req.CommitTitle)
+	}
+	if strings.TrimSpace(req.HeadSHA) != "" {
+		payload["sha"] = strings.TrimSpace(req.HeadSHA)
 	}
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", url.PathEscape(owner), url.PathEscape(repo), req.Number)
 	var res struct {
@@ -526,24 +566,14 @@ func (g *GitHubProvider) doRaw(ctx context.Context, method, path string, body an
 		if msg == "" {
 			msg = strings.TrimSpace(string(raw))
 		}
-		if len(msg) > 400 {
-			msg = msg[:400]
-		}
-		msg = g.redactor.Redact(msg).Text
+		msg = redactShortMessage(g.redactor, msg, 400)
 		return nil, fmt.Errorf("github api %s %s failed (%d): %s", method, path, resp.StatusCode, msg)
 	}
 	return raw, nil
 }
 
 func (g *GitHubProvider) redactTail(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if len(trimmed) > g.maxLogExcerpt {
-		trimmed = "...(truncated)\n" + trimmed[len(trimmed)-g.maxLogExcerpt:]
-	}
-	return g.redactor.Redact(trimmed).Text
+	return redactThenTail(g.redactor, raw, g.maxLogExcerpt)
 }
 
 func (g *GitHubProvider) redactError(err error) error {
@@ -719,18 +749,26 @@ func isFailedConclusion(c string) bool {
 	}
 }
 
-func aggregateCIState(checks []plugins.CICheck, fallback string) string {
+func normalizeOverallFallback(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "passing", "success":
+		return "passing"
+	case "failing", "failure", "error", "failed", "canceled", "cancelled":
+		return "failing"
+	case "pending", "running", "queued", "created":
+		return "pending"
+	default:
+		return "unknown"
+	}
+}
+
+func aggregateCIState(checks []plugins.CICheck, authoritativeState string, partial bool) string {
+	auth := normalizeOverallFallback(authoritativeState)
+	if auth == "failing" {
+		return "failing"
+	}
 	if len(checks) == 0 {
-		switch strings.ToLower(strings.TrimSpace(fallback)) {
-		case "success":
-			return "passing"
-		case "failure", "error", "failed":
-			return "failing"
-		case "pending", "running":
-			return "pending"
-		default:
-			return "unknown"
-		}
+		return auth
 	}
 	hasPending := false
 	hasSuccess := false
@@ -746,11 +784,16 @@ func aggregateCIState(checks []plugins.CICheck, fallback string) string {
 			hasSuccess = true
 		}
 	}
-	if hasPending {
+	if hasPending || auth == "pending" {
 		return "pending"
+	}
+	// Never report passing when pagination/sub-requests were incomplete and no
+	// authoritative passing state confirmed all jobs succeeded.
+	if partial && auth != "passing" {
+		return "unknown"
 	}
 	if hasSuccess {
 		return "passing"
 	}
-	return "unknown"
+	return auth
 }

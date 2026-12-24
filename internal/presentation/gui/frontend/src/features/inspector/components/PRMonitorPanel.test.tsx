@@ -46,6 +46,7 @@ describe('PRMonitorPanel', () => {
         {
           provider: 'github',
           unresolved_review_count: 1,
+          matches_branch: true,
           pr: {
             id: '1',
             number: 42,
@@ -54,6 +55,7 @@ describe('PRMonitorPanel', () => {
             state: 'open',
             draft: false,
             head_branch: 'feat/auth',
+            head_sha: 'sha111',
             base_branch: 'main',
             has_conflicts: true,
             ci_state: 'failing',
@@ -61,7 +63,7 @@ describe('PRMonitorPanel', () => {
           },
           ci: {
             repo: 'acme/app',
-            ref: 'abc123',
+            ref: 'sha111',
             overall: 'failing',
             checks: [
               {
@@ -89,6 +91,8 @@ describe('PRMonitorPanel', () => {
 
     render(
       <PRMonitorPanel
+        projectId="proj_1"
+        threadId="thr_1"
         monitor={monitor}
         cachedPullRequests={[]}
         bots={bots}
@@ -98,29 +102,25 @@ describe('PRMonitorPanel', () => {
       />,
     );
 
-    // Conflict banner + merge button disabled when conflicts exist
     expect(screen.getByText(/Merge conflicts detected/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Resolve conflicts before merging/i })).toBeDisabled();
 
-    // Expand CI log and forward failure to bot
     fireEvent.click(screen.getByRole('button', { name: /Log/i }));
     expect(screen.getByText(/FAIL TestAuth: expected 200/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Fix/i }));
     expect(onForward).toHaveBeenCalledWith(expect.stringContaining('@coder'));
     expect(onForward).toHaveBeenCalledWith(expect.stringContaining('FAIL TestAuth: expected 200'));
 
-    // Forward review comment to bot
     fireEvent.click(screen.getByRole('button', { name: /Send to @coder/i }));
     expect(onForward).toHaveBeenLastCalledWith(expect.stringContaining('internal/auth.go:55'));
 
-    // Reply to review comment
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
     fireEvent.change(screen.getByPlaceholderText(/Reply to @reviewer/i), {
       target: { value: 'Added nil guard' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Post Reply' }));
     await waitFor(() => {
-      expect(onReply).toHaveBeenCalledWith(42, {
+      expect(onReply).toHaveBeenCalledWith('proj_1', 42, {
         thread_id: 'thr_1',
         comment_id: 'review:10',
         body: 'Added nil guard',
@@ -128,8 +128,18 @@ describe('PRMonitorPanel', () => {
     });
   });
 
-  it('requires explicit 2-step human confirmation before merging an open PR', async () => {
-    const onMerge = vi.fn().mockResolvedValue({ merged: true });
+  it('requires 2-step merge-intent + confirmation and surfaces merged:false as an error', async () => {
+    const onPrepareIntent = vi.fn().mockResolvedValue({
+      merge_token: 'tok_abc',
+      provider: 'gitlab',
+      repo: 'acme/app',
+      number: 88,
+      head_sha: 'sha_88',
+      method: 'squash',
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const onMerge = vi.fn().mockResolvedValue({ merged: false, message: 'Branch protection blocked merge' });
+
     const monitor: PRMonitorViewDTO = {
       project_id: 'proj_1',
       thread_id: 'thr_1',
@@ -142,6 +152,8 @@ describe('PRMonitorPanel', () => {
         {
           provider: 'gitlab',
           unresolved_review_count: 0,
+          matches_branch: true,
+          comments_error: 'GitLab rate limit 429',
           pr: {
             id: '2',
             number: 88,
@@ -150,16 +162,18 @@ describe('PRMonitorPanel', () => {
             state: 'open',
             draft: false,
             head_branch: 'feat/ready',
+            head_sha: 'sha_88',
             base_branch: 'main',
             has_conflicts: false,
             ci_state: 'passing',
           },
-          ci: { repo: 'acme/app', ref: 'sha1', overall: 'passing', checks: [] },
+          ci: { repo: 'acme/app', ref: 'sha_88', overall: 'passing', checks: [] },
           comments: [],
         },
         {
           provider: 'gitlab',
           unresolved_review_count: 0,
+          matches_branch: true,
           pr: {
             id: '3',
             number: 89,
@@ -178,21 +192,162 @@ describe('PRMonitorPanel', () => {
       ],
     };
 
-    render(<PRMonitorPanel monitor={monitor} cachedPullRequests={[]} bots={bots} onMergePRHuman={onMerge} />);
+    render(
+      <PRMonitorPanel
+        projectId="proj_1"
+        threadId="thr_1"
+        monitor={monitor}
+        cachedPullRequests={[]}
+        bots={bots}
+        onPrepareMergeIntent={onPrepareIntent}
+        onMergePRHuman={onMerge}
+      />,
+    );
 
-    // Draft MR has no merge button; open MR #88 has one
+    // Failed review comment load on #88 shows error; only Draft MR #89 shows "No review comments yet"
+    expect(screen.getByText(/Failed to load review comments: GitLab rate limit 429/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/No review comments yet/i)).toHaveLength(1);
+
+    // Draft MR has no merge button; open MR #88 prepares intent first
     expect(screen.queryByRole('button', { name: /Merge PR #89/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Merge PR #88/i }));
-    expect(onMerge).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: /Confirm Merge/i }));
     await waitFor(() => {
-      expect(onMerge).toHaveBeenCalledWith(88, {
+      expect(onPrepareIntent).toHaveBeenCalledWith('proj_1', 88, {
         thread_id: 'thr_1',
         worktree_id: undefined,
         method: 'squash',
+        expected_head_sha: 'sha_88',
+      });
+    });
+    expect(onMerge).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm Merge/i }));
+    await waitFor(() => {
+      expect(onMerge).toHaveBeenCalledWith('proj_1', 88, {
+        thread_id: 'thr_1',
+        worktree_id: undefined,
+        method: 'squash',
+        expected_head_sha: 'sha_88',
+        merge_token: 'tok_abc',
         confirm_human: true,
       });
     });
+
+    // merged:false MUST surface the remote message and never display a false "Merged #88" notice
+    expect(await screen.findByText(/Branch protection blocked merge/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Merged #88/i)).not.toBeInTheDocument();
+  });
+
+  it('resets edit form and staged merge confirmation when switching projects', async () => {
+    const onCreateOrUpdate = vi.fn().mockResolvedValue({});
+    const monitorA: PRMonitorViewDTO = {
+      project_id: 'proj_a',
+      thread_id: 'thr_a',
+      remote: { plugin_id: 'conduit.github', provider_name: 'github', host: 'github.com', repo: 'acme/alpha' },
+      active_branch: 'feat/a',
+      base_branch: 'main',
+      auth_required: false,
+      synced_at: new Date().toISOString(),
+      pull_requests: [
+        {
+          provider: 'github',
+          unresolved_review_count: 0,
+          matches_branch: true,
+          pr: {
+            id: '42',
+            number: 42,
+            repo: 'acme/alpha',
+            title: 'Alpha PR',
+            body: 'Alpha body',
+            state: 'open',
+            draft: false,
+            head_branch: 'feat/a',
+            head_sha: 'sha_a',
+            base_branch: 'main',
+            has_conflicts: false,
+          },
+          ci: { repo: 'acme/alpha', ref: 'sha_a', overall: 'passing', checks: [] },
+          comments: [],
+        },
+      ],
+    };
+
+    const monitorB: PRMonitorViewDTO = {
+      project_id: 'proj_b',
+      thread_id: 'thr_b',
+      remote: { plugin_id: 'conduit.github', provider_name: 'github', host: 'github.com', repo: 'acme/beta' },
+      active_branch: 'feat/b',
+      base_branch: 'main',
+      auth_required: false,
+      synced_at: new Date().toISOString(),
+      pull_requests: [
+        {
+          provider: 'github',
+          unresolved_review_count: 0,
+          matches_branch: true,
+          pr: {
+            id: '42',
+            number: 42,
+            repo: 'acme/beta',
+            title: 'Beta PR',
+            state: 'open',
+            draft: false,
+            head_branch: 'feat/b',
+            head_sha: 'sha_b',
+            base_branch: 'main',
+            has_conflicts: false,
+          },
+          ci: { repo: 'acme/beta', ref: 'sha_b', overall: 'passing', checks: [] },
+          comments: [],
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <PRMonitorPanel
+        projectId="proj_a"
+        threadId="thr_a"
+        monitor={monitorA}
+        cachedPullRequests={[]}
+        bots={bots}
+        onCreateOrUpdatePR={onCreateOrUpdate}
+        onMergePRHuman={vi.fn()}
+      />,
+    );
+
+    // Open Edit form AND stage merge confirmation on Project A PR #42
+    fireEvent.click(screen.getByRole('button', { name: /Edit PR #42/i }));
+    expect(screen.getByDisplayValue('Alpha PR')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Merge PR #42/i }));
+    expect(await screen.findByRole('button', { name: /Confirm Merge/i })).toBeInTheDocument();
+
+    // Switch to Project B (even with an intervening null loading state)
+    rerender(
+      <PRMonitorPanel
+        projectId="proj_b"
+        threadId="thr_b"
+        monitor={null}
+        cachedPullRequests={[]}
+        bots={bots}
+        onCreateOrUpdatePR={onCreateOrUpdate}
+        onMergePRHuman={vi.fn()}
+      />,
+    );
+    rerender(
+      <PRMonitorPanel
+        projectId="proj_b"
+        threadId="thr_b"
+        monitor={monitorB}
+        cachedPullRequests={[]}
+        bots={bots}
+        onCreateOrUpdatePR={onCreateOrUpdate}
+        onMergePRHuman={vi.fn()}
+      />,
+    );
+
+    // Project A's edit form and merge confirmation MUST be completely cleared!
+    expect(screen.queryByDisplayValue('Alpha PR')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Confirm Merge/i })).not.toBeInTheDocument();
+    expect(onCreateOrUpdate).not.toHaveBeenCalled();
   });
 });

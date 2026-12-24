@@ -5,6 +5,7 @@ import { daemonKeys } from '@/shared/api/keys';
 import type {
   CreateOrUpdatePRPayload,
   HumanMergePRPayload,
+  MergeIntentPayload,
   ReplyPRCommentPayload,
 } from '@/shared/api/types';
 import { createInspectorQueries } from '../api/queries';
@@ -29,27 +30,55 @@ export function usePRMonitor(
     refetchOnWindowFocus: false,
   });
 
-  const invalidatePRs = () => {
-    if (!projectId) return;
-    void queryClient.invalidateQueries({ queryKey: daemonKeys.prMonitor(projectId, threadId, worktreeId) });
-    void queryClient.invalidateQueries({ queryKey: daemonKeys.projectPRs(projectId) });
+  const invalidateForProject = (targetProjectId: string) => {
+    void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'pr-monitor', targetProjectId] });
+    void queryClient.invalidateQueries({ queryKey: daemonKeys.projectPRs(targetProjectId) });
   };
 
+  // Every mutation captures its target projectId explicitly in variables so a
+  // project switch can never retarget an in-flight or staged mutation.
   const createOrUpdate = useMutation({
-    mutationFn: (payload: CreateOrUpdatePRPayload) => commands!.createOrUpdatePR(projectId!, payload),
-    onSuccess: invalidatePRs,
+    mutationFn: ({ targetProjectId, payload }: { targetProjectId: string; payload: CreateOrUpdatePRPayload }) =>
+      commands!.createOrUpdatePR(targetProjectId, payload),
+    onSuccess: (_data, vars) => invalidateForProject(vars.targetProjectId),
   });
 
   const replyComment = useMutation({
-    mutationFn: ({ number, payload }: { number: number; payload: ReplyPRCommentPayload }) =>
-      commands!.replyPRComment(projectId!, number, payload),
-    onSuccess: invalidatePRs,
+    mutationFn: ({
+      targetProjectId,
+      number,
+      payload,
+    }: {
+      targetProjectId: string;
+      number: number;
+      payload: ReplyPRCommentPayload;
+    }) => commands!.replyPRComment(targetProjectId, number, payload),
+    onSuccess: (_data, vars) => invalidateForProject(vars.targetProjectId),
+  });
+
+  const prepareMergeIntent = useMutation({
+    mutationFn: ({
+      targetProjectId,
+      number,
+      payload,
+    }: {
+      targetProjectId: string;
+      number: number;
+      payload: MergeIntentPayload;
+    }) => commands!.prepareMergeIntent(targetProjectId, number, payload),
   });
 
   const mergePR = useMutation({
-    mutationFn: ({ number, payload }: { number: number; payload: HumanMergePRPayload }) =>
-      commands!.mergePRHuman(projectId!, number, payload),
-    onSuccess: invalidatePRs,
+    mutationFn: ({
+      targetProjectId,
+      number,
+      payload,
+    }: {
+      targetProjectId: string;
+      number: number;
+      payload: HumanMergePRPayload;
+    }) => commands!.mergePRHuman(targetProjectId, number, payload),
+    onSuccess: (_data, vars) => invalidateForProject(vars.targetProjectId),
   });
 
   return {
@@ -59,6 +88,7 @@ export function usePRMonitor(
     refresh: () => void query.refetch(),
     createOrUpdate,
     replyComment,
+    prepareMergeIntent,
     mergePR,
   };
 }

@@ -539,6 +539,9 @@ export function InspectorPanel({
           <div className="space-y-4 px-1">
             {/* Live GitHub & GitLab PR/MR Monitor */}
             <PRMonitorPanel
+              projectId={projectId}
+              threadId={threadId}
+              worktreeId={worktreeId}
               monitor={prMonitor.monitor}
               cachedPullRequests={pullRequests}
               loading={prMonitor.loading}
@@ -546,16 +549,26 @@ export function InspectorPanel({
               bots={bots}
               onRefresh={transport && projectId ? prMonitor.refresh : undefined}
               onCreateOrUpdatePR={
-                transport && projectId ? (payload) => prMonitor.createOrUpdate.mutateAsync(payload) : undefined
+                transport && projectId
+                  ? (targetProjectId, payload) => prMonitor.createOrUpdate.mutateAsync({ targetProjectId, payload })
+                  : undefined
               }
               onReplyComment={
                 transport && projectId
-                  ? (number, payload) => prMonitor.replyComment.mutateAsync({ number, payload })
+                  ? (targetProjectId, number, payload) =>
+                      prMonitor.replyComment.mutateAsync({ targetProjectId, number, payload })
+                  : undefined
+              }
+              onPrepareMergeIntent={
+                transport && projectId
+                  ? (targetProjectId, number, payload) =>
+                      prMonitor.prepareMergeIntent.mutateAsync({ targetProjectId, number, payload })
                   : undefined
               }
               onMergePRHuman={
                 transport && projectId
-                  ? (number, payload) => prMonitor.mergePR.mutateAsync({ number, payload })
+                  ? (targetProjectId, number, payload) =>
+                      prMonitor.mergePR.mutateAsync({ targetProjectId, number, payload })
                   : undefined
               }
               onForwardToBotChat={onForwardPRToChat}

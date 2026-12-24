@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -25,6 +24,13 @@ import {
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Input, Textarea } from '@/shared/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/shared/ui/select';
 import { Switch } from '@/shared/ui/switch';
 import { openExternalURL } from '@/shared/lib/openExternal';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
@@ -32,7 +38,9 @@ import type {
   CICheckDTO,
   CreateOrUpdatePRPayload,
   EffectiveBotProfile,
+  HumanMergeIntentDTO,
   HumanMergePRPayload,
+  MergeIntentPayload,
   MergePRResultDTO,
   PRMonitorViewDTO,
   PullRequestDetailDTO,
@@ -40,17 +48,35 @@ import type {
   ReplyPRCommentPayload,
   ReviewCommentDTO,
 } from '@/shared/api/types';
+import {
+  buildStagedMerge,
+  prIdentityKey,
+  usePRMonitorUIState,
+  type MergeMethod,
+} from '../hooks/usePRMonitorUIState';
 
 export interface PRMonitorPanelProps {
+  projectId?: string;
+  threadId?: string;
+  worktreeId?: string;
   monitor: PRMonitorViewDTO | null;
   cachedPullRequests: PullRequestDTO[];
   loading?: boolean;
   error?: string | null;
   bots?: EffectiveBotProfile[];
   onRefresh?: () => void;
-  onCreateOrUpdatePR?: (payload: CreateOrUpdatePRPayload) => Promise<unknown>;
-  onReplyComment?: (number: number, payload: ReplyPRCommentPayload) => Promise<unknown>;
-  onMergePRHuman?: (number: number, payload: HumanMergePRPayload) => Promise<MergePRResultDTO | unknown>;
+  onCreateOrUpdatePR?: (targetProjectId: string, payload: CreateOrUpdatePRPayload) => Promise<unknown>;
+  onReplyComment?: (targetProjectId: string, number: number, payload: ReplyPRCommentPayload) => Promise<unknown>;
+  onPrepareMergeIntent?: (
+    targetProjectId: string,
+    number: number,
+    payload: MergeIntentPayload,
+  ) => Promise<HumanMergeIntentDTO>;
+  onMergePRHuman?: (
+    targetProjectId: string,
+    number: number,
+    payload: HumanMergePRPayload,
+  ) => Promise<MergePRResultDTO>;
   onForwardToBotChat?: (prompt: string) => void;
   onOpenCredentialsSettings?: () => void;
 }
@@ -99,6 +125,9 @@ export function formatConflictForBot(botHandle: string, detail: PullRequestDetai
 }
 
 export function PRMonitorPanel({
+  projectId,
+  threadId,
+  worktreeId,
   monitor,
   cachedPullRequests,
   loading = false,
@@ -107,6 +136,7 @@ export function PRMonitorPanel({
   onRefresh,
   onCreateOrUpdatePR,
   onReplyComment,
+  onPrepareMergeIntent,
   onMergePRHuman,
   onForwardToBotChat,
   onOpenCredentialsSettings,
@@ -114,115 +144,193 @@ export function PRMonitorPanel({
   const enabledBots = bots.filter((b) => b.enabled);
   const defaultBotHandle = enabledBots.find((b) => b.role === 'coder')?.handle ?? enabledBots[0]?.handle ?? '';
 
-  const [targetBotHandle, setTargetBotHandle] = useState(defaultBotHandle);
-  const [formMode, setFormMode] = useState<null | { number?: number }>(null);
-  const [prTitle, setPrTitle] = useState('');
-  const [prBody, setPrBody] = useState('');
-  const [prHead, setPrHead] = useState('');
-  const [prBase, setPrBase] = useState('');
-  const [prDraft, setPrDraft] = useState(false);
-  const [formSubmitting, setFormSubmitting] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const resolvedProjectId = projectId ?? monitor?.project_id ?? '';
+  const resolvedThreadId = threadId ?? monitor?.thread_id;
+  const resolvedWorktreeId = worktreeId ?? monitor?.worktree_id;
+  const contextKey = `${resolvedProjectId}|${resolvedThreadId ?? ''}|${resolvedWorktreeId ?? ''}|${monitor?.remote?.repo ?? ''}`;
 
-  const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({});
-  const [replyingKey, setReplyingKey] = useState<string | null>(null);
-  const [replyDraft, setReplyDraft] = useState('');
-  const [replySubmitting, setReplySubmitting] = useState(false);
-
-  const [mergeMethodByPR, setMergeMethodByPR] = useState<Record<number, 'squash' | 'merge' | 'rebase'>>({});
-  const [confirmMergePR, setConfirmMergePR] = useState<number | null>(null);
-  const [mergingPR, setMergingPR] = useState<number | null>(null);
-
-  const effectiveBotHandle = targetBotHandle || defaultBotHandle;
+  const { state, dispatch, isCurrentContext } = usePRMonitorUIState(contextKey, defaultBotHandle);
+  const effectiveBotHandle = state.targetBotHandle || defaultBotHandle;
 
   const openCreateForm = () => {
-    setActionError(null);
-    setActionNotice(null);
-    setPrTitle('');
-    setPrBody('');
-    setPrHead(monitor?.active_branch ?? '');
-    setPrBase(monitor?.base_branch ?? 'main');
-    setPrDraft(false);
-    setFormMode({});
+    if (!resolvedProjectId) return;
+    dispatch({
+      type: 'open_form',
+      draft: {
+        targetProjectId: resolvedProjectId,
+        targetThreadId: resolvedThreadId,
+        targetWorktreeId: resolvedWorktreeId,
+        title: '',
+        body: '',
+        headBranch: monitor?.active_branch ?? '',
+        baseBranch: monitor?.base_branch ?? 'main',
+        draft: false,
+      },
+    });
   };
 
   const openEditForm = (detail: PullRequestDetailDTO) => {
-    setActionError(null);
-    setActionNotice(null);
-    setPrTitle(detail.pr.title);
-    setPrBody(detail.pr.body ?? '');
-    setPrHead(detail.pr.head_branch);
-    setPrBase(detail.pr.base_branch);
-    setPrDraft(detail.pr.draft);
-    setFormMode({ number: detail.pr.number });
+    if (!resolvedProjectId) return;
+    dispatch({
+      type: 'open_form',
+      draft: {
+        targetProjectId: resolvedProjectId,
+        targetThreadId: resolvedThreadId,
+        targetWorktreeId: resolvedWorktreeId,
+        number: detail.pr.number,
+        title: detail.pr.title,
+        body: detail.pr.body ?? '',
+        headBranch: detail.pr.head_branch,
+        baseBranch: detail.pr.base_branch,
+        draft: detail.pr.draft,
+      },
+    });
   };
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onCreateOrUpdatePR || !prTitle.trim()) return;
-    setFormSubmitting(true);
-    setActionError(null);
-    setActionNotice(null);
+    const form = state.form;
+    if (!onCreateOrUpdatePR || !form || !form.title.trim()) return;
+    if (form.targetProjectId !== resolvedProjectId) {
+      dispatch({ type: 'reset_context' });
+      return;
+    }
+    const capturedKey = contextKey;
+    dispatch({ type: 'set_form_submitting', submitting: true });
+    dispatch({ type: 'set_feedback', error: null, notice: null });
     try {
-      await onCreateOrUpdatePR({
-        thread_id: monitor?.thread_id,
-        worktree_id: monitor?.worktree_id,
-        number: formMode?.number,
-        title: prTitle.trim(),
-        body: prBody,
-        head_branch: prHead.trim() || undefined,
-        base_branch: prBase.trim() || undefined,
-        draft: prDraft,
+      await onCreateOrUpdatePR(form.targetProjectId, {
+        thread_id: form.targetThreadId,
+        worktree_id: form.targetWorktreeId,
+        number: form.number,
+        title: form.title.trim(),
+        body: form.body,
+        head_branch: form.headBranch.trim() || undefined,
+        base_branch: form.baseBranch.trim() || undefined,
+        draft: form.draft,
       });
-      setActionNotice(formMode?.number ? `Updated PR #${formMode.number}` : 'Pull request created');
-      setFormMode(null);
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'close_form' });
+      dispatch({
+        type: 'set_feedback',
+        error: null,
+        notice: form.number ? `Updated PR #${form.number}` : 'Pull request created',
+      });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setFormSubmitting(false);
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'set_form_submitting', submitting: false });
+      dispatch({ type: 'set_feedback', error: err instanceof Error ? err.message : String(err), notice: null });
     }
   };
 
   const handleSendReply = async (prNumber: number, commentId?: string) => {
-    if (!onReplyComment || !replyDraft.trim()) return;
-    setReplySubmitting(true);
-    setActionError(null);
+    if (!onReplyComment || !state.replyDraft.trim() || !state.replyTargetProjectId) return;
+    if (state.replyTargetProjectId !== resolvedProjectId) {
+      dispatch({ type: 'reset_context' });
+      return;
+    }
+    const capturedKey = contextKey;
+    dispatch({ type: 'set_reply_submitting', submitting: true });
+    dispatch({ type: 'set_feedback', error: null, notice: null });
     try {
-      await onReplyComment(prNumber, {
-        thread_id: monitor?.thread_id,
+      await onReplyComment(state.replyTargetProjectId, prNumber, {
+        thread_id: resolvedThreadId,
         comment_id: commentId,
-        body: replyDraft.trim(),
+        body: state.replyDraft.trim(),
       });
-      setReplyDraft('');
-      setReplyingKey(null);
-      setActionNotice(`Posted comment on #${prNumber}`);
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'close_reply' });
+      dispatch({ type: 'set_feedback', error: null, notice: `Posted comment on #${prNumber}` });
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setReplySubmitting(false);
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'set_reply_submitting', submitting: false });
+      dispatch({ type: 'set_feedback', error: err instanceof Error ? err.message : String(err), notice: null });
     }
   };
 
-  const handleConfirmHumanMerge = async (prNumber: number) => {
-    if (!onMergePRHuman) return;
-    setMergingPR(prNumber);
-    setActionError(null);
-    setActionNotice(null);
-    try {
-      const method = mergeMethodByPR[prNumber] ?? 'squash';
-      await onMergePRHuman(prNumber, {
-        thread_id: monitor?.thread_id,
-        worktree_id: monitor?.worktree_id,
+  const handleStartHumanMerge = async (detail: PullRequestDetailDTO, prKey: string) => {
+    if (!resolvedProjectId) return;
+    const method: MergeMethod = state.mergeMethodByKey[prKey] ?? 'squash';
+    const capturedKey = contextKey;
+    dispatch({ type: 'set_feedback', error: null, notice: null });
+
+    if (onPrepareMergeIntent) {
+      dispatch({ type: 'set_preparing_merge', key: prKey });
+      try {
+        const intent = await onPrepareMergeIntent(resolvedProjectId, detail.pr.number, {
+          thread_id: resolvedThreadId,
+          worktree_id: resolvedWorktreeId,
+          method,
+          expected_head_sha: detail.pr.head_sha,
+        });
+        if (!isCurrentContext(capturedKey)) return;
+        dispatch({
+          type: 'stage_merge',
+          staged: buildStagedMerge(resolvedProjectId, resolvedThreadId, resolvedWorktreeId, detail, intent),
+        });
+      } catch (err) {
+        if (!isCurrentContext(capturedKey)) return;
+        dispatch({ type: 'set_preparing_merge', key: null });
+        dispatch({ type: 'set_feedback', error: err instanceof Error ? err.message : String(err), notice: null });
+      }
+      return;
+    }
+
+    // Fallback for isolated storybook/unit tests that pass only onMergePRHuman.
+    dispatch({
+      type: 'stage_merge',
+      staged: {
+        targetProjectId: resolvedProjectId,
+        targetThreadId: resolvedThreadId,
+        targetWorktreeId: resolvedWorktreeId,
+        provider: detail.provider,
+        repo: detail.pr.repo,
+        number: detail.pr.number,
+        headSha: detail.pr.head_sha ?? '',
         method,
+        mergeToken: 'local-test-intent',
+      },
+    });
+  };
+
+  const handleConfirmHumanMerge = async (prKey: string) => {
+    const staged = state.stagedMerge;
+    if (!onMergePRHuman || !staged) return;
+    if (staged.targetProjectId !== resolvedProjectId) {
+      dispatch({ type: 'reset_context' });
+      return;
+    }
+    const capturedKey = contextKey;
+    dispatch({ type: 'set_merging', key: prKey });
+    dispatch({ type: 'set_feedback', error: null, notice: null });
+    try {
+      const result = await onMergePRHuman(staged.targetProjectId, staged.number, {
+        thread_id: staged.targetThreadId,
+        worktree_id: staged.targetWorktreeId,
+        method: staged.method,
+        expected_head_sha: staged.headSha || undefined,
+        merge_token: staged.mergeToken,
         confirm_human: true,
       });
-      setConfirmMergePR(null);
-      setActionNotice(`Merged #${prNumber} (${method})`);
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'clear_merge' });
+      if (result && result.merged === true) {
+        dispatch({
+          type: 'set_feedback',
+          error: null,
+          notice: `Merged #${staged.number} (${staged.method})`,
+        });
+      } else {
+        dispatch({
+          type: 'set_feedback',
+          error: result?.message || `PR #${staged.number} was not merged by the remote host.`,
+          notice: null,
+        });
+      }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setMergingPR(null);
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'clear_merge' });
+      dispatch({ type: 'set_feedback', error: err instanceof Error ? err.message : String(err), notice: null });
     }
   };
 
@@ -230,7 +338,7 @@ export function PRMonitorPanel({
 
   return (
     <section className="space-y-2.5">
-      {/* Header row: provider badge + branch + refresh + new PR */}
+      {/* Header row: provider badge + refresh + new PR */}
       <div className="flex items-center justify-between gap-1">
         <div className="flex items-center gap-1.5 min-w-0">
           <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-violet-400" />
@@ -279,27 +387,34 @@ export function PRMonitorPanel({
             <span className="text-muted-foreground">Forward target</span>
           )}
           {onForwardToBotChat && enabledBots.length > 0 && (
-            <label className="inline-flex items-center gap-1 shrink-0 text-muted-foreground">
+            <div className="inline-flex items-center gap-1 shrink-0">
               <Bot className="h-2.5 w-2.5 text-violet-400" />
-              <select
-                aria-label="Target bot for PR actions"
+              <Select
                 value={effectiveBotHandle}
-                onChange={(e) => setTargetBotHandle(e.target.value)}
-                className="rounded border border-border/70 bg-panel px-1 py-0.5 font-mono text-[10px] text-foreground outline-none"
+                onValueChange={(val) => dispatch({ type: 'set_target_bot', handle: val })}
               >
-                {enabledBots.map((b) => (
-                  <option key={b.id} value={b.handle}>
-                    {b.handle}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger
+                  size="xs"
+                  aria-label="Target bot for PR actions"
+                  className="h-5.5 w-auto min-w-[82px] px-1.5 font-mono text-[10px]"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {enabledBots.map((b) => (
+                    <SelectItem key={b.id} value={b.handle}>
+                      <span className="font-mono text-[11px]">{b.handle}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           )}
         </div>
       )}
 
       {/* Auth required or warning banner */}
-      {(monitor?.warning || error || actionError) && (
+      {(monitor?.warning || error || state.actionError) && (
         <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2 text-[10.5px] text-amber-200 space-y-1.5">
           <div className="flex items-start gap-1.5">
             {monitor?.auth_required ? (
@@ -307,7 +422,7 @@ export function PRMonitorPanel({
             ) : (
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-300" />
             )}
-            <span className="break-words">{actionError || error || monitor?.warning}</span>
+            <span className="break-words">{state.actionError || error || monitor?.warning}</span>
           </div>
           {monitor?.auth_required && onOpenCredentialsSettings && (
             <Button
@@ -322,53 +437,57 @@ export function PRMonitorPanel({
         </div>
       )}
 
-      {actionNotice && (
+      {state.actionNotice && (
         <div className="flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10.5px] text-emerald-300">
           <Check className="h-3 w-3 shrink-0" />
-          <span>{actionNotice}</span>
+          <span>{state.actionNotice}</span>
         </div>
       )}
 
       {/* Create / Edit PR / Draft PR Form */}
-      {formMode && (
+      {state.form && (
         <form
           onSubmit={handleSubmitForm}
           className="rounded-md border border-primary/40 bg-card p-2.5 space-y-2 text-[11px]"
         >
           <div className="flex items-center justify-between">
             <span className="font-semibold text-foreground">
-              {formMode.number ? `Edit PR #${formMode.number}` : 'New Pull Request'}
+              {state.form.number ? `Edit PR #${state.form.number}` : 'New Pull Request'}
             </span>
             <label className="inline-flex items-center gap-1.5 text-[10.5px] text-muted-foreground cursor-pointer">
-              <Switch checked={prDraft} onCheckedChange={setPrDraft} aria-label="Draft PR" />
+              <Switch
+                checked={state.form.draft}
+                onCheckedChange={(draft) => dispatch({ type: 'update_form', patch: { draft } })}
+                aria-label="Draft PR"
+              />
               <span>Draft</span>
             </label>
           </div>
           <Input
-            value={prTitle}
-            onChange={(e) => setPrTitle(e.target.value)}
+            value={state.form.title}
+            onChange={(e) => dispatch({ type: 'update_form', patch: { title: e.target.value } })}
             placeholder="PR title..."
             required
             className="h-7 text-[11px]"
           />
           <Textarea
             rows={3}
-            value={prBody}
-            onChange={(e) => setPrBody(e.target.value)}
+            value={state.form.body}
+            onChange={(e) => dispatch({ type: 'update_form', patch: { body: e.target.value } })}
             placeholder="Summary & verification notes..."
             className="text-[11px]"
           />
           <div className="grid grid-cols-2 gap-1.5">
             <Input
-              value={prHead}
-              onChange={(e) => setPrHead(e.target.value)}
+              value={state.form.headBranch}
+              onChange={(e) => dispatch({ type: 'update_form', patch: { headBranch: e.target.value } })}
               placeholder="head branch"
-              disabled={Boolean(formMode.number)}
+              disabled={Boolean(state.form.number)}
               className="h-6.5 font-mono text-[10px]"
             />
             <Input
-              value={prBase}
-              onChange={(e) => setPrBase(e.target.value)}
+              value={state.form.baseBranch}
+              onChange={(e) => dispatch({ type: 'update_form', patch: { baseBranch: e.target.value } })}
               placeholder="base branch"
               className="h-6.5 font-mono text-[10px]"
             />
@@ -379,8 +498,8 @@ export function PRMonitorPanel({
               size="sm"
               variant="ghost"
               className="h-6.5 text-[10.5px]"
-              disabled={formSubmitting}
-              onClick={() => setFormMode(null)}
+              disabled={state.formSubmitting}
+              onClick={() => dispatch({ type: 'close_form' })}
             >
               Cancel
             </Button>
@@ -388,10 +507,12 @@ export function PRMonitorPanel({
               type="submit"
               size="sm"
               className="h-6.5 text-[10.5px]"
-              disabled={formSubmitting || !prTitle.trim()}
+              disabled={state.formSubmitting || !state.form.title.trim()}
             >
-              {formSubmitting && <Loader2 className="h-3 w-3 animate-spin" />}
-              <span>{formMode.number ? 'Update PR' : prDraft ? 'Create Draft PR' : 'Create PR'}</span>
+              {state.formSubmitting && <Loader2 className="h-3 w-3 animate-spin" />}
+              <span>
+                {state.form.number ? 'Update PR' : state.form.draft ? 'Create Draft PR' : 'Create PR'}
+              </span>
             </Button>
           </div>
         </form>
@@ -402,15 +523,26 @@ export function PRMonitorPanel({
         <div className="space-y-2.5">
           {livePRs.map((detail) => {
             const { pr, ci, comments } = detail;
+            const prKey = prIdentityKey(resolvedProjectId, detail.provider, pr.repo, pr.number);
             const isMerged = pr.state === 'merged';
             const isClosed = pr.state === 'closed';
             const isDraft = pr.draft || pr.state === 'draft';
             const checks = ci.checks ?? [];
-            const mergeMethod = mergeMethodByPR[pr.number] ?? 'squash';
+            const mergeMethod: MergeMethod = state.mergeMethodByKey[prKey] ?? 'squash';
+            const isStaged =
+              state.stagedMerge !== null &&
+              prIdentityKey(
+                state.stagedMerge.targetProjectId,
+                state.stagedMerge.provider,
+                state.stagedMerge.repo,
+                state.stagedMerge.number,
+              ) === prKey;
+            const isPreparingMerge = state.preparingMergeKey === prKey;
+            const isMerging = state.mergingKey === prKey;
 
             return (
               <div
-                key={`${detail.provider}-${pr.number}`}
+                key={prKey}
                 className="rounded-lg border border-border/80 bg-card/85 p-2.5 space-y-2"
               >
                 {/* PR Header Badges */}
@@ -435,7 +567,13 @@ export function PRMonitorPanel({
                       className="text-[9.5px]"
                     >
                       CI {ci.overall}
+                      {ci.partial ? ' (partial)' : ''}
                     </Badge>
+                    {detail.matches_branch === false && (
+                      <Badge variant="secondary" className="text-[9px]">
+                        other branch
+                      </Badge>
+                    )}
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
                     {onCreateOrUpdatePR && !isMerged && !isClosed && (
@@ -444,7 +582,7 @@ export function PRMonitorPanel({
                         variant="ghost"
                         onClick={() => openEditForm(detail)}
                         aria-label={`Edit PR #${pr.number}`}
-                        title="Edit PR title / draft status"
+                        title="Edit PR title / description / draft status"
                       >
                         <Pencil className="h-3 w-3" />
                       </Button>
@@ -492,6 +630,13 @@ export function PRMonitorPanel({
                   </div>
                 )}
 
+                {/* Partial CI Warning */}
+                {ci.warning && (
+                  <div className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+                    {ci.warning}
+                  </div>
+                )}
+
                 {/* CI Checks + Failed Log Excerpts */}
                 {checks.length > 0 && (
                   <div className="space-y-1 border-t border-border/60 pt-2">
@@ -502,8 +647,8 @@ export function PRMonitorPanel({
                       {checks.map((chk, idx) => {
                         const failed = chk.conclusion === 'failure' || chk.conclusion === 'error';
                         const passed = chk.conclusion === 'success';
-                        const logKey = `${pr.number}:${chk.name}:${idx}`;
-                        const logOpen = Boolean(expandedLogs[logKey]);
+                        const logKey = `${prKey}:${chk.name}:${idx}`;
+                        const logOpen = Boolean(state.expandedLogs[logKey]);
                         return (
                           <div
                             key={logKey}
@@ -524,9 +669,7 @@ export function PRMonitorPanel({
                                 {chk.log_excerpt && (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      setExpandedLogs((prev) => ({ ...prev, [logKey]: !prev[logKey] }))
-                                    }
+                                    onClick={() => dispatch({ type: 'toggle_log', key: logKey })}
                                     className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
                                   >
                                     {logOpen ? (
@@ -569,15 +712,18 @@ export function PRMonitorPanel({
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                       <MessageSquare className="h-2.5 w-2.5" />
-                      <span>Comments ({comments.length})</span>
+                      <span>Comments ({detail.comments_error ? '!' : comments.length})</span>
                     </span>
                     {onReplyComment && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setReplyingKey(`general:${pr.number}`);
-                          setReplyDraft('');
-                        }}
+                        onClick={() =>
+                          dispatch({
+                            type: 'open_reply',
+                            key: `general:${prKey}`,
+                            targetProjectId: resolvedProjectId,
+                          })
+                        }
                         className="text-[10px] text-violet-300 hover:underline cursor-pointer"
                       >
                         + Comment
@@ -585,14 +731,18 @@ export function PRMonitorPanel({
                     )}
                   </div>
 
-                  {comments.length === 0 ? (
+                  {detail.comments_error ? (
+                    <div className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200">
+                      Failed to load review comments: {detail.comments_error}
+                    </div>
+                  ) : comments.length === 0 ? (
                     <div className="text-[10.5px] text-muted-foreground/75">No review comments yet</div>
                   ) : (
                     <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
                       {comments.map((cmt) => {
                         const replyId = cmt.discussion_id || cmt.id;
-                        const key = `cmt:${pr.number}:${cmt.id}`;
-                        const isReplying = replyingKey === key;
+                        const key = `cmt:${prKey}:${cmt.id}`;
+                        const isReplying = state.replyKey === key;
                         return (
                           <div
                             key={cmt.id}
@@ -619,10 +769,13 @@ export function PRMonitorPanel({
                               {onReplyComment && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setReplyingKey(isReplying ? null : key);
-                                    setReplyDraft('');
-                                  }}
+                                  onClick={() =>
+                                    dispatch({
+                                      type: 'open_reply',
+                                      key,
+                                      targetProjectId: resolvedProjectId,
+                                    })
+                                  }
                                   className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
                                 >
                                   Reply
@@ -648,8 +801,8 @@ export function PRMonitorPanel({
                               <div className="pt-1 space-y-1">
                                 <Textarea
                                   rows={2}
-                                  value={replyDraft}
-                                  onChange={(e) => setReplyDraft(e.target.value)}
+                                  value={state.replyDraft}
+                                  onChange={(e) => dispatch({ type: 'set_reply_draft', body: e.target.value })}
                                   placeholder={`Reply to @${cmt.author}...`}
                                   className="text-[10.5px]"
                                 />
@@ -658,17 +811,17 @@ export function PRMonitorPanel({
                                     size="sm"
                                     variant="ghost"
                                     className="h-6 px-2 text-[10px]"
-                                    onClick={() => setReplyingKey(null)}
+                                    onClick={() => dispatch({ type: 'close_reply' })}
                                   >
                                     Cancel
                                   </Button>
                                   <Button
                                     size="sm"
                                     className="h-6 px-2 text-[10px]"
-                                    disabled={replySubmitting || !replyDraft.trim()}
+                                    disabled={state.replySubmitting || !state.replyDraft.trim()}
                                     onClick={() => void handleSendReply(pr.number, replyId)}
                                   >
-                                    {replySubmitting ? 'Posting…' : 'Post Reply'}
+                                    {state.replySubmitting ? 'Posting…' : 'Post Reply'}
                                   </Button>
                                 </div>
                               </div>
@@ -679,12 +832,12 @@ export function PRMonitorPanel({
                     </div>
                   )}
 
-                  {replyingKey === `general:${pr.number}` && (
+                  {state.replyKey === `general:${prKey}` && (
                     <div className="space-y-1 pt-1">
                       <Textarea
                         rows={2}
-                        value={replyDraft}
-                        onChange={(e) => setReplyDraft(e.target.value)}
+                        value={state.replyDraft}
+                        onChange={(e) => dispatch({ type: 'set_reply_draft', body: e.target.value })}
                         placeholder={`Add comment on #${pr.number}...`}
                         className="text-[10.5px]"
                       />
@@ -693,17 +846,17 @@ export function PRMonitorPanel({
                           size="sm"
                           variant="ghost"
                           className="h-6 px-2 text-[10px]"
-                          onClick={() => setReplyingKey(null)}
+                          onClick={() => dispatch({ type: 'close_reply' })}
                         >
                           Cancel
                         </Button>
                         <Button
                           size="sm"
                           className="h-6 px-2 text-[10px]"
-                          disabled={replySubmitting || !replyDraft.trim()}
+                          disabled={state.replySubmitting || !state.replyDraft.trim()}
                           onClick={() => void handleSendReply(pr.number)}
                         >
-                          {replySubmitting ? 'Posting…' : 'Post Comment'}
+                          {state.replySubmitting ? 'Posting…' : 'Post Comment'}
                         </Button>
                       </div>
                     </div>
@@ -713,51 +866,61 @@ export function PRMonitorPanel({
                 {/* Human-only Merge Control */}
                 {onMergePRHuman && !isMerged && !isClosed && !isDraft && (
                   <div className="space-y-1.5 border-t border-border/70 pt-2">
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
                       <span className="inline-flex items-center gap-1 font-medium text-emerald-300/90">
                         <ShieldCheck className="h-3 w-3" />
                         <span>Human-only Merge</span>
                       </span>
-                      <select
-                        aria-label={`Merge method for PR #${pr.number}`}
+                      <Select
                         value={mergeMethod}
-                        onChange={(e) =>
-                          setMergeMethodByPR((prev) => ({
-                            ...prev,
-                            [pr.number]: e.target.value as 'squash' | 'merge' | 'rebase',
-                          }))
+                        onValueChange={(val) =>
+                          dispatch({ type: 'set_merge_method', key: prKey, method: val as MergeMethod })
                         }
-                        className="rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] text-foreground outline-none"
                       >
-                        <option value="squash">Squash</option>
-                        <option value="merge">Merge commit</option>
-                        <option value="rebase">Rebase</option>
-                      </select>
+                        <SelectTrigger
+                          size="xs"
+                          aria-label={`Merge method for PR #${pr.number}`}
+                          className="h-5.5 w-[108px] px-1.5 text-[10px]"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="squash">Squash</SelectItem>
+                          <SelectItem value="merge">Merge commit</SelectItem>
+                          <SelectItem value="rebase">Rebase</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
 
-                    {confirmMergePR === pr.number ? (
+                    {isStaged && state.stagedMerge ? (
                       <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2 space-y-1.5">
                         <p className="text-[10px] text-emerald-200">
-                          Confirm explicit human merge of <strong>#{pr.number}</strong> via{' '}
-                          <code className="font-mono">{mergeMethod}</code>?
+                          Confirm explicit human merge of <strong>{state.stagedMerge.repo}#{state.stagedMerge.number}</strong> via{' '}
+                          <code className="font-mono">{state.stagedMerge.method}</code>
+                          {state.stagedMerge.headSha ? (
+                            <>
+                              {' '}at <code className="font-mono">{state.stagedMerge.headSha.slice(0, 7)}</code>
+                            </>
+                          ) : null}
+                          ?
                         </p>
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
                             size="sm"
                             variant="ghost"
                             className="h-6 px-2 text-[10px]"
-                            disabled={mergingPR === pr.number}
-                            onClick={() => setConfirmMergePR(null)}
+                            disabled={isMerging}
+                            onClick={() => dispatch({ type: 'clear_merge' })}
                           >
                             Cancel
                           </Button>
                           <Button
                             size="sm"
                             className="h-6 px-2.5 text-[10px] bg-emerald-600 hover:bg-emerald-500 text-white"
-                            disabled={mergingPR === pr.number}
-                            onClick={() => void handleConfirmHumanMerge(pr.number)}
+                            disabled={isMerging}
+                            onClick={() => void handleConfirmHumanMerge(prKey)}
                           >
-                            {mergingPR === pr.number ? (
+                            {isMerging ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
                             ) : (
                               <GitMerge className="h-3 w-3" />
@@ -770,12 +933,22 @@ export function PRMonitorPanel({
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={pr.has_conflicts || mergingPR === pr.number}
-                        onClick={() => setConfirmMergePR(pr.number)}
+                        disabled={pr.has_conflicts || isPreparingMerge || isMerging}
+                        onClick={() => void handleStartHumanMerge(detail, prKey)}
                         className="w-full h-7 text-[11px] justify-center border border-emerald-500/30 hover:bg-emerald-500/15 hover:text-emerald-200 disabled:opacity-50"
                       >
-                        <GitMerge className="h-3.5 w-3.5" />
-                        <span>{pr.has_conflicts ? 'Resolve conflicts before merging' : `Merge PR #${pr.number}`}</span>
+                        {isPreparingMerge ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <GitMerge className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {pr.has_conflicts
+                            ? 'Resolve conflicts before merging'
+                            : isPreparingMerge
+                              ? 'Preparing human merge…'
+                              : `Merge PR #${pr.number}`}
+                        </span>
                       </Button>
                     )}
                   </div>
@@ -827,7 +1000,7 @@ export function PRMonitorPanel({
           <div className="text-[11px] text-muted-foreground">
             {loading ? 'Loading PR/MR status…' : 'No linked PRs for this branch yet'}
           </div>
-          {onCreateOrUpdatePR && monitor?.remote && !monitor.auth_required && !formMode && (
+          {onCreateOrUpdatePR && monitor?.remote && !monitor.auth_required && !state.form && (
             <Button size="sm" variant="secondary" className="h-6.5 text-[10.5px]" onClick={openCreateForm}>
               <Plus className="h-3 w-3" />
               <span>Create PR / Draft PR</span>

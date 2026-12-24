@@ -164,30 +164,58 @@ func TestPullRequestHTTPControllerMonitorActionsAndHumanOnlyMerge(t *testing.T) 
 		t.Fatalf("reply comment status=%d", cmtResp.StatusCode)
 	}
 
+	// 2b. CORS preflight for /merge allows X-Conduit-Actor header
+	preflight := doReq(http.MethodOptions, "/api/v1/projects/proj-1/pull-requests/7/merge", nil, map[string]string{
+		"Origin":                         "http://localhost:5173",
+		"Access-Control-Request-Method":  "POST",
+		"Access-Control-Request-Headers": "Authorization, Content-Type, X-Conduit-Actor",
+	})
+	allowHeaders := preflight.Header.Get("Access-Control-Allow-Headers")
+	preflight.Body.Close()
+	if preflight.StatusCode != http.StatusNoContent || !bytes.Contains([]byte(allowHeaders), []byte("X-Conduit-Actor")) {
+		t.Fatalf("CORS preflight missing X-Conduit-Actor: status=%d allow=%q", preflight.StatusCode, allowHeaders)
+	}
+
 	// 3. Merge WITHOUT human header is forbidden (403)
 	botMerge := doReq(http.MethodPost, "/api/v1/projects/proj-1/pull-requests/7/merge", map[string]any{
 		"method":        "squash",
 		"confirm_human": true,
+		"merge_token":   "fake",
 	}, map[string]string{"X-Conduit-Actor": "bot"})
 	botMerge.Body.Close()
 	if botMerge.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for bot merge, got %d", botMerge.StatusCode)
 	}
 
-	// 4. Merge WITHOUT confirm_human is forbidden (403)
-	unconfirmed := doReq(http.MethodPost, "/api/v1/projects/proj-1/pull-requests/7/merge", map[string]any{
-		"method":        "squash",
-		"confirm_human": false,
-	}, map[string]string{"X-Conduit-Actor": "human"})
-	unconfirmed.Body.Close()
-	if unconfirmed.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 for unconfirmed merge, got %d", unconfirmed.StatusCode)
-	}
-
-	// 5. Explicit confirmed human merge succeeds (200)
-	humanMerge := doReq(http.MethodPost, "/api/v1/projects/proj-1/pull-requests/7/merge", map[string]any{
+	// 4. Direct merge WITHOUT server-issued merge_token is forbidden (403)
+	noToken := doReq(http.MethodPost, "/api/v1/projects/proj-1/pull-requests/7/merge", map[string]any{
 		"method":        "squash",
 		"confirm_human": true,
+	}, map[string]string{"X-Conduit-Actor": "human"})
+	noToken.Body.Close()
+	if noToken.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for missing merge_token, got %d", noToken.StatusCode)
+	}
+
+	// 5. Two-phase human merge intent -> explicit confirmed merge succeeds (200)
+	intentResp := doReq(http.MethodPost, "/api/v1/projects/proj-1/pull-requests/7/merge-intent", map[string]any{
+		"method":            "squash",
+		"expected_head_sha": "abc111",
+	}, map[string]string{"X-Conduit-Actor": "human"})
+	defer intentResp.Body.Close()
+	if intentResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for merge-intent, got %d", intentResp.StatusCode)
+	}
+	var intent apppr.HumanMergeIntent
+	if err := json.NewDecoder(intentResp.Body).Decode(&intent); err != nil || intent.MergeToken == "" {
+		t.Fatalf("unexpected merge intent: err=%v intent=%+v", err, intent)
+	}
+
+	humanMerge := doReq(http.MethodPost, "/api/v1/projects/proj-1/pull-requests/7/merge", map[string]any{
+		"method":            "squash",
+		"expected_head_sha": "abc111",
+		"merge_token":       intent.MergeToken,
+		"confirm_human":     true,
 	}, map[string]string{"X-Conduit-Actor": "human"})
 	defer humanMerge.Body.Close()
 	if humanMerge.StatusCode != http.StatusOK {
@@ -196,5 +224,16 @@ func TestPullRequestHTTPControllerMonitorActionsAndHumanOnlyMerge(t *testing.T) 
 	var mres plugins.MergeResult
 	if err := json.NewDecoder(humanMerge.Body).Decode(&mres); err != nil || !mres.Merged {
 		t.Fatalf("unexpected merge result: err=%v res=%+v", err, mres)
+	}
+
+	// 6. Replaying consumed merge_token is forbidden (403)
+	replay := doReq(http.MethodPost, "/api/v1/projects/proj-1/pull-requests/7/merge", map[string]any{
+		"method":        "squash",
+		"merge_token":   intent.MergeToken,
+		"confirm_human": true,
+	}, map[string]string{"X-Conduit-Actor": "human"})
+	replay.Body.Close()
+	if replay.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for replayed merge_token, got %d", replay.StatusCode)
 	}
 }
