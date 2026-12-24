@@ -635,6 +635,113 @@ export interface PullRequestDTO {
   SyncedAt: string;
 }
 
+export interface DetectedRemoteDTO {
+  plugin_id: string;
+  provider_name: 'github' | 'gitlab';
+  host: string;
+  repo: string;
+  remote_url?: string;
+}
+
+export interface CICheckDTO {
+  name: string;
+  status: string;
+  conclusion?: string;
+  details_url?: string;
+  log_excerpt?: string;
+}
+
+export interface CIStatusDTO {
+  repo: string;
+  ref: string;
+  overall: 'passing' | 'failing' | 'pending' | 'unknown' | string;
+  checks?: CICheckDTO[];
+}
+
+export interface ReviewCommentDTO {
+  id: string;
+  discussion_id?: string;
+  author: string;
+  path?: string;
+  line?: number;
+  body: string;
+  resolved?: boolean;
+  created_at: string;
+  url?: string;
+}
+
+export interface LivePullRequestDTO {
+  id: string;
+  number: number;
+  repo: string;
+  title: string;
+  body?: string;
+  state: 'open' | 'draft' | 'merged' | 'closed' | string;
+  draft: boolean;
+  head_branch: string;
+  head_sha?: string;
+  base_branch: string;
+  author?: string;
+  url?: string;
+  mergeable?: boolean | null;
+  has_conflicts: boolean;
+  ci_state?: string;
+  updated_at?: string;
+}
+
+export interface PullRequestDetailDTO {
+  pr: LivePullRequestDTO;
+  ci: CIStatusDTO;
+  comments: ReviewCommentDTO[];
+  provider: 'github' | 'gitlab' | string;
+  unresolved_review_count: number;
+  cached_id?: string;
+}
+
+export interface PRMonitorViewDTO {
+  project_id: string;
+  thread_id?: string;
+  worktree_id?: string;
+  remote?: DetectedRemoteDTO;
+  active_branch?: string;
+  base_branch?: string;
+  auth_required: boolean;
+  warning?: string;
+  pull_requests: PullRequestDetailDTO[];
+  synced_at: string;
+}
+
+export interface CreateOrUpdatePRPayload {
+  thread_id?: string;
+  worktree_id?: string;
+  number?: number;
+  title: string;
+  body?: string;
+  head_branch?: string;
+  base_branch?: string;
+  draft: boolean;
+}
+
+export interface ReplyPRCommentPayload {
+  thread_id?: string;
+  comment_id?: string;
+  body: string;
+}
+
+export interface HumanMergePRPayload {
+  thread_id?: string;
+  worktree_id?: string;
+  method: 'squash' | 'merge' | 'rebase';
+  commit_title?: string;
+  confirm_human: true;
+}
+
+export interface MergePRResultDTO {
+  merged: boolean;
+  sha?: string;
+  message?: string;
+}
+
 export interface VerificationRunDTO {
   ID: string;
   Kind: string;

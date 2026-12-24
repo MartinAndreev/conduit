@@ -22,6 +22,7 @@ import (
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
+	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
@@ -79,6 +80,9 @@ var ErrPluginsUnavailable = errors.New("plugin platform service is not configure
 
 // ErrCredentialsUnavailable reports that the daemon has no configured OS Keychain credentials service.
 var ErrCredentialsUnavailable = errors.New("credentials service is not configured")
+
+// ErrPullRequestsUnavailable reports that the daemon has no configured PR/MR integration service.
+var ErrPullRequestsUnavailable = errors.New("pull requests service is not configured")
 
 // ErrVisualsUnavailable reports that the daemon has no configured inline chat visuals service.
 var ErrVisualsUnavailable = errors.New("visuals service is not configured")
@@ -236,6 +240,7 @@ type Config struct {
 	Plugins         *appplugins.Service
 	Visuals         *appvisuals.Service
 	Kanban          *appkanban.Service
+	PullRequests    *apppullrequests.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -263,6 +268,7 @@ type Service struct {
 	plugins         *appplugins.Service
 	visuals         *appvisuals.Service
 	kanban          *appkanban.Service
+	pullRequests    *apppullrequests.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -343,6 +349,7 @@ func New(cfg Config) (*Service, error) {
 		plugins:         cfg.Plugins,
 		visuals:         cfg.Visuals,
 		kanban:          cfg.Kanban,
+		pullRequests:    cfg.PullRequests,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -606,6 +613,24 @@ func (s *Service) Kanban() *appkanban.Service {
 func (s *Service) SetKanban(k *appkanban.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.kanban = k
+		return nil
+	})
+}
+
+// PullRequests returns the GitHub & GitLab PR/MR integration service if configured.
+func (s *Service) PullRequests() *apppullrequests.Service {
+	var p *apppullrequests.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		p = s.pullRequests
+		return nil
+	})
+	return p
+}
+
+// SetPullRequests attaches or replaces the PR/MR integration service during initialization.
+func (s *Service) SetPullRequests(p *apppullrequests.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.pullRequests = p
 		return nil
 	})
 }

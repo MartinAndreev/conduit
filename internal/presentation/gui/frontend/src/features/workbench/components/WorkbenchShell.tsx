@@ -966,6 +966,20 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                   }
                   verifications={props.verifications}
                   crossLinks={props.crossLinks}
+                  transport={props.daemonTransport}
+                  projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                  threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                  worktreeId={
+                    activeSelection.kind === 'thread'
+                      ? activeWorktree?.worktree.ID || activeSelection.worktreeId
+                      : undefined
+                  }
+                  bots={bots}
+                  onForwardPRToChat={(prompt) => {
+                    layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+                    props.onSendMessage(prompt);
+                  }}
+                  onOpenCredentialsSettings={() => handleOpenSettings('plugins')}
                   locale={locale}
                 />
               )}

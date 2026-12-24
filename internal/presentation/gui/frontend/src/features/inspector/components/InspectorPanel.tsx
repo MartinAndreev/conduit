@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
-  ExternalLink,
   File,
   FileDiff,
   Folder,
@@ -25,14 +24,17 @@ import { Button } from '@/shared/ui/button';
 import { Input, Textarea } from '@/shared/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useInspectorState } from '@/features/inspector';
+import { usePRMonitor } from '../hooks/usePRMonitor';
+import { PRMonitorPanel } from './PRMonitorPanel';
 import { MarkdownPreview } from '@/features/notes';
-import { openExternalURL } from '@/shared/lib/openExternal';
+import type { DaemonTransport } from '@/shared/api/http';
 import { useActionFeedback } from '@/shared/lib/useActionFeedback';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type {
   ChangesSummaryDTO,
   CrossLinkDTO,
+  EffectiveBotProfile,
   FileTreeResponse,
   HandoverDTO,
   InspectorTab,
@@ -69,6 +71,13 @@ export interface InspectorPanelProps {
   pullRequests: PullRequestDTO[];
   verifications: VerificationRunDTO[];
   crossLinks: CrossLinkDTO[];
+  transport?: DaemonTransport | null;
+  projectId?: string;
+  threadId?: string;
+  worktreeId?: string;
+  bots?: EffectiveBotProfile[];
+  onForwardPRToChat?: (prompt: string) => void;
+  onOpenCredentialsSettings?: () => void;
   locale: Locale;
 }
 
@@ -104,10 +113,18 @@ export function InspectorPanel({
   pullRequests,
   verifications,
   crossLinks,
+  transport,
+  projectId,
+  threadId,
+  worktreeId,
+  bots,
+  onForwardPRToChat,
+  onOpenCredentialsSettings,
   locale,
 }: InspectorPanelProps) {
   const [draft, dispatch] = useInspectorState();
   const noteFeedback = useActionFeedback();
+  const prMonitor = usePRMonitor(transport, projectId, threadId, worktreeId, activeTab === 'pr');
   const { newTodoTitle, editingNoteId, noteTitle, noteContent, creatingNote } = draft;
 
   const changeCount = changes?.changes.length ?? 0;
@@ -520,51 +537,30 @@ export function InspectorPanel({
 
         {activeTab === 'pr' && (
           <div className="space-y-4 px-1">
-            {/* Pull Requests */}
-            <section className="space-y-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Pull Requests
-              </div>
-              {pullRequests.length === 0 ? (
-                <div className="text-[11px] text-muted-foreground/70">No linked PRs</div>
-              ) : (
-                pullRequests.map((pr) => (
-                  <div key={pr.ID} className="rounded-md border border-border/70 bg-card/80 p-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-1">
-                      <Badge variant="info" className="font-mono">
-                        #{pr.ExternalID} · {pr.State}
-                      </Badge>
-                      <Badge
-                        variant={
-                          pr.CIStatus === 'passing'
-                            ? 'success'
-                            : pr.CIStatus === 'failing'
-                              ? 'destructive'
-                              : 'warning'
-                        }
-                      >
-                        CI {pr.CIStatus}
-                      </Badge>
-                    </div>
-                    <div className="text-xs font-medium text-foreground leading-snug">{pr.Title}</div>
-                    <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
-                      <span className="truncate">
-                        {pr.HeadBranch} → {pr.BaseBranch}
-                      </span>
-                      {pr.URL && (
-                        <button
-                          type="button"
-                          onClick={() => openExternalURL(pr.URL)}
-                          className="text-violet-300 hover:underline inline-flex items-center gap-0.5 shrink-0 ml-1 cursor-pointer"
-                        >
-                          Open <ExternalLink className="h-2.5 w-2.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </section>
+            {/* Live GitHub & GitLab PR/MR Monitor */}
+            <PRMonitorPanel
+              monitor={prMonitor.monitor}
+              cachedPullRequests={pullRequests}
+              loading={prMonitor.loading}
+              error={prMonitor.error}
+              bots={bots}
+              onRefresh={transport && projectId ? prMonitor.refresh : undefined}
+              onCreateOrUpdatePR={
+                transport && projectId ? (payload) => prMonitor.createOrUpdate.mutateAsync(payload) : undefined
+              }
+              onReplyComment={
+                transport && projectId
+                  ? (number, payload) => prMonitor.replyComment.mutateAsync({ number, payload })
+                  : undefined
+              }
+              onMergePRHuman={
+                transport && projectId
+                  ? (number, payload) => prMonitor.mergePR.mutateAsync({ number, payload })
+                  : undefined
+              }
+              onForwardToBotChat={onForwardPRToChat}
+              onOpenCredentialsSettings={onOpenCredentialsSettings}
+            />
 
             {/* Cross-links / Story */}
             <section className="space-y-1.5">

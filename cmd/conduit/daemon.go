@@ -23,6 +23,7 @@ import (
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
+	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
@@ -37,6 +38,7 @@ import (
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/githostinfra"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/memoryinfra"
@@ -67,6 +69,36 @@ func (r terminalProjectResolver) ResolveProjectPath(ctx context.Context, project
 		return "", os.ErrNotExist
 	}
 	return p, nil
+}
+
+func (r terminalProjectResolver) ResolveProjectRoot(ctx context.Context, projectID string) (string, error) {
+	return r.ResolveProjectPath(ctx, projectID)
+}
+
+type prRemoteDetectorAdapter struct {
+	inner githostinfra.GitRemoteDetector
+}
+
+func (a prRemoteDetectorAdapter) DetectRemote(ctx context.Context, repoRoot string) (apppullrequests.DetectedRemote, error) {
+	info, err := a.inner.DetectRemote(ctx, repoRoot)
+	if err != nil {
+		return apppullrequests.DetectedRemote{}, err
+	}
+	return apppullrequests.DetectedRemote{
+		PluginID:     info.PluginID,
+		ProviderName: info.ProviderName,
+		Host:         info.Host,
+		Repo:         info.Repo,
+		RemoteURL:    info.RemoteURL,
+	}, nil
+}
+
+func (a prRemoteDetectorAdapter) CurrentBranch(ctx context.Context, repoRoot string) (string, error) {
+	return a.inner.CurrentBranch(ctx, repoRoot)
+}
+
+func (a prRemoteDetectorAdapter) DefaultBaseBranch(ctx context.Context, repoRoot string) string {
+	return a.inner.DefaultBaseBranch(ctx, repoRoot)
 }
 
 func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
@@ -335,7 +367,34 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive:    publishLive,
 				AutoRestart:    true,
 			})
+			pluginsSvc.RegisterBuiltinGitHost("conduit.github", githostinfra.NewGitHubProvider(githostinfra.ProviderOptions{
+				ResolveToken: func(ctx context.Context) (string, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "github")
+					if rerr != nil {
+						return "", rerr
+					}
+					return resolved.Secret, nil
+				},
+			}))
+			pluginsSvc.RegisterBuiltinGitHost("conduit.gitlab", githostinfra.NewGitLabProvider(githostinfra.ProviderOptions{
+				ResolveToken: func(ctx context.Context) (string, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "gitlab")
+					if rerr != nil {
+						return "", rerr
+					}
+					return resolved.Secret, nil
+				},
+			}))
 			svc.SetPlugins(pluginsSvc)
+			prSvc := apppullrequests.NewService(apppullrequests.Config{
+				Projects:    terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				Remotes:     prRemoteDetectorAdapter{},
+				Plugins:     pluginsSvc,
+				Cache:       store.WorktreeCache(),
+				PublishLive: publishLive,
+			})
+			execReg.Register(domainmcp.ToolPRComment, prSvc.PRCommentApprovalExecutor())
+			svc.SetPullRequests(prSvc)
 			visualsSvc := appvisuals.NewService(appvisuals.Config{
 				DataDir:     paths.DataDir,
 				PublishLive: publishLive,
