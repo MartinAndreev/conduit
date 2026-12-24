@@ -610,9 +610,7 @@ export function UsageStatusBar({
                     <div className="space-y-0.5 pt-1 border-t border-border/60">
                       <div className="text-[11px] font-medium text-foreground">Credits</div>
                       <div className="font-mono text-[11px] text-muted-foreground">
-                        {Number.isInteger(activeHarness.credits_balance)
-                          ? `${activeHarness.credits_balance} credits available`
-                          : `$${activeHarness.credits_balance.toFixed(2)} remaining`}
+                        {Math.round(activeHarness.credits_balance)} credits available
                       </div>
                     </div>
                   )}

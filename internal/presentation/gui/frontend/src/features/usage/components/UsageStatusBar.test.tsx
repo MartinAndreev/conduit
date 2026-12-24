@@ -33,6 +33,24 @@ const sampleSummaries: HarnessQuotaSummaryDTO[] = [
     ],
   },
   {
+    harness_id: 'codex',
+    installed: true,
+    plan_type: 'prolite',
+    used_percent: 40,
+    primary_resets_at: '2026-12-26T21:25:00Z',
+    credits_balance: 217.11,
+    event_count: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    cost_micro_usd: 0,
+    duration_ms: 0,
+    hop_count: 0,
+    error_count: 0,
+    windows: [{ id: 'weekly', label: 'Weekly', window_minutes: 10080, used_percent: 40 }],
+  },
+  {
     harness_id: 'antigravity',
     installed: true,
     plan_type: 'Gemini',
@@ -106,6 +124,12 @@ describe('UsageStatusBar hover-only flyout', () => {
       expect(claudeFlyout).toHaveTextContent('Fable');
       expect(claudeFlyout).toHaveTextContent('$10.83 / $10.00');
       expect(claudeFlyout).toHaveTextContent('100% used');
+
+      // Hover Codex row -> flyout shows rounded credits (not dollars)
+      fireEvent.mouseEnter(screen.getByRole('button', { name: /Codex/i }));
+      const codexFlyout = screen.getByTestId('usage-detail-flyout');
+      expect(codexFlyout).toHaveTextContent('217 credits available');
+      expect(codexFlyout).not.toHaveTextContent('$217');
 
       // Hover Antigravity row -> flyout appears with live 28% data
       fireEvent.mouseEnter(screen.getByRole('button', { name: /Antigravity/i }));
