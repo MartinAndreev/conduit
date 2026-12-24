@@ -63,6 +63,11 @@ func (a *App) ReconnectWS() {
 		a.wsBridge.TriggerReconnect()
 	}
 }
+func (a *App) ToggleMaximise() {
+	if a.ctx != nil {
+		runtime.WindowToggleMaximise(a.ctx)
+	}
+}
 func (a *App) AttachTerminal(terminalID string) error {
 	if a.termBridge != nil {
 		return a.termBridge.Attach(terminalID)

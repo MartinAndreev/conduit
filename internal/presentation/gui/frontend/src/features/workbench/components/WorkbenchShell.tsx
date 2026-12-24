@@ -330,6 +330,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
       {isMacDesktop && (
         <div
           style={{ ['--wails-draggable' as string]: 'drag' }}
+          onDoubleClick={() => {
+            void window.go?.main?.App?.ToggleMaximise?.();
+          }}
           className="flex h-9 shrink-0 items-center justify-between border-b border-border/80 bg-panel/95 pl-[78px] pr-3 select-none"
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -337,7 +340,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               Conduit
             </span>
             {railSection === 'workspace' && (
-              <div style={{ ['--wails-draggable' as string]: 'no-drag' }}>
+              <div
+                style={{ ['--wails-draggable' as string]: 'no-drag' }}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
                 <Button
                   size="icon-sm"
                   variant={sidebarOpen ? 'secondary' : 'ghost'}
