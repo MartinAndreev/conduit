@@ -115,3 +115,46 @@ func TestHarnessInspectorDiscoverAndLocalUsage(t *testing.T) {
 		t.Fatalf("missing usage entries: codex=%v claude=%v", gotCodex, gotClaude)
 	}
 }
+
+func TestParseAntigravityUsageJSON(t *testing.T) {
+	raw := []byte(`{
+		"status": "SUCCESS",
+		"command": {
+			"name": "usage",
+			"data": {
+				"groups": [
+					{
+						"name": "Gemini Models",
+						"buckets": [
+							{"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.72, "reset_time": "2026-12-29T15:28:30Z"},
+							{"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.96, "reset_time": "2026-12-24T19:15:02Z"}
+						]
+					},
+					{
+						"name": "Claude and GPT models",
+						"buckets": [
+							{"id": "3p-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 1}
+						]
+					}
+				]
+			}
+		}
+	}`)
+	now := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
+	summary, ok := ParseAntigravityUsageJSON(raw, now)
+	if !ok {
+		t.Fatal("expected ParseAntigravityUsageJSON to succeed")
+	}
+	if summary.HarnessID != "antigravity" || summary.PlanType != "Gemini" {
+		t.Fatalf("unexpected summary header: %+v", summary)
+	}
+	if summary.UsedPercent == nil || *summary.UsedPercent < 27.9 || *summary.UsedPercent > 28.1 {
+		t.Fatalf("expected ~28%% used, got %v", summary.UsedPercent)
+	}
+	if summary.PrimaryResetsAt == nil || summary.PrimaryResetsAt.Format(time.RFC3339) != "2026-12-29T15:28:30Z" {
+		t.Fatalf("unexpected reset time: %v", summary.PrimaryResetsAt)
+	}
+	if len(summary.Windows) != 3 {
+		t.Fatalf("expected 3 buckets, got %d", len(summary.Windows))
+	}
+}

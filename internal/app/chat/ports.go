@@ -4,6 +4,7 @@ import (
 	"context"
 
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
 	"github.com/MartinAndreev/conduit/internal/bots"
 	domain "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/configuration"
@@ -55,16 +56,28 @@ type BotTurnRequest struct {
 
 // BotTurnResult is the structured outcome of executing one bot turn.
 type BotTurnResult struct {
-	ReplyText    string
-	SessionID    string
-	RunID        string
-	Collapsible  []domain.CollapsibleEntry
-	Capabilities provider.CapabilitySnapshot
+	ReplyText         string
+	SessionID         string
+	RunID             string
+	Collapsible       []domain.CollapsibleEntry
+	Capabilities      provider.CapabilitySnapshot
+	ReusedWarmSession bool
+	RateLimit         *appexec.RateLimitInfo
 }
 
 // BotTurnExecutor executes one bot turn against a resolved harness provider.
 type BotTurnExecutor interface {
 	RunBotTurn(ctx context.Context, req BotTurnRequest) (BotTurnResult, error)
+}
+
+// SteerableBotExecutor is an optional extension implemented by executors backed
+// by a warm SessionPool, supporting live mid-turn steering and cache eviction
+// on pause/cancel/compaction.
+type SteerableBotExecutor interface {
+	TrySteerBotTurn(ctx context.Context, req BotTurnRequest) (steered bool, err error)
+	EvictConversationSessions(conversationID string)
+	EvictThreadSessions(projectID, threadID string)
+	EvictAllSessions()
 }
 
 // HarnessCapabilityInfo reports attachment-delivery capabilities for a bot's

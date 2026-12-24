@@ -474,6 +474,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           />
         ) : railSection === 'automations' ? (
           <AutomationsView
+            transport={props.daemonTransport}
+            projects={props.projects}
+            bots={props.bots}
             automations={props.automations ?? []}
             runs={props.automationRuns ?? []}
             initialShowCreateModal={props.initialShowCreateAutomation}

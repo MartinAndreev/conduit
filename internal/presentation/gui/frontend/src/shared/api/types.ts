@@ -796,6 +796,14 @@ export interface HarnessQuotaWindowDTO {
   cache_tokens?: number;
 }
 
+export interface HarnessExtraUsageDTO {
+  enabled: boolean;
+  spent: number;
+  spend_limit?: number;
+  used_percent?: number;
+  currency_code?: string;
+}
+
 export interface HarnessQuotaSummaryDTO {
   harness_id: string;
   installed?: boolean;
@@ -813,6 +821,7 @@ export interface HarnessQuotaSummaryDTO {
   used_percent?: number;
   primary_resets_at?: string;
   credits_balance?: number;
+  extra_usage?: HarnessExtraUsageDTO;
   updated_at?: string;
   windows?: HarnessQuotaWindowDTO[];
 }

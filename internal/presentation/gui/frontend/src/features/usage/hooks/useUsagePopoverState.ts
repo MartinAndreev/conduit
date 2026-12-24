@@ -35,9 +35,14 @@ function loadHiddenHarnesses(): string[] {
 export function usagePopoverReducer(state: UsagePopoverState, action: UsagePopoverAction): UsagePopoverState {
   switch (action.type) {
     case 'toggle_open':
-      return { ...state, open: !state.open, filterOpen: false };
+      return { ...state, open: !state.open, selectedHarnessId: null, filterOpen: false };
     case 'set_open':
-      return { ...state, open: action.open, filterOpen: action.open ? state.filterOpen : false };
+      return {
+        ...state,
+        open: action.open,
+        selectedHarnessId: action.open ? state.selectedHarnessId : null,
+        filterOpen: action.open ? state.filterOpen : false,
+      };
     case 'select_harness':
       return { ...state, selectedHarnessId: action.harnessId };
     case 'toggle_display_mode':
@@ -98,8 +103,10 @@ export function useUsagePopoverState(summaries: HarnessQuotaSummaryDTO[]) {
     }
   }, [state.hiddenHarnesses]);
 
-  const activeHarness =
-    summaries.find((s) => s.harness_id === state.selectedHarnessId) ?? summaries[0] ?? null;
+  // Secondary detail flyout is shown strictly on hover (or explicit selection), never forced open initially.
+  const activeHarness = state.selectedHarnessId
+    ? summaries.find((s) => s.harness_id === state.selectedHarnessId) ?? null
+    : null;
 
   return { state, dispatch, activeHarness };
 }

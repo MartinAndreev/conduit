@@ -12,8 +12,19 @@ import (
 
 // SummarizeQuotaQuery aggregates telemetry usage per harness for a UTC window.
 type SummarizeQuotaQuery struct {
-	ProjectID string
-	Window    projectstate.QuotaWindowKind
+	ProjectID    string
+	Window       projectstate.QuotaWindowKind
+	ForceRefresh bool
+}
+
+// HarnessExtraUsageView describes spend-based overage/extra usage credits
+// (such as Claude Max Usage credits "$10.83 / $10.00").
+type HarnessExtraUsageView struct {
+	Enabled      bool     `json:"enabled"`
+	Spent        float64  `json:"spent"`
+	SpendLimit   *float64 `json:"spend_limit,omitempty"`
+	UsedPercent  *float64 `json:"used_percent,omitempty"`
+	CurrencyCode string   `json:"currency_code,omitempty"`
 }
 
 // HarnessQuotaWindowView describes a rolling usage or rate-limit window
@@ -48,6 +59,7 @@ type HarnessQuotaSummaryView struct {
 	UsedPercent      *float64                 `json:"used_percent,omitempty"`
 	PrimaryResetsAt  *time.Time               `json:"primary_resets_at,omitempty"`
 	CreditsBalance   *float64                 `json:"credits_balance,omitempty"`
+	ExtraUsage       *HarnessExtraUsageView   `json:"extra_usage,omitempty"`
 	UpdatedAt        *time.Time               `json:"updated_at,omitempty"`
 	Windows          []HarnessQuotaWindowView `json:"windows,omitempty"`
 }
@@ -60,10 +72,17 @@ type HarnessQuotaView struct {
 	Summaries []HarnessQuotaSummaryView `json:"summaries"`
 }
 
-// LocalHarnessUsagePort reads strictly read-only local harness CLI session
-// usage and rate-limit snapshots without touching credential files.
+// LocalHarnessUsagePort reads local harness CLI session usage and live
+// subscription rate-limit snapshots.
 type LocalHarnessUsagePort interface {
 	ReadLocalHarnessUsage(ctx context.Context, since, until time.Time) ([]HarnessQuotaSummaryView, error)
+}
+
+// RefreshableLocalHarnessUsagePort is an optional extension implemented by
+// LocalHarnessUsagePort adapters that cache live probes and support explicit
+// user-triggered cache invalidation.
+type RefreshableLocalHarnessUsagePort interface {
+	InvalidateUsageCache()
 }
 
 // QuotaHandler serves read-only harness usage/quota telemetry queries.
@@ -130,6 +149,11 @@ func (h QuotaHandler) SummarizeQuota(ctx context.Context, q SummarizeQuotaQuery)
 	// Merge read-only local CLI harness usage (e.g. ~/.claude/projects, ~/.codex/sessions)
 	// when no Conduit telemetry exists yet for that harness (or attach rate_limits).
 	if h.LocalUsage != nil {
+		if q.ForceRefresh {
+			if ref, ok := h.LocalUsage.(RefreshableLocalHarnessUsagePort); ok {
+				ref.InvalidateUsageCache()
+			}
+		}
 		if localItems, lerr := h.LocalUsage.ReadLocalHarnessUsage(ctx, since, until); lerr == nil {
 			byID := make(map[string]int, len(summaries))
 			for idx, s := range summaries {
@@ -149,6 +173,9 @@ func (h QuotaHandler) SummarizeQuota(ctx context.Context, q SummarizeQuotaQuery)
 					}
 					if summaries[idx].CreditsBalance == nil && loc.CreditsBalance != nil {
 						summaries[idx].CreditsBalance = loc.CreditsBalance
+					}
+					if summaries[idx].ExtraUsage == nil && loc.ExtraUsage != nil {
+						summaries[idx].ExtraUsage = loc.ExtraUsage
 					}
 					if summaries[idx].UpdatedAt == nil && loc.UpdatedAt != nil {
 						summaries[idx].UpdatedAt = loc.UpdatedAt

@@ -18,6 +18,7 @@ import (
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
+	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
 	appkanban "github.com/MartinAndreev/conduit/internal/app/kanban"
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
@@ -25,6 +26,7 @@ import (
 	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
+	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
@@ -210,9 +212,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			if runnerErr != nil {
 				return fmt.Errorf("build daemon execution runner: %w", runnerErr)
 			}
+			sessionPool := appexec.NewSessionPool(appexec.DefaultWarmSessionIdleTTL)
+			svc.RegisterCloser(sessionPoolCloser{pool: sessionPool})
 			chatRunner.Bots = botsSvc
 			chatRunner.MCPRuntime = concreteMCPRT
 			chatRunner.MCPBridgeBinary = bridgeBin
+			chatRunner.SessionPool = sessionPool
 			homeWorkspace := filepath.Join(paths.DataDir, "home-workspace")
 			if mkErr := os.MkdirAll(homeWorkspace, 0o700); mkErr != nil {
 				return fmt.Errorf("create isolated global home workspace: %w", mkErr)
@@ -271,6 +276,16 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				ChatCards:   chatSvc,
 				PublishLive: publishLive,
 			}
+			permBridge := appexec.NewPermissionBridge(approvalsSvc)
+			execReg.Register(appexec.ToolHarnessPermission, permBridge.ApprovalActionExecutor())
+			approvalsSvc.OnDismissed = func(card domainapprovals.ApprovalCard) {
+				if card.ToolName == appexec.ToolHarnessPermission {
+					permBridge.ResolveApproval(card.ID, false)
+				}
+			}
+			chatRunner.PermissionBridge = permBridge
+			chatExec.Runner = chatRunner
+			chatSvc.Executor = chatExec
 			assistantSvc := appassistant.NewService(appassistant.Config{
 				Store:         store.Assistant(),
 				Chat:          chatSvc.AssistantOrchestrator(),
@@ -452,6 +467,19 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetKanban(kanbanSvc)
+			schedulesSvc := appschedules.NewService(appschedules.Config{
+				Store: store.Schedules(),
+				Executor: &appschedules.DaemonExecutor{
+					Threads: threadsSvc,
+					Chat:    chatSvc,
+					PRs:     prSvc,
+				},
+				Telemetry:   store.Telemetry(),
+				PublishLive: publishLive,
+			})
+			execReg.Register(domainmcp.ToolScheduleEdit, schedulesSvc.ScheduleEditApprovalExecutor())
+			schedulesSvc.StartLoop(15 * time.Second)
+			svc.SetSchedules(schedulesSvc)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc)
 			return nil
 		},
@@ -494,4 +522,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
+}
+
+type sessionPoolCloser struct {
+	pool *appexec.SessionPool
+}
+
+func (c sessionPoolCloser) Close() error {
+	if c.pool != nil {
+		c.pool.CloseAll()
+	}
+	return nil
 }

@@ -49,8 +49,8 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Workspace.Path == "" {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, nil, "workspace path is required")
 	}
-	if request.PermissionMode != provider.PermissionDeny {
-		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "ACP adapter supports deny permission mode only")
+	if request.PermissionMode != provider.PermissionDeny && request.PermissionMode != provider.PermissionAsk {
+		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "ACP adapter supports deny or ask permission mode only")
 	}
 	if !request.Workspace.Writable && len(a.descriptor.ReadOnlySessionSettings) == 0 {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "ACP adapter supports a writable workspace with deny permission mode only")
@@ -114,20 +114,22 @@ func newSession(a *Adapter, proc processruntime.Process, launch LaunchPlan, ref 
 		launch:       launch,
 		ref:          ref,
 		assignment:   request.Assignment,
-		model:        request.Model,
-		workspace:    request.Workspace.Path,
-		writable:     request.Workspace.Writable,
-		contract:     provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
-		capabilities: a.capabilities(request.Model, AgentFacts{}, launch, a.config.Now()),
-		process:      proc,
-		mcpServers:   slices.Clone(request.MCPServers),
-		broker:       eventstream.New(a.config.EventBuffer),
-		state:        provider.SessionOpening,
-		exitDone:     make(chan struct{}),
-		closeDone:    make(chan struct{}),
-		texts:        make(map[string]textCursor),
-		tools:        make(map[string]*toolCall),
-		warned:       make(map[string]struct{}),
+		model:          request.Model,
+		workspace:      request.Workspace.Path,
+		writable:       request.Workspace.Writable,
+		permissionMode: request.PermissionMode,
+		contract:       provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
+		capabilities:   a.capabilities(request.Model, AgentFacts{}, launch, a.config.Now()),
+		process:        proc,
+		mcpServers:     slices.Clone(request.MCPServers),
+		broker:         eventstream.New(a.config.EventBuffer),
+		state:          provider.SessionOpening,
+		exitDone:       make(chan struct{}),
+		closeDone:      make(chan struct{}),
+		texts:          make(map[string]textCursor),
+		tools:          make(map[string]*toolCall),
+		warned:         make(map[string]struct{}),
+		pendingPerms:   make(map[provider.PermissionID]pendingPermission),
 	}
 }
 

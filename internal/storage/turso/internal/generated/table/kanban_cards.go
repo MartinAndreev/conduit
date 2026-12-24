@@ -51,7 +51,7 @@ func (a KanbanCardsTable) AS(alias string) *KanbanCardsTable {
 	return newKanbanCardsTable(a.SchemaName(), a.TableName(), alias)
 }
 
-// FromSchema creates new KanbanCardsTable with assigned schema name
+// Schema creates new KanbanCardsTable with assigned schema name
 func (a KanbanCardsTable) FromSchema(schemaName string) *KanbanCardsTable {
 	return newKanbanCardsTable(schemaName, a.TableName(), a.Alias())
 }

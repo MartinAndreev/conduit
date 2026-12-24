@@ -36,6 +36,7 @@ type Service struct {
 	Now         func() time.Time
 	NewID       func(prefix string) (string, error)
 	PublishLive func(kind string, payload any)
+	OnDismissed func(card domain.ApprovalCard)
 }
 
 func (s *Service) now() time.Time {
@@ -416,6 +417,9 @@ func (s *Service) Dismiss(ctx context.Context, req DismissRequest) (ResolveResul
 	_ = s.Store.MarkApprovalNotificationsRead(ctx, updated.ID, now)
 	s.emit(EventApprovalUpdated, updated)
 	s.publishResolutionEffects(ctx, updated, now)
+	if s.OnDismissed != nil {
+		s.OnDismissed(updated)
+	}
 
 	return ResolveResult{Card: updated, Decision: dec}, nil
 }

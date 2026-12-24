@@ -1,0 +1,376 @@
+package execution
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
+	domainexec "github.com/MartinAndreev/conduit/internal/execution"
+	"github.com/MartinAndreev/conduit/internal/id"
+	"github.com/MartinAndreev/conduit/internal/lockscope"
+	"github.com/MartinAndreev/conduit/internal/sessions"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
+)
+
+// DefaultWarmSessionIdleTTL controls how long an idle warm harness session
+// stays alive in the pool before being closed to reclaim memory and processes.
+const DefaultWarmSessionIdleTTL = 10 * time.Minute
+
+// SessionPoolKey uniquely identifies a reusable warm harness session for one
+// bot in one conversation, workspace, and model/sandbox configuration.
+type SessionPoolKey struct {
+	ConversationID string
+	ProjectID      string
+	ThreadID       string
+	BotID          string
+	WorkspaceDir   string
+	HarnessID      string
+	ProviderID     string
+	ModelID        string
+	Variant        string
+	ReadOnly       bool
+	ScopeKind      string
+}
+
+// PooledSession holds one warm provider.Session, its single live EventStream
+// (eventstream.Broker is single-subscriber), its MCP session lease, and its
+// monotonic assignment revision across turns.
+type PooledSession struct {
+	Key          SessionPoolKey
+	Session      provider.Session
+	Stream       provider.EventStream
+	SessionID    sessions.ID
+	Assignment   provider.AssignmentRef
+	Capabilities provider.CapabilitySnapshot
+	MCPLease     *appmcp.LeaseHandle
+	ActiveTurnID provider.AdapterTurnID
+	Busy         bool
+	LastUsedAt   time.Time
+	CloseFunc    func()
+}
+
+// SessionPool maintains warm per-(conversation, bot) harness sessions for
+// zero-cold-start multi-turn reuse and mid-turn Steer dispatch. All synchronous
+// state transitions use lockscope.WithMutexLock; session I/O and CloseFunc calls
+// run strictly outside the mutex.
+type SessionPool struct {
+	mu      sync.Mutex
+	entries map[SessionPoolKey]*PooledSession
+	idleTTL time.Duration
+	now     func() time.Time
+	newID   func(prefix string) (string, error)
+}
+
+// NewSessionPool creates a SessionPool with the given idle TTL (defaults to
+// DefaultWarmSessionIdleTTL when <= 0).
+func NewSessionPool(idleTTL time.Duration) *SessionPool {
+	if idleTTL <= 0 {
+		idleTTL = DefaultWarmSessionIdleTTL
+	}
+	return &SessionPool{
+		entries: make(map[SessionPoolKey]*PooledSession),
+		idleTTL: idleTTL,
+		now:     func() time.Time { return time.Now().UTC() },
+		newID:   id.New,
+	}
+}
+
+func (p *SessionPool) currentTime() time.Time {
+	if p.now != nil {
+		return p.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (p *SessionPool) nextID(prefix string) (string, error) {
+	if p.newID != nil {
+		return p.newID(prefix)
+	}
+	return id.New(prefix)
+}
+
+// HasIdle reports whether an unexpired idle warm session currently exists for key.
+func (p *SessionPool) HasIdle(key SessionPoolKey) bool {
+	if p == nil {
+		return false
+	}
+	now := p.currentTime()
+	var ok bool
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		entry, exists := p.entries[key]
+		if exists && !entry.Busy && now.Sub(entry.LastUsedAt) <= p.idleTTL {
+			ok = true
+		}
+		return nil
+	})
+	return ok
+}
+
+// CheckoutIdle reserves an existing idle warm session for key, bumping its
+// assignment revision for the next turn. Expired idle sessions are evicted and
+// closed outside the mutex.
+func (p *SessionPool) CheckoutIdle(key SessionPoolKey) (*PooledSession, bool) {
+	if p == nil {
+		return nil, false
+	}
+	now := p.currentTime()
+	var checkedOut *PooledSession
+	var toClose []func()
+
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		// Opportunistically sweep any expired idle entries.
+		for k, e := range p.entries {
+			if !e.Busy && now.Sub(e.LastUsedAt) > p.idleTTL {
+				delete(p.entries, k)
+				if e.CloseFunc != nil {
+					toClose = append(toClose, e.CloseFunc)
+				}
+			}
+		}
+		entry, exists := p.entries[key]
+		if !exists || entry.Busy {
+			return nil
+		}
+		entry.Busy = true
+		entry.ActiveTurnID = ""
+		entry.Assignment.Revision++
+		entry.LastUsedAt = now
+		checkedOut = entry
+		return nil
+	})
+
+	for _, fn := range toClose {
+		fn()
+	}
+	return checkedOut, checkedOut != nil
+}
+
+// RegisterActive registers a freshly opened session into the pool as Busy. Any
+// prior idle/stale entry under the same key is replaced and closed outside the lock.
+func (p *SessionPool) RegisterActive(entry *PooledSession) {
+	if p == nil || entry == nil {
+		return
+	}
+	now := p.currentTime()
+	var replacedClose func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		if prev, exists := p.entries[entry.Key]; exists && prev != entry {
+			replacedClose = prev.CloseFunc
+		}
+		entry.Busy = true
+		entry.LastUsedAt = now
+		p.entries[entry.Key] = entry
+		return nil
+	})
+	if replacedClose != nil {
+		replacedClose()
+	}
+}
+
+// SetActiveTurn records the adapter turn ID of a currently executing pooled turn
+// so concurrent follow-ups can steer it mid-flight.
+func (p *SessionPool) SetActiveTurn(key SessionPoolKey, entry *PooledSession, turnID provider.AdapterTurnID) {
+	if p == nil || entry == nil {
+		return
+	}
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		if cur, exists := p.entries[key]; exists && cur == entry {
+			cur.ActiveTurnID = turnID
+		}
+		return nil
+	})
+}
+
+// Release transitions entry back to idle when reusable is true and entry is
+// still owned by the pool; otherwise it removes entry and closes it outside the lock.
+func (p *SessionPool) Release(entry *PooledSession, reusable bool) {
+	if entry == nil {
+		return
+	}
+	if p == nil {
+		if entry.CloseFunc != nil {
+			entry.CloseFunc()
+		}
+		return
+	}
+	now := p.currentTime()
+	var closeFn func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		cur, exists := p.entries[entry.Key]
+		if reusable && exists && cur == entry {
+			cur.Busy = false
+			cur.ActiveTurnID = ""
+			cur.LastUsedAt = now
+			return nil
+		}
+		if exists && cur == entry {
+			delete(p.entries, entry.Key)
+		}
+		closeFn = entry.CloseFunc
+		return nil
+	})
+	if closeFn != nil {
+		closeFn()
+	}
+}
+
+// TrySteerActive attempts to dispatch a mid-turn Steer into a currently active,
+// steerable pooled session matching conversationID and botID. Returns
+// (result, true, err) if a steerable session was found and Steer was attempted,
+// or (zero, false, nil) if no active steerable session exists.
+func (p *SessionPool) TrySteerActive(
+	ctx context.Context,
+	dispatch Service,
+	conversationID, botID string,
+	parts []provider.InputPart,
+) (DispatchResult, bool, error) {
+	if p == nil || len(parts) == 0 {
+		return DispatchResult{}, false, nil
+	}
+	cid := strings.TrimSpace(conversationID)
+	bid := strings.TrimSpace(botID)
+	if cid == "" || bid == "" {
+		return DispatchResult{}, false, nil
+	}
+
+	var (
+		target     *PooledSession
+		session    provider.Session
+		sessionID  sessions.ID
+		curAssign  provider.AssignmentRef
+		nextAssign provider.AssignmentRef
+		turnID     provider.AdapterTurnID
+	)
+
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for _, entry := range p.entries {
+			if entry.Key.ConversationID != cid || entry.Key.BotID != bid {
+				continue
+			}
+			if !entry.Busy || entry.ActiveTurnID == "" || entry.Session == nil {
+				continue
+			}
+			if entry.Capabilities.SupportFor(provider.CapabilitySteerActiveTurn) != provider.SupportSupported {
+				continue
+			}
+			target = entry
+			session = entry.Session
+			sessionID = entry.SessionID
+			curAssign = entry.Assignment
+			nextAssign = entry.Assignment
+			nextAssign.Revision++
+			entry.Assignment = nextAssign
+			turnID = entry.ActiveTurnID
+			break
+		}
+		return nil
+	})
+
+	if target == nil {
+		return DispatchResult{}, false, nil
+	}
+	intentRaw, err := p.nextID("steer")
+	if err != nil {
+		return DispatchResult{}, true, err
+	}
+	res, err := dispatch.Steer(ctx, session, SteerRequest{
+		IntentID:  domainexec.IntentID(intentRaw),
+		SessionID: sessionID,
+		Session:   session.Ref(),
+		Current:   curAssign,
+		New:       nextAssign,
+		ExpectedTurn: provider.TurnRef{
+			AdapterTurnID: turnID,
+		},
+		Mode:   provider.DeliverActiveTurn,
+		Parts:  parts,
+		Memory: MemoryOptions{Mode: MemoryModeNone},
+	})
+	return res, true, err
+}
+
+// EvictConversation removes and closes all warm sessions belonging to conversationID.
+func (p *SessionPool) EvictConversation(conversationID string) int {
+	if p == nil {
+		return 0
+	}
+	cid := strings.TrimSpace(conversationID)
+	var toClose []func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for k, e := range p.entries {
+			if k.ConversationID == cid {
+				delete(p.entries, k)
+				if e.CloseFunc != nil {
+					toClose = append(toClose, e.CloseFunc)
+				}
+			}
+		}
+		return nil
+	})
+	for _, fn := range toClose {
+		fn()
+	}
+	return len(toClose)
+}
+
+// EvictThread removes and closes all warm sessions belonging to (projectID, threadID).
+func (p *SessionPool) EvictThread(projectID, threadID string) int {
+	if p == nil {
+		return 0
+	}
+	pid := strings.TrimSpace(projectID)
+	tid := strings.TrimSpace(threadID)
+	var toClose []func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for k, e := range p.entries {
+			if k.ProjectID == pid && k.ThreadID == tid {
+				delete(p.entries, k)
+				if e.CloseFunc != nil {
+					toClose = append(toClose, e.CloseFunc)
+				}
+			}
+		}
+		return nil
+	})
+	for _, fn := range toClose {
+		fn()
+	}
+	return len(toClose)
+}
+
+// CloseAll evicts and closes every warm session in the pool (used on daemon shutdown
+// and global pause/stop).
+func (p *SessionPool) CloseAll() int {
+	if p == nil {
+		return 0
+	}
+	var toClose []func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for k, e := range p.entries {
+			delete(p.entries, k)
+			if e.CloseFunc != nil {
+				toClose = append(toClose, e.CloseFunc)
+			}
+		}
+		return nil
+	})
+	for _, fn := range toClose {
+		fn()
+	}
+	return len(toClose)
+}
+
+// Size returns the current number of pooled warm sessions.
+func (p *SessionPool) Size() int {
+	if p == nil {
+		return 0
+	}
+	var n int
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		n = len(p.entries)
+		return nil
+	})
+	return n
+}

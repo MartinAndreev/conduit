@@ -73,7 +73,7 @@ var descriptors = map[configuration.HarnessID]descriptor{
 		},
 	},
 	configuration.OpenCode: {
-		supportsReadOnly: false,
+		supportsReadOnly: true,
 		build: func(executable string, opts Options) provider.Provider {
 			return opencode.New(opencode.Config{
 				ExecutablePath: executable,
@@ -82,7 +82,7 @@ var descriptors = map[configuration.HarnessID]descriptor{
 		},
 	},
 	configuration.Claude: {
-		supportsReadOnly: false,
+		supportsReadOnly: true,
 		build: func(executable string, opts Options) provider.Provider {
 			return claude.New(claude.Config{
 				ExecutablePath: executable,
@@ -100,7 +100,7 @@ var descriptors = map[configuration.HarnessID]descriptor{
 		},
 	},
 	configuration.Antigravity: {
-		supportsReadOnly: false,
+		supportsReadOnly: true,
 		build: func(executable string, opts Options) provider.Provider {
 			return antigravity.New(acp.Config{
 				ExecutablePath: executable,
@@ -124,7 +124,7 @@ func (f Factory) Resolve(id configuration.HarnessID, cfg configuration.Config) (
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedHarness, id)
 	}
 	if f.Options.ReadOnly && !desc.supportsReadOnly {
-		return nil, fmt.Errorf("%w: %s (currently supported: codex)", ErrReadOnlyUnsupported, id)
+		return nil, fmt.Errorf("%w: %s (supported: codex, claude, opencode, antigravity)", ErrReadOnlyUnsupported, id)
 	}
 	return desc.build(configuredExecutable(cfg, id), f.Options), nil
 }

@@ -40,19 +40,26 @@ type turnState struct {
 	ending          bool
 }
 
+type pendingPermission struct {
+	rpcID          json.RawMessage
+	allowOptionID  string
+	rejectOptionID string
+}
+
 type session struct {
-	adapter      *Adapter
-	config       Config
-	descriptor   Descriptor
-	launch       LaunchPlan
-	ref          provider.SessionRef
-	workspace    string
-	writable     bool
-	capabilities provider.CapabilitySnapshot
-	process      processruntime.Process
-	mcpServers   []provider.MCPServerConfig
-	rpc          *rpcClient
-	broker       *eventstream.Broker
+	adapter        *Adapter
+	config         Config
+	descriptor     Descriptor
+	launch         LaunchPlan
+	ref            provider.SessionRef
+	workspace      string
+	writable       bool
+	permissionMode provider.PermissionMode
+	capabilities   provider.CapabilitySnapshot
+	process        processruntime.Process
+	mcpServers     []provider.MCPServerConfig
+	rpc            *rpcClient
+	broker         *eventstream.Broker
 
 	mu                    sync.Mutex
 	state                 provider.SessionState
@@ -86,8 +93,11 @@ type session struct {
 	eventSeq uint64
 	textMu   sync.Mutex
 	texts    map[string]textCursor
-	toolMu   sync.Mutex
-	tools    map[string]*toolCall
+	toolMu       sync.Mutex
+	tools        map[string]*toolCall
+	permMu       sync.Mutex
+	permSeq      uint64
+	pendingPerms map[provider.PermissionID]pendingPermission
 	warnMu   sync.Mutex
 	warned   map[string]struct{}
 }
@@ -355,8 +365,51 @@ func (s *session) Steer(context.Context, provider.SteerRequest) (provider.Delive
 	return provider.DeliveryReceipt{}, adaptererror.New(provider.OperationSteer, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "ACP steering is unsupported")
 }
 
-func (s *session) RespondPermission(context.Context, provider.PermissionResponse) (provider.DeliveryReceipt, error) {
-	return provider.DeliveryReceipt{}, adaptererror.New(provider.OperationRespondPermission, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "permission requests are answered automatically")
+func (s *session) RespondPermission(ctx context.Context, resp provider.PermissionResponse) (provider.DeliveryReceipt, error) {
+	if s.permissionMode != provider.PermissionAsk {
+		return provider.DeliveryReceipt{}, adaptererror.New(provider.OperationRespondPermission, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "permission requests are answered automatically")
+	}
+	var (
+		pending pendingPermission
+		found   bool
+	)
+	_ = lockscope.WithMutexLock(&s.permMu, func() error {
+		pending, found = s.pendingPerms[resp.PermissionID]
+		if found {
+			delete(s.pendingPerms, resp.PermissionID)
+		}
+		return nil
+	})
+	if !found {
+		return provider.DeliveryReceipt{}, adaptererror.New(provider.OperationRespondPermission, provider.ErrorStaleBinding, provider.RemoteEffectNotSent, nil, "permission request is not pending")
+	}
+	type outcome struct {
+		Outcome  string `json:"outcome"`
+		OptionID string `json:"optionId,omitempty"`
+	}
+	answer := struct {
+		Outcome outcome `json:"outcome"`
+	}{Outcome: outcome{Outcome: "cancelled"}}
+	switch resp.Decision {
+	case provider.PermissionAllowOnce:
+		if pending.allowOptionID != "" {
+			answer.Outcome = outcome{Outcome: "selected", OptionID: pending.allowOptionID}
+		}
+	default:
+		if pending.rejectOptionID != "" {
+			answer.Outcome = outcome{Outcome: "selected", OptionID: pending.rejectOptionID}
+		}
+	}
+	if err := s.rpc.respond(ctx, pending.rpcID, answer); err != nil {
+		return provider.DeliveryReceipt{}, adaptererror.Delivery(provider.OperationRespondPermission, resp.RequestID, false, err)
+	}
+	return provider.DeliveryReceipt{
+		RequestID:   resp.RequestID,
+		Disposition: provider.DeliveryTransportAccepted,
+		Receipt:     provider.ReceiptNone,
+		Targeting:   provider.TargetUnknown,
+		ObservedAt:  s.config.Now(),
+	}, nil
 }
 
 func (s *session) AnswerQuestion(context.Context, provider.QuestionAnswer) (provider.DeliveryReceipt, error) {

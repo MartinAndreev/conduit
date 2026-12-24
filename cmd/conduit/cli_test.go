@@ -150,7 +150,7 @@ func TestCLIValidationAndUnknownCommandExitCodes(t *testing.T) {
 	realDeps.stdout, realDeps.stderr = &stdout, &stderr
 	realDeps.homeDir = func() (string, error) { return t.TempDir(), nil }
 	if code := realDeps.dispatch(context.Background(), []string{
-		"memory", "audit", "--harness", "claude", "--model", "sonnet", "--workspace", t.TempDir(),
+		"memory", "audit", "--harness", "fx", "--model", "default", "--workspace", t.TempDir(),
 	}); code != 2 || !strings.Contains(stderr.String(), "read-only") {
 		t.Fatalf("audit with non-read-only harness: code=%d stderr=%q", code, stderr.String())
 	}

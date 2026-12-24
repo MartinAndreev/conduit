@@ -99,9 +99,12 @@ func (c inspectorQueryController) summarizeQuota(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	refreshRaw := strings.ToLower(strings.TrimSpace(q.Get("refresh")))
+	forceRefresh := refreshRaw == "1" || refreshRaw == "true"
 	res, err := wb.Queries.Quota.SummarizeQuota(r.Context(), queries.SummarizeQuotaQuery{
-		ProjectID: dto.ProjectID,
-		Window:    dto.Window,
+		ProjectID:    dto.ProjectID,
+		Window:       dto.Window,
+		ForceRefresh: forceRefresh,
 	})
 	if err != nil {
 		writeProjectStateError(w, err)

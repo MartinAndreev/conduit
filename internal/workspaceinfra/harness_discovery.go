@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,15 +19,36 @@ import (
 )
 
 // HarnessInspector discovers installed local CLI harnesses, their real models,
-// supported permission modes, and read-only local session usage telemetry
-// without ever accessing credential files or undocumented host services.
+// supported permission modes, local session usage telemetry, and live
+// subscription rate limits (Claude OAuth, Codex sessions, Antigravity CLI,
+// OpenCode Go).
 type HarnessInspector struct {
 	HomeDir func() (string, error)
 	Now     func() time.Time
 
-	mu           sync.Mutex
-	cachedAt     time.Time
-	cachedCatalog []queries.HarnessCatalogItem
+	// Optional test hooks for deterministic live-usage unit testing.
+	HTTPClient           *http.Client
+	ClaudeUsageURL       string
+	OpenCodeGoUsageURL   string
+	ClaudeTokenLookup    func(ctx context.Context) (token, plan string, ok bool)
+	OpenCodeKeyLookup    func(ctx context.Context) (key, orgID string, ok bool)
+	OpenCodeKeysLookup   func(ctx context.Context) []openCodeGoCredential
+	CodexRateLimitsProbe func(ctx context.Context) ([]byte, bool)
+
+	mu               sync.Mutex
+	cachedAt         time.Time
+	cachedCatalog    []queries.HarnessCatalogItem
+	probeCacheAt     time.Time
+	agyCacheAt       time.Time
+	cachedAgyUsage   *queries.HarnessQuotaSummaryView
+	claudeLiveAt     time.Time
+	cachedClaudeLive *queries.HarnessQuotaSummaryView
+	codexLiveAt      time.Time
+	cachedCodexLive  *queries.HarnessQuotaSummaryView
+	ocLiveAt         time.Time
+	cachedOCLive     *queries.HarnessQuotaSummaryView
+	cachedClaudePln  string
+	cachedOCPlan     string
 }
 
 func (h *HarnessInspector) home() string {
@@ -313,10 +335,9 @@ func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatal
 	}
 }
 
-// ReadLocalHarnessUsage aggregates strictly read-only token usage and rate-limit
-// metadata from user-owned local CLI session logs (~/.claude/projects,
-// ~/.codex/sessions, ~/.local/share/opencode/opencode.db) within [since, until].
-// Never reads auth/credential files or tables.
+// ReadLocalHarnessUsage aggregates local CLI session usage telemetry together
+// with live subscription quota percentages (Claude OAuth, Codex rate_limits,
+// Antigravity CLI, OpenCode Go) concurrently across all detected harnesses.
 func (h *HarnessInspector) ReadLocalHarnessUsage(
 	ctx context.Context,
 	since, until time.Time,
@@ -326,35 +347,369 @@ func (h *HarnessInspector) ReadLocalHarnessUsage(
 	if h.Now != nil {
 		now = h.Now().UTC()
 	}
+
+	var (
+		slots   [4]queries.HarnessQuotaSummaryView
+		present [4]bool
+		wg      sync.WaitGroup
+	)
+
+	// 0: Claude (live OAuth usage merged with local JSONL telemetry)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, claudeInstalled := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
+		localSummary, localOK := readClaudeLocalUsage(ctx, home, now, since, until, claudeInstalled)
+		liveSummary, liveOK := h.fetchClaudeLiveUsage(ctx, home, now)
+		if liveOK {
+			merged := localSummary
+			merged.HarnessID = "claude"
+			merged.Installed = claudeInstalled || liveSummary.Installed
+			merged.Source = liveSummary.Source
+			merged.UsedPercent = liveSummary.UsedPercent
+			merged.PrimaryResetsAt = liveSummary.PrimaryResetsAt
+			merged.ExtraUsage = liveSummary.ExtraUsage
+			merged.UpdatedAt = liveSummary.UpdatedAt
+			if len(liveSummary.Windows) > 0 {
+				merged.Windows = liveSummary.Windows
+			}
+			if liveSummary.PlanType != "" {
+				merged.PlanType = liveSummary.PlanType
+			} else if claudeInstalled {
+				if plan := h.probeClaudePlan(ctx, home); plan != "" {
+					merged.PlanType = plan
+				}
+			}
+			slots[0] = merged
+			present[0] = true
+			return
+		}
+		if localOK {
+			if claudeInstalled && localSummary.PlanType == "" {
+				if plan := h.probeClaudePlan(ctx, home); plan != "" {
+					localSummary.PlanType = plan
+				}
+			}
+			slots[0] = localSummary
+			present[0] = true
+		}
+	}()
+
+	// 1: Codex (live app-server RPC merged with local session logs)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		codexExe, codexInstalled := findExecutable("codex")
+		localSummary, localOK := readCodexLocalUsage(ctx, home, now, since, until, codexInstalled)
+		liveSummary, liveOK := h.fetchCodexLiveRateLimits(ctx, codexExe, now)
+		if liveOK {
+			merged := localSummary
+			merged.HarnessID = "codex"
+			merged.Installed = codexInstalled || liveSummary.Installed
+			merged.Source = liveSummary.Source
+			merged.UsedPercent = liveSummary.UsedPercent
+			merged.PrimaryResetsAt = liveSummary.PrimaryResetsAt
+			merged.UpdatedAt = liveSummary.UpdatedAt
+			if liveSummary.PlanType != "" {
+				merged.PlanType = liveSummary.PlanType
+			}
+			if liveSummary.CreditsBalance != nil {
+				merged.CreditsBalance = liveSummary.CreditsBalance
+			}
+			if len(liveSummary.Windows) > 0 {
+				merged.Windows = liveSummary.Windows
+			}
+			slots[1] = merged
+			present[1] = true
+			return
+		}
+		if localOK {
+			slots[1] = localSummary
+			present[1] = true
+		}
+	}()
+
+	// 2: Antigravity (official `agy usage --json`)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		agyExe, agyInstalled := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
+		if agyInstalled {
+			slots[2] = h.readAntigravityLocalUsage(ctx, agyExe, now)
+			present[2] = true
+		}
+	}()
+
+	// 3: OpenCode Go (live OpenCode Go usage merged with local opencode.db telemetry)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ocExe, openCodeInstalled := findExecutable("opencode", filepath.Join(home, ".opencode", "bin", "opencode"), filepath.Join(home, ".local", "bin", "opencode"))
+		localSummary, localOK := readOpenCodeLocalUsage(ctx, home, now, since, until, openCodeInstalled)
+		liveSummary, liveOK := h.fetchOpenCodeGoLiveUsage(ctx, home, now)
+		if liveOK {
+			merged := localSummary
+			merged.HarnessID = "opencode"
+			merged.Installed = openCodeInstalled || liveSummary.Installed
+			merged.Source = liveSummary.Source
+			merged.PlanType = liveSummary.PlanType
+			merged.UsedPercent = liveSummary.UsedPercent
+			merged.PrimaryResetsAt = liveSummary.PrimaryResetsAt
+			merged.UpdatedAt = liveSummary.UpdatedAt
+			if len(liveSummary.Windows) > 0 {
+				merged.Windows = liveSummary.Windows
+			}
+			slots[3] = merged
+			present[3] = true
+			return
+		}
+		if localOK {
+			if openCodeInstalled && localSummary.PlanType == "" {
+				if plan := h.probeOpenCodePlan(ctx, ocExe); plan != "" {
+					localSummary.PlanType = plan
+				}
+			}
+			slots[3] = localSummary
+			present[3] = true
+		}
+	}()
+
+	wg.Wait()
+
 	out := make([]queries.HarnessQuotaSummaryView, 0, 4)
+	for i := range slots {
+		if present[i] {
+			out = append(out, slots[i])
+		}
+	}
+	return out, nil
+}
 
-	_, claudeInstalled := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
-	if claudeSummary, ok := readClaudeLocalUsage(ctx, home, now, since, until, claudeInstalled); ok {
-		out = append(out, claudeSummary)
+// ParseAntigravityUsageJSON parses the official `agy usage --json` output into a
+// normalized HarnessQuotaSummaryView with live subscription used percentages
+// and exact bucket reset timestamps.
+func ParseAntigravityUsageJSON(raw []byte, now time.Time) (queries.HarnessQuotaSummaryView, bool) {
+	var doc struct {
+		Status  string `json:"status"`
+		Command struct {
+			Name string `json:"name"`
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						ID                string  `json:"id"`
+						Name              string  `json:"name"`
+						Window            string  `json:"window"`
+						RemainingFraction float64 `json:"remaining_fraction"`
+						ResetTime         string  `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Command.Data.Groups) == 0 {
+		return queries.HarnessQuotaSummaryView{}, false
 	}
 
-	_, codexInstalled := findExecutable("codex")
-	if codexSummary, ok := readCodexLocalUsage(ctx, home, now, since, until, codexInstalled); ok {
-		out = append(out, codexSummary)
+	ts := now.UTC()
+	summary := queries.HarnessQuotaSummaryView{
+		HarnessID: "antigravity",
+		Installed: true,
+		Source:    "cli_usage",
+		UpdatedAt: &ts,
 	}
 
-	_, agyInstalled := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
-	if agyInstalled {
-		ts := now
-		out = append(out, queries.HarnessQuotaSummaryView{
-			HarnessID: "antigravity",
-			Installed: true,
-			Source:    "local_cli",
-			UpdatedAt: &ts,
+	var headlinePct *float64
+	var headlineReset *time.Time
+	var headlineGroup string
+	var windows []queries.HarnessQuotaWindowView
+
+	for _, grp := range doc.Command.Data.Groups {
+		shortGroup := grp.Name
+		if strings.HasPrefix(strings.ToLower(shortGroup), "gemini") {
+			shortGroup = "Gemini"
+		} else if strings.Contains(strings.ToLower(shortGroup), "claude") {
+			shortGroup = "Claude/GPT"
+		}
+		for _, b := range grp.Buckets {
+			rem := b.RemainingFraction
+			if rem < 0 {
+				rem = 0
+			}
+			if rem > 1 {
+				rem = 1
+			}
+			usedPct := (1.0 - rem) * 100.0
+			winMins := 10080
+			winLabel := shortGroup + " · Weekly"
+			if strings.EqualFold(b.Window, "5h") {
+				winMins = 300
+				winLabel = shortGroup + " · 5h"
+			}
+			pctCopy := usedPct
+			w := queries.HarnessQuotaWindowView{
+				ID:            b.ID,
+				Label:         winLabel,
+				WindowMinutes: winMins,
+				UsedPercent:   &pctCopy,
+			}
+			if strings.TrimSpace(b.ResetTime) != "" {
+				if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(b.ResetTime)); err == nil && parsed.Unix() > 0 {
+					// Untouched buckets report Unix epoch 0; only set resets_at for active windows.
+					rt := parsed.UTC()
+					w.ResetsAt = &rt
+				}
+			}
+			windows = append(windows, w)
+
+			// Pick the weekly bucket with highest consumption (preferring Gemini on tie).
+			if strings.EqualFold(b.Window, "weekly") {
+				if headlinePct == nil || usedPct > *headlinePct || (usedPct == *headlinePct && shortGroup == "Gemini") {
+					p := usedPct
+					headlinePct = &p
+					headlineReset = w.ResetsAt
+					headlineGroup = shortGroup
+				}
+			}
+		}
+	}
+
+	if headlinePct != nil {
+		summary.UsedPercent = headlinePct
+		summary.PrimaryResetsAt = headlineReset
+		if headlineGroup != "" {
+			summary.PlanType = headlineGroup
+		}
+	}
+	summary.Windows = windows
+	return summary, true
+}
+
+func (h *HarnessInspector) readAntigravityLocalUsage(ctx context.Context, exe string, now time.Time) queries.HarnessQuotaSummaryView {
+	var cached *queries.HarnessQuotaSummaryView
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if h.cachedAgyUsage != nil && now.Sub(h.agyCacheAt) < liveUsageCacheTTL {
+			cp := *h.cachedAgyUsage
+			cached = &cp
+		}
+		return nil
+	})
+	if cached != nil {
+		return *cached
+	}
+
+	ts := now
+	fallback := queries.HarnessQuotaSummaryView{
+		HarnessID: "antigravity",
+		Installed: true,
+		Source:    "local_cli",
+		UpdatedAt: &ts,
+	}
+	if exe == "" {
+		return fallback
+	}
+
+	runCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, exe, "usage", "--json").Output()
+	if err != nil {
+		return fallback
+	}
+	parsed, ok := ParseAntigravityUsageJSON(out, now)
+	if !ok {
+		return fallback
+	}
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		cp := parsed
+		h.cachedAgyUsage = &cp
+		h.agyCacheAt = now
+		return nil
+	})
+	return parsed
+}
+
+func (h *HarnessInspector) probeClaudePlan(ctx context.Context, home string) string {
+	now := h.now()
+	var cached string
+	var fresh bool
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if !h.probeCacheAt.IsZero() && now.Sub(h.probeCacheAt) < 60*time.Second && h.cachedClaudePln != "" {
+			cached = h.cachedClaudePln
+			fresh = true
+		}
+		return nil
+	})
+	if fresh {
+		return cached
+	}
+	exe, ok := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
+	if !ok {
+		return ""
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, exe, "auth", "status").Output()
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		LoggedIn         bool   `json:"loggedIn"`
+		SubscriptionType string `json:"subscriptionType"`
+		PlanTier         string `json:"planTier"`
+	}
+	if json.Unmarshal(out, &doc) != nil || !doc.LoggedIn {
+		return ""
+	}
+	plan := strings.TrimSpace(doc.SubscriptionType)
+	if plan == "" {
+		plan = strings.TrimSpace(doc.PlanTier)
+	}
+	if plan != "" {
+		_ = lockscope.WithMutexLock(&h.mu, func() error {
+			h.cachedClaudePln = plan
+			h.probeCacheAt = now
+			return nil
 		})
 	}
+	return plan
+}
 
-	_, openCodeInstalled := findExecutable("opencode", filepath.Join(home, ".opencode", "bin", "opencode"))
-	if openCodeSummary, ok := readOpenCodeLocalUsage(ctx, home, now, since, until, openCodeInstalled); ok {
-		out = append(out, openCodeSummary)
+func (h *HarnessInspector) probeOpenCodePlan(ctx context.Context, exe string) string {
+	now := h.now()
+	var cached string
+	var fresh bool
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if !h.probeCacheAt.IsZero() && now.Sub(h.probeCacheAt) < 60*time.Second && h.cachedOCPlan != "" {
+			cached = h.cachedOCPlan
+			fresh = true
+		}
+		return nil
+	})
+	if fresh {
+		return cached
 	}
-
-	return out, nil
+	if exe == "" {
+		return ""
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, exe, "auth", "list").Output()
+	if err != nil {
+		return ""
+	}
+	lower := strings.ToLower(string(out))
+	plan := ""
+	if strings.Contains(lower, "opencode") && strings.Contains(lower, "stored") {
+		plan = "Go"
+	}
+	if plan != "" {
+		_ = lockscope.WithMutexLock(&h.mu, func() error {
+			h.cachedOCPlan = plan
+			h.probeCacheAt = now
+			return nil
+		})
+	}
+	return plan
 }
 
 type timedFile struct {
@@ -468,6 +823,17 @@ func readClaudeLocalUsage(ctx context.Context, home string, now, since, until ti
 	win5h := queries.HarnessQuotaWindowView{ID: "5h", Label: "5h", WindowMinutes: 300}
 	winWeek := queries.HarnessQuotaWindowView{ID: "weekly", Label: "Weekly", WindowMinutes: 10080}
 
+	type claudeDedupeEntry struct {
+		ts         time.Time
+		hasTS      bool
+		inTok      int64
+		outTok     int64
+		cacheRead  int64
+		cacheWrite int64
+	}
+	deduped := make(map[string]*claudeDedupeEntry)
+	var anonEntries []claudeDedupeEntry
+
 	for _, p := range paths {
 		if ctx.Err() != nil {
 			break
@@ -485,7 +851,10 @@ func readClaudeLocalUsage(ctx context.Context, home string, now, since, until ti
 			}
 			var obj struct {
 				Timestamp string `json:"timestamp"`
+				RequestID string `json:"requestId"`
 				Message   struct {
+					ID    string `json:"id"`
+					Model string `json:"model"`
 					Usage *struct {
 						InputTokens              int64 `json:"input_tokens"`
 						OutputTokens             int64 `json:"output_tokens"`
@@ -497,32 +866,83 @@ func readClaudeLocalUsage(ctx context.Context, home string, now, since, until ti
 			if json.Unmarshal([]byte(line), &obj) != nil || obj.Message.Usage == nil {
 				continue
 			}
+			if strings.TrimSpace(obj.Message.Model) == "<synthetic>" {
+				continue
+			}
 			u := obj.Message.Usage
 			ts, tsErr := time.Parse(time.RFC3339Nano, obj.Timestamp)
-			if tsErr == nil {
-				if !ts.Before(fiveHoursAgo) && !ts.After(now.Add(time.Minute)) {
-					win5h.EventCount++
-					win5h.InputTokens += u.InputTokens
-					win5h.OutputTokens += u.OutputTokens
-					win5h.CacheTokens += u.CacheReadInputTokens + u.CacheCreationInputTokens
-				}
-				if !ts.Before(weekAgo) && !ts.After(now.Add(time.Minute)) {
-					winWeek.EventCount++
-					winWeek.InputTokens += u.InputTokens
-					winWeek.OutputTokens += u.OutputTokens
-					winWeek.CacheTokens += u.CacheReadInputTokens + u.CacheCreationInputTokens
-				}
-				if ts.Before(since) || ts.After(until) {
+			entry := claudeDedupeEntry{
+				ts:         ts,
+				hasTS:      tsErr == nil,
+				inTok:      u.InputTokens,
+				outTok:     u.OutputTokens,
+				cacheRead:  u.CacheReadInputTokens,
+				cacheWrite: u.CacheCreationInputTokens,
+			}
+
+			// Claude repeats usage across streamed assistant content blocks for the same
+			// message.id:requestId; count each turn once taking the max per token channel.
+			msgID := strings.TrimSpace(obj.Message.ID)
+			reqID := strings.TrimSpace(obj.RequestID)
+			if msgID != "" || reqID != "" {
+				key := msgID + ":" + reqID
+				if prev, exists := deduped[key]; exists {
+					if entry.inTok > prev.inTok {
+						prev.inTok = entry.inTok
+					}
+					if entry.outTok > prev.outTok {
+						prev.outTok = entry.outTok
+					}
+					if entry.cacheRead > prev.cacheRead {
+						prev.cacheRead = entry.cacheRead
+					}
+					if entry.cacheWrite > prev.cacheWrite {
+						prev.cacheWrite = entry.cacheWrite
+					}
+					if entry.hasTS && (!prev.hasTS || entry.ts.After(prev.ts)) {
+						prev.ts = entry.ts
+						prev.hasTS = true
+					}
 					continue
 				}
+				cp := entry
+				deduped[key] = &cp
+			} else {
+				anonEntries = append(anonEntries, entry)
 			}
-			summary.EventCount++
-			summary.InputTokens += u.InputTokens
-			summary.OutputTokens += u.OutputTokens
-			summary.CacheReadTokens += u.CacheReadInputTokens
-			summary.CacheWriteTokens += u.CacheCreationInputTokens
 		}
 		_ = f.Close()
+	}
+
+	applyEntry := func(e claudeDedupeEntry) {
+		if e.hasTS {
+			if !e.ts.Before(fiveHoursAgo) && !e.ts.After(now.Add(time.Minute)) {
+				win5h.EventCount++
+				win5h.InputTokens += e.inTok
+				win5h.OutputTokens += e.outTok
+				win5h.CacheTokens += e.cacheRead + e.cacheWrite
+			}
+			if !e.ts.Before(weekAgo) && !e.ts.After(now.Add(time.Minute)) {
+				winWeek.EventCount++
+				winWeek.InputTokens += e.inTok
+				winWeek.OutputTokens += e.outTok
+				winWeek.CacheTokens += e.cacheRead + e.cacheWrite
+			}
+			if e.ts.Before(since) || e.ts.After(until) {
+				return
+			}
+		}
+		summary.EventCount++
+		summary.InputTokens += e.inTok
+		summary.OutputTokens += e.outTok
+		summary.CacheReadTokens += e.cacheRead
+		summary.CacheWriteTokens += e.cacheWrite
+	}
+	for _, e := range deduped {
+		applyEntry(*e)
+	}
+	for _, e := range anonEntries {
+		applyEntry(e)
 	}
 	summary.Windows = []queries.HarnessQuotaWindowView{win5h, winWeek}
 	return summary, installed || summary.EventCount > 0 || winWeek.EventCount > 0
