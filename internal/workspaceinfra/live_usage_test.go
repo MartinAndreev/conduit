@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -160,5 +162,140 @@ func TestLiveUsageFetchersCacheAndInvalidate(t *testing.T) {
 	_, _ = inspector.fetchOpenCodeGoLiveUsage(ctx, t.TempDir(), now.Add(11*time.Second))
 	if claudeHits.Load() != 2 || ocHits.Load() != 2 {
 		t.Fatalf("expected 2 hits each after invalidation, got claude=%d oc=%d", claudeHits.Load(), ocHits.Load())
+	}
+}
+
+func TestOpenCodeCredentialServerGuardAndKeyFallback(t *testing.T) {
+	// Self-hosted server key must be rejected so private keys never leak to opencode.ai.
+	if _, _, ok := ParseOpenCodeCredentialValue([]byte(`{"type":"key","key":"secret-selfhosted","metadata":{"server":"https://internal.corp/console"}}`)); ok {
+		t.Fatalf("expected self-hosted OpenCode credential to be rejected")
+	}
+	// Official opencode.ai/console server key is accepted.
+	if k, _, ok := ParseOpenCodeCredentialValue([]byte(`{"type":"key","key":"ok-console","metadata":{"server":"https://opencode.ai/console/"}}`)); !ok || k != "ok-console" {
+		t.Fatalf("expected official console key to be accepted, got ok=%v key=%q", ok, k)
+	}
+
+	// Multi-key fallback: first key returns 401, second returns 403, third succeeds 200.
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.Header.Get("Authorization") {
+		case "Bearer stale-key":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "Bearer zen-only-key":
+			w.WriteHeader(http.StatusForbidden)
+		case "Bearer valid-go-key":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"usage":{"rolling":{"percent":2,"resetsAt":"2026-12-24T23:24:00Z"},"weekly":{"percent":5,"resetsAt":"2026-12-27T23:25:00Z"},"monthly":{"percent":12,"resetsAt":"2026-12-26T15:25:00Z"}}}`))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 24, 18, 25, 0, 0, time.UTC)
+	inspector := &HarnessInspector{
+		HomeDir:            func() (string, error) { return t.TempDir(), nil },
+		Now:                func() time.Time { return now },
+		HTTPClient:         srv.Client(),
+		OpenCodeGoUsageURL: srv.URL,
+		OpenCodeKeysLookup: func(context.Context) []openCodeGoCredential {
+			return []openCodeGoCredential{
+				{Key: "stale-key"},
+				{Key: "zen-only-key"},
+				{Key: "valid-go-key"},
+			}
+		},
+	}
+
+	summary, ok := inspector.fetchOpenCodeGoLiveUsage(context.Background(), t.TempDir(), now)
+	if !ok || summary.UsedPercent == nil || *summary.UsedPercent != 12 {
+		t.Fatalf("expected fallback to valid-go-key (12%%), got ok=%v summary=%+v", ok, summary)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("expected 3 HTTP attempts across candidate keys, got %d", calls.Load())
+	}
+}
+
+func TestAntigravityIgnoresEpochZeroResetTime(t *testing.T) {
+	now := time.Date(2026, 12, 24, 18, 25, 0, 0, time.UTC)
+	raw := []byte(`{
+		"status": "SUCCESS",
+		"command": {
+			"name": "usage",
+			"data": {
+				"groups": [
+					{
+						"name": "Claude and GPT Models",
+						"buckets": [
+							{ "id": "3p-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": "1970-01-01T00:00:00Z" }
+						]
+					}
+				]
+			}
+		}
+	}`)
+	summary, ok := ParseAntigravityUsageJSON(raw, now)
+	if !ok || len(summary.Windows) != 1 {
+		t.Fatalf("expected 1 bucket, got ok=%v windows=%+v", ok, summary.Windows)
+	}
+	if summary.Windows[0].ResetsAt != nil {
+		t.Fatalf("expected epoch-0 reset_time to be ignored (nil), got %v", summary.Windows[0].ResetsAt)
+	}
+}
+
+func TestReadClaudeLocalUsageDeduplicatesContentBlocksAndSkipsSynthetic(t *testing.T) {
+	tmpHome := t.TempDir()
+	projDir := filepath.Join(tmpHome, ".claude", "projects", "demo")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	now := time.Date(2026, 12, 24, 18, 25, 0, 0, time.UTC)
+	ts := now.Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	lines := `{"timestamp":"` + ts + `","requestId":"req_1","message":{"id":"msg_1","model":"claude-sonnet-4-6","usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":500,"cache_creation_input_tokens":20}}}` + "\n" +
+		`{"timestamp":"` + ts + `","requestId":"req_1","message":{"id":"msg_1","model":"claude-sonnet-4-6","usage":{"input_tokens":100,"output_tokens":180,"cache_read_input_tokens":500,"cache_creation_input_tokens":20}}}` + "\n" +
+		`{"timestamp":"` + ts + `","requestId":"req_2","message":{"id":"msg_2","model":"<synthetic>","usage":{"input_tokens":999,"output_tokens":999}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(projDir, "session.jsonl"), []byte(lines), 0o600); err != nil {
+		t.Fatalf("write jsonl: %v", err)
+	}
+
+	summary, ok := readClaudeLocalUsage(context.Background(), tmpHome, now, now.Add(-24*time.Hour), now.Add(time.Minute), true)
+	if !ok {
+		t.Fatalf("expected claude local usage to succeed")
+	}
+	if summary.EventCount != 1 {
+		t.Fatalf("expected 1 deduplicated event (excluding synthetic), got %d", summary.EventCount)
+	}
+	if summary.InputTokens != 100 || summary.OutputTokens != 180 {
+		t.Fatalf("expected max-deduped tokens (in=100, out=180), got in=%d out=%d", summary.InputTokens, summary.OutputTokens)
+	}
+}
+
+func TestParseCodexRateLimitsRPCResult(t *testing.T) {
+	now := time.Date(2026, 12, 24, 18, 25, 0, 0, time.UTC)
+	raw := []byte(`{
+		"rateLimits": {
+			"limitId": "codex",
+			"planType": "prolite",
+			"primary": { "usedPercent": 14, "windowDurationMins": 300, "resetsAt": 1798140000 },
+			"secondary": { "usedPercent": 40, "windowDurationMins": 10080, "resetsAt": 1798316400 },
+			"credits": { "hasCredits": true, "balance": "217.11" }
+		}
+	}`)
+	summary, ok := ParseCodexRateLimitsRPCResult(raw, now)
+	if !ok {
+		t.Fatalf("expected ParseCodexRateLimitsRPCResult to succeed")
+	}
+	if summary.PlanType != "prolite" {
+		t.Fatalf("expected planType prolite, got %q", summary.PlanType)
+	}
+	if summary.UsedPercent == nil || *summary.UsedPercent != 40 {
+		t.Fatalf("expected weekly headline percent 40, got %v", summary.UsedPercent)
+	}
+	if summary.CreditsBalance == nil || *summary.CreditsBalance != 217.11 {
+		t.Fatalf("expected credits 217.11, got %v", summary.CreditsBalance)
+	}
+	if len(summary.Windows) != 2 || summary.Windows[0].Label != "5h" || summary.Windows[1].Label != "Weekly" {
+		t.Fatalf("unexpected codex windows: %+v", summary.Windows)
 	}
 }

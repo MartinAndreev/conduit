@@ -27,11 +27,13 @@ type HarnessInspector struct {
 	Now     func() time.Time
 
 	// Optional test hooks for deterministic live-usage unit testing.
-	HTTPClient         *http.Client
-	ClaudeUsageURL     string
-	OpenCodeGoUsageURL string
-	ClaudeTokenLookup  func(ctx context.Context) (token, plan string, ok bool)
-	OpenCodeKeyLookup  func(ctx context.Context) (key, orgID string, ok bool)
+	HTTPClient           *http.Client
+	ClaudeUsageURL       string
+	OpenCodeGoUsageURL   string
+	ClaudeTokenLookup    func(ctx context.Context) (token, plan string, ok bool)
+	OpenCodeKeyLookup    func(ctx context.Context) (key, orgID string, ok bool)
+	OpenCodeKeysLookup   func(ctx context.Context) []openCodeGoCredential
+	CodexRateLimitsProbe func(ctx context.Context) ([]byte, bool)
 
 	mu               sync.Mutex
 	cachedAt         time.Time
@@ -41,6 +43,8 @@ type HarnessInspector struct {
 	cachedAgyUsage   *queries.HarnessQuotaSummaryView
 	claudeLiveAt     time.Time
 	cachedClaudeLive *queries.HarnessQuotaSummaryView
+	codexLiveAt      time.Time
+	cachedCodexLive  *queries.HarnessQuotaSummaryView
 	ocLiveAt         time.Time
 	cachedOCLive     *queries.HarnessQuotaSummaryView
 	cachedClaudePln  string
@@ -391,13 +395,36 @@ func (h *HarnessInspector) ReadLocalHarnessUsage(
 		}
 	}()
 
-	// 1: Codex (local session logs + live rate_limits & credits)
+	// 1: Codex (live app-server RPC merged with local session logs)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, codexInstalled := findExecutable("codex")
-		if codexSummary, ok := readCodexLocalUsage(ctx, home, now, since, until, codexInstalled); ok {
-			slots[1] = codexSummary
+		codexExe, codexInstalled := findExecutable("codex")
+		localSummary, localOK := readCodexLocalUsage(ctx, home, now, since, until, codexInstalled)
+		liveSummary, liveOK := h.fetchCodexLiveRateLimits(ctx, codexExe, now)
+		if liveOK {
+			merged := localSummary
+			merged.HarnessID = "codex"
+			merged.Installed = codexInstalled || liveSummary.Installed
+			merged.Source = liveSummary.Source
+			merged.UsedPercent = liveSummary.UsedPercent
+			merged.PrimaryResetsAt = liveSummary.PrimaryResetsAt
+			merged.UpdatedAt = liveSummary.UpdatedAt
+			if liveSummary.PlanType != "" {
+				merged.PlanType = liveSummary.PlanType
+			}
+			if liveSummary.CreditsBalance != nil {
+				merged.CreditsBalance = liveSummary.CreditsBalance
+			}
+			if len(liveSummary.Windows) > 0 {
+				merged.Windows = liveSummary.Windows
+			}
+			slots[1] = merged
+			present[1] = true
+			return
+		}
+		if localOK {
+			slots[1] = localSummary
 			present[1] = true
 		}
 	}()
@@ -527,7 +554,8 @@ func ParseAntigravityUsageJSON(raw []byte, now time.Time) (queries.HarnessQuotaS
 				UsedPercent:   &pctCopy,
 			}
 			if strings.TrimSpace(b.ResetTime) != "" {
-				if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(b.ResetTime)); err == nil {
+				if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(b.ResetTime)); err == nil && parsed.Unix() > 0 {
+					// Untouched buckets report Unix epoch 0; only set resets_at for active windows.
 					rt := parsed.UTC()
 					w.ResetsAt = &rt
 				}
@@ -795,6 +823,17 @@ func readClaudeLocalUsage(ctx context.Context, home string, now, since, until ti
 	win5h := queries.HarnessQuotaWindowView{ID: "5h", Label: "5h", WindowMinutes: 300}
 	winWeek := queries.HarnessQuotaWindowView{ID: "weekly", Label: "Weekly", WindowMinutes: 10080}
 
+	type claudeDedupeEntry struct {
+		ts         time.Time
+		hasTS      bool
+		inTok      int64
+		outTok     int64
+		cacheRead  int64
+		cacheWrite int64
+	}
+	deduped := make(map[string]*claudeDedupeEntry)
+	var anonEntries []claudeDedupeEntry
+
 	for _, p := range paths {
 		if ctx.Err() != nil {
 			break
@@ -812,7 +851,10 @@ func readClaudeLocalUsage(ctx context.Context, home string, now, since, until ti
 			}
 			var obj struct {
 				Timestamp string `json:"timestamp"`
+				RequestID string `json:"requestId"`
 				Message   struct {
+					ID    string `json:"id"`
+					Model string `json:"model"`
 					Usage *struct {
 						InputTokens              int64 `json:"input_tokens"`
 						OutputTokens             int64 `json:"output_tokens"`
@@ -824,32 +866,83 @@ func readClaudeLocalUsage(ctx context.Context, home string, now, since, until ti
 			if json.Unmarshal([]byte(line), &obj) != nil || obj.Message.Usage == nil {
 				continue
 			}
+			if strings.TrimSpace(obj.Message.Model) == "<synthetic>" {
+				continue
+			}
 			u := obj.Message.Usage
 			ts, tsErr := time.Parse(time.RFC3339Nano, obj.Timestamp)
-			if tsErr == nil {
-				if !ts.Before(fiveHoursAgo) && !ts.After(now.Add(time.Minute)) {
-					win5h.EventCount++
-					win5h.InputTokens += u.InputTokens
-					win5h.OutputTokens += u.OutputTokens
-					win5h.CacheTokens += u.CacheReadInputTokens + u.CacheCreationInputTokens
-				}
-				if !ts.Before(weekAgo) && !ts.After(now.Add(time.Minute)) {
-					winWeek.EventCount++
-					winWeek.InputTokens += u.InputTokens
-					winWeek.OutputTokens += u.OutputTokens
-					winWeek.CacheTokens += u.CacheReadInputTokens + u.CacheCreationInputTokens
-				}
-				if ts.Before(since) || ts.After(until) {
+			entry := claudeDedupeEntry{
+				ts:         ts,
+				hasTS:      tsErr == nil,
+				inTok:      u.InputTokens,
+				outTok:     u.OutputTokens,
+				cacheRead:  u.CacheReadInputTokens,
+				cacheWrite: u.CacheCreationInputTokens,
+			}
+
+			// Claude repeats usage across streamed assistant content blocks for the same
+			// message.id:requestId; count each turn once taking the max per token channel.
+			msgID := strings.TrimSpace(obj.Message.ID)
+			reqID := strings.TrimSpace(obj.RequestID)
+			if msgID != "" || reqID != "" {
+				key := msgID + ":" + reqID
+				if prev, exists := deduped[key]; exists {
+					if entry.inTok > prev.inTok {
+						prev.inTok = entry.inTok
+					}
+					if entry.outTok > prev.outTok {
+						prev.outTok = entry.outTok
+					}
+					if entry.cacheRead > prev.cacheRead {
+						prev.cacheRead = entry.cacheRead
+					}
+					if entry.cacheWrite > prev.cacheWrite {
+						prev.cacheWrite = entry.cacheWrite
+					}
+					if entry.hasTS && (!prev.hasTS || entry.ts.After(prev.ts)) {
+						prev.ts = entry.ts
+						prev.hasTS = true
+					}
 					continue
 				}
+				cp := entry
+				deduped[key] = &cp
+			} else {
+				anonEntries = append(anonEntries, entry)
 			}
-			summary.EventCount++
-			summary.InputTokens += u.InputTokens
-			summary.OutputTokens += u.OutputTokens
-			summary.CacheReadTokens += u.CacheReadInputTokens
-			summary.CacheWriteTokens += u.CacheCreationInputTokens
 		}
 		_ = f.Close()
+	}
+
+	applyEntry := func(e claudeDedupeEntry) {
+		if e.hasTS {
+			if !e.ts.Before(fiveHoursAgo) && !e.ts.After(now.Add(time.Minute)) {
+				win5h.EventCount++
+				win5h.InputTokens += e.inTok
+				win5h.OutputTokens += e.outTok
+				win5h.CacheTokens += e.cacheRead + e.cacheWrite
+			}
+			if !e.ts.Before(weekAgo) && !e.ts.After(now.Add(time.Minute)) {
+				winWeek.EventCount++
+				winWeek.InputTokens += e.inTok
+				winWeek.OutputTokens += e.outTok
+				winWeek.CacheTokens += e.cacheRead + e.cacheWrite
+			}
+			if e.ts.Before(since) || e.ts.After(until) {
+				return
+			}
+		}
+		summary.EventCount++
+		summary.InputTokens += e.inTok
+		summary.OutputTokens += e.outTok
+		summary.CacheReadTokens += e.cacheRead
+		summary.CacheWriteTokens += e.cacheWrite
+	}
+	for _, e := range deduped {
+		applyEntry(*e)
+	}
+	for _, e := range anonEntries {
+		applyEntry(e)
 	}
 	summary.Windows = []queries.HarnessQuotaWindowView{win5h, winWeek}
 	return summary, installed || summary.EventCount > 0 || winWeek.EventCount > 0

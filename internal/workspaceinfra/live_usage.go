@@ -1,6 +1,7 @@
 package workspaceinfra
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +51,8 @@ func (h *HarnessInspector) InvalidateUsageCache() {
 		h.agyCacheAt = time.Time{}
 		h.cachedClaudeLive = nil
 		h.claudeLiveAt = time.Time{}
+		h.cachedCodexLive = nil
+		h.codexLiveAt = time.Time{}
 		h.cachedOCLive = nil
 		h.ocLiveAt = time.Time{}
 		h.cachedClaudePln = ""
@@ -490,17 +494,27 @@ func (h *HarnessInspector) fetchClaudeLiveUsage(ctx context.Context, home string
 
 // ParseOpenCodeCredentialValue extracts a bearer token and optional org ID from
 // an OpenCode credential JSON entry (v2 SQLite credential.value or v1 auth.json).
+// Self-hosted server credentials (metadata.server != https://opencode.ai/console)
+// are rejected so private keys are never transmitted to opencode.ai.
 func ParseOpenCodeCredentialValue(raw []byte) (key, orgID string, ok bool) {
 	var obj struct {
-		Type   string `json:"type"`
-		Key    string `json:"key"`
-		Access string `json:"access"`
-		Token  string `json:"token"`
-		OrgID  string `json:"orgId"`
-		OrgID2 string `json:"org_id"`
+		Type     string `json:"type"`
+		Key      string `json:"key"`
+		Access   string `json:"access"`
+		Token    string `json:"token"`
+		OrgID    string `json:"orgId"`
+		OrgID2   string `json:"org_id"`
+		Metadata *struct {
+			Server string `json:"server"`
+		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return "", "", false
+	}
+	if obj.Metadata != nil && strings.TrimSpace(obj.Metadata.Server) != "" {
+		if !isOfficialOpenCodeConsoleServer(obj.Metadata.Server) {
+			return "", "", false
+		}
 	}
 	org := strings.TrimSpace(obj.OrgID)
 	if org == "" {
@@ -532,6 +546,15 @@ func ParseOpenCodeCredentialValue(raw []byte) (key, orgID string, ok bool) {
 	return "", "", false
 }
 
+func isOfficialOpenCodeConsoleServer(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "opencode.ai") {
+		return false
+	}
+	p := strings.TrimRight(u.Path, "/")
+	return p == "" || p == "/console"
+}
+
 func openCodeDataDir(home string) string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
 		return filepath.Join(xdg, "opencode")
@@ -539,12 +562,22 @@ func openCodeDataDir(home string) string {
 	return filepath.Join(home, ".local", "share", "opencode")
 }
 
-func (h *HarnessInspector) resolveOpenCodeGoCredential(ctx context.Context, home string) (openCodeGoCredential, bool) {
+func (h *HarnessInspector) resolveOpenCodeGoCredentials(ctx context.Context, home string) []openCodeGoCredential {
+	if h.OpenCodeKeysLookup != nil {
+		raw := h.OpenCodeKeysLookup(ctx)
+		out := make([]openCodeGoCredential, 0, len(raw))
+		for _, item := range raw {
+			if k := strings.TrimSpace(item.Key); k != "" {
+				out = append(out, openCodeGoCredential{Key: k, OrgID: strings.TrimSpace(item.OrgID)})
+			}
+		}
+		return out
+	}
 	if h.OpenCodeKeyLookup != nil {
 		if key, orgID, ok := h.OpenCodeKeyLookup(ctx); ok && strings.TrimSpace(key) != "" {
-			return openCodeGoCredential{Key: strings.TrimSpace(key), OrgID: strings.TrimSpace(orgID)}, true
+			return []openCodeGoCredential{{Key: strings.TrimSpace(key), OrgID: strings.TrimSpace(orgID)}}
 		}
-		return openCodeGoCredential{}, false
+		return nil
 	}
 
 	isolatedHome := h.HomeDir != nil
@@ -553,8 +586,27 @@ func (h *HarnessInspector) resolveOpenCodeGoCredential(ctx context.Context, home
 		dataDir = openCodeDataDir(home)
 	}
 
+	seen := make(map[string]bool)
+	var goDBCreds []openCodeGoCredential
+	var consoleDBCreds []openCodeGoCredential
+	var fallbackCreds []openCodeGoCredential
+
+	appendUnique := func(dst *[]openCodeGoCredential, cred openCodeGoCredential) {
+		cred.Key = strings.TrimSpace(cred.Key)
+		cred.OrgID = strings.TrimSpace(cred.OrgID)
+		if cred.Key == "" {
+			return
+		}
+		sig := cred.Key + "\x00" + cred.OrgID
+		if seen[sig] {
+			return
+		}
+		seen[sig] = true
+		*dst = append(*dst, cred)
+	}
+
 	// 1. OpenCode v2 SQLite credential table (opencode.db, opencode-*.db).
-	var consoleFallback *openCodeGoCredential
+	// Prefer active rows ordered most-recent first (matching OpenCode v2 / t3code).
 	if sqliteBin, err := exec.LookPath("sqlite3"); err == nil {
 		var dbPaths []string
 		if p := filepath.Join(dataDir, "opencode.db"); fileExists(p) {
@@ -565,32 +617,20 @@ func (h *HarnessInspector) resolveOpenCodeGoCredential(ctx context.Context, home
 			dbPaths = append(dbPaths, matches...)
 		}
 		for _, dbPath := range dbPaths {
-			qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			out, qerr := exec.CommandContext(qctx, sqliteBin, "-readonly", "-json", dbPath,
-				"SELECT integration_id, value FROM credential LIMIT 65;").Output()
-			cancel()
-			if qerr != nil || len(out) == 0 {
-				continue
-			}
-			var rows []struct {
-				IntegrationID string `json:"integration_id"`
-				Value         string `json:"value"`
-			}
-			if json.Unmarshal(out, &rows) != nil {
-				continue
-			}
+			rows := queryOpenCodeCredentialRows(ctx, sqliteBin, dbPath)
 			for _, row := range rows {
+				if row.Active != nil && *row.Active == 0 {
+					continue
+				}
 				id := strings.ToLower(strings.TrimSpace(row.IntegrationID))
 				key, orgID, ok := ParseOpenCodeCredentialValue([]byte(row.Value))
 				if !ok {
 					continue
 				}
 				if id == "opencode-go" {
-					return openCodeGoCredential{Key: key, OrgID: orgID}, true
-				}
-				if consoleFallback == nil && (id == "opencode" || id == "opencode-console" || orgID != "") {
-					cp := openCodeGoCredential{Key: key, OrgID: orgID}
-					consoleFallback = &cp
+					appendUnique(&goDBCreds, openCodeGoCredential{Key: key, OrgID: orgID})
+				} else if id == "opencode" || id == "opencode-console" || orgID != "" {
+					appendUnique(&consoleDBCreds, openCodeGoCredential{Key: key, OrgID: orgID})
 				}
 			}
 		}
@@ -600,7 +640,7 @@ func (h *HarnessInspector) resolveOpenCodeGoCredential(ctx context.Context, home
 	if !isolatedHome {
 		if rawEnv := strings.TrimSpace(os.Getenv("OPENCODE_AUTH_CONTENT")); rawEnv != "" {
 			if cred, ok := extractOpenCodeGoFromAuthJSON([]byte(rawEnv)); ok {
-				return cred, true
+				appendUnique(&fallbackCreds, cred)
 			}
 		}
 	}
@@ -608,22 +648,51 @@ func (h *HarnessInspector) resolveOpenCodeGoCredential(ctx context.Context, home
 	// 3. OpenCode v1 auth.json file.
 	if rawFile, err := os.ReadFile(filepath.Join(dataDir, "auth.json")); err == nil && len(rawFile) <= maxLiveUsageBodyBytes {
 		if cred, ok := extractOpenCodeGoFromAuthJSON(rawFile); ok {
-			return cred, true
+			appendUnique(&fallbackCreds, cred)
 		}
 	}
 
 	// 4. Explicit OPENCODE_API_KEY env var.
 	if !isolatedHome {
 		if envKey := strings.TrimSpace(os.Getenv("OPENCODE_API_KEY")); envKey != "" {
-			return openCodeGoCredential{Key: envKey}, true
+			appendUnique(&fallbackCreds, openCodeGoCredential{Key: envKey})
 		}
 	}
 
-	// 5. Fallback console login from v2 DB if found.
-	if consoleFallback != nil {
-		return *consoleFallback, true
+	out := make([]openCodeGoCredential, 0, len(goDBCreds)+len(consoleDBCreds)+len(fallbackCreds))
+	out = append(out, goDBCreds...)
+	out = append(out, consoleDBCreds...)
+	out = append(out, fallbackCreds...)
+	return out
+}
+
+type openCodeCredRow struct {
+	IntegrationID string `json:"integration_id"`
+	Value         string `json:"value"`
+	Active        *int   `json:"active"`
+}
+
+func queryOpenCodeCredentialRows(ctx context.Context, sqliteBin, dbPath string) []openCodeCredRow {
+	queriesToTry := []string{
+		"SELECT integration_id, value, active FROM credential WHERE integration_id IN ('opencode', 'opencode-go', 'opencode-console') ORDER BY (active IS NOT 0) DESC, active DESC, time_created DESC, id DESC LIMIT 65;",
+		"SELECT integration_id, value FROM credential LIMIT 65;",
 	}
-	return openCodeGoCredential{}, false
+	for _, sql := range queriesToTry {
+		qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		out, err := exec.CommandContext(qctx, sqliteBin, "-readonly", "-json", dbPath, sql).Output()
+		cancel()
+		if err != nil {
+			continue
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		var rows []openCodeCredRow
+		if json.Unmarshal(out, &rows) == nil {
+			return rows
+		}
+	}
+	return nil
 }
 
 func extractOpenCodeGoFromAuthJSON(raw []byte) (openCodeGoCredential, bool) {
@@ -776,44 +845,301 @@ func (h *HarnessInspector) fetchOpenCodeGoLiveUsage(ctx context.Context, home st
 		return *cached, true
 	}
 
-	cred, ok := h.resolveOpenCodeGoCredential(ctx, home)
-	if !ok {
+	creds := h.resolveOpenCodeGoCredentials(ctx, home)
+	if len(creds) == 0 {
 		return queries.HarnessQuotaSummaryView{}, false
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, h.openCodeGoUsageEndpoint(), nil)
-	if err != nil {
-		return queries.HarnessQuotaSummaryView{}, false
+	for _, cred := range creds {
+		reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, h.openCodeGoUsageEndpoint(), nil)
+		if err != nil {
+			cancel()
+			continue
+		}
+		req.Header.Set("Authorization", "Bearer "+cred.Key)
+		req.Header.Set("Accept", "application/json")
+		if cred.OrgID != "" {
+			req.Header.Set("x-opencode-org-id", cred.OrgID)
+		}
+
+		resp, err := h.httpClient().Do(req)
+		if err != nil {
+			cancel()
+			return queries.HarnessQuotaSummaryView{}, false
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxLiveUsageBodyBytes))
+		_ = resp.Body.Close()
+		cancel()
+
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			// Try next candidate credential (e.g. console key vs opencode-go key vs auth.json).
+			continue
+		}
+		if resp.StatusCode != http.StatusOK || readErr != nil {
+			return queries.HarnessQuotaSummaryView{}, false
+		}
+		parsed, ok := ParseOpenCodeGoUsageJSON(body, now)
+		if !ok {
+			return queries.HarnessQuotaSummaryView{}, false
+		}
+		_ = lockscope.WithMutexLock(&h.mu, func() error {
+			cp := parsed
+			h.cachedOCLive = &cp
+			h.ocLiveAt = now
+			return nil
+		})
+		return parsed, true
 	}
-	req.Header.Set("Authorization", "Bearer "+cred.Key)
-	req.Header.Set("Accept", "application/json")
-	if cred.OrgID != "" {
-		req.Header.Set("x-opencode-org-id", cred.OrgID)
+	return queries.HarnessQuotaSummaryView{}, false
+}
+
+// ParseCodexRateLimitsRPCResult parses the JSON-RPC `result` object from
+// `codex app-server`'s `account/rateLimits/read` method into a normalized
+// HarnessQuotaSummaryView with live percentages, reset times, plan type, and
+// credit balance.
+func ParseCodexRateLimitsRPCResult(raw []byte, now time.Time) (queries.HarnessQuotaSummaryView, bool) {
+	type codexWindow struct {
+		UsedPercent        *float64 `json:"usedPercent"`
+		UsedPercentSnake   *float64 `json:"used_percent"`
+		WindowDurationMins *int     `json:"windowDurationMins"`
+		WindowMinutesSnake *int     `json:"window_minutes"`
+		ResetsAt           *int64   `json:"resetsAt"`
+		ResetsAtSnake      *int64   `json:"resets_at"`
+	}
+	type codexSnapshot struct {
+		LimitID       string       `json:"limitId"`
+		LimitIDSnake  string       `json:"limit_id"`
+		PlanType      string       `json:"planType"`
+		PlanTypeSnake string       `json:"plan_type"`
+		Primary       *codexWindow `json:"primary"`
+		Secondary     *codexWindow `json:"secondary"`
+		Credits       *struct {
+			HasCredits *bool           `json:"hasCredits"`
+			Balance    json.RawMessage `json:"balance"`
+		} `json:"credits"`
+	}
+	var doc struct {
+		RateLimits          *codexSnapshot            `json:"rateLimits"`
+		RateLimitsByLimitID map[string]*codexSnapshot `json:"rateLimitsByLimitId"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return queries.HarnessQuotaSummaryView{}, false
 	}
 
-	resp, err := h.httpClient().Do(req)
-	if err != nil {
+	snap := doc.RateLimits
+	if doc.RateLimitsByLimitID != nil {
+		if preferred, ok := doc.RateLimitsByLimitID["codex"]; ok && preferred != nil {
+			snap = preferred
+		}
+	}
+	if snap == nil {
 		return queries.HarnessQuotaSummaryView{}, false
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	limitID := strings.TrimSpace(snap.LimitID)
+	if limitID == "" {
+		limitID = strings.TrimSpace(snap.LimitIDSnake)
+	}
+	if limitID != "" && limitID != "codex" {
 		return queries.HarnessQuotaSummaryView{}, false
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLiveUsageBodyBytes))
-	if err != nil {
+
+	plan := strings.TrimSpace(snap.PlanType)
+	if plan == "" {
+		plan = strings.TrimSpace(snap.PlanTypeSnake)
+	}
+	isMonthlyPlan := strings.EqualFold(plan, "free") || strings.EqualFold(plan, "go")
+
+	ts := now.UTC()
+	summary := queries.HarnessQuotaSummaryView{
+		HarnessID: "codex",
+		Installed: true,
+		Source:    "codex_app_server",
+		PlanType:  plan,
+		UpdatedAt: &ts,
+	}
+
+	extractWindow := func(w *codexWindow, fallbackMins int) (queries.HarnessQuotaWindowView, bool) {
+		if w == nil {
+			return queries.HarnessQuotaWindowView{}, false
+		}
+		var pctPtr *float64
+		if w.UsedPercent != nil {
+			pctPtr = w.UsedPercent
+		} else if w.UsedPercentSnake != nil {
+			pctPtr = w.UsedPercentSnake
+		}
+		if pctPtr == nil {
+			return queries.HarnessQuotaWindowView{}, false
+		}
+		mins := fallbackMins
+		if w.WindowDurationMins != nil && *w.WindowDurationMins > 0 {
+			mins = *w.WindowDurationMins
+		} else if w.WindowMinutesSnake != nil && *w.WindowMinutesSnake > 0 {
+			mins = *w.WindowMinutesSnake
+		}
+		id, label := windowLabelForMinutes(mins)
+		p := clampPercent(*pctPtr)
+		out := queries.HarnessQuotaWindowView{
+			ID:            id,
+			Label:         label,
+			WindowMinutes: mins,
+			UsedPercent:   &p,
+		}
+		var resetSec int64
+		if w.ResetsAt != nil && *w.ResetsAt > 0 {
+			resetSec = *w.ResetsAt
+		} else if w.ResetsAtSnake != nil && *w.ResetsAtSnake > 0 {
+			resetSec = *w.ResetsAtSnake
+		}
+		if resetSec > 0 {
+			rt := time.Unix(resetSec, 0).UTC()
+			out.ResetsAt = &rt
+		}
+		return out, true
+	}
+
+	primaryFallback := 300
+	if isMonthlyPlan {
+		primaryFallback = 43200
+	}
+	var windows []queries.HarnessQuotaWindowView
+	if w, ok := extractWindow(snap.Primary, primaryFallback); ok {
+		windows = append(windows, w)
+		summary.UsedPercent = w.UsedPercent
+		summary.PrimaryResetsAt = w.ResetsAt
+	}
+	if w, ok := extractWindow(snap.Secondary, 10080); ok {
+		windows = append(windows, w)
+		// Prefer Weekly as the headline metric when present (matches Orca/Codex UI).
+		summary.UsedPercent = w.UsedPercent
+		summary.PrimaryResetsAt = w.ResetsAt
+	}
+
+	if snap.Credits != nil && len(snap.Credits.Balance) > 0 {
+		s := strings.Trim(strings.TrimSpace(string(snap.Credits.Balance)), `"`)
+		if s != "" && s != "null" {
+			if bal, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(bal) && !math.IsInf(bal, 0) {
+				b := bal
+				summary.CreditsBalance = &b
+			}
+		}
+	}
+
+	if len(windows) == 0 && summary.CreditsBalance == nil {
 		return queries.HarnessQuotaSummaryView{}, false
 	}
-	parsed, ok := ParseOpenCodeGoUsageJSON(body, now)
+	summary.Windows = windows
+	return summary, true
+}
+
+func (h *HarnessInspector) fetchCodexLiveRateLimits(ctx context.Context, codexExe string, now time.Time) (queries.HarnessQuotaSummaryView, bool) {
+	var cached *queries.HarnessQuotaSummaryView
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		if h.cachedCodexLive != nil && now.Sub(h.codexLiveAt) < liveUsageCacheTTL {
+			cp := *h.cachedCodexLive
+			cached = &cp
+		}
+		return nil
+	})
+	if cached != nil {
+		return *cached, true
+	}
+
+	var rawResult []byte
+	if h.CodexRateLimitsProbe != nil {
+		res, ok := h.CodexRateLimitsProbe(ctx)
+		if !ok || len(res) == 0 {
+			return queries.HarnessQuotaSummaryView{}, false
+		}
+		rawResult = res
+	} else {
+		// Keep tests with overridden HomeDir hermetic; only spawn host codex app-server
+		// for the real user environment.
+		if h.HomeDir != nil || codexExe == "" {
+			return queries.HarnessQuotaSummaryView{}, false
+		}
+		res, ok := probeCodexAppServerRateLimits(ctx, codexExe)
+		if !ok || len(res) == 0 {
+			return queries.HarnessQuotaSummaryView{}, false
+		}
+		rawResult = res
+	}
+
+	parsed, ok := ParseCodexRateLimitsRPCResult(rawResult, now)
 	if !ok {
 		return queries.HarnessQuotaSummaryView{}, false
 	}
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		cp := parsed
-		h.cachedOCLive = &cp
-		h.ocLiveAt = now
+		h.cachedCodexLive = &cp
+		h.codexLiveAt = now
 		return nil
 	})
 	return parsed, true
+}
+
+func probeCodexAppServerRateLimits(ctx context.Context, codexExe string) ([]byte, bool) {
+	runCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, codexExe, "app-server")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, false
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, false
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, false
+	}
+	defer func() {
+		_ = stdin.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	}()
+
+	// 1. Send initialize request.
+	if _, err := io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"conduit","version":"codex-app-server/1"},"capabilities":{"experimentalApi":true}}}`+"\n"); err != nil {
+		return nil, false
+	}
+
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	sentRead := false
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var env struct {
+			ID     *int            `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &env) != nil || env.ID == nil {
+			continue
+		}
+		if *env.ID == 1 && !sentRead {
+			if len(env.Error) > 0 && string(env.Error) != "null" {
+				return nil, false
+			}
+			sentRead = true
+			if _, err := io.WriteString(stdin, `{"jsonrpc":"2.0","method":"initialized"}`+"\n"+`{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read","params":{}}`+"\n"); err != nil {
+				return nil, false
+			}
+			continue
+		}
+		if *env.ID == 2 {
+			if len(env.Error) > 0 && string(env.Error) != "null" {
+				return nil, false
+			}
+			return env.Result, len(env.Result) > 0
+		}
+	}
+	return nil, false
 }
