@@ -68,6 +68,7 @@ type updateRemoteConfigCommand struct {
 	Transport             *string  `json:"transport" validate:"omitempty,oneof=tailscale0 tsnet loopback_test"`
 	Port                  *int     `json:"port" validate:"omitempty,min=0,max=65535"`
 	Hostname              *string  `json:"hostname" validate:"omitempty,max=128"`
+	EnableHTTPS           *bool    `json:"enable_https"`
 	RequireDeviceToken    *bool    `json:"require_device_token"`
 	AllowedTailscaleUsers []string `json:"allowed_tailscale_users"`
 }
@@ -93,6 +94,7 @@ func (c remoteCommandController) updateConfig(w http.ResponseWriter, r *http.Req
 		Transport:             modePtr,
 		Port:                  cmd.Port,
 		Hostname:              cmd.Hostname,
+		EnableHTTPS:           cmd.EnableHTTPS,
 		RequireDeviceToken:    cmd.RequireDeviceToken,
 		AllowedTailscaleUsers: cmd.AllowedTailscaleUsers,
 		HasAllowedUsers:       cmd.AllowedTailscaleUsers != nil,

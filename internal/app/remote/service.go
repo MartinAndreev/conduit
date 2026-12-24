@@ -44,6 +44,7 @@ type Config struct {
 	APIHandler      http.Handler
 	SPAHandler      http.Handler
 	Probe           TailscaleProbe
+	Serve           TailscaleServeController
 	PublishLive     func(kind string, payload any)
 	Now             func() time.Time
 }
@@ -58,6 +59,7 @@ type Service struct {
 	apiHandler     http.Handler
 	spaHandler     http.Handler
 	probe          TailscaleProbe
+	serve          TailscaleServeController
 	publishLive    func(kind string, payload any)
 	now            func() time.Time
 
@@ -67,9 +69,13 @@ type Service struct {
 	listenAddr    string
 	accessHost    string
 	accessURL     string
+	httpsURL      string
+	httpsWarning  string
 	warning       string
 	listener      net.Listener
 	server        *http.Server
+	loopbackLn    net.Listener
+	loopbackSrv   *http.Server
 	sessionCtx    context.Context
 	sessionCancel context.CancelFunc
 	sessions      []storedSession
@@ -85,6 +91,10 @@ func NewService(cfg Config) *Service {
 	probe := cfg.Probe
 	if probe == nil {
 		probe = OSTailscaleProbe{}
+	}
+	serve := cfg.Serve
+	if serve == nil {
+		serve = OSTailscaleServeController{}
 	}
 	name := strings.TrimSpace(cfg.MachineName)
 	if name == "" {
@@ -102,6 +112,7 @@ func NewService(cfg Config) *Service {
 		apiHandler:     cfg.APIHandler,
 		spaHandler:     cfg.SPAHandler,
 		probe:          probe,
+		serve:          serve,
 		publishLive:    cfg.PublishLive,
 		now:            nowFn,
 		cfg:            domain.DefaultConfig(),
@@ -130,6 +141,8 @@ func (s *Service) Status(ctx context.Context) domain.Status {
 		st.Running = s.running
 		st.ListenAddr = s.listenAddr
 		st.AccessURL = s.accessURL
+		st.HTTPSURL = s.httpsURL
+		st.HTTPSWarning = s.httpsWarning
 		st.Warning = s.warning
 		st.Tailscale = tsInfo
 		st.ActiveSessions = s.activeSessionsLocked()
@@ -157,6 +170,7 @@ type UpdateConfigRequest struct {
 	Transport             *domain.TransportMode `json:"transport,omitempty"`
 	Port                  *int                  `json:"port,omitempty"`
 	Hostname              *string               `json:"hostname,omitempty"`
+	EnableHTTPS           *bool                 `json:"enable_https,omitempty"`
 	RequireDeviceToken    *bool                 `json:"require_device_token,omitempty"`
 	AllowedTailscaleUsers []string              `json:"allowed_tailscale_users,omitempty"`
 	HasAllowedUsers       bool                  `json:"-"`
@@ -179,6 +193,9 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 		}
 		if req.Hostname != nil {
 			next.Hostname = strings.TrimSpace(*req.Hostname)
+		}
+		if req.EnableHTTPS != nil {
+			next.EnableHTTPS = *req.EnableHTTPS
 		}
 		if req.RequireDeviceToken != nil {
 			next.RequireDeviceToken = *req.RequireDeviceToken
@@ -215,7 +232,7 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 
 	// Restart listener cleanly with the validated Tailscale/test bind address.
 	_ = s.stopListener(ctx, false)
-	if err := s.startListener(next, dec); err != nil {
+	if err := s.startListener(ctx, next, dec, tsInfo); err != nil {
 		return s.Status(ctx), err
 	}
 	s.persistConfig(next)
@@ -328,7 +345,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	return s.stopListener(ctx, true)
 }
 
-func (s *Service) startListener(cfg domain.Config, dec domain.BindDecision) error {
+func (s *Service) startListener(ctx context.Context, cfg domain.Config, dec domain.BindDecision, tsInfo domain.TailscaleInfo) error {
 	bindAddr := net.JoinHostPort(dec.BindHost, strconv.Itoa(dec.Port))
 	ln, err := net.Listen("tcp", bindAddr)
 	if err != nil {
@@ -336,16 +353,56 @@ func (s *Service) startListener(cfg domain.Config, dec domain.BindDecision) erro
 	}
 	actualAddr := ln.Addr().String()
 	_, actualPort, _ := net.SplitHostPort(actualAddr)
-	scheme := "http"
-	accessURL := fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(dec.AccessHost, actualPort))
+	accessURL := fmt.Sprintf("http://%s", net.JoinHostPort(dec.AccessHost, actualPort))
 
 	sessCtx, sessCancel := context.WithCancel(context.Background())
+	handler := s.remoteHandler()
 	srv := &http.Server{
-		Handler:           s.remoteHandler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		BaseContext: func(net.Listener) context.Context {
 			return sessCtx
 		},
+	}
+
+	var (
+		lbLn         net.Listener
+		lbSrv        *http.Server
+		httpsURL     string
+		httpsWarning string
+	)
+	if cfg.EnableHTTPS && cfg.Transport != domain.TransportLoopbackTest {
+		if tsInfo.DNSName == "" {
+			httpsWarning = "Tailscale MagicDNS hostname is unavailable; enable MagicDNS & HTTPS Certificates in Tailscale Admin Console."
+		} else {
+			var lbErr error
+			lbLn, lbErr = net.Listen("tcp", "127.0.0.1:0")
+			if lbErr != nil {
+				httpsWarning = fmt.Sprintf("failed to bind local Tailscale Serve upstream: %v", lbErr)
+			} else {
+				lbSrv = &http.Server{
+					Handler:           handler,
+					ReadHeaderTimeout: 5 * time.Second,
+					BaseContext: func(net.Listener) context.Context {
+						return sessCtx
+					},
+				}
+				go func() {
+					_ = lbSrv.Serve(lbLn)
+				}()
+				upstream := "http://" + lbLn.Addr().String()
+				if serveErr := s.serve.EnableHTTPS(ctx, upstream); serveErr != nil {
+					_ = lbSrv.Close()
+					_ = lbLn.Close()
+					lbSrv = nil
+					lbLn = nil
+					httpsWarning = serveErr.Error()
+				} else {
+					httpsURL = "https://" + strings.TrimSuffix(tsInfo.DNSName, ".")
+					accessURL = httpsURL
+				}
+			}
+		}
 	}
 
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
@@ -354,9 +411,13 @@ func (s *Service) startListener(cfg domain.Config, dec domain.BindDecision) erro
 		s.listenAddr = actualAddr
 		s.accessHost = dec.AccessHost
 		s.accessURL = accessURL
+		s.httpsURL = httpsURL
+		s.httpsWarning = httpsWarning
 		s.warning = ""
 		s.listener = ln
 		s.server = srv
+		s.loopbackLn = lbLn
+		s.loopbackSrv = lbSrv
 		s.sessionCtx = sessCtx
 		s.sessionCancel = sessCancel
 		return nil
@@ -372,19 +433,29 @@ func (s *Service) stopListener(ctx context.Context, revokeSessions bool) error {
 	var (
 		srv        *http.Server
 		ln         net.Listener
+		lbSrv      *http.Server
+		lbLn       net.Listener
+		hadHTTPS   bool
 		cancelSess context.CancelFunc
 	)
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		srv = s.server
 		ln = s.listener
+		lbSrv = s.loopbackSrv
+		lbLn = s.loopbackLn
+		hadHTTPS = s.httpsURL != ""
 		cancelSess = s.sessionCancel
 		s.server = nil
 		s.listener = nil
+		s.loopbackSrv = nil
+		s.loopbackLn = nil
 		s.sessionCancel = nil
 		s.sessionCtx = nil
 		s.running = false
 		s.listenAddr = ""
 		s.accessURL = ""
+		s.httpsURL = ""
+		s.httpsWarning = ""
 		if revokeSessions {
 			for i := range s.sessions {
 				s.sessions[i].session.Revoked = true
@@ -396,9 +467,19 @@ func (s *Service) stopListener(ctx context.Context, revokeSessions bool) error {
 	if cancelSess != nil {
 		cancelSess()
 	}
+	if hadHTTPS && s.serve != nil {
+		_ = s.serve.DisableHTTPS(ctx)
+	}
+	shCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if lbSrv != nil {
+		_ = lbSrv.Shutdown(shCtx)
+		_ = lbSrv.Close()
+	}
+	if lbLn != nil {
+		_ = lbLn.Close()
+	}
 	if srv != nil {
-		shCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
 		_ = srv.Shutdown(shCtx)
 		_ = srv.Close()
 	}
@@ -549,13 +630,14 @@ func (s *Service) handleRemotePair(w http.ResponseWriter, r *http.Request) {
 		writeRemoteError(w, http.StatusUnauthorized, "remote_unauthorized", err.Error())
 		return
 	}
+	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     remoteSessionCookieName,
 		Value:    strings.TrimSpace(body.Token),
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil,
+		Secure:   isHTTPS,
 		MaxAge:   7 * 24 * 3600,
 	})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

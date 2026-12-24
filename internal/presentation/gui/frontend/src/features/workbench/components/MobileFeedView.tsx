@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Bot,
   ChevronRight,
   Compass,
+  Download,
   FlaskConical,
   GitBranch,
   Loader2,
@@ -107,6 +108,11 @@ function renderBotGlyph(bot: EffectiveBotProfile) {
   }
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
 /**
  * Orca-inspired Mobile Feed (Home) screen for phones (<640px / Tailscale PWA).
  * Surfaces bots, active working threads, pending approvals, recent threads, and
@@ -132,6 +138,31 @@ export function MobileFeedView({
   onOpenBotsDirectory,
 }: MobileFeedViewProps) {
   const [query, setQuery] = useState('');
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  };
 
   const enabledBots = useMemo(() => bots.filter((b) => b.enabled), [bots]);
   const pendingApprovals = useMemo(
@@ -216,15 +247,28 @@ export function MobileFeedView({
       {/* Top Feed Header */}
       <header className="flex h-12 shrink-0 items-center justify-between px-4 pt-1">
         <h1 className="text-xl font-bold tracking-tight text-foreground">Feed</h1>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Open settings"
-          onClick={onOpenSettings}
-          className="h-9 w-9 text-muted-foreground hover:text-foreground"
-        >
-          <Settings className="h-5 w-5" />
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {installPrompt && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void handleInstallApp()}
+              className="h-8 gap-1.5 rounded-full px-3 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Install App</span>
+            </Button>
+          )}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Open settings"
+            onClick={onOpenSettings}
+            className="h-9 w-9 text-muted-foreground hover:text-foreground"
+          >
+            <Settings className="h-5 w-5" />
+          </Button>
+        </div>
       </header>
 
       {/* Main Scrollable Feed Content */}

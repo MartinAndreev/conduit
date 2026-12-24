@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -125,4 +126,44 @@ func (OSTailscaleProbe) Probe(ctx context.Context) domain.TailscaleInfo {
 		}
 	}
 	return info
+}
+
+// TailscaleServeController manages tailnet-only HTTPS termination via
+// `tailscale serve` so Android Chrome / iOS Safari can install Conduit as a
+// standalone full-screen PWA ("Install app") with a valid Tailscale TLS cert.
+type TailscaleServeController interface {
+	EnableHTTPS(ctx context.Context, upstreamURL string) error
+	DisableHTTPS(ctx context.Context) error
+}
+
+// OSTailscaleServeController invokes the local Tailscale CLI (`tailscale serve`).
+type OSTailscaleServeController struct{}
+
+func (OSTailscaleServeController) EnableHTTPS(ctx context.Context, upstreamURL string) error {
+	bin := findTailscaleBinary()
+	if bin == "" {
+		return fmt.Errorf("tailscale CLI not found; install Tailscale to enable HTTPS serve")
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cmdCtx, bin, "serve", "--bg", "--yes", "--https=443", upstreamURL).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("tailscale serve HTTPS failed: %s", msg)
+	}
+	return nil
+}
+
+func (OSTailscaleServeController) DisableHTTPS(ctx context.Context) error {
+	bin := findTailscaleBinary()
+	if bin == "" {
+		return nil
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(cmdCtx, bin, "serve", "--yes", "--https=443", "off").Run()
+	return nil
 }

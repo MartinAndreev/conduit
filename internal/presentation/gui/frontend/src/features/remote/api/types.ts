@@ -5,6 +5,7 @@ export interface RemoteConfigDTO {
   transport: RemoteTransportMode;
   port: number;
   hostname?: string;
+  enable_https?: boolean;
   require_device_token: boolean;
   allowed_tailscale_users?: string[];
 }
@@ -44,6 +45,8 @@ export interface RemoteStatusDTO {
   running: boolean;
   listen_addr?: string;
   access_url?: string;
+  https_url?: string;
+  https_warning?: string;
   tailscale: TailscaleInfoDTO;
   active_sessions: RemoteDeviceSessionDTO[];
   warning?: string;
@@ -61,6 +64,7 @@ export interface UpdateRemoteConfigInput {
   transport?: RemoteTransportMode;
   port?: number;
   hostname?: string;
+  enable_https?: boolean;
   require_device_token?: boolean;
   allowed_tailscale_users?: string[];
 }

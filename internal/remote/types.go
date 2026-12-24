@@ -45,6 +45,7 @@ type Config struct {
 	Transport             TransportMode `json:"transport"`
 	Port                  int           `json:"port"`
 	Hostname              string        `json:"hostname,omitempty"`
+	EnableHTTPS           bool          `json:"enable_https,omitempty"`
 	RequireDeviceToken    bool          `json:"require_device_token"`
 	AllowedTailscaleUsers []string      `json:"allowed_tailscale_users,omitempty"`
 }
@@ -107,6 +108,8 @@ type Status struct {
 	Running        bool                `json:"running"`
 	ListenAddr     string              `json:"listen_addr,omitempty"`
 	AccessURL      string              `json:"access_url,omitempty"`
+	HTTPSURL       string              `json:"https_url,omitempty"`
+	HTTPSWarning   string              `json:"https_warning,omitempty"`
 	Tailscale      TailscaleInfo       `json:"tailscale"`
 	ActiveSessions []DeviceSession     `json:"active_sessions"`
 	Warning        string              `json:"warning,omitempty"`

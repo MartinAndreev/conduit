@@ -9,6 +9,7 @@ import {
   KeyRound,
   Laptop,
   Loader2,
+  Lock,
   LogOut,
   QrCode,
   RefreshCw,
@@ -41,7 +42,7 @@ interface RemoteUIState {
   issued: IssuedRemoteTokenDTO | null;
   copiedField: 'token' | 'url' | 'brew' | null;
   showAccessQR: boolean;
-  qrHostMode: 'ip' | 'dns';
+  qrHostMode: 'auto' | 'ip' | 'dns';
   setupGuideOverride: boolean | null;
   error: string | null;
 }
@@ -77,7 +78,7 @@ export function RemoteAccessPanel({
     issued: initialIssuedToken,
     copiedField: null,
     showAccessQR: false,
-    qrHostMode: 'ip',
+    qrHostMode: 'auto',
     setupGuideOverride: null,
     error: null,
   });
@@ -106,10 +107,30 @@ export function RemoteAccessPanel({
         enabled,
         transport: status.config.transport,
         port,
+        enable_https: status.config.enable_https,
       });
       if (!enabled) {
         dispatch({ type: 'set_issued', issued: null });
       }
+    } catch (err) {
+      dispatch({
+        type: 'patch',
+        patch: { error: err instanceof Error ? err.message : String(err) },
+      });
+    }
+  };
+
+  const handleToggleHTTPS = async (enableHTTPS: boolean) => {
+    dispatch({ type: 'patch', patch: { error: null } });
+    if (!isLive) return;
+    try {
+      const port = Number.parseInt(ui.portDraft, 10) || status.config.port || 47821;
+      await mutations.updateConfig.mutateAsync({
+        enabled: status.config.enabled,
+        transport: status.config.transport,
+        port,
+        enable_https: enableHTTPS,
+      });
     } catch (err) {
       dispatch({
         type: 'patch',
@@ -165,16 +186,17 @@ export function RemoteAccessPanel({
     (status.active_sessions.length > 0 ? 1 : 0);
 
   // Build both direct Tailscale IP URL (immune to Android Chrome Secure DNS NXDOMAIN)
-  // and MagicDNS URL when available.
+  // and MagicDNS / Tailscale Serve HTTPS URL (required for full-screen PWA "Install app").
   const portMatch = status.access_url?.match(/:(\d+)(?:\/|$)/);
   const activePort = portMatch ? portMatch[1] : String(status.config.port || 47821);
-  const scheme = status.access_url?.startsWith('https://') ? 'https' : 'http';
-  const ipBaseUrl = status.tailscale.ipv4 ? `${scheme}://${status.tailscale.ipv4}:${activePort}` : null;
-  const dnsBaseUrl = status.tailscale.dns_name
-    ? `${scheme}://${status.tailscale.dns_name}:${activePort}`
-    : null;
+  const ipBaseUrl = status.tailscale.ipv4 ? `http://${status.tailscale.ipv4}:${activePort}` : null;
+  const dnsBaseUrl =
+    status.https_url ||
+    (status.tailscale.dns_name ? `http://${status.tailscale.dns_name}:${activePort}` : null);
+  const effectiveHostMode: 'ip' | 'dns' =
+    ui.qrHostMode === 'auto' ? (status.https_url ? 'dns' : 'ip') : ui.qrHostMode;
   const preferredAccessUrl =
-    (ui.qrHostMode === 'ip' ? ipBaseUrl : dnsBaseUrl) || status.access_url || ipBaseUrl || '';
+    (effectiveHostMode === 'ip' ? ipBaseUrl : dnsBaseUrl) || status.access_url || ipBaseUrl || '';
   const hasBothHostModes = Boolean(ipBaseUrl && dnsBaseUrl);
   const issuedQrValue = ui.issued
     ? ui.issued.pairing_url
@@ -221,6 +243,18 @@ export function RemoteAccessPanel({
           <div className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{ui.error || status.warning}</span>
+          </div>
+        )}
+
+        {status.https_warning && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div className="space-y-1 min-w-0">
+              <div className="font-medium">Tailscale HTTPS Serve needs one-time setup</div>
+              <p className="text-[11px] leading-relaxed text-amber-100/90 break-words">
+                {status.https_warning}
+              </p>
+            </div>
           </div>
         )}
 
@@ -439,6 +473,32 @@ export function RemoteAccessPanel({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <Lock className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <span className="text-xs font-medium text-foreground">
+                  HTTPS via Tailscale Serve (Install as Mobile App)
+                </span>
+                {status.https_url && (
+                  <Badge variant="success" className="text-[10px]">
+                    HTTPS Active
+                  </Badge>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Terminates valid Tailscale TLS on port 443 so Android Chrome & iOS Safari can install
+                Conduit as a full-screen standalone app (requires HTTPS Certificates enabled in Tailscale DNS).
+              </p>
+            </div>
+            <Switch
+              checked={Boolean(status.config.enable_https)}
+              disabled={mutations.updateConfig.isPending || !status.tailscale.available}
+              onCheckedChange={(v) => void handleToggleHTTPS(v)}
+              aria-label="Enable HTTPS via Tailscale Serve"
+            />
+          </div>
+
           {status.running && status.access_url && (
             <div className="px-4 py-3 bg-emerald-500/5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -486,23 +546,23 @@ export function RemoteAccessPanel({
                           type="button"
                           onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'ip' } })}
                           className={
-                            ui.qrHostMode === 'ip'
+                            effectiveHostMode === 'ip'
                               ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
                               : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
                           }
                         >
-                          Tailscale IP (Android-safe)
+                          Tailscale IP (HTTP)
                         </button>
                         <button
                           type="button"
                           onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'dns' } })}
                           className={
-                            ui.qrHostMode === 'dns'
+                            effectiveHostMode === 'dns'
                               ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
                               : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
                           }
                         >
-                          MagicDNS
+                          {status.https_url ? 'HTTPS (Install App)' : 'MagicDNS'}
                         </button>
                       </div>
                     )}
@@ -575,7 +635,7 @@ export function RemoteAccessPanel({
                           type="button"
                           onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'ip' } })}
                           className={
-                            ui.qrHostMode === 'ip'
+                            effectiveHostMode === 'ip'
                               ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
                               : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
                           }
@@ -586,12 +646,12 @@ export function RemoteAccessPanel({
                           type="button"
                           onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'dns' } })}
                           className={
-                            ui.qrHostMode === 'dns'
+                            effectiveHostMode === 'dns'
                               ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
                               : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
                           }
                         >
-                          MagicDNS
+                          {status.https_url ? 'HTTPS (Install App)' : 'MagicDNS'}
                         </button>
                       </div>
                     )}
