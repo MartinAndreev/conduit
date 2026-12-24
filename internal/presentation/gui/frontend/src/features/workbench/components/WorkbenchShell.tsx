@@ -320,8 +320,47 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     layoutDispatch({ type: 'open_editor_if_single' });
   };
 
+  const isMacDesktop =
+    typeof window !== 'undefined' &&
+    Boolean(window.go?.main?.App) &&
+    /Mac/i.test(navigator.platform || navigator.userAgent);
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      {isMacDesktop && (
+        <div
+          style={{ ['--wails-draggable' as string]: 'drag' }}
+          className="flex h-9 shrink-0 items-center justify-between border-b border-border/80 bg-panel/95 pl-[78px] pr-3 select-none"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[11.5px] font-semibold tracking-tight text-foreground/90">
+              Conduit
+            </span>
+            {railSection === 'workspace' && (
+              <div style={{ ['--wails-draggable' as string]: 'no-drag' }}>
+                <Button
+                  size="icon-sm"
+                  variant={sidebarOpen ? 'secondary' : 'ghost'}
+                  onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
+                  aria-label="Toggle sidebar"
+                  title="Toggle sidebar"
+                >
+                  <PanelLeft className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-muted-foreground truncate">
+            {activeProject?.name && activeThread?.title
+              ? `${activeProject.name} / ${activeThread.title}`
+              : activeBot?.name
+                ? `${activeBot.name} (${activeBot.handle})`
+                : isGlobalGroupChat && activeThread?.title
+                  ? activeThread.title
+                  : ''}
+          </div>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Zone 1: Thin Activity Rail (~44px) */}
       <ActivityRail
@@ -464,15 +503,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             {/* Compact Top Workbench Bar */}
             <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/75 px-2.5 select-none">
               <div className="flex items-center gap-1.5 min-w-0">
-                <Button
-                  size="icon-sm"
-                  variant={sidebarOpen ? 'secondary' : 'ghost'}
-                  onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
-                  aria-label="Toggle sidebar"
-                  title="Toggle sidebar"
-                >
-                  <PanelLeft className="h-3.5 w-3.5" />
-                </Button>
+                {!isMacDesktop && (
+                  <Button
+                    size="icon-sm"
+                    variant={sidebarOpen ? 'secondary' : 'ghost'}
+                    onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
+                    aria-label="Toggle sidebar"
+                    title="Toggle sidebar"
+                  >
+                    <PanelLeft className="h-3.5 w-3.5" />
+                  </Button>
+                )}
 
                 {activeSelection.kind === 'bots_directory' ? (
                   <div className="flex items-center gap-1.5 min-w-0 pl-1">
