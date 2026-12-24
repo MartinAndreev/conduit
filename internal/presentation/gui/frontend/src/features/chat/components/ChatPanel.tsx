@@ -25,26 +25,74 @@ import { Composer, type PendingAttachment } from './Composer';
 import { ActivityTraceGroup } from './ActivityTraceGroup';
 import { AttachmentList } from './AttachmentList';
 import { ChatMarkdown } from './ChatMarkdown';
+import { ChatMembersPopover } from './ChatMembersPopover';
+import { NewChatTabPopover } from './NewChatTabPopover';
 import { hasVisualDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
 import type { ActiveBotTurn } from '../hooks/useBotTurnActivity';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
-import type {
-  ApprovalCardDTO,
-  BotGroupDTO,
-  ChatMessageDTO,
-  EffectiveBotProfile,
-  Locale,
-  SlashCommandItem,
-  ThreadSettingsDTO,
+import {
+  isBotEnabledForProject,
+  type ApprovalCardDTO,
+  type BotGroupDTO,
+  type ChatMessageDTO,
+  type EffectiveBotProfile,
+  type Locale,
+  type SlashCommandItem,
+  type ThreadSettingsDTO,
+  type UpdateThreadSettingsPayload,
 } from '@/shared/api/types';
+
+export interface ChatSubTab {
+  id: string;
+  title: string;
+  botIds: string[];
+}
+
+interface StoredChatTabs {
+  dmTabs: string[];
+  subChats: ChatSubTab[];
+}
+
+function loadStoredChatTabs(scopeKey: string): StoredChatTabs {
+  if (!scopeKey) return { dmTabs: [], subChats: [] };
+  try {
+    const raw = window.localStorage.getItem(`conduit:chat-tabs:${scopeKey}`);
+    if (!raw) return { dmTabs: [], subChats: [] };
+    const parsed = JSON.parse(raw) as Partial<StoredChatTabs>;
+    return {
+      dmTabs: Array.isArray(parsed.dmTabs) ? parsed.dmTabs.filter((x): x is string => typeof x === 'string') : [],
+      subChats: Array.isArray(parsed.subChats)
+        ? parsed.subChats.filter(
+            (x): x is ChatSubTab =>
+              Boolean(x) && typeof x.id === 'string' && typeof x.title === 'string' && Array.isArray(x.botIds),
+          )
+        : [],
+    };
+  } catch {
+    return { dmTabs: [], subChats: [] };
+  }
+}
+
+function saveStoredChatTabs(scopeKey: string, data: StoredChatTabs) {
+  if (!scopeKey) return;
+  try {
+    window.localStorage.setItem(`conduit:chat-tabs:${scopeKey}`, JSON.stringify(data));
+  } catch {
+    // ignore quota/private-mode storage errors
+  }
+}
 
 export interface ChatPanelProps {
   mode: 'group' | 'thread_dm' | 'global_home';
+  projectId?: string;
+  threadId?: string;
+  projectName?: string;
   activeDMBotId?: string;
-  onSelectMode?: (mode: 'group' | 'thread_dm', botId?: string) => void;
+  activeSubChatId?: string;
+  onSelectMode?: (mode: 'group' | 'thread_dm', botId?: string, subChatId?: string) => void;
   messages: ChatMessageDTO[];
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
@@ -54,10 +102,15 @@ export interface ChatPanelProps {
   groups?: BotGroupDTO[];
   slashCommands: SlashCommandItem[];
   threadSettings?: ThreadSettingsDTO | null;
+  onUpdateThreadSettings?: (payload: UpdateThreadSettingsPayload) => void | Promise<unknown>;
+  onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
+  onCreateSubChat?: (title: string, botIds: string[]) => Promise<ChatSubTab | void> | ChatSubTab | void;
   pendingAttachments?: PendingAttachment[];
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
   onSendMessage: (content: string) => void;
+  onStopGeneration?: () => void;
+  stopping?: boolean;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
@@ -84,7 +137,11 @@ type TimelineRow =
 
 export function ChatPanel({
   mode,
+  projectId,
+  threadId,
+  projectName,
   activeDMBotId,
+  activeSubChatId,
   onSelectMode,
   messages,
   hasMoreMessages = false,
@@ -95,10 +152,15 @@ export function ChatPanel({
   groups = [],
   slashCommands,
   threadSettings,
+  onUpdateThreadSettings,
+  onToggleBotInProject,
+  onCreateSubChat,
   pendingAttachments = [],
   onAttachFile,
   onRemoveAttachment,
   onSendMessage,
+  onStopGeneration,
+  stopping = false,
   onPauseThread,
   onResumeThread,
   onApproveCard,
@@ -110,7 +172,11 @@ export function ChatPanel({
   sending = false,
   locale,
 }: ChatPanelProps) {
+  const tabScopeKey = projectId && threadId ? `${projectId}:${threadId}` : '';
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
+  const [openDMTabs, setOpenDMTabs] = useState<string[]>(() => loadStoredChatTabs(tabScopeKey).dmTabs);
+  const [openSubChats, setOpenSubChats] = useState<ChatSubTab[]>(() => loadStoredChatTabs(tabScopeKey).subChats);
+  const loadedScopeRef = useRef(tabScopeKey);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -119,6 +185,10 @@ export function ChatPanel({
   const prevLastIdRef = useRef<string | undefined>(undefined);
 
   const botById = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b])), [bots]);
+  const projectVisibleBots = useMemo(
+    () => (mode === 'global_home' ? bots : bots.filter((b) => isBotEnabledForProject(b, projectId))),
+    [bots, mode, projectId],
+  );
   const isPaused = threadSettings?.paused ?? false;
 
   const pendingApprovals = useMemo(
@@ -259,60 +329,210 @@ export function ChatPanel({
     [onSendMessage],
   );
 
-  // Reset scroll stickiness when switching chat target/mode.
+  // Load persisted open DM & sub-chat tabs whenever the user switches threads.
+  useEffect(() => {
+    if (loadedScopeRef.current === tabScopeKey) return;
+    loadedScopeRef.current = tabScopeKey;
+    const stored = loadStoredChatTabs(tabScopeKey);
+    setOpenDMTabs(stored.dmTabs);
+    setOpenSubChats(stored.subChats);
+  }, [tabScopeKey]);
+
+  // Persist open tabs for the active thread.
+  useEffect(() => {
+    if (!tabScopeKey || loadedScopeRef.current !== tabScopeKey) return;
+    saveStoredChatTabs(tabScopeKey, { dmTabs: openDMTabs, subChats: openSubChats });
+  }, [tabScopeKey, openDMTabs, openSubChats]);
+
+  // Keep active DM bot pinned in the open chat tab strip.
+  useEffect(() => {
+    if (mode === 'thread_dm' && activeDMBotId) {
+      setOpenDMTabs((prev) => (prev.includes(activeDMBotId) ? prev : [...prev, activeDMBotId]));
+    }
+  }, [mode, activeDMBotId]);
+
+  const handleCloseDMTab = useCallback(
+    (botId: string) => {
+      setOpenDMTabs((prev) => {
+        const next = prev.filter((id) => id !== botId);
+        if (mode === 'thread_dm' && activeDMBotId === botId) {
+          if (next.length > 0) {
+            onSelectMode?.('thread_dm', next[next.length - 1]);
+          } else {
+            onSelectMode?.('group');
+          }
+        }
+        return next;
+      });
+    },
+    [mode, activeDMBotId, onSelectMode],
+  );
+
+  const handleCloseSubChatTab = useCallback(
+    (subId: string) => {
+      setOpenSubChats((prev) => {
+        const next = prev.filter((t) => t.id !== subId);
+        if (mode === 'group' && activeSubChatId === subId) {
+          if (next.length > 0) {
+            onSelectMode?.('group', undefined, next[next.length - 1].id);
+          } else {
+            onSelectMode?.('group');
+          }
+        }
+        return next;
+      });
+    },
+    [mode, activeSubChatId, onSelectMode],
+  );
+
+  const handleCreateSubChat = useCallback(
+    async (title: string, botIds: string[]) => {
+      if (!onCreateSubChat) return;
+      const created = await Promise.resolve(onCreateSubChat(title, botIds));
+      if (created && created.id) {
+        setOpenSubChats((prev) => (prev.some((x) => x.id === created.id) ? prev : [...prev, created]));
+        onSelectMode?.('group', undefined, created.id);
+      }
+    },
+    [onCreateSubChat, onSelectMode],
+  );
+
+  // Reset scroll stickiness when switching chat target/mode/tab.
   useEffect(() => {
     stickToBottomRef.current = true;
     prependAnchorRef.current = null;
     prevFirstIdRef.current = undefined;
     prevLastIdRef.current = undefined;
-  }, [mode, activeDMBotId]);
+  }, [mode, activeDMBotId, activeSubChatId]);
 
   const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      {/* Sub-header: Group Chat / Private Thread DM switcher + loop-guard pause/resume */}
+      {/* Sub-header: True Tabbed Chat Bar (Group Chat + multi-bot tabs + closeable DM tabs + Slack-style '+') */}
       {mode !== 'global_home' && (
-        <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-panel/40 px-3 py-1.5">
-          <div className="flex items-center gap-1 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => onSelectMode?.('group')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer shrink-0',
-                mode === 'group'
-                  ? 'bg-accent text-foreground'
-                  : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
-              )}
-            >
-              <Users className="h-3 w-3 text-violet-400" />
-              <span>{t(locale, 'tabs.chat')}</span>
-            </button>
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-panel/60 px-2">
+          <div className="flex items-center gap-1 min-w-0">
+            <div role="tablist" aria-label="Chat tabs" className="flex items-center gap-1 min-w-0 overflow-x-auto">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'group' && !activeSubChatId}
+                onClick={() => onSelectMode?.('group')}
+                className={cn(
+                  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-colors cursor-pointer',
+                  mode === 'group' && !activeSubChatId
+                    ? 'border-border bg-background text-foreground shadow-xs'
+                    : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                )}
+              >
+                <Users className="h-3 w-3 text-violet-400" />
+                <span>{t(locale, 'tabs.chat')}</span>
+              </button>
 
-            <span className="mx-1 h-3.5 w-[1px] bg-border" />
+              {openSubChats.map((sub) => {
+                const active = mode === 'group' && activeSubChatId === sub.id;
+                const liveCount =
+                  active && threadSettings?.active_bots && threadSettings.active_bots.length > 0
+                    ? threadSettings.active_bots.length
+                    : sub.botIds.length;
+                return (
+                  <div
+                    key={sub.id}
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onSelectMode?.('group', undefined, sub.id)}
+                    title={`${sub.title} (${sub.botIds.map((id) => `@${id}`).join(', ')})`}
+                    className={cn(
+                      'group inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border pl-2 pr-1 text-[11px] transition-colors cursor-pointer',
+                      active
+                        ? 'border-primary/40 bg-background text-foreground font-medium shadow-xs'
+                        : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                    )}
+                  >
+                    <Users className="h-3 w-3 text-violet-400 shrink-0" />
+                    <span className="max-w-[120px] truncate">{sub.title}</span>
+                    <span className="rounded bg-accent/80 px-1 text-[9.5px] font-mono text-muted-foreground">
+                      {liveCount}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseSubChatTab(sub.id);
+                      }}
+                      aria-label={`Close ${sub.title} group tab`}
+                      className="rounded p-0.5 text-muted-foreground/70 hover:bg-accent hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
 
-            {bots.map((bot) => {
-              const active = mode === 'thread_dm' && activeDMBotId === bot.id;
-              return (
-                <button
-                  key={bot.id}
-                  type="button"
-                  onClick={() => onSelectMode?.('thread_dm', bot.id)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer shrink-0',
-                    active
-                      ? 'bg-primary/20 text-violet-200 ring-1 ring-primary/35'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
-                  )}
-                >
-                  <Lock className="h-2.5 w-2.5 opacity-70" />
-                  <span>{bot.handle}</span>
-                </button>
-              );
-            })}
+              {openDMTabs
+                .map((id) => botById[id])
+                .filter((b): b is EffectiveBotProfile => Boolean(b))
+                .map((bot) => {
+                  const active = mode === 'thread_dm' && activeDMBotId === bot.id;
+                  return (
+                    <div
+                      key={bot.id}
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => onSelectMode?.('thread_dm', bot.id)}
+                      className={cn(
+                        'group inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border pl-2 pr-1 text-[11px] transition-colors cursor-pointer',
+                        active
+                          ? 'border-primary/40 bg-background text-foreground font-medium shadow-xs'
+                          : 'border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                      )}
+                    >
+                      <Avatar
+                        label={bot.avatar || bot.name}
+                        src={bot.avatar_image || undefined}
+                        size="xs"
+                      />
+                      <Lock className="h-2.5 w-2.5 opacity-60" />
+                      <span className="max-w-[100px] truncate">{bot.handle}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseDMTab(bot.id);
+                        }}
+                        aria-label={`Close ${bot.handle} DM tab`}
+                        className="rounded p-0.5 text-muted-foreground/70 hover:bg-accent hover:text-foreground cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+
+            {/* Slack-style '+' button: open 1-bot DM tab OR start new 2+ bot Group Chat tab in this thread */}
+            <NewChatTabPopover
+              bots={projectVisibleBots}
+              onOpenDM={(botId) => {
+                setOpenDMTabs((prev) => (prev.includes(botId) ? prev : [...prev, botId]));
+                onSelectMode?.('thread_dm', botId);
+              }}
+              onCreateMultiBotChat={onCreateSubChat ? handleCreateSubChat : undefined}
+            />
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {mode === 'group' && (
+              <ChatMembersPopover
+                projectId={projectId}
+                projectName={projectName}
+                bots={bots}
+                threadSettings={threadSettings}
+                onUpdateThreadSettings={onUpdateThreadSettings}
+                onToggleBotInProject={onToggleBotInProject}
+              />
+            )}
             {isPaused ? (
               <Button size="sm" variant="success" onClick={onResumeThread}>
                 <Play className="h-3 w-3" />
@@ -616,13 +836,16 @@ export function ChatPanel({
 
       {/* Rich Composer */}
       <Composer
-        bots={bots}
+        bots={projectVisibleBots}
         groups={groups}
         slashCommands={slashCommands}
         attachments={pendingAttachments}
         onAttachFile={onAttachFile}
         onRemoveAttachment={onRemoveAttachment}
         onSend={handleSendFromComposer}
+        isGenerating={activeBots.length > 0}
+        onStop={onStopGeneration}
+        stopping={stopping}
         sending={sending}
         disabled={isPaused}
         locale={locale}

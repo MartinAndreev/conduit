@@ -40,6 +40,7 @@ type Tab struct {
 	Title          string        `json:"title"`
 	URL            string        `json:"url"`
 	Status         SessionStatus `json:"status"`
+	LastError      string        `json:"last_error,omitempty"`
 	Loading        bool          `json:"loading"`
 	CanGoBack      bool          `json:"can_go_back"`
 	CanGoForward   bool          `json:"can_go_forward"`
@@ -163,6 +164,52 @@ type ElementInspection struct {
 	RedactionCount int               `json:"redaction_count,omitempty"`
 }
 
+// InteractiveElement summarizes a visible link, button, or form control on a page
+// with a stable CSS selector so bots can inspect and interact reliably.
+type InteractiveElement struct {
+	Ref         string `json:"ref,omitempty"`
+	Tag         string `json:"tag"`
+	Role        string `json:"role,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Context     string `json:"context,omitempty"`
+	Href        string `json:"href,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	InputType   string `json:"input_type,omitempty"`
+	Checked     *bool  `json:"checked,omitempty"`
+	Hidden      bool   `json:"hidden,omitempty"`
+	Selector    string `json:"selector"`
+}
+
+// PageSnapshotOptions configures bounded text pagination, optional HTML, and
+// interactive element limits for PageSnapshot.
+type PageSnapshotOptions struct {
+	Selector    string
+	IncludeHTML bool
+	MaxChars    int
+	Offset      int
+	MaxElements int
+}
+
+// PageSnapshot captures redacted visible text, optional HTML, and interactive
+// elements for an embedded browser tab (used by conduit_browser_snapshot).
+type PageSnapshot struct {
+	TabID             TabID                `json:"tab_id"`
+	URL               string               `json:"url"`
+	Title             string               `json:"title,omitempty"`
+	Text              string               `json:"text"`
+	HTML              string               `json:"html,omitempty"`
+	Offset            int                  `json:"offset"`
+	TotalChars        int                  `json:"total_chars"`
+	NextOffset        int                  `json:"next_offset,omitempty"`
+	Truncated         bool                 `json:"truncated,omitempty"`
+	Elements          []InteractiveElement `json:"elements,omitempty"`
+	TotalElements     int                  `json:"total_elements"`
+	ElementsTruncated bool                 `json:"elements_truncated,omitempty"`
+	ViewportWidth     int                  `json:"viewport_width"`
+	ViewportHeight    int                  `json:"viewport_height"`
+	CapturedAt        time.Time            `json:"captured_at"`
+}
+
 // Re-export rule constants and helpers so consumers depend on internal/browser.
 const (
 	DefaultViewportWidth  = rules.DefaultViewportWidth
@@ -177,7 +224,9 @@ var (
 	ErrBrowserNotFound   = errors.New("chromium/chrome executable not found")
 	ErrInvalidURL        = errors.New("invalid or disallowed browser url")
 	ErrTabLimitReached   = errors.New("maximum open browser tabs reached for project")
-	ErrPermissionDenied  = errors.New("browser tab access denied")
-	ErrSelectorNotFound  = errors.New("element not found for selector")
+	ErrPermissionDenied   = errors.New("browser tab access denied")
+	ErrSelectorNotFound   = errors.New("element not found for selector")
+	ErrAmbiguousSelector  = errors.New("selector matched multiple elements")
+	ErrStaleRef           = errors.New("element ref is stale from a previous snapshot")
 	ErrBrowserUnavailable = errors.New("embedded browser service is not configured")
 )

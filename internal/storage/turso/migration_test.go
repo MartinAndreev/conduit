@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/events"
+	"github.com/MartinAndreev/conduit/internal/kanban"
 	"github.com/MartinAndreev/conduit/internal/sessions"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/rules"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/schema"
@@ -262,7 +263,7 @@ func TestConcurrentV2MigratorsInOneProcess(t *testing.T) {
 }
 
 func TestRefusesUnsupportedSchemaVersionWithoutMutation(t *testing.T) {
-	for _, version := range []string{"8", "0", "x"} {
+	for _, version := range []string{"9", "0", "x"} {
 		t.Run(version, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "state.db")
@@ -561,6 +562,45 @@ func TestMigrationFromV6ToV7PreservesData(t *testing.T) {
 	assertCurrentSchema(t, store.db)
 	if _, err := store.Threads().ListThreads(ctx, threads.ThreadFilter{ProjectID: "proj-v6"}); err != nil {
 		t.Fatalf("threads table unusable after v6->v7 migration: %v", err)
+	}
+}
+
+func TestMigrationFromV7ToV8PreservesData(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v7.db")
+	v7Stmts := append([]string{}, schema.Version1Statements...)
+	v7Stmts = append(v7Stmts, schema.Version2Statements...)
+	v7Stmts = append(v7Stmts, schema.Version3Statements...)
+	v7Stmts = append(v7Stmts, schema.Version4Statements...)
+	v7Stmts = append(v7Stmts, schema.Version5Statements...)
+	v7Stmts = append(v7Stmts, schema.Version6Statements...)
+	v7Stmts = append(v7Stmts, schema.Version7Statements...)
+	createDatabase(t, path, "7", v7Stmts)
+
+	raw := openRaw(t, path, 5000)
+	if _, err := raw.ExecContext(ctx, `INSERT INTO threads
+		(id, project_id, kind, status, title, slug, version, created_at, updated_at)
+		VALUES ('thr_v7', 'proj-v7', 'free', 'active', 'Existing Thread', 'existing-thread', 1, '2026-12-23T00:00:00Z', '2026-12-23T00:00:00Z')`); err != nil {
+		t.Fatalf("seed v7 row: %v", err)
+	}
+	_ = raw.Close()
+
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open v7 db for migration to v8: %v", err)
+	}
+	defer store.Close()
+
+	if got := schemaVersion(t, store.db); got != schema.Version {
+		t.Fatalf("schema_version = %q, want %q", got, schema.Version)
+	}
+	assertCurrentSchema(t, store.db)
+	th, err := store.Threads().GetThread(ctx, "proj-v7", "thr_v7")
+	if err != nil || th.Title != "Existing Thread" {
+		t.Fatalf("v7 threads row lost during v7->v8 migration: (%+v, %v)", th, err)
+	}
+	if _, err := store.Kanban().List(ctx, kanban.CardFilter{ProjectID: "proj-v7"}); err != nil {
+		t.Fatalf("kanban_cards table unusable after v7->v8 migration: %v", err)
 	}
 }
 

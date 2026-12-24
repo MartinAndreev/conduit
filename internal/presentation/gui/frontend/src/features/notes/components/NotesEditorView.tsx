@@ -1,9 +1,11 @@
 import {
   Archive,
+  Check,
   Code2,
   Columns2,
   FileCode2,
   Link2,
+  Loader2,
   Pin,
   Plus,
   Save,
@@ -332,8 +334,20 @@ export function NotesEditorView({
                     onClick={handleSave}
                     className="h-6 px-2.5 text-[10.5px]"
                   >
-                    <Save className="h-3 w-3" />
-                    <span>{isSaving ? 'Saving...' : 'Save'}</span>
+                    {isSaving ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : !dirty && statusMessage?.toLowerCase().includes('saved') ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Save className="h-3 w-3" />
+                    )}
+                    <span>
+                      {isSaving
+                        ? 'Saving…'
+                        : !dirty && statusMessage?.toLowerCase().includes('saved')
+                          ? 'Saved'
+                          : 'Save'}
+                    </span>
                   </Button>
                 </HintTooltip>
               </div>

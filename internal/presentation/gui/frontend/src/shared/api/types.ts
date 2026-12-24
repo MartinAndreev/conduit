@@ -90,6 +90,27 @@ export interface CatalogEntryDTO {
   };
 }
 
+export interface RegisterProjectPayload {
+  path: string;
+  base_dir?: string;
+  name?: string;
+  create_if_missing?: boolean;
+  init_git?: boolean;
+}
+
+export interface RegistrationOutcomeDTO {
+  kind: 'allowed' | 'existing' | 'rejected';
+  project: ProjectDTO;
+  directory: {
+    kind: string;
+    canonical_path?: string;
+    name?: string;
+    cause?: string;
+  };
+  persisted: boolean;
+  reason?: string;
+}
+
 export interface ThreadDTO {
   id: string;
   project_id: string;
@@ -162,6 +183,7 @@ export interface EffectiveBotProfile {
   role: string;
   recommended_tier?: string;
   project_scope?: string;
+  excluded_projects?: string[];
   access_policy?: 'only_you' | 'all_threads' | 'mentioned_only';
   skills?: string[];
   groups?: string[];
@@ -172,6 +194,7 @@ export interface EffectiveBotProfile {
   has_repo_override: boolean;
   enabled: boolean;
   effective_capabilities: string[];
+  denied_capabilities?: string[];
   workspace_writable: boolean;
   schedule?: BotScheduleSettings;
   notifications?: BotNotificationSettings;
@@ -200,9 +223,11 @@ export interface UpsertBotPayload {
   role?: string;
   recommended_tier?: 'fast' | 'balanced' | 'reasoning';
   project_scope?: string;
+  excluded_projects?: string[];
   access_policy?: 'only_you' | 'all_threads' | 'mentioned_only';
   workspace_writable?: boolean;
   enabled?: boolean;
+  denied_capabilities?: string[];
   skills?: string[];
   groups?: string[];
   schedule?: BotScheduleSettings;
@@ -328,6 +353,26 @@ export interface ThreadSettingsDTO {
   max_bot_hops: number;
   paused: boolean;
   pause_reason?: string;
+}
+
+export interface UpdateThreadSettingsPayload {
+  default_addressing?: 'all' | 'default_bot';
+  default_bot_id?: string;
+  active_bots?: string[];
+  replace_active_bots?: boolean;
+  max_bot_hops?: number;
+  max_concurrent_bots?: number;
+}
+
+export const GLOBAL_GROUP_PROJECT_ID = '__global__' as const;
+
+export function isBotEnabledForProject(bot: EffectiveBotProfile, projectId?: string): boolean {
+  if (!bot.enabled) return false;
+  const pid = (projectId ?? '').trim();
+  if (!pid || pid === GLOBAL_GROUP_PROJECT_ID) return true;
+  const scope = (bot.project_scope ?? '').trim();
+  if (scope && scope !== 'all' && scope !== pid) return false;
+  return !(bot.excluded_projects ?? []).includes(pid);
 }
 
 export interface SlashCommandItem {

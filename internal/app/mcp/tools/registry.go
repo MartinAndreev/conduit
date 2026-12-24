@@ -14,6 +14,7 @@ import (
 
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/mcp"
+	"github.com/MartinAndreev/conduit/internal/mcp/protocol"
 	"github.com/MartinAndreev/conduit/internal/memory/compose"
 	"github.com/MartinAndreev/conduit/internal/memory/records"
 	"github.com/MartinAndreev/conduit/internal/memory/redaction"
@@ -107,6 +108,14 @@ type TargetHints struct {
 	ProjectID  string
 	ThreadID   string
 	WorktreeID string
+}
+
+// RichResult lets a tool return compact JSON metadata alongside native MCP
+// content blocks (for example, type:"image" screenshots) so binary/base64 data
+// is never stuffed into JSON text blocks.
+type RichResult struct {
+	Metadata any
+	Content  []protocol.ContentItem
 }
 
 // ToolError represents an expected domain/validation rejection inside an

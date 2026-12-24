@@ -97,4 +97,19 @@ describe('ChatMarkdown', () => {
     expect(screen.getByText('DecideBotHop').tagName).toBe('CODE');
     expect(screen.getByText('-race').tagName).toBe('CODE');
   });
+
+  it('highlights @mentions inside parentheses and quotes without highlighting email addresses', () => {
+    renderWithProviders(
+      <ChatMarkdown content={'Kyle (@kyle) and "@tester", email dev@example.com.'} />,
+    );
+    const kyleBadge = screen.getByText('@kyle');
+    expect(kyleBadge.tagName).toBe('SPAN');
+    expect(kyleBadge.className).toContain('bg-primary/20');
+
+    const testerBadge = screen.getByText('@tester');
+    expect(testerBadge.tagName).toBe('SPAN');
+    expect(testerBadge.className).toContain('bg-primary/20');
+
+    expect(screen.queryByText('@example')).not.toBeInTheDocument();
+  });
 });

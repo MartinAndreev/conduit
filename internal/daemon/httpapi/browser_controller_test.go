@@ -258,8 +258,8 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 	// Allow async fetch response + console redaction log event to land.
 	time.Sleep(250 * time.Millisecond)
 
-	// Verify redacted console & network logs via MCP tool
-	logsOut := callMCP(domainmcp.ToolBrowserLogs, map[string]any{"tab_id": tab1ID, "limit": 50})
+	// Verify redacted console & network logs via MCP tool (with include_headers=true to inspect header redaction)
+	logsOut := callMCP(domainmcp.ToolBrowserLogs, map[string]any{"tab_id": tab1ID, "limit": 50, "include_headers": true})
 	logsJSON, _ := json.Marshal(logsOut)
 	logsStr := string(logsJSON)
 	if strings.Contains(logsStr, "super-secret-jwt") ||
@@ -272,14 +272,45 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 		t.Fatalf("expected [REDACTED] markers in browser logs: %s", logsStr)
 	}
 
-	// Verify MCP screenshot returns valid JPEG payload under MaxResponseBytes
+	// Verify MCP screenshot returns native MCP image content + compact metadata (no raw base64 in metadata)
 	shotOut := callMCP(domainmcp.ToolBrowserScreenshot, map[string]any{"tab_id": tab1ID})
-	shotB64, _ := shotOut["data_base64"].(string)
+	contentItems, _ := shotOut["Content"].([]any)
+	if len(contentItems) != 1 {
+		t.Fatalf("expected 1 native MCP image content item, got %+v", shotOut)
+	}
+	imgItem, _ := contentItems[0].(map[string]any)
+	if imgItem["type"] != "image" || imgItem["mimeType"] != "image/jpeg" {
+		t.Fatalf("expected type=image mimeType=image/jpeg, got %+v", imgItem)
+	}
+	shotB64, _ := imgItem["data"].(string)
 	if len(shotB64) < 100 {
 		t.Fatalf("expected non-empty base64 screenshot, got len=%d", len(shotB64))
 	}
-	if len(shotB64) >= mcptools.MaxResponseBytes {
-		t.Fatalf("mcp screenshot exceeded MaxResponseBytes: %d >= %d", len(shotB64), mcptools.MaxResponseBytes)
+
+	// Verify MCP snapshot returns visible text, refs, and unique selectors, and
+	// that refs advance monotonically so clicking a stale ref fails with stale_ref.
+	snapOut := callMCP(domainmcp.ToolBrowserSnapshot, map[string]any{"tab_id": tab1ID})
+	if txt, _ := snapOut["text"].(string); !strings.Contains(txt, "Clicked:MCPWorks") {
+		t.Fatalf("expected snapshot text to contain Clicked:MCPWorks, got %+v", snapOut)
+	}
+	elems1, _ := snapOut["elements"].([]any)
+	if len(elems1) == 0 {
+		t.Fatalf("expected interactive elements in snapshot #1, got %+v", snapOut)
+	}
+	firstRef, _ := elems1[0].(map[string]any)["ref"].(string)
+	snapOut2 := callMCP(domainmcp.ToolBrowserSnapshot, map[string]any{"tab_id": tab1ID})
+	elems2, _ := snapOut2["elements"].([]any)
+	if len(elems2) == 0 {
+		t.Fatalf("expected interactive elements in snapshot #2, got %+v", snapOut2)
+	}
+	secondRef, _ := elems2[0].(map[string]any)["ref"].(string)
+	if firstRef == "" || secondRef == "" || firstRef == secondRef {
+		t.Fatalf("expected monotonic ref numbers across snapshots, got #1=%q #2=%q", firstRef, secondRef)
+	}
+	clickEntry, _ := reg.Lookup(domainmcp.ToolBrowserClick)
+	staleArgs, _ := json.Marshal(map[string]any{"tab_id": tab1ID, "ref": firstRef})
+	if _, staleErr := clickEntry.Execute(context.Background(), mcptools.Ports{Browser: browserSvc}, lease, staleArgs); staleErr == nil || !strings.Contains(staleErr.Error(), "stale_ref") {
+		t.Fatalf("expected stale_ref error clicking old ref %q after second snapshot, got %v", firstRef, staleErr)
 	}
 
 	// 4b. Exercise CON-14 DOM Element Picker inspect-element endpoint

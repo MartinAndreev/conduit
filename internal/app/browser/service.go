@@ -198,6 +198,14 @@ func (s *Service) CreateTab(ctx context.Context, req CreateTabRequest) (domain.T
 	if err != nil {
 		return domain.Tab{}, err
 	}
+	if navErr := handle.LastError(); navErr != "" {
+		if req.Actor == domain.ActorBot {
+			_ = handle.Close(context.Background())
+			return domain.Tab{}, errors.New(navErr)
+		}
+		meta.Status = domain.StatusError
+		meta.LastError = navErr
+	}
 	title, curURL, loading, canBack, canForward, vw, vh := handle.Snapshot()
 	meta.Title = title
 	meta.URL = curURL
@@ -341,6 +349,7 @@ func (s *Service) Click(ctx context.Context, scope TabActionScope, selector stri
 	if err != nil {
 		return domain.Tab{}, err
 	}
+	_, prevURL, _, _, _, _, _ := mt.handle.Snapshot()
 	if strings.TrimSpace(selector) != "" {
 		if err := mt.handle.ClickSelector(ctx, selector); err != nil {
 			return domain.Tab{}, err
@@ -356,6 +365,7 @@ func (s *Service) Click(ctx context.Context, scope TabActionScope, selector stri
 	} else {
 		return domain.Tab{}, errors.New("either selector or x/y coordinates is required")
 	}
+	mt.handle.WaitForPostActionNavigation(ctx, prevURL, 3*time.Second)
 	return s.syncTabSnapshot(mt), nil
 }
 
@@ -399,6 +409,16 @@ func (s *Service) InspectElement(ctx context.Context, scope TabActionScope, x, y
 	return mt.handle.InspectElement(ctx, x, y)
 }
 
+// Snapshot extracts redacted visible page text (with offset pagination),
+// optional HTML, and prioritized visible interactive elements with CSS selectors.
+func (s *Service) Snapshot(ctx context.Context, scope TabActionScope, opts domain.PageSnapshotOptions) (domain.PageSnapshot, error) {
+	mt, err := s.resolveTab(scope)
+	if err != nil {
+		return domain.PageSnapshot{}, err
+	}
+	return mt.handle.PageSnapshot(ctx, opts)
+}
+
 // Screenshot captures a PNG or JPEG screenshot of the tab.
 func (s *Service) Screenshot(ctx context.Context, scope TabActionScope, fullPage bool, format string) (domain.ScreenshotResult, error) {
 	mt, err := s.resolveTab(scope)
@@ -415,6 +435,17 @@ func (s *Service) Logs(_ context.Context, scope TabActionScope, limit int) (doma
 		return domain.LogsSnapshot{}, err
 	}
 	return mt.handle.Logs(limit), nil
+}
+
+// LogsFiltered returns redacted console and network telemetry; when errorsOnly
+// is true, preserved error/warning buffers are returned so 4xx/5xx/failed
+// requests are never lost behind high-volume 200 OK traffic.
+func (s *Service) LogsFiltered(_ context.Context, scope TabActionScope, limit int, errorsOnly bool) (domain.LogsSnapshot, error) {
+	mt, err := s.resolveTab(scope)
+	if err != nil {
+		return domain.LogsSnapshot{}, err
+	}
+	return mt.handle.LogsFiltered(limit, errorsOnly), nil
 }
 
 // SubscribeFrames starts streaming live JPEG screencast frames for the tab.

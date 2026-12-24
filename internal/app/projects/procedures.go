@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/id"
 	domain "github.com/MartinAndreev/conduit/internal/projects"
@@ -49,6 +50,10 @@ func (s Service) ReadCatalog(ctx context.Context) (Catalog, error) {
 }
 
 func (s Service) RegisterLocalProject(ctx context.Context, input, base string) (RegistrationOutcome, error) {
+	return s.RegisterLocalProjectWithName(ctx, input, base, "")
+}
+
+func (s Service) RegisterLocalProjectWithName(ctx context.Context, input, base, displayName string) (RegistrationOutcome, error) {
 	directory, err := s.Directories.Resolve(ctx, input, base)
 	if err != nil {
 		return RegistrationOutcome{Kind: domain.RegistrationRejected, Directory: directory, Reason: "The directory could not be resolved."}, fmt.Errorf("resolve project directory: %w", err)
@@ -77,7 +82,11 @@ func (s Service) RegisterLocalProject(ctx context.Context, input, base string) (
 	if err != nil {
 		return RegistrationOutcome{Directory: directory}, err
 	}
-	project := domain.Project{ID: domain.ID(rawID), Name: directory.Name, CanonicalPath: directory.CanonicalPath}
+	projectName := strings.TrimSpace(displayName)
+	if projectName == "" {
+		projectName = directory.Name
+	}
+	project := domain.Project{ID: domain.ID(rawID), Name: projectName, CanonicalPath: directory.CanonicalPath}
 	if err := ctx.Err(); err != nil {
 		return RegistrationOutcome{Directory: directory}, err
 	}

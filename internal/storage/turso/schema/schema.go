@@ -6,12 +6,13 @@
 // Version4Statements are the frozen additive 3 -> 4 migration (CON-5);
 // Version5Statements are the frozen additive 4 -> 5 migration (CON-6);
 // Version6Statements are the frozen additive 5 -> 6 migration (CON-7);
-// Version7Statements are the additive 6 -> 7 migration (CON-8).
+// Version7Statements are the frozen additive 6 -> 7 migration (CON-8);
+// Version8Statements are the additive 7 -> 8 migration (CON-16).
 package schema
 
 import "slices"
 
-const Version = "7"
+const Version = "8"
 
 // Byte bounds of the memory_*, context_* and v3 project-state tables'
 // free-text columns, as their CHECKs state. MaxIdentityBytes and
@@ -781,7 +782,34 @@ var Version7Statements = []string{
 	`CREATE INDEX worktree_metadata_project ON worktree_metadata (project_id, updated_at)`,
 }
 
+// Version8Statements add durable built-in local Kanban cards for CON-16 / spec
+// 020. They are strictly additive and do not alter v1-v7 tables.
+var Version8Statements = []string{
+	`CREATE TABLE kanban_cards (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT NOT NULL CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		card_key TEXT NOT NULL CHECK (length(CAST(card_key AS BLOB)) BETWEEN 1 AND 64),
+		title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 512),
+		description TEXT CHECK (length(CAST(description AS BLOB)) <= 16384),
+		status TEXT NOT NULL CHECK (status IN ('backlog', 'in_progress', 'in_review', 'done')),
+		priority INTEGER NOT NULL CHECK (typeof(priority) = 'integer' AND priority BETWEEN 1 AND 4),
+		position INTEGER NOT NULL CHECK (typeof(position) = 'integer' AND position >= 0),
+		labels_json TEXT CHECK (length(CAST(labels_json AS BLOB)) <= 4096),
+		assignee TEXT CHECK (length(CAST(assignee AS BLOB)) BETWEEN 1 AND 256),
+		linked_thread_id TEXT CHECK (length(CAST(linked_thread_id AS BLOB)) BETWEEN 1 AND 256),
+		external_provider TEXT CHECK (length(CAST(external_provider AS BLOB)) BETWEEN 1 AND 64),
+		external_id TEXT CHECK (length(CAST(external_id AS BLOB)) BETWEEN 1 AND 256),
+		external_url TEXT CHECK (length(CAST(external_url AS BLOB)) BETWEEN 1 AND 2048),
+		version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK ((external_provider IS NULL AND external_id IS NULL) OR (external_provider IS NOT NULL AND external_id IS NOT NULL))
+	)`,
+	`CREATE INDEX kanban_cards_project_status_pos ON kanban_cards (project_id, status, position, updated_at)`,
+	`CREATE UNIQUE INDEX kanban_cards_project_external ON kanban_cards (project_id, external_provider, external_id) WHERE external_provider IS NOT NULL AND external_id IS NOT NULL`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. Migrated v1-v6 databases execute the corresponding additive
+// generation. Migrated v1-v7 databases execute the corresponding additive
 // slices in order.
-var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements, Version7Statements)
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements, Version7Statements, Version8Statements)

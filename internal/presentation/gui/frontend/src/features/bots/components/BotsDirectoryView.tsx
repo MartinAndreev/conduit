@@ -8,6 +8,7 @@ import { SearchableSelect } from '@/shared/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { Switch } from '@/shared/ui/switch';
 import { useBotsDirectory } from '@/features/bots';
+import { pickNativeImageAvatar, resizeImageToDataURL } from '../hooks/useBotSettingsForm';
 import { cn } from '@/shared/lib/utils';
 import type { EffectiveBotProfile, HarnessCatalogItemDTO, UpsertBotPayload } from '@/shared/api/types';
 
@@ -157,9 +158,20 @@ export function BotsDirectoryView({
             <div className="flex items-start gap-3">
               <button
                 type="button"
-                onClick={() => fileRef.current?.click()}
+                onClick={() => {
+                  if (!window.go?.main?.App?.PickImageDataURL) {
+                    fileRef.current?.click();
+                    return;
+                  }
+                  void pickNativeImageAvatar().then((nativeResult) => {
+                    if (nativeResult) {
+                      dispatch({ type: 'set_draft', patch: { newAvatarImage: nativeResult } });
+                    }
+                  });
+                }}
                 className="relative group rounded-lg cursor-pointer"
                 title="Upload bot photo"
+                aria-label="Upload bot photo"
               >
                 <Avatar label={state.newName || 'NB'} src={state.newAvatarImage || undefined} size="lg" />
                 <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/55 opacity-0 group-hover:opacity-100">
@@ -169,15 +181,18 @@ export function BotsDirectoryView({
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="sr-only"
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () =>
-                    dispatch({ type: 'set_draft', patch: { newAvatarImage: String(reader.result) } });
-                  reader.readAsDataURL(file);
+                  try {
+                    const dataUrl = await resizeImageToDataURL(file);
+                    dispatch({ type: 'set_draft', patch: { newAvatarImage: dataUrl } });
+                  } catch {
+                    // ignore unreadable image
+                  }
+                  e.target.value = '';
                 }}
               />
 

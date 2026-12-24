@@ -63,4 +63,10 @@ func TestRedactionOfHeadersURLAndConsole(t *testing.T) {
 	if msgCount == 0 || cleanMsg == "failed with key sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234567890" {
 		t.Fatalf("console secret not redacted: count=%d text=%q", msgCount, cleanMsg)
 	}
+
+	dataURI := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	compactData, _ := rules.RedactURL(dataURI, policy)
+	if compactData != "data:image/png;base64,[92 bytes]" {
+		t.Fatalf("expected compacted data URI, got %q", compactData)
+	}
 }

@@ -14,9 +14,12 @@ export interface SearchableSelectProps {
   options: SearchableOption[];
   placeholder?: string;
   searchPlaceholder?: string;
+  emptyLabel?: string;
+  countNoun?: string;
   ariaLabel?: string;
   disabled?: boolean;
   className?: string;
+  triggerClassName?: string;
   searchableThreshold?: number;
 }
 
@@ -59,9 +62,12 @@ export function SearchableSelect({
   options,
   placeholder = 'Select...',
   searchPlaceholder = 'Search models...',
+  emptyLabel = 'No matching models',
+  countNoun = 'models',
   ariaLabel,
   disabled = false,
   className,
+  triggerClassName,
   searchableThreshold = 6,
 }: SearchableSelectProps) {
   const [state, dispatch] = useReducer(reducer, { open: false, query: '', activeIndex: 0 });
@@ -128,6 +134,7 @@ export function SearchableSelect({
           'hover:border-border/90 hover:bg-accent/30',
           'focus:outline-none focus:ring-1 focus:ring-ring',
           'disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer',
+          triggerClassName,
         )}
       >
         <span className="truncate text-left font-mono text-[11px]">
@@ -176,7 +183,7 @@ export function SearchableSelect({
 
           <div className="max-h-64 overflow-y-auto p-1">
             {filtered.length === 0 ? (
-              <div className="px-2.5 py-4 text-center text-[11px] text-muted-foreground">No matching models</div>
+              <div className="px-2.5 py-4 text-center text-[11px] text-muted-foreground">{emptyLabel}</div>
             ) : (
               filtered.map((opt, idx) => {
                 const isSelected = opt.value === value;
@@ -190,11 +197,18 @@ export function SearchableSelect({
                     onMouseEnter={() => dispatch({ type: 'set_index', index: idx })}
                     onClick={() => choose(opt.value)}
                     className={cn(
-                      'relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-1.5 pl-2.5 pr-7 text-left text-[11px] font-mono transition-colors',
+                      'relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-1.5 pl-2.5 pr-7 text-left text-[11px] transition-colors',
                       isHighlighted ? 'bg-accent text-accent-foreground' : 'text-foreground/90 hover:bg-accent/60',
                     )}
                   >
-                    <span className="truncate">{opt.label}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{opt.label}</div>
+                      {opt.sublabel && (
+                        <div className="truncate font-mono text-[10px] text-muted-foreground">
+                          {opt.sublabel}
+                        </div>
+                      )}
+                    </div>
                     {isSelected && (
                       <Check className="absolute right-2 h-3.5 w-3.5 shrink-0 text-violet-400" />
                     )}
@@ -205,7 +219,7 @@ export function SearchableSelect({
           </div>
           {showSearch && (
             <div className="border-t border-border/70 px-2.5 py-1 text-[10px] font-mono text-muted-foreground/80 flex justify-between">
-              <span>{filtered.length} models</span>
+              <span>{filtered.length} {countNoun}</span>
               <span>↑↓ · enter</span>
             </div>
           )}

@@ -33,7 +33,22 @@ export function App() {
     [dispatch],
   );
 
-  const botActivity = useBotTurnActivity();
+  const activeChatView = useMemo(
+    () =>
+      nav.railSection !== 'workspace'
+        ? ({ kind: 'other' } as const)
+        : nav.activeSelection.kind === 'bot'
+          ? ({ kind: 'bot', botId: nav.activeSelection.botId } as const)
+          : nav.activeSelection.kind === 'thread' && nav.activeSelection.projectId && nav.activeSelection.threadId
+            ? ({
+                kind: 'thread',
+                projectId: nav.activeSelection.projectId,
+                threadId: nav.activeSelection.threadId,
+              } as const)
+            : ({ kind: 'other' } as const),
+    [nav.railSection, nav.activeSelection],
+  );
+  const botActivity = useBotTurnActivity(activeChatView);
   const { reconnect } = useDaemonEventSync(
     transport,
     handleWSState,
@@ -49,6 +64,7 @@ export function App() {
     nav.activeDMBotId,
     nav.selectedFilePath,
     nav.selectedDiffPath,
+    nav.activeSubChatId,
   );
   const botHome = useBotHomeContextQuery(
     client,
@@ -91,6 +107,11 @@ export function App() {
 
   const activeThreadSelection = nav.activeSelection.kind === 'thread' ? nav.activeSelection : null;
   const activeBotSelection = nav.activeSelection.kind === 'bot' ? nav.activeSelection : null;
+  const effectiveChatThreadId = activeThreadSelection
+    ? nav.chatMode === 'group' && nav.activeSubChatId
+      ? `${activeThreadSelection.threadId}__sub__${nav.activeSubChatId}`
+      : activeThreadSelection.threadId
+    : '';
   const sendMutationError =
     mutations.sendMessage.error instanceof Error ? mutations.sendMessage.error.message : null;
   const threadChatError =
@@ -118,6 +139,11 @@ export function App() {
         worktreesByProject={core.worktreesByProject}
         prsByProject={core.prsByProject}
         bots={core.bots}
+        botUnreadCounts={botActivity.botUnreadCounts}
+        botLastSnippet={botActivity.botLastSnippet}
+        botWorkingIds={botActivity.botWorkingIds}
+        threadUnreadCounts={botActivity.threadUnreadCounts}
+        threadWorkingKeys={botActivity.threadWorkingKeys}
         groups={core.groups}
         skills={core.skills}
         harnessesCatalog={core.harnessesCatalog}
@@ -154,14 +180,125 @@ export function App() {
             onSuccess: () => dispatch({ type: 'open_bots_directory' }),
           });
         }}
+        onCreateProject={async ({
+          path,
+          name,
+          selectedBotIds,
+          initialThreadTitle,
+          defaultAddressing,
+          createIfMissing,
+          initGit,
+        }) => {
+          if (!client) return;
+          const outcome = await mutations.registerProject.mutateAsync({
+            path,
+            name,
+            create_if_missing: createIfMissing,
+            init_git: initGit,
+          });
+          const projectId = outcome.project.id;
+          const projectName = outcome.project.name;
+
+          // Sync project membership for all enabled bots.
+          const enabledBots = core.bots.filter((b) => b.enabled);
+          const membershipUpdates: Array<Promise<unknown>> = [];
+          for (const bot of enabledBots) {
+            const shouldInclude = selectedBotIds.includes(bot.id);
+            const currentExcluded = bot.excluded_projects ?? [];
+            const isCurrentlyExcluded = currentExcluded.includes(projectId);
+            if (!shouldInclude && !isCurrentlyExcluded) {
+              membershipUpdates.push(
+                mutations.upsertBot.mutateAsync({
+                  botId: bot.id,
+                  payload: { excluded_projects: Array.from(new Set([...currentExcluded, projectId])) },
+                }),
+              );
+            } else if (shouldInclude) {
+              const resetScope =
+                bot.project_scope && bot.project_scope !== 'all' && bot.project_scope !== projectId ? '' : undefined;
+              if (isCurrentlyExcluded || resetScope !== undefined) {
+                membershipUpdates.push(
+                  mutations.upsertBot.mutateAsync({
+                    botId: bot.id,
+                    payload: {
+                      excluded_projects: currentExcluded.filter((id) => id !== projectId),
+                      ...(resetScope !== undefined ? { project_scope: resetScope } : {}),
+                    },
+                  }),
+                );
+              }
+            }
+          }
+          if (membershipUpdates.length > 0) {
+            await Promise.all(membershipUpdates);
+          }
+
+          if (initialThreadTitle?.trim()) {
+            const created = await mutations.createThread.mutateAsync({
+              projectId,
+              title: initialThreadTitle.trim(),
+              activeBots: selectedBotIds,
+              defaultAddressing,
+              defaultBotId: defaultAddressing === 'default_bot' ? selectedBotIds[0] : undefined,
+            });
+            if (created?.thread?.id) {
+              dispatch({
+                type: 'select_thread',
+                projectId,
+                threadId: created.thread.id,
+                worktreeId: created.thread.integration_worktree_id || undefined,
+              });
+              dispatch({ type: 'select_chat_mode', mode: 'group' });
+            }
+          }
+
+          return { projectName };
+        }}
         onCreateThread={(projectId) => {
           if (!client) return;
           const title = window.prompt('New thread title:');
           if (title?.trim()) mutations.createThread.mutate({ projectId, title: title.trim() });
         }}
+        onCreateChatRoom={async ({ projectId, title, activeBots, defaultAddressing, defaultBotId }) => {
+          if (!client) return;
+          const created = await mutations.createThread.mutateAsync({
+            projectId,
+            title,
+            activeBots,
+            defaultAddressing,
+            defaultBotId,
+          });
+          if (created?.thread?.id) {
+            dispatch({ type: 'select_thread', projectId, threadId: created.thread.id });
+            dispatch({ type: 'select_chat_mode', mode: 'group' });
+          }
+        }}
         chatMode={nav.chatMode}
         activeDMBotId={nav.activeDMBotId}
-        onSelectChatMode={(mode, botId) => dispatch({ type: 'select_chat_mode', mode, botId })}
+        activeSubChatId={nav.activeSubChatId}
+        onSelectChatMode={(mode, botId, subChatId) =>
+          dispatch({ type: 'select_chat_mode', mode, botId, subChatId })
+        }
+        onCreateSubChat={
+          client && activeThreadSelection?.projectId && activeThreadSelection?.threadId
+            ? async (title, botIds) => {
+                const subId = `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+                const scopedThreadId = `${activeThreadSelection.threadId}__sub__${subId}`;
+                await client.commands.openGroupChat(activeThreadSelection.projectId, scopedThreadId);
+                await mutations.updateThreadSettings.mutateAsync({
+                  projectId: activeThreadSelection.projectId,
+                  threadId: scopedThreadId,
+                  payload: {
+                    active_bots: botIds,
+                    replace_active_bots: true,
+                    default_addressing: 'all',
+                  },
+                });
+                dispatch({ type: 'select_chat_mode', mode: 'group', subChatId: subId });
+                return { id: subId, title, botIds };
+              }
+            : undefined
+        }
         messages={threadCtx.messages}
         activeBots={botActivity.getActiveForConversation(threadCtx.conversation?.id)}
         chatError={threadChatError}
@@ -230,6 +367,19 @@ export function App() {
             attachmentIds,
           });
         }}
+        onStopGeneration={() => {
+          const convId = threadCtx.conversation?.id;
+          if (!client || !convId) return;
+          botActivity.clearActiveForConversation(convId);
+          mutations.stopConversation.mutate(convId);
+        }}
+        onStopBotHomeGeneration={() => {
+          const convId = botHome.botHomeConv?.id;
+          if (!client || !convId) return;
+          botActivity.clearActiveForConversation(convId);
+          mutations.stopConversation.mutate(convId);
+        }}
+        stoppingGeneration={mutations.stopConversation.isPending}
         onSendBrowserContext={
           client && threadCtx.conversation
             ? async ({ content, screenshotBase64, fileName }) => {
@@ -268,20 +418,46 @@ export function App() {
           });
         }}
         onPauseThread={() => {
-          if (client && activeThreadSelection) {
+          if (client && activeThreadSelection && effectiveChatThreadId) {
             mutations.pauseThread.mutate({
               projectId: activeThreadSelection.projectId,
-              threadId: activeThreadSelection.threadId,
+              threadId: effectiveChatThreadId,
             });
           }
         }}
         onResumeThread={() => {
-          if (client && activeThreadSelection) {
+          if (client && activeThreadSelection && effectiveChatThreadId) {
             mutations.resumeThread.mutate({
               projectId: activeThreadSelection.projectId,
-              threadId: activeThreadSelection.threadId,
+              threadId: effectiveChatThreadId,
             });
           }
+        }}
+        onUpdateThreadSettings={async (payload) => {
+          if (!client || !activeThreadSelection || !effectiveChatThreadId) return;
+          await mutations.updateThreadSettings.mutateAsync({
+            projectId: activeThreadSelection.projectId,
+            threadId: effectiveChatThreadId,
+            payload,
+          });
+        }}
+        onToggleBotInProject={async (bot, projectId, include) => {
+          if (!client) return;
+          const current = bot.excluded_projects ?? [];
+          const nextExcluded = include
+            ? current.filter((id) => id !== projectId)
+            : Array.from(new Set([...current, projectId]));
+          const resetScope =
+            include && bot.project_scope && bot.project_scope !== 'all' && bot.project_scope !== projectId
+              ? ''
+              : undefined;
+          await mutations.upsertBot.mutateAsync({
+            botId: bot.id,
+            payload: {
+              excluded_projects: nextExcluded,
+              ...(resetScope !== undefined ? { project_scope: resetScope } : {}),
+            },
+          });
         }}
         approvals={core.approvals}
         notifications={core.notifications}
@@ -301,31 +477,28 @@ export function App() {
         botMemoryRevisions={botHome.botMemoryRevisions}
         botMemoryScope={nav.botMemoryScope}
         onChangeBotMemoryScope={(scope) => dispatch({ type: 'set_bot_memory_scope', scope })}
-        onSaveBotSoul={(content) => {
-          if (client && activeBotSelection) {
-            mutations.updateBotSoul.mutate({ botId: activeBotSelection.botId, content });
-          }
+        onSaveBotSoul={async (content) => {
+          if (!client || !activeBotSelection) return;
+          await mutations.updateBotSoul.mutateAsync({ botId: activeBotSelection.botId, content });
         }}
-        onSaveBotMemory={(content, summary) => {
-          if (client && activeBotSelection) {
-            mutations.updateBotMemory.mutate({
-              botId: activeBotSelection.botId,
-              scope: nav.botMemoryScope,
-              projectId: core.projects[0]?.project.id,
-              content,
-              summary,
-            });
-          }
+        onSaveBotMemory={async (content, summary) => {
+          if (!client || !activeBotSelection) return;
+          await mutations.updateBotMemory.mutateAsync({
+            botId: activeBotSelection.botId,
+            scope: nav.botMemoryScope,
+            projectId: core.projects[0]?.project.id,
+            content,
+            summary,
+          });
         }}
-        onRollbackBotMemory={(version) => {
-          if (client && activeBotSelection) {
-            mutations.rollbackBotMemory.mutate({
-              botId: activeBotSelection.botId,
-              scope: nav.botMemoryScope,
-              projectId: core.projects[0]?.project.id,
-              version,
-            });
-          }
+        onRollbackBotMemory={async (version) => {
+          if (!client || !activeBotSelection) return;
+          await mutations.rollbackBotMemory.mutateAsync({
+            botId: activeBotSelection.botId,
+            scope: nav.botMemoryScope,
+            projectId: core.projects[0]?.project.id,
+            version,
+          });
         }}
         fileTree={threadCtx.fileTree}
         selectedFilePath={nav.selectedFilePath}
@@ -372,25 +545,23 @@ export function App() {
           }
         }}
         notes={threadCtx.notes}
-        onCreateNote={(title, content) => {
-          if (client && activeThreadSelection) {
-            mutations.createNote.mutate({
-              projectId: activeThreadSelection.projectId,
-              threadId: activeThreadSelection.threadId,
-              title,
-              content,
-            });
-          }
+        onCreateNote={async (title, content) => {
+          if (!client || !activeThreadSelection) return;
+          await mutations.createNote.mutateAsync({
+            projectId: activeThreadSelection.projectId,
+            threadId: activeThreadSelection.threadId,
+            title,
+            content,
+          });
         }}
-        onUpdateNote={(note, title, content) => {
-          if (client && activeThreadSelection) {
-            mutations.updateNote.mutate({
-              projectId: activeThreadSelection.projectId,
-              note,
-              title,
-              content,
-            });
-          }
+        onUpdateNote={async (note, title, content) => {
+          if (!client || !activeThreadSelection) return;
+          await mutations.updateNote.mutateAsync({
+            projectId: activeThreadSelection.projectId,
+            note,
+            title,
+            content,
+          });
         }}
         verifications={threadCtx.verifications}
         crossLinks={threadCtx.crossLinks}

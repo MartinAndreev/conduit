@@ -1,5 +1,11 @@
 import type { DaemonTransport } from '@/shared/api/http';
-import type { AttachmentDTO, ChatMessageDTO, ConversationDTO, ThreadSettingsDTO } from '@/shared/api/types';
+import type {
+  AttachmentDTO,
+  ChatMessageDTO,
+  ConversationDTO,
+  ThreadSettingsDTO,
+  UpdateThreadSettingsPayload,
+} from '@/shared/api/types';
 
 export function createChatCommands(transport: DaemonTransport) {
   return {
@@ -22,6 +28,11 @@ export function createChatCommands(transport: DaemonTransport) {
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
         { async: true, ...payload },
       ),
+    stopConversation: (conversationId: string) =>
+      transport.request<{ conversation_id: string; canceled_turns: number }>(
+        'POST',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/stop`,
+      ),
     uploadAttachment: (
       conversationId: string,
       payload: { file_name: string; media_type: string; data_base64: string },
@@ -41,6 +52,12 @@ export function createChatCommands(transport: DaemonTransport) {
       transport.request<ThreadSettingsDTO>(
         'POST',
         `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/resume`,
+      ),
+    updateThreadSettings: (projectId: string, threadId: string, payload: UpdateThreadSettingsPayload) =>
+      transport.request<ThreadSettingsDTO>(
+        'PUT',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/settings`,
+        payload,
       ),
   };
 }

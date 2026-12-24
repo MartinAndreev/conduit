@@ -295,7 +295,7 @@ func (ci *ChromiumInstance) OpenTab(
 
 	if initialURL != "" && initialURL != "about:blank" {
 		if err := tab.Navigate(ctx, initialURL); err != nil {
-			// Keep the tab open even if navigation fails (e.g., dev server not up yet).
+			tab.setLastError(err.Error())
 			tab.recordInternalError("navigate: " + err.Error())
 		}
 	}
@@ -330,10 +330,58 @@ type CDPTab struct {
 	subscribers     map[uint64]chan domain.Frame
 	consoleSeq      uint64
 	console         []domain.ConsoleEntry
+	consoleErrors   []domain.ConsoleEntry
 	networkSeq      uint64
 	network         []domain.NetworkEntry
+	networkErrors   []domain.NetworkEntry
 	pendingReqs     map[string]int // requestId -> index in network slice
 	totalRedactions int
+	lastError       string
+	refCounter      uint64
+	activeRefStart  uint64
+	activeRefEnd    uint64
+}
+
+// checkRefFreshness rejects element refs issued by an older snapshot so a stale
+// ref can never silently click or type into a different element.
+func (t *CDPTab) checkRefFreshness(selector string) error {
+	const prefix = `[data-conduit-ref="e`
+	const suffix = `"]`
+	if !strings.HasPrefix(selector, prefix) || !strings.HasSuffix(selector, suffix) {
+		return nil
+	}
+	numStr := selector[len(prefix) : len(selector)-len(suffix)]
+	var refNum uint64
+	for _, ch := range numStr {
+		if ch < '0' || ch > '9' {
+			return nil
+		}
+		refNum = refNum*10 + uint64(ch-'0')
+	}
+	if refNum == 0 {
+		return nil
+	}
+	t.mu.Lock()
+	total, start, end := t.refCounter, t.activeRefStart, t.activeRefEnd
+	t.mu.Unlock()
+	if refNum <= total && (start == 0 || refNum < start || refNum > end) {
+		return fmt.Errorf("%w: e%d is from an older snapshot (latest refs: e%d..e%d); call conduit_browser_snapshot again", domain.ErrStaleRef, refNum, start, end)
+	}
+	return nil
+}
+
+// LastError returns the most recent top-level navigation error, if any.
+func (t *CDPTab) LastError() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.lastError
+}
+
+func (t *CDPTab) setLastError(msg string) {
+	clean, _ := rules.RedactText(strings.TrimSpace(msg), t.redactor)
+	t.mu.Lock()
+	t.lastError = clean
+	t.mu.Unlock()
 }
 
 // Snapshot returns current tab metadata.
@@ -370,9 +418,11 @@ func (t *CDPTab) Navigate(ctx context.Context, rawURL string) error {
 		t.mu.Lock()
 		t.loading = false
 		t.mu.Unlock()
+		t.setLastError(navRes.ErrorText)
 		t.notifyMeta()
 		return errors.New(navRes.ErrorText)
 	}
+	t.setLastError("")
 	t.refreshHistoryAsync()
 	return nil
 }
@@ -516,6 +566,7 @@ func (t *CDPTab) DispatchInput(ctx context.Context, ev domain.InputEvent) error 
 			"x":          ev.X,
 			"y":          ev.Y,
 			"button":     btn,
+			"buttons":    1,
 			"clickCount": clicks,
 			"modifiers":  ev.Modifiers,
 		})
@@ -573,64 +624,110 @@ func (t *CDPTab) DispatchInput(ctx context.Context, ev domain.InputEvent) error 
 }
 
 // ClickSelector scrolls the first matching CSS selector into view and clicks it
-// using real CDP mouse events.
+// using real CDP mouse events, falling back to DOM el.click() only if the
+// headless compositor drops the synthetic mouse event.
 func (t *CDPTab) ClickSelector(ctx context.Context, selector string) error {
+	if err := t.checkRefFreshness(selector); err != nil {
+		return err
+	}
+	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	selJSON, _ := json.Marshal(selector)
 	expr := fmt.Sprintf(`(() => {
-		const el = document.querySelector(%s);
-		if (!el) return null;
+		const matches = document.querySelectorAll(%s);
+		if (matches.length === 0) return { status: 'not_found' };
+		if (matches.length > 1) return { status: 'ambiguous', count: matches.length };
+		const el = matches[0];
 		el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
 		const r = el.getBoundingClientRect();
-		return { x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName };
+		window.__conduitLastClickHit = false;
+		el.addEventListener('click', () => { window.__conduitLastClickHit = true; }, { once: true, capture: true });
+		return { status: 'ok', x: r.left + r.width / 2, y: r.top + r.height / 2, tag: el.tagName };
 	})()`, string(selJSON))
 
 	raw, err := t.evalRaw(ctx, expr)
 	if err != nil {
 		return err
 	}
-	if len(raw) == 0 || string(raw) == "null" {
-		return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
-	}
 	var pt struct {
-		X float64 `json:"x"`
-		Y float64 `json:"y"`
+		Status string  `json:"status"`
+		Count  int     `json:"count"`
+		X      float64 `json:"x"`
+		Y      float64 `json:"y"`
 	}
 	if err := json.Unmarshal(raw, &pt); err != nil {
 		return err
+	}
+	switch pt.Status {
+	case "not_found":
+		return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
+	case "ambiguous":
+		return fmt.Errorf("%w: %q matched %d elements (pass a unique selector or ref from conduit_browser_snapshot)", domain.ErrAmbiguousSelector, selector, pt.Count)
+	case "ok":
+	default:
+		return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
 	}
 	_ = t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_move", X: pt.X, Y: pt.Y})
 	if err := t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_down", X: pt.X, Y: pt.Y, Button: "left", ClickCount: 1}); err != nil {
 		return err
 	}
-	return t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_up", X: pt.X, Y: pt.Y, Button: "left", ClickCount: 1})
+	if err := t.DispatchInput(ctx, domain.InputEvent{Kind: "mouse_up", X: pt.X, Y: pt.Y, Button: "left", ClickCount: 1}); err != nil {
+		return err
+	}
+	// If the headless compositor dropped the mouse event (e.g. unfocused Linux headless tab),
+	// fall back to a single DOM click without double-firing.
+	fallbackExpr := fmt.Sprintf(`(() => {
+		if (window.__conduitLastClickHit) return true;
+		const el = document.querySelector(%s);
+		if (el && typeof el.click === 'function') { el.click(); return true; }
+		return false;
+	})()`, string(selJSON))
+	_, _ = t.evalRaw(ctx, fallbackExpr)
+	return nil
 }
 
 // TypeSelector focuses an input/editable element matching selector (or types
 // into the active element if selector is empty), inserts text, and optionally
 // presses Enter.
 func (t *CDPTab) TypeSelector(ctx context.Context, selector, text string, clearFirst, submit bool) error {
+	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
 	if strings.TrimSpace(selector) != "" {
+		if err := t.checkRefFreshness(selector); err != nil {
+			return err
+		}
 		selJSON, _ := json.Marshal(selector)
 		clearFlag := "false"
 		if clearFirst {
 			clearFlag = "true"
 		}
 		expr := fmt.Sprintf(`(() => {
-			const el = document.querySelector(%s);
-			if (!el) return false;
+			const matches = document.querySelectorAll(%s);
+			if (matches.length === 0) return { status: 'not_found' };
+			if (matches.length > 1) return { status: 'ambiguous', count: matches.length };
+			const el = matches[0];
 			el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
 			el.focus();
 			if (%s && 'value' in el) {
 				el.value = '';
 				el.dispatchEvent(new Event('input', { bubbles: true }));
 			}
-			return true;
+			return { status: 'ok' };
 		})()`, string(selJSON), clearFlag)
 		raw, err := t.evalRaw(ctx, expr)
 		if err != nil {
 			return err
 		}
-		if string(raw) != "true" {
+		var res struct {
+			Status string `json:"status"`
+			Count  int    `json:"count"`
+		}
+		if err := json.Unmarshal(raw, &res); err != nil {
+			return err
+		}
+		switch res.Status {
+		case "ambiguous":
+			return fmt.Errorf("%w: %q matched %d elements (pass a unique selector or ref from conduit_browser_snapshot)", domain.ErrAmbiguousSelector, selector, res.Count)
+		case "ok":
+		default:
 			return fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, selector)
 		}
 	}
@@ -640,10 +737,83 @@ func (t *CDPTab) TypeSelector(ctx context.Context, selector, text string, clearF
 		}
 	}
 	if submit {
+		t.mu.Lock()
+		prevURL := t.url
+		t.mu.Unlock()
 		_ = t.DispatchInput(ctx, domain.InputEvent{Kind: "key_down", Key: "Enter", Code: "Enter", Text: "\r"})
 		_ = t.DispatchInput(ctx, domain.InputEvent{Kind: "key_up", Key: "Enter", Code: "Enter"})
+		t.WaitForPostActionNavigation(ctx, prevURL, 3*time.Second)
 	}
 	return nil
+}
+
+// WaitForPostActionNavigation waits briefly after a click or Enter submit to
+// detect whether the action triggered a page navigation, and if so waits up to
+// maxWait for loading to settle and refreshes the tab's live URL and title.
+func (t *CDPTab) WaitForPostActionNavigation(ctx context.Context, prevURL string, maxWait time.Duration) {
+	if maxWait <= 0 {
+		maxWait = 3 * time.Second
+	}
+	detectDeadline := time.Now().Add(250 * time.Millisecond)
+	navDetected := false
+	for time.Now().Before(detectDeadline) {
+		t.mu.Lock()
+		loading := t.loading
+		curURL := t.url
+		closed := t.closed
+		t.mu.Unlock()
+		if closed {
+			return
+		}
+		if loading || (prevURL != "" && curURL != prevURL) {
+			navDetected = true
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	if !navDetected {
+		return
+	}
+
+	settleDeadline := time.Now().Add(maxWait)
+	for time.Now().Before(settleDeadline) {
+		t.mu.Lock()
+		loading := t.loading
+		closed := t.closed
+		t.mu.Unlock()
+		if closed || !loading {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	// Pull fresh location.href and document.title so SPA / form navigations
+	// never return stale metadata even before Page.frameNavigated arrives.
+	if raw, err := t.evalRaw(ctx, `({url: String(location.href || ''), title: String(document.title || '')})`); err == nil {
+		var meta struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		}
+		if json.Unmarshal(raw, &meta) == nil && meta.URL != "" {
+			cleanURL, _ := rules.RedactURL(meta.URL, t.redactor)
+			t.mu.Lock()
+			t.url = cleanURL
+			if strings.TrimSpace(meta.Title) != "" {
+				t.title = meta.Title
+			} else if cleanURL != "" && cleanURL != "about:blank" {
+				t.title = cleanURL
+			}
+			t.mu.Unlock()
+		}
+	}
 }
 
 // HitTest inspects the DOM element at viewport (x, y) for right-click menu actions.
@@ -821,6 +991,317 @@ func (t *CDPTab) evalRaw(ctx context.Context, expression string) (json.RawMessag
 	return resp.Result.Value, nil
 }
 
+// PageSnapshot extracts redacted visible page text (with offset pagination),
+// optional HTML, and prioritized visible interactive elements (main content
+// first, hidden elements excluded) from the current document or selector.
+func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptions) (domain.PageSnapshot, error) {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return domain.PageSnapshot{}, domain.ErrTabClosed
+	}
+	w, h, u, title := t.width, t.height, t.url, t.title
+	startRef := t.refCounter + 1
+	t.mu.Unlock()
+
+	maxTextBytes := opts.MaxChars
+	if maxTextBytes <= 0 {
+		maxTextBytes = 16 * 1024
+	}
+	if maxTextBytes > 32*1024 {
+		maxTextBytes = 32 * 1024
+	}
+	offset := opts.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	maxElements := opts.MaxElements
+	if maxElements <= 0 {
+		maxElements = 60
+	}
+	if maxElements > 150 {
+		maxElements = 150
+	}
+
+	selJSON, _ := json.Marshal(strings.TrimSpace(opts.Selector))
+	expr := fmt.Sprintf(`(() => {
+		const sel = %s;
+		const includeHTML = %v;
+		const maxChars = %d;
+		const offset = %d;
+		const maxElements = %d;
+		const startRef = %d;
+		const root = sel ? document.querySelector(sel) : (document.body || document.documentElement);
+		if (sel && !root) return { not_found: true };
+		const esc = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/([!"#$%%&'()*+,./:;<=>?@[\\\]^`+"`"+`{|}~])/g, '\\$1');
+		const isUnique = (cand) => {
+			if (!cand) return false;
+			try { return document.querySelectorAll(cand).length === 1; } catch (_) { return false; }
+		};
+		const buildSel = (el, ref) => {
+			if (!el || el.nodeType !== 1) return '';
+			const tag = el.tagName.toLowerCase();
+			if (el.id) {
+				const byId = '#' + esc(el.id);
+				if (isUnique(byId)) return byId;
+			}
+			for (const attr of ['data-testid', 'data-test-id', 'aria-label', 'name']) {
+				const v = el.getAttribute(attr);
+				if (v && v.length <= 120) {
+					const cand = tag + '[' + attr + '="' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
+					if (isUnique(cand)) return cand;
+				}
+			}
+			if (tag === 'a') {
+				const rawHref = el.getAttribute('href');
+				if (rawHref && rawHref.length <= 240) {
+					const cand = 'a[href="' + rawHref.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
+					if (isUnique(cand)) return cand;
+				}
+			}
+			const parts = [];
+			let cur = el;
+			while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+				let seg = cur.tagName.toLowerCase();
+				if (cur.id) {
+					parts.unshift('#' + esc(cur.id));
+					const joined = parts.join(' > ');
+					if (isUnique(joined)) return joined;
+					break;
+				}
+				const parent = cur.parentElement;
+				if (parent) {
+					const siblings = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+					if (siblings.length > 1) seg += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
+				}
+				parts.unshift(seg);
+				const joined = parts.join(' > ');
+				if (isUnique(joined)) return joined;
+				cur = parent;
+			}
+			return '[data-conduit-ref="' + ref + '"]';
+		};
+		const classifyVisibility = (el) => {
+			if (!el || el.nodeType !== 1) return 'skip';
+			if (el.closest('[hidden], [aria-hidden="true"]')) return 'hidden';
+			const tag = el.tagName.toLowerCase();
+			const inputType = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : '';
+			if (tag === 'input' && inputType === 'hidden') return 'skip';
+			const rect = el.getBoundingClientRect();
+			const cs = window.getComputedStyle(el);
+			if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return 'hidden';
+			const opacityZero = parseFloat(cs.opacity || '1') === 0;
+			// Styled checkboxes and radios commonly use opacity:0 over a styled label/::after.
+			if (opacityZero && (inputType === 'checkbox' || inputType === 'radio') && (rect.width > 0 || rect.height > 0)) {
+				return 'visible';
+			}
+			if (opacityZero || rect.width <= 0 || rect.height <= 0) return 'hidden';
+			return 'visible';
+		};
+		const rawText = root ? String(root.innerText || root.textContent || '') : '';
+		const cleanText = rawText.replace(/\n{3,}/g, '\n\n').trim();
+		const totalChars = cleanText.length;
+		const safeOffset = Math.min(offset, totalChars);
+		const text = cleanText.slice(safeOffset, safeOffset + maxChars);
+		const nextOffset = safeOffset + text.length;
+		const truncated = nextOffset < totalChars;
+		let html = '';
+		if (includeHTML && root) {
+			const rawHTML = String(root.outerHTML || '');
+			html = rawHTML.length > 16384 ? rawHTML.slice(0, 16384) : rawHTML;
+		}
+		for (const stale of document.querySelectorAll('[data-conduit-ref]')) {
+			stale.removeAttribute('data-conduit-ref');
+		}
+		const primary = [];
+		const secondary = [];
+		const chrome = [];
+		const hiddenBucket = [];
+		if (root) {
+			const nodes = root.querySelectorAll('a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="checkbox"]');
+			const vw = window.innerWidth || 1280;
+			const vh = window.innerHeight || 800;
+			for (const el of nodes) {
+				const vis = classifyVisibility(el);
+				if (vis === 'skip') continue;
+				const rect = el.getBoundingClientRect();
+				const tag = el.tagName.toLowerCase();
+				const inputType = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : '';
+				let label = String(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+				if (!label && el.id) {
+					const lbl = document.querySelector('label[for="' + esc(el.id) + '"]');
+					if (lbl) label = String(lbl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+				}
+				if (!label && (inputType === 'checkbox' || inputType === 'radio' || tag === 'button')) {
+					const parentText = el.parentElement ? String(el.parentElement.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+					if (parentText) label = parentText;
+				}
+				const href = tag === 'a' ? String(el.href || '').slice(0, 240) : '';
+				const isCheckable = (tag === 'input' && (inputType === 'checkbox' || inputType === 'radio')) || el.getAttribute('role') === 'checkbox';
+				let rowCtx = '';
+				const container = el.closest('li, tr, [role="listitem"], [role="row"], article');
+				if (container) {
+					const rawCtx = String(container.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+					if (rawCtx && rawCtx !== label) rowCtx = rawCtx;
+				}
+				const entry = {
+					el,
+					tag,
+					role: String(el.getAttribute('role') || ''),
+					text: label,
+					context: rowCtx,
+					href,
+					placeholder: String(el.getAttribute('placeholder') || '').slice(0, 80),
+					input_type: inputType,
+					checked: isCheckable ? Boolean(el.checked || el.getAttribute('aria-checked') === 'true') : undefined,
+					hidden: vis === 'hidden',
+				};
+				if (vis === 'hidden') {
+					hiddenBucket.push(entry);
+					continue;
+				}
+				const inChrome = Boolean(el.closest('header, nav, footer, [role="navigation"], [role="banner"]'));
+				const inMain = !inChrome && Boolean(el.closest('main, [role="main"], article, [role="dialog"], section'));
+				const inViewport = rect.bottom >= 0 && rect.top <= vh && rect.right >= 0 && rect.left <= vw;
+				if (inMain) {
+					primary.push(entry);
+				} else if (!inChrome && inViewport) {
+					secondary.push(entry);
+				} else {
+					chrome.push(entry);
+				}
+			}
+		}
+		const ranked = primary.concat(secondary, chrome, hiddenBucket);
+		const totalElements = ranked.length;
+		const chosen = ranked.slice(0, maxElements);
+		const elements = chosen.map((entry, idx) => {
+			const ref = 'e' + (startRef + idx);
+			entry.el.setAttribute('data-conduit-ref', ref);
+			const out = {
+				ref,
+				tag: entry.tag,
+				role: entry.role,
+				text: entry.text,
+				context: entry.context,
+				href: entry.href,
+				placeholder: entry.placeholder,
+				input_type: entry.input_type,
+				hidden: entry.hidden,
+				selector: buildSel(entry.el, ref),
+			};
+			if (entry.checked !== undefined) out.checked = entry.checked;
+			return out;
+		});
+		const elementsTruncated = totalElements > elements.length;
+		return {
+			url: String(location.href || ''),
+			title: String(document.title || ''),
+			text,
+			html,
+			offset: safeOffset,
+			total_chars: totalChars,
+			next_offset: truncated ? nextOffset : 0,
+			truncated,
+			elements,
+			total_elements: totalElements,
+			elements_truncated: elementsTruncated,
+		};
+	})()`, string(selJSON), opts.IncludeHTML, maxTextBytes, offset, maxElements, startRef)
+
+	raw, err := t.evalRaw(ctx, expr)
+	if err != nil {
+		return domain.PageSnapshot{}, err
+	}
+	var parsed struct {
+		NotFound          bool                        `json:"not_found"`
+		URL               string                      `json:"url"`
+		Title             string                      `json:"title"`
+		Text              string                      `json:"text"`
+		HTML              string                      `json:"html"`
+		Offset            int                         `json:"offset"`
+		TotalChars        int                         `json:"total_chars"`
+		NextOffset        int                         `json:"next_offset"`
+		Truncated         bool                        `json:"truncated"`
+		Elements          []domain.InteractiveElement `json:"elements"`
+		TotalElements     int                         `json:"total_elements"`
+		ElementsTruncated bool                        `json:"elements_truncated"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return domain.PageSnapshot{}, err
+	}
+	if parsed.NotFound {
+		return domain.PageSnapshot{}, fmt.Errorf("%w: %s", domain.ErrSelectorNotFound, opts.Selector)
+	}
+
+	if n := uint64(len(parsed.Elements)); n > 0 {
+		t.mu.Lock()
+		endRef := startRef + n - 1
+		if endRef > t.refCounter {
+			t.refCounter = endRef
+		}
+		t.activeRefStart = startRef
+		t.activeRefEnd = endRef
+		t.mu.Unlock()
+	} else {
+		t.mu.Lock()
+		t.activeRefStart = 0
+		t.activeRefEnd = 0
+		t.mu.Unlock()
+	}
+
+	pageURL := parsed.URL
+	if strings.TrimSpace(pageURL) == "" {
+		pageURL = u
+	}
+	cleanURL, _ := rules.RedactURL(pageURL, t.redactor)
+	pageTitle := strings.TrimSpace(parsed.Title)
+	if pageTitle == "" {
+		if cleanURL != "" && cleanURL != "about:blank" {
+			pageTitle = cleanURL
+		} else {
+			pageTitle = title
+		}
+	}
+	cleanText := parsed.Text
+	cleanHTML := parsed.HTML
+	if t.redactor != nil {
+		cleanText = t.redactor.Redact(cleanText).Text
+		if cleanHTML != "" {
+			cleanHTML = t.redactor.Redact(cleanHTML).Text
+		}
+		for i := range parsed.Elements {
+			if parsed.Elements[i].Href != "" {
+				parsed.Elements[i].Href, _ = rules.RedactURL(parsed.Elements[i].Href, t.redactor)
+			}
+			if parsed.Elements[i].Text != "" {
+				parsed.Elements[i].Text = t.redactor.Redact(parsed.Elements[i].Text).Text
+			}
+			if parsed.Elements[i].Context != "" {
+				parsed.Elements[i].Context = t.redactor.Redact(parsed.Elements[i].Context).Text
+			}
+		}
+	}
+
+	return domain.PageSnapshot{
+		TabID:             t.tabID,
+		URL:               cleanURL,
+		Title:             pageTitle,
+		Text:              cleanText,
+		HTML:              cleanHTML,
+		Offset:            parsed.Offset,
+		TotalChars:        parsed.TotalChars,
+		NextOffset:        parsed.NextOffset,
+		Truncated:         parsed.Truncated,
+		Elements:          parsed.Elements,
+		TotalElements:     parsed.TotalElements,
+		ElementsTruncated: parsed.ElementsTruncated,
+		ViewportWidth:     w,
+		ViewportHeight:    h,
+		CapturedAt:        time.Now().UTC(),
+	}, nil
+}
+
 // Screenshot captures a PNG (default) or JPEG screenshot of the tab viewport (or full page).
 func (t *CDPTab) Screenshot(ctx context.Context, fullPage bool, format string) (domain.ScreenshotResult, error) {
 	t.mu.Lock()
@@ -846,8 +1327,23 @@ func (t *CDPTab) Screenshot(ctx context.Context, fullPage bool, format string) (
 	}
 	// Ensure background tabs activate their compositor surface before capture
 	// (prevents Page.captureScreenshot from stalling under --headless=new).
-	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
-	raw, err := t.cdp.Call(ctx, t.sessionID, "Page.captureScreenshot", params)
+	var raw json.RawMessage
+	var err error
+	for attempt := 0; attempt < 8; attempt++ {
+		if t.targetID != "" {
+			_, _ = t.cdp.Call(ctx, "", "Target.activateTarget", map[string]any{"targetId": t.targetID})
+		}
+		_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
+		raw, err = t.cdp.Call(ctx, t.sessionID, "Page.captureScreenshot", params)
+		if err == nil || !isTransientPageNotAttachedErr(err) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return domain.ScreenshotResult{}, ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
 	if err != nil {
 		return domain.ScreenshotResult{}, err
 	}
@@ -872,23 +1368,36 @@ func (t *CDPTab) Screenshot(ctx context.Context, fullPage bool, format string) (
 
 // Logs returns a defensive copy of redacted console and network telemetry.
 func (t *CDPTab) Logs(limit int) domain.LogsSnapshot {
+	return t.LogsFiltered(limit, false)
+}
+
+// LogsFiltered returns redacted console and network telemetry. When errorsOnly
+// is true, it reads from the dedicated error/warning buffers so high-volume
+// 200 OK traffic never evicts earlier 4xx/5xx/failed requests or console errors.
+func (t *CDPTab) LogsFiltered(limit int, errorsOnly bool) domain.LogsSnapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if limit <= 0 || limit > rules.MaxLogEntries {
 		limit = 100
 	}
+	consoleSrc := t.console
+	networkSrc := t.network
+	if errorsOnly {
+		consoleSrc = t.consoleErrors
+		networkSrc = t.networkErrors
+	}
 	cStart := 0
-	if len(t.console) > limit {
-		cStart = len(t.console) - limit
+	if len(consoleSrc) > limit {
+		cStart = len(consoleSrc) - limit
 	}
 	nStart := 0
-	if len(t.network) > limit {
-		nStart = len(t.network) - limit
+	if len(networkSrc) > limit {
+		nStart = len(networkSrc) - limit
 	}
-	consoleCopy := make([]domain.ConsoleEntry, len(t.console)-cStart)
-	copy(consoleCopy, t.console[cStart:])
-	networkCopy := make([]domain.NetworkEntry, len(t.network)-nStart)
-	copy(networkCopy, t.network[nStart:])
+	consoleCopy := make([]domain.ConsoleEntry, len(consoleSrc)-cStart)
+	copy(consoleCopy, consoleSrc[cStart:])
+	networkCopy := make([]domain.NetworkEntry, len(networkSrc)-nStart)
+	copy(networkCopy, networkSrc[nStart:])
 	cleanURL, _ := rules.RedactURL(t.url, t.redactor)
 	return domain.LogsSnapshot{
 		TabID:           t.tabID,
@@ -952,18 +1461,47 @@ func (t *CDPTab) SubscribeFrames(ctx context.Context) (<-chan domain.Frame, func
 	return ch, unsub, nil
 }
 
+func isTransientPageNotAttachedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "not attached to an active page")
+}
+
 func (t *CDPTab) startScreencast(ctx context.Context, width, height int) error {
-	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
-	// Stream high-quality 2x JPEG during active motion/resize for low latency,
-	// paired with lossless PNG settle frames on load/resize completion.
-	_, err := t.cdp.Call(ctx, t.sessionID, "Page.startScreencast", map[string]any{
+	params := map[string]any{
 		"format":        "jpeg",
 		"quality":       90,
 		"maxWidth":      width * 2,
 		"maxHeight":     height * 2,
 		"everyNthFrame": 1,
-	})
-	return err
+	}
+	var lastErr error
+	// Headless Chromium can transiently return "Not attached to an active page"
+	// during a cross-process RenderFrameHost swap or immediately after switching
+	// focus back from another tab. Activate the target and retry briefly.
+	for attempt := 0; attempt < 12; attempt++ {
+		if t.targetID != "" {
+			_, _ = t.cdp.Call(ctx, "", "Target.activateTarget", map[string]any{"targetId": t.targetID})
+		}
+		_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
+		// Stream high-quality 2x JPEG during active motion/resize for low latency,
+		// paired with lossless PNG settle frames on load/resize completion.
+		_, err := t.cdp.Call(ctx, t.sessionID, "Page.startScreencast", params)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !isTransientPageNotAttachedErr(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return lastErr
 }
 
 func (t *CDPTab) emitBootstrapFrame() {
@@ -1316,8 +1854,11 @@ func (t *CDPTab) refreshHistoryAsync() {
 		if cur.URL != "" {
 			t.url = cur.URL
 		}
-		if cur.Title != "" {
+		if strings.TrimSpace(cur.Title) != "" {
 			t.title = cur.Title
+		} else if cur.URL != "" && cur.URL != "about:blank" {
+			cleanURL, _ := rules.RedactURL(cur.URL, t.redactor)
+			t.title = cleanURL
 		}
 		t.canBack = hist.CurrentIndex > 0
 		t.canForward = hist.CurrentIndex < len(hist.Entries)-1
@@ -1357,6 +1898,25 @@ func (t *CDPTab) appendConsole(entry domain.ConsoleEntry) {
 		t.console = t.console[1:]
 	}
 	t.console = append(t.console, entry)
+	if entry.Level == "error" || entry.Level == "warning" {
+		if len(t.consoleErrors) >= rules.MaxLogEntries {
+			t.consoleErrors = t.consoleErrors[1:]
+		}
+		t.consoleErrors = append(t.consoleErrors, entry)
+	}
+}
+
+func (t *CDPTab) recordNetworkErrorLocked(entry domain.NetworkEntry) {
+	for i := len(t.networkErrors) - 1; i >= 0; i-- {
+		if t.networkErrors[i].RequestID == entry.RequestID {
+			t.networkErrors[i] = entry
+			return
+		}
+	}
+	if len(t.networkErrors) >= rules.MaxLogEntries {
+		t.networkErrors = t.networkErrors[1:]
+	}
+	t.networkErrors = append(t.networkErrors, entry)
 }
 
 func (t *CDPTab) recordNetworkRequest(entry domain.NetworkEntry) {
@@ -1399,6 +1959,9 @@ func (t *CDPTab) updateNetworkResponse(reqID string, status int, statusText, mim
 			entry.Headers["resp:"+k] = v
 		}
 	}
+	if status >= 400 {
+		t.recordNetworkErrorLocked(*entry)
+	}
 }
 
 func (t *CDPTab) markNetworkFailed(reqID, errText string) {
@@ -1410,6 +1973,7 @@ func (t *CDPTab) markNetworkFailed(reqID, errText string) {
 	}
 	t.network[idx].Failed = true
 	t.network[idx].ErrorText = errText
+	t.recordNetworkErrorLocked(t.network[idx])
 }
 
 func normalizeConsoleLevel(raw string) string {

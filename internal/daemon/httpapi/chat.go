@@ -35,6 +35,7 @@ func (s *Server) registerChatRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/conversations/{conversationId}", s.requireBearer(http.HandlerFunc(s.handleGetConversation)))
 	mux.Handle("GET /api/v1/conversations/{conversationId}/messages", s.requireBearer(http.HandlerFunc(s.handleListMessages)))
 	mux.Handle("POST /api/v1/conversations/{conversationId}/messages", s.requireBearer(http.HandlerFunc(s.handleSendMessage)))
+	mux.Handle("POST /api/v1/conversations/{conversationId}/stop", s.requireBearer(http.HandlerFunc(s.handleStopConversation)))
 	mux.Handle("POST /api/v1/conversations/{conversationId}/attachments", s.requireBearer(http.HandlerFunc(s.handleUploadAttachment)))
 	mux.Handle("POST /api/v1/conversations/{conversationId}/compact", s.requireBearer(http.HandlerFunc(s.handleCompactConversation)))
 	mux.Handle("GET /api/v1/attachments/{attachmentId}", s.requireBearer(http.HandlerFunc(s.handleDownloadAttachment)))
@@ -181,6 +182,22 @@ func (s *Server) handlePauseThreadChat(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStopThreadChat(w http.ResponseWriter, r *http.Request) {
 	s.handleThreadPauseOrStop(w, r, true)
+}
+
+func (s *Server) handleStopConversation(w http.ResponseWriter, r *http.Request) {
+	c := s.requireChatService(w, true)
+	if c == nil {
+		return
+	}
+	canceled, err := c.StopConversation(r.Context(), r.PathValue("conversationId"))
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"conversation_id": r.PathValue("conversationId"),
+		"canceled_turns":  canceled,
+	})
 }
 
 func (s *Server) handleThreadPauseOrStop(w http.ResponseWriter, r *http.Request, cancelActive bool) {

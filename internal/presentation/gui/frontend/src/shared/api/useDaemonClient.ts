@@ -42,6 +42,9 @@ declare global {
           NativeBrowserSetAnnotateMode?: (tabID: string, enabled: boolean) => Promise<void>;
           NativeBrowserScreenshot?: (tabID: string) => Promise<string>;
           OpenExternalURL?: (url: string) => Promise<void>;
+          PickImageDataURL?: () => Promise<string>;
+          PickDirectory?: () => Promise<string>;
+          ToggleMaximise?: () => Promise<void>;
         };
       };
     };
@@ -123,12 +126,16 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'browser-logs'] });
       } else if (env.kind.startsWith('plugin.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.plugins() });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+      } else if (env.kind.startsWith('kanban.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (env.kind.startsWith('workbench.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'note-links'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-records'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-proposals'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-suggestions'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (
         env.kind.startsWith('projects.') ||
         env.kind.startsWith('thread.') ||
@@ -138,6 +145,7 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
         void queryClient.invalidateQueries({ queryKey: daemonKeys.bots() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'threads'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'worktrees'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'prs'] });
       }

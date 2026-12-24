@@ -252,3 +252,20 @@ func TestCatalogStopsOnCancellationOrInvalidObservation(t *testing.T) {
 		}
 	}
 }
+
+func TestRegisterLocalProjectWithCustomName(t *testing.T) {
+	s, r, _ := fixture()
+	got, err := s.RegisterLocalProjectWithName(t.Context(), "/one/project", "/", "  My Custom Workspace  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != domain.RegistrationAllowed || !got.Persisted {
+		t.Fatalf("unexpected outcome: %+v", got)
+	}
+	if got.Project.Name != "My Custom Workspace" {
+		t.Fatalf("expected custom display name, got %q", got.Project.Name)
+	}
+	if len(r.snapshot.Projects) != 1 || r.snapshot.Projects[0].Name != "My Custom Workspace" {
+		t.Fatalf("persisted snapshot mismatch: %+v", r.snapshot.Projects)
+	}
+}

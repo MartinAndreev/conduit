@@ -17,6 +17,7 @@ export interface WorkbenchNavState {
   botSubTab: 'home_chat' | 'settings' | 'profile';
   chatMode: 'group' | 'thread_dm';
   activeDMBotId?: string;
+  activeSubChatId?: string;
   pendingAttachments: PendingAttachment[];
   botMemoryScope: 'global' | 'project';
   selectedFilePath?: string;
@@ -35,7 +36,7 @@ export type WorkbenchNavAction =
   | { type: 'select_initial_thread'; projectId: string; threadId: string; worktreeId?: string }
   | { type: 'select_bot'; botId: string; initialTab?: 'home_chat' | 'settings' | 'profile' }
   | { type: 'open_bots_directory' }
-  | { type: 'select_chat_mode'; mode: 'group' | 'thread_dm'; botId?: string }
+  | { type: 'select_chat_mode'; mode: 'group' | 'thread_dm'; botId?: string; subChatId?: string }
   | { type: 'add_attachment'; attachment: PendingAttachment }
   | { type: 'remove_attachment'; id: string }
   | { type: 'clear_attachments' }
@@ -56,6 +57,7 @@ export const initialWorkbenchNavState: WorkbenchNavState = {
   botSubTab: 'home_chat',
   chatMode: 'group',
   activeDMBotId: undefined,
+  activeSubChatId: undefined,
   pendingAttachments: [],
   botMemoryScope: 'global',
   selectedFilePath: undefined,
@@ -80,6 +82,9 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
       return {
         ...state,
         railSection: 'workspace',
+        chatMode: 'group',
+        activeDMBotId: undefined,
+        activeSubChatId: undefined,
         selectedFilePath: undefined,
         openFileTabs: [],
         selectedDiffPath: undefined,
@@ -121,7 +126,12 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
         activeSelection: { kind: 'bots_directory' },
       };
     case 'select_chat_mode':
-      return { ...state, chatMode: action.mode, activeDMBotId: action.botId };
+      return {
+        ...state,
+        chatMode: action.mode,
+        activeDMBotId: action.mode === 'thread_dm' ? action.botId : undefined,
+        activeSubChatId: action.mode === 'group' ? action.subChatId : undefined,
+      };
     case 'add_attachment':
       return { ...state, pendingAttachments: [...state.pendingAttachments, action.attachment] };
     case 'remove_attachment':

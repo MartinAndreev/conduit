@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -142,9 +143,31 @@ func RedactText(text string, redactor redaction.Redactor) (string, int) {
 }
 
 // RedactURL masks sensitive query parameter values and userinfo credentials.
+// SummarizeDataURL compacts inline data: URIs (e.g. embedded PNG/SVG/WOFF2
+// base64 payloads) to "<header>,[<N> bytes]" so they never flood browser logs
+// or element snapshots.
+func SummarizeDataURL(raw string) (string, bool) {
+	if len(raw) < 5 || !strings.EqualFold(raw[:5], "data:") {
+		return raw, false
+	}
+	comma := strings.IndexByte(raw, ',')
+	if comma < 0 {
+		return raw, false
+	}
+	header := raw[:comma]
+	payloadLen := len(raw) - comma - 1
+	if len(header) > 80 {
+		header = header[:80]
+	}
+	return fmt.Sprintf("%s,[%d bytes]", header, payloadLen), true
+}
+
 func RedactURL(raw string, redactor redaction.Redactor) (string, int) {
 	if raw == "" || raw == "about:blank" {
 		return raw, 0
+	}
+	if compact, ok := SummarizeDataURL(raw); ok {
+		return compact, 0
 	}
 	u, err := url.Parse(raw)
 	if err != nil {

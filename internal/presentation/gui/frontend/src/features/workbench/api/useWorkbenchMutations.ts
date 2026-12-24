@@ -1,6 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { WorkbenchClient } from './client';
-import type { EffectiveBotProfile, NoteDTO, TodoDTO, UpsertBotPayload } from '@/shared/api/types';
+import type {
+  EffectiveBotProfile,
+  NoteDTO,
+  RegisterProjectPayload,
+  TodoDTO,
+  UpsertBotPayload,
+} from '@/shared/api/types';
 import { daemonKeys } from '@/shared/api/keys';
 
 export function useWorkbenchMutations(client: WorkbenchClient | null) {
@@ -47,9 +53,43 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     onSuccess: invalidateCore,
   });
 
+  const registerProject = useMutation({
+    mutationFn: async (payload: RegisterProjectPayload) => {
+      const outcome = await client!.commands.registerProject(payload);
+      if (outcome.kind === 'rejected') {
+        throw new Error(outcome.reason || outcome.directory?.cause || 'Project registration rejected');
+      }
+      return outcome;
+    },
+    onSuccess: invalidateCore,
+  });
+
   const createThread = useMutation({
-    mutationFn: ({ projectId, title }: { projectId: string; title: string }) =>
-      client!.commands.createThread(projectId, { title, kind: 'free' }),
+    mutationFn: async ({
+      projectId,
+      title,
+      activeBots,
+      defaultAddressing,
+      defaultBotId,
+    }: {
+      projectId: string;
+      title: string;
+      activeBots?: string[];
+      defaultAddressing?: 'all' | 'default_bot';
+      defaultBotId?: string;
+    }) => {
+      const created = await client!.commands.createThread(projectId, { title, kind: 'free' });
+      const threadId = created?.thread?.id;
+      if (threadId && ((activeBots && activeBots.length > 0) || defaultAddressing)) {
+        await client!.commands.updateThreadSettings(projectId, threadId, {
+          active_bots: activeBots,
+          replace_active_bots: Boolean(activeBots && activeBots.length > 0),
+          default_addressing: defaultAddressing,
+          default_bot_id: defaultAddressing === 'default_bot' ? defaultBotId : '',
+        });
+      }
+      return created;
+    },
     onSuccess: invalidateCore,
   });
 
@@ -68,6 +108,10 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
       invalidateThread();
       invalidateBotHome();
     },
+  });
+
+  const stopConversation = useMutation({
+    mutationFn: (conversationId: string) => client!.commands.stopConversation(conversationId),
   });
 
   const uploadAttachment = useMutation({
@@ -98,6 +142,19 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
   const resumeThread = useMutation({
     mutationFn: ({ projectId, threadId }: { projectId: string; threadId: string }) =>
       client!.commands.resumeThreadChat(projectId, threadId),
+    onSuccess: invalidateThread,
+  });
+
+  const updateThreadSettings = useMutation({
+    mutationFn: ({
+      projectId,
+      threadId,
+      payload,
+    }: {
+      projectId: string;
+      threadId: string;
+      payload: import('@/shared/api/types').UpdateThreadSettingsPayload;
+    }) => client!.commands.updateThreadSettings(projectId, threadId, payload),
     onSuccess: invalidateThread,
   });
 
@@ -232,11 +289,14 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     setAllBuiltinsEnabled,
     upsertBot,
     deleteBot,
+    registerProject,
     createThread,
     sendMessage,
+    stopConversation,
     uploadAttachment,
     pauseThread,
     resumeThread,
+    updateThreadSettings,
     approveCard,
     dismissCard,
     markNotificationRead,

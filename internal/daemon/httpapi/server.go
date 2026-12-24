@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -235,6 +237,7 @@ func (s *Server) routes() http.Handler {
 	registerBrowserControllers(s, mux)
 	registerPluginControllers(s, mux)
 	registerVisualControllers(s, mux)
+	registerKanbanControllers(s, mux)
 	mux.Handle("POST /api/v1/ws-tickets", s.requireBearer(http.HandlerFunc(s.handleIssueWSTicket)))
 	mux.Handle("POST /api/v1/shutdown", s.requireBearer(http.HandlerFunc(s.handleShutdown)))
 	mux.HandleFunc("GET /api/v1/events", s.handleEventsWS)
@@ -318,8 +321,33 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 type registerProjectRequest struct {
-	Path    string `json:"path"`
-	BaseDir string `json:"base_dir"`
+	Path            string `json:"path"`
+	BaseDir         string `json:"base_dir"`
+	Name            string `json:"name,omitempty"`
+	CreateIfMissing bool   `json:"create_if_missing,omitempty"`
+	InitGit         bool   `json:"init_git,omitempty"`
+}
+
+func expandProjectPath(rawPath, baseDir string) (string, error) {
+	p := strings.TrimSpace(rawPath)
+	if p == "" || strings.ContainsRune(p, 0) {
+		return p, nil
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~\\") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home directory: %w", err)
+		}
+		if p == "~" {
+			p = home
+		} else {
+			p = filepath.Join(home, p[2:])
+		}
+	}
+	if !filepath.IsAbs(p) && strings.TrimSpace(baseDir) != "" && filepath.IsAbs(baseDir) {
+		p = filepath.Join(baseDir, p)
+	}
+	return filepath.Clean(p), nil
 }
 
 func (s *Server) handleRegisterProject(w http.ResponseWriter, r *http.Request) {
@@ -328,7 +356,31 @@ func (s *Server) handleRegisterProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	outcome, err := s.service.RegisterLocalProject(r.Context(), req.Path, req.BaseDir)
+	resolvedPath, err := expandProjectPath(req.Path, req.BaseDir)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		return
+	}
+	if req.CreateIfMissing && resolvedPath != "" && filepath.IsAbs(resolvedPath) && !strings.ContainsRune(resolvedPath, 0) {
+		if _, statErr := os.Stat(resolvedPath); os.IsNotExist(statErr) {
+			if mkErr := os.MkdirAll(resolvedPath, 0o755); mkErr != nil {
+				writeError(w, http.StatusBadRequest, "project_create_dir_failed", fmt.Sprintf("create project directory: %v", mkErr))
+				return
+			}
+		}
+	}
+	if req.InitGit && resolvedPath != "" && filepath.IsAbs(resolvedPath) && !strings.ContainsRune(resolvedPath, 0) {
+		if info, statErr := os.Stat(resolvedPath); statErr == nil && info.IsDir() {
+			if _, gitErr := os.Stat(filepath.Join(resolvedPath, ".git")); os.IsNotExist(gitErr) {
+				cmd := exec.CommandContext(r.Context(), "git", "init", resolvedPath)
+				if out, runErr := cmd.CombinedOutput(); runErr != nil {
+					writeError(w, http.StatusInternalServerError, "project_git_init_failed", fmt.Sprintf("git init failed: %v (%s)", runErr, strings.TrimSpace(string(out))))
+					return
+				}
+			}
+		}
+	}
+	outcome, err := s.service.RegisterLocalProjectWithName(r.Context(), resolvedPath, req.BaseDir, strings.TrimSpace(req.Name))
 	if err != nil {
 		if errors.Is(err, domain.ErrDraining) {
 			writeError(w, http.StatusServiceUnavailable, "draining", err.Error())

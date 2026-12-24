@@ -22,12 +22,16 @@ type UpsertUserBotRequest struct {
 	AvatarImage       *string
 	Description       *string
 	Role              *domainmcp.Role
-	RecommendedTier   *domain.ModelTier
-	ProjectScope      *string
-	AccessPolicy      *string
-	WorkspaceWritable *bool
-	Enabled           *bool
-	Skills            []domain.SkillID
+	RecommendedTier     *domain.ModelTier
+	ProjectScope        *string
+	ExcludedProjects    []string
+	HasExcludedProjects bool
+	AccessPolicy        *string
+	WorkspaceWritable     *bool
+	Enabled               *bool
+	DeniedCapabilities    []domainmcp.Capability
+	HasDeniedCapabilities bool
+	Skills                []domain.SkillID
 	HasSkills         bool
 	Groups            []domain.GroupID
 	HasGroups         bool
@@ -82,6 +86,22 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 	if req.ProjectScope != nil {
 		profile.ProjectScope = strings.TrimSpace(*req.ProjectScope)
 	}
+	if req.HasExcludedProjects {
+		cleaned := make([]string, 0, len(req.ExcludedProjects))
+		seen := make(map[string]struct{}, len(req.ExcludedProjects))
+		for _, pid := range req.ExcludedProjects {
+			p := strings.TrimSpace(pid)
+			if p == "" {
+				continue
+			}
+			if _, ok := seen[p]; ok {
+				continue
+			}
+			seen[p] = struct{}{}
+			cleaned = append(cleaned, p)
+		}
+		profile.ExcludedProjects = cleaned
+	}
 	if req.AccessPolicy != nil && strings.TrimSpace(*req.AccessPolicy) != "" {
 		profile.AccessPolicy = strings.TrimSpace(*req.AccessPolicy)
 	}
@@ -92,6 +112,22 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 	if req.Enabled != nil {
 		v := *req.Enabled
 		profile.Enabled = &v
+	}
+	if req.HasDeniedCapabilities {
+		cleaned := make([]domainmcp.Capability, 0, len(req.DeniedCapabilities))
+		seen := make(map[domainmcp.Capability]struct{}, len(req.DeniedCapabilities))
+		for _, c := range req.DeniedCapabilities {
+			capName := domainmcp.Capability(strings.TrimSpace(string(c)))
+			if capName == "" {
+				continue
+			}
+			if _, ok := seen[capName]; ok {
+				continue
+			}
+			seen[capName] = struct{}{}
+			cleaned = append(cleaned, capName)
+		}
+		profile.DeniedCapabilities = cleaned
 	}
 	if req.HasSkills {
 		profile.Skills = append([]domain.SkillID(nil), req.Skills...)

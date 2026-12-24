@@ -11,11 +11,13 @@ type LocalStore interface {
 	DeleteUserBotProfile(ctx context.Context, botID BotID) error
 	LoadUserGroups(ctx context.Context) ([]BotGroup, error)
 	LoadUserSkills(ctx context.Context) ([]Skill, error)
+	LoadBotSkills(ctx context.Context, botID BotID) ([]Skill, error)
 
 	ReadSoul(ctx context.Context, botID BotID) (content string, found bool, err error)
 	WriteSoul(ctx context.Context, botID BotID, content string) (filePath string, err error)
 
 	WriteUserSkill(ctx context.Context, skill Skill) (filePath string, err error)
+	WriteBotSkill(ctx context.Context, botID BotID, skill Skill) (filePath string, err error)
 
 	ReadMemoryFile(ctx context.Context, botID BotID, scope MemoryScope, projectID string) (content string, filePath string, found bool, err error)
 	WriteMemoryFile(ctx context.Context, botID BotID, scope MemoryScope, projectID string, content string) (filePath string, err error)

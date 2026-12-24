@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Brain,
   Columns2,
@@ -10,12 +10,15 @@ import {
   PanelRight,
   StickyNote,
   Terminal,
+  Users,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
+import { CreateChatModal, type CreateChatModalInput } from './CreateChatModal';
+import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjectModal';
 import { UsageStatusBar } from '@/features/usage';
 import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
@@ -35,8 +38,9 @@ import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
-import type {
-  ApprovalCardDTO,
+import {
+  GLOBAL_GROUP_PROJECT_ID,
+  type ApprovalCardDTO,
   ArtifactDTO,
   AutomationDTO,
   AutomationRunDTO,
@@ -73,6 +77,7 @@ import type {
   ThreadDTO,
   ThreadSettingsDTO,
   TodoDTO,
+  UpdateThreadSettingsPayload,
   UpsertBotPayload,
   VerificationRunDTO,
   WSConnectionState,
@@ -95,6 +100,11 @@ export interface WorkbenchShellProps {
   worktreesByProject: Record<string, WorktreeViewDTO[]>;
   prsByProject: Record<string, PullRequestDTO[]>;
   bots: EffectiveBotProfile[];
+  botUnreadCounts?: Record<string, number>;
+  botLastSnippet?: Record<string, string>;
+  botWorkingIds?: Record<string, boolean>;
+  threadUnreadCounts?: Record<string, number>;
+  threadWorkingKeys?: Record<string, boolean>;
   groups: BotGroupDTO[];
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
@@ -110,10 +120,17 @@ export interface WorkbenchShellProps {
   onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   onCreateBot?: (botId: string, payload: UpsertBotPayload) => void;
+  onCreateProject?: (input: CreateProjectModalInput) => Promise<{ projectName?: string } | void> | void;
   onCreateThread?: (projectId: string) => void;
+  onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
   chatMode: 'group' | 'thread_dm';
   activeDMBotId?: string;
-  onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string) => void;
+  activeSubChatId?: string;
+  onSelectChatMode: (mode: 'group' | 'thread_dm', botId?: string, subChatId?: string) => void;
+  onCreateSubChat?: (
+    title: string,
+    botIds: string[],
+  ) => Promise<{ id: string; title: string; botIds: string[] } | void> | void;
   messages: ChatMessageDTO[];
   activeBots?: ActiveBotTurn[];
   chatError?: string | null;
@@ -134,10 +151,15 @@ export interface WorkbenchShellProps {
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
   onSendMessage: (content: string) => void;
+  onStopGeneration?: () => void;
+  onStopBotHomeGeneration?: () => void;
+  stoppingGeneration?: boolean;
   onSendBrowserContext?: (payload: BrowserContextChatPayload) => void | Promise<void>;
   onSendBotHomeMessage?: (content: string) => void;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
+  onUpdateThreadSettings?: (payload: UpdateThreadSettingsPayload) => void | Promise<unknown>;
+  onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
   approvals: ApprovalCardDTO[];
   notifications: NotificationDTO[];
   onApproveCard: (id: string) => void;
@@ -148,9 +170,9 @@ export interface WorkbenchShellProps {
   botMemoryRevisions: BotMemoryRevision[];
   botMemoryScope: 'global' | 'project';
   onChangeBotMemoryScope: (scope: 'global' | 'project') => void;
-  onSaveBotSoul?: (content: string) => void;
-  onSaveBotMemory?: (content: string, summary: string) => void;
-  onRollbackBotMemory?: (version: number) => void;
+  onSaveBotSoul?: (content: string) => void | Promise<unknown>;
+  onSaveBotMemory?: (content: string, summary: string) => void | Promise<unknown>;
+  onRollbackBotMemory?: (version: number) => void | Promise<unknown>;
   fileTree: FileTreeResponse | null;
   selectedFilePath?: string;
   openFileTabs?: string[];
@@ -172,8 +194,8 @@ export interface WorkbenchShellProps {
   onToggleTodo?: (todo: TodoDTO) => void;
   onDeleteTodo?: (todoId: string) => void;
   notes: NoteDTO[];
-  onCreateNote?: (title: string, content: string) => void;
-  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void;
+  onCreateNote?: (title: string, content: string) => void | Promise<unknown>;
+  onUpdateNote?: (note: NoteDTO, title: string, content: string) => void | Promise<unknown>;
   verifications: VerificationRunDTO[];
   crossLinks: CrossLinkDTO[];
   quota: HarnessQuotaViewDTO | null;
@@ -236,6 +258,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     initialInspectorTab: props.initialInspectorTab,
   });
   const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection, activeNoteId } = layout;
+  const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
 
   const handleOpenSettings = (section: SettingsSectionId = 'general') => {
     layoutDispatch({ type: 'set_settings_section', section });
@@ -266,8 +290,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const pendingApprovalsCount = approvals.filter((a) => a.status === 'pending').length;
   const unreadNotifsCount = notifications.filter((n) => !n.read_at && !n.dismissed_at).length;
 
+  const isGlobalGroupChat =
+    activeSelection.kind === 'thread' && activeSelection.projectId === GLOBAL_GROUP_PROJECT_ID;
   const activeProject =
-    activeSelection.kind === 'thread'
+    activeSelection.kind === 'thread' && !isGlobalGroupChat
       ? projects.find((p) => p.project.id === activeSelection.projectId)?.project
       : undefined;
   const activeThread =
@@ -297,8 +323,53 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     layoutDispatch({ type: 'open_editor_if_single' });
   };
 
+  const isMacDesktop =
+    typeof window !== 'undefined' &&
+    Boolean(window.go?.main?.App) &&
+    /Mac/i.test(navigator.platform || navigator.userAgent);
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground">
+      {isMacDesktop && (
+        <div
+          style={{ ['--wails-draggable' as string]: 'drag' }}
+          onDoubleClick={() => {
+            void window.go?.main?.App?.ToggleMaximise?.();
+          }}
+          className="flex h-9 shrink-0 items-center justify-between border-b border-border/80 bg-panel/95 pl-[78px] pr-3 select-none"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[11.5px] font-semibold tracking-tight text-foreground/90">
+              Conduit
+            </span>
+            {railSection === 'workspace' && (
+              <div
+                style={{ ['--wails-draggable' as string]: 'no-drag' }}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                <Button
+                  size="icon-sm"
+                  variant={sidebarOpen ? 'secondary' : 'ghost'}
+                  onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
+                  aria-label="Toggle sidebar"
+                  title="Toggle sidebar"
+                >
+                  <PanelLeft className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-muted-foreground truncate">
+            {activeProject?.name && activeThread?.title
+              ? `${activeProject.name} / ${activeThread.title}`
+              : activeBot?.name
+                ? `${activeBot.name} (${activeBot.handle})`
+                : isGlobalGroupChat && activeThread?.title
+                  ? activeThread.title
+                  : ''}
+          </div>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Zone 1: Thin Activity Rail (~44px) */}
       <ActivityRail
@@ -320,10 +391,26 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           worktreesByProject={worktreesByProject}
           prsByProject={prsByProject}
           bots={bots}
+          botUnreadCounts={props.botUnreadCounts}
+          botLastSnippet={props.botLastSnippet}
+          botWorkingIds={props.botWorkingIds}
+          threadUnreadCounts={props.threadUnreadCounts}
+          threadWorkingKeys={props.threadWorkingKeys}
           activeSelection={activeSelection}
           onSelectThread={props.onSelectThread}
           onSelectBot={(botId) => props.onSelectBot(botId, 'home_chat')}
-          onCreateThread={props.onCreateThread}
+          onCreateProject={props.onCreateProject ? () => setCreateProjectOpen(true) : undefined}
+          onCreateThread={(projectId) => {
+            if (props.onCreateChatRoom) {
+              setCreateModalProjectId(projectId);
+            } else {
+              props.onCreateThread?.(projectId);
+            }
+          }}
+          onCreateGroupChat={
+            props.onCreateChatRoom ? () => setCreateModalProjectId(GLOBAL_GROUP_PROJECT_ID) : undefined
+          }
+          onToggleBotInProject={props.onToggleBotInProject}
           onManageBots={props.onOpenBotsDirectory}
           quota={props.quota}
           quotaWindow={props.quotaWindow}
@@ -371,10 +458,19 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           />
         ) : railSection === 'kanban' ? (
           <TasksIntegrationsView
+            transport={props.daemonTransport ?? null}
+            projects={projects}
+            bots={bots}
+            groups={props.groups}
+            activeProjectId={activeProject?.id}
             tasks={props.externalTasks ?? []}
-            initialProvider={props.initialTasksProvider ?? 'linear'}
-            initialViewMode={props.initialTasksViewMode ?? 'list'}
+            initialProvider={props.initialTasksProvider ?? (props.daemonTransport ? 'local' : 'linear')}
+            initialViewMode={props.initialTasksViewMode ?? (props.daemonTransport ? 'board' : 'list')}
             onOpenTaskWorkspace={props.onOpenExternalTask}
+            onNavigateToThread={(projectId, threadId) => {
+              props.onSelectThread(projectId, threadId);
+              props.onSelectRailSection('workspace');
+            }}
           />
         ) : railSection === 'automations' ? (
           <AutomationsView
@@ -417,15 +513,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             {/* Compact Top Workbench Bar */}
             <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/75 px-2.5 select-none">
               <div className="flex items-center gap-1.5 min-w-0">
-                <Button
-                  size="icon-sm"
-                  variant={sidebarOpen ? 'secondary' : 'ghost'}
-                  onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
-                  aria-label="Toggle sidebar"
-                  title="Toggle sidebar"
-                >
-                  <PanelLeft className="h-3.5 w-3.5" />
-                </Button>
+                {!isMacDesktop && (
+                  <Button
+                    size="icon-sm"
+                    variant={sidebarOpen ? 'secondary' : 'ghost'}
+                    onClick={() => layoutDispatch({ type: 'toggle_sidebar' })}
+                    aria-label="Toggle sidebar"
+                    title="Toggle sidebar"
+                  >
+                    <PanelLeft className="h-3.5 w-3.5" />
+                  </Button>
+                )}
 
                 {activeSelection.kind === 'bots_directory' ? (
                   <div className="flex items-center gap-1.5 min-w-0 pl-1">
@@ -439,6 +537,16 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     <span className="text-xs font-semibold truncate">{activeBot.name}</span>
                     <Badge variant="default" className="font-mono text-[10px]">
                       Home DM
+                    </Badge>
+                  </div>
+                ) : isGlobalGroupChat ? (
+                  <div className="flex items-center gap-1.5 min-w-0 pl-1">
+                    <Users className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                    <span className="text-xs font-semibold text-foreground truncate">
+                      {activeThread?.title ?? 'Group Chat'}
+                    </span>
+                    <Badge variant="default" className="font-mono text-[10px]">
+                      Global Group
                     </Badge>
                   </div>
                 ) : (
@@ -458,8 +566,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 )}
               </div>
 
-              {/* Center Tab Switcher + Split Toggle + Inspector Toggle */}
-              {activeSelection.kind === 'thread' && (
+              {/* Center Tab Switcher + Split Toggle + Inspector Toggle (hidden for Global Group rooms) */}
+              {activeSelection.kind === 'thread' && !isGlobalGroupChat && (
                 <div className="flex items-center gap-1 shrink-0">
                   <div className="inline-flex items-center rounded-md border border-border bg-background/80 p-0.5">
                     {CENTER_TABS.map(({ id, labelKey, icon: Icon }) => {
@@ -548,6 +656,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       skills={props.skills}
                       harnessesCatalog={props.harnessesCatalog}
                       onSendMessage={(content) => props.onSendBotHomeMessage?.(content)}
+                      onStopGeneration={props.onStopBotHomeGeneration}
+                      stopping={props.stoppingGeneration}
                       onSaveSoul={props.onSaveBotSoul}
                       onSaveMemory={props.onSaveBotMemory}
                       onRollbackMemory={props.onRollbackBotMemory}
@@ -557,12 +667,54 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       initialSubTab={props.initialBotSubTab}
                     />
                   </div>
+                ) : isGlobalGroupChat ? (
+                  <div className="flex-1 min-w-0 h-full">
+                    <ChatPanel
+                      mode={props.chatMode}
+                      projectId={GLOBAL_GROUP_PROJECT_ID}
+                      threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                      projectName="Global Group Chat"
+                      activeDMBotId={props.activeDMBotId}
+                      activeSubChatId={props.activeSubChatId}
+                      onSelectMode={props.onSelectChatMode}
+                      messages={props.messages}
+                      activeBots={props.activeBots}
+                      transport={props.daemonTransport}
+                      errorBanner={props.chatError}
+                      onDismissError={props.onDismissChatError}
+                      hasMoreMessages={props.hasMoreMessages}
+                      loadingOlderMessages={props.loadingOlderMessages}
+                      onLoadOlderMessages={props.onLoadOlderMessages}
+                      approvals={[]}
+                      bots={bots}
+                      groups={props.groups}
+                      slashCommands={props.slashCommands}
+                      threadSettings={props.threadSettings}
+                      onUpdateThreadSettings={props.onUpdateThreadSettings}
+                      onCreateSubChat={props.onCreateSubChat}
+                      pendingAttachments={props.pendingAttachments}
+                      onAttachFile={props.onAttachFile}
+                      onRemoveAttachment={props.onRemoveAttachment}
+                      onSendMessage={props.onSendMessage}
+                      onStopGeneration={props.onStopGeneration}
+                      stopping={props.stoppingGeneration}
+                      onPauseThread={props.onPauseThread}
+                      onResumeThread={props.onResumeThread}
+                      onApproveCard={props.onApproveCard}
+                      onDismissCard={props.onDismissCard}
+                      locale={locale}
+                    />
+                  </div>
                 ) : splitView ? (
                   <div className="grid h-full w-full grid-cols-1 xl:grid-cols-2 divide-x divide-border overflow-hidden">
                     <div className="min-w-0 min-h-0 h-full">
                       <ChatPanel
                         mode={props.chatMode}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                        projectName={activeProject?.name}
                         activeDMBotId={props.activeDMBotId}
+                        activeSubChatId={props.activeSubChatId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
@@ -581,10 +733,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         groups={props.groups}
                         slashCommands={props.slashCommands}
                         threadSettings={props.threadSettings}
+                        onUpdateThreadSettings={props.onUpdateThreadSettings}
+                        onToggleBotInProject={props.onToggleBotInProject}
+                        onCreateSubChat={props.onCreateSubChat}
                         pendingAttachments={props.pendingAttachments}
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}
                         onSendMessage={props.onSendMessage}
+                        onStopGeneration={props.onStopGeneration}
+                        stopping={props.stoppingGeneration}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
@@ -665,7 +822,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     {centerTab === 'chat' && (
                       <ChatPanel
                         mode={props.chatMode}
+                        projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
+                        projectName={activeProject?.name}
                         activeDMBotId={props.activeDMBotId}
+                        activeSubChatId={props.activeSubChatId}
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
@@ -684,10 +845,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         groups={props.groups}
                         slashCommands={props.slashCommands}
                         threadSettings={props.threadSettings}
+                        onUpdateThreadSettings={props.onUpdateThreadSettings}
+                        onToggleBotInProject={props.onToggleBotInProject}
+                        onCreateSubChat={props.onCreateSubChat}
                         pendingAttachments={props.pendingAttachments}
                         onAttachFile={props.onAttachFile}
                         onRemoveAttachment={props.onRemoveAttachment}
                         onSendMessage={props.onSendMessage}
+                        onStopGeneration={props.onStopGeneration}
+                        stopping={props.stoppingGeneration}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
@@ -769,7 +935,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               </main>
 
               {/* Zone 4: Collapsible Right Inspector */}
-              {inspectorOpen && activeSelection.kind === 'thread' && (
+              {inspectorOpen && activeSelection.kind === 'thread' && !isGlobalGroupChat && (
                 <InspectorPanel
                   activeTab={inspectorTab}
                   onSelectTab={(tab) => layoutDispatch({ type: 'set_inspector_tab', tab })}
@@ -808,6 +974,32 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         )}
       </div>
       </div>
+
+      {/* Create Project Modal */}
+      {props.onCreateProject && (
+        <CreateProjectModal
+          open={createProjectOpen}
+          bots={bots}
+          onClose={() => setCreateProjectOpen(false)}
+          onCreate={props.onCreateProject}
+        />
+      )}
+
+      {/* Create Group Chat / Project Thread Modal */}
+      {props.onCreateChatRoom && createModalProjectId && (
+        <CreateChatModal
+          open={Boolean(createModalProjectId)}
+          projectId={createModalProjectId}
+          projectName={
+            createModalProjectId === GLOBAL_GROUP_PROJECT_ID
+              ? 'Global'
+              : projects.find((p) => p.project.id === createModalProjectId)?.project.name
+          }
+          bots={bots}
+          onClose={() => setCreateModalProjectId(null)}
+          onCreate={props.onCreateChatRoom}
+        />
+      )}
 
       {/* Global Orca-style Bottom Usage Bar + Two-Pane Popover */}
       <UsageStatusBar

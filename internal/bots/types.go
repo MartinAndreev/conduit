@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/bots/rules"
@@ -159,6 +161,7 @@ type BotProfile struct {
 	Role               domainmcp.Role           `yaml:"role,omitempty" json:"role"`
 	RecommendedTier    ModelTier                `yaml:"recommended_tier,omitempty" json:"recommended_tier,omitempty"`
 	ProjectScope       string                   `yaml:"project_scope,omitempty" json:"project_scope,omitempty"`
+	ExcludedProjects   []string                 `yaml:"excluded_projects,omitempty" json:"excluded_projects,omitempty"`
 	AccessPolicy       string                   `yaml:"access_policy,omitempty" json:"access_policy,omitempty"`
 	Skills             []SkillID                `yaml:"skills,omitempty" json:"skills,omitempty"`
 	Groups             []GroupID                `yaml:"groups,omitempty" json:"groups,omitempty"`
@@ -185,6 +188,7 @@ type EffectiveBotProfile struct {
 	Role                  domainmcp.Role          `json:"role"`
 	RecommendedTier       ModelTier               `json:"recommended_tier,omitempty"`
 	ProjectScope          string                  `json:"project_scope,omitempty"`
+	ExcludedProjects      []string                `json:"excluded_projects,omitempty"`
 	AccessPolicy          string                  `json:"access_policy"`
 	Skills                []SkillID               `json:"skills,omitempty"`
 	Groups                []GroupID               `json:"groups,omitempty"`
@@ -205,6 +209,23 @@ type EffectiveBotProfile struct {
 	Mapping               MappingDecision         `json:"mapping"`
 }
 
+// EnabledForProject reports whether this effective bot is active for projectID,
+// honoring global enabled state, single-project scope, and per-project exclusions.
+func (e EffectiveBotProfile) EnabledForProject(projectID string) bool {
+	if !e.Enabled {
+		return false
+	}
+	pid := strings.TrimSpace(projectID)
+	if pid == "" || pid == "__global__" {
+		return true
+	}
+	scope := strings.TrimSpace(e.ProjectScope)
+	if scope != "" && scope != "all" && scope != pid {
+		return false
+	}
+	return !slices.Contains(e.ExcludedProjects, pid)
+}
+
 // BotGroup groups bots under an @-addressable team handle (e.g. @dev-squad).
 type BotGroup struct {
 	ID          GroupID       `yaml:"id" json:"id"`
@@ -213,6 +234,16 @@ type BotGroup struct {
 	Members     []BotID       `yaml:"members" json:"members"`
 	Source      ProfileSource `yaml:"-" json:"source"`
 }
+
+// SkillScope identifies whether a user-managed SKILL.md is shared globally
+// across all bots (~/.conduit/skills/) or private to a single bot
+// (~/.conduit/bots/<bot-id>/skills/).
+type SkillScope string
+
+const (
+	SkillScopeGlobal SkillScope = "global"
+	SkillScopeBot    SkillScope = "bot"
+)
 
 // Skill represents one parsed SKILL.md document (YAML frontmatter + Markdown body).
 type Skill struct {
@@ -224,6 +255,7 @@ type Skill struct {
 	Tags         []string         `yaml:"tags,omitempty" json:"tags,omitempty"`
 	Body         string           `yaml:"-" json:"body"`
 	Source       ProfileSource    `yaml:"-" json:"source"`
+	OwnerBotID   BotID            `yaml:"-" json:"owner_bot_id,omitempty"`
 }
 
 // BotMemoryDocument represents the current state of one layer of Bot Memory.

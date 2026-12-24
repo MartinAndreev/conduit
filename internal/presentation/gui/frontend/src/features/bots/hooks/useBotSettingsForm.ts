@@ -101,7 +101,9 @@ export interface BotSettingsFormState {
   model: string;
   effort: string;
   workspaceWritable: boolean;
+  browserAccess: boolean;
   projectScope: string;
+  excludedProjects: string[];
   accessPolicy: 'only_you' | 'all_threads' | 'mentioned_only';
   selectedSkills: string[];
   schedule: BotScheduleSettings;
@@ -123,6 +125,7 @@ export type BotSettingsFormAction =
   | { type: 'select_preset_avatar'; emoji: string }
   | { type: 'set_uploaded_avatar'; dataUrl: string }
   | { type: 'toggle_skill'; skillId: string }
+  | { type: 'toggle_excluded_project'; projectId: string }
   | { type: 'patch_schedule'; patch: Partial<BotScheduleSettings> }
   | { type: 'patch_notifications'; patch: Partial<BotNotificationSettings> }
   | { type: 'toggle_avatar_picker' }
@@ -162,7 +165,11 @@ export function createInitialBotSettingsState(
     model: mappedModel,
     effort: mappedVariant,
     workspaceWritable: bot.workspace_writable,
+    browserAccess:
+      !(bot.denied_capabilities ?? []).includes('browser.control') &&
+      !(bot.denied_capabilities ?? []).includes('browser.read'),
     projectScope: bot.project_scope ?? '',
+    excludedProjects: bot.excluded_projects ?? [],
     accessPolicy: bot.access_policy ?? 'only_you',
     selectedSkills: bot.skills ?? [],
     schedule: {
@@ -249,6 +256,14 @@ export function botSettingsFormReducer(
           ? state.selectedSkills.filter((id) => id !== action.skillId)
           : [...state.selectedSkills, action.skillId],
       };
+    case 'toggle_excluded_project':
+      return {
+        ...state,
+        ...clearFeedback(state),
+        excludedProjects: state.excludedProjects.includes(action.projectId)
+          ? state.excludedProjects.filter((id) => id !== action.projectId)
+          : [...state.excludedProjects, action.projectId],
+      };
     case 'patch_schedule':
       return { ...state, ...clearFeedback(state), schedule: { ...state.schedule, ...action.patch } };
     case 'patch_notifications':
@@ -270,37 +285,65 @@ export function botSettingsFormReducer(
   }
 }
 
+export async function resizeDataURLToAvatar(rawDataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 128;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      const scale = Math.max(size / img.width, size / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      const png = canvas.toDataURL('image/png');
+      if (png.length <= 44_000) {
+        resolve(png);
+        return;
+      }
+      resolve(canvas.toDataURL('image/jpeg', 0.84));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
 export async function resizeImageToDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image'));
     reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const size = 128;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        const scale = Math.max(size / img.width, size / img.height);
-        const w = img.width * scale;
-        const h = img.height * scale;
-        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-        resolve(canvas.toDataURL('image/webp', 0.85));
-      };
-      img.onerror = () => resolve(String(reader.result));
-      img.src = String(reader.result);
+      void resizeDataURLToAvatar(String(reader.result)).then(resolve);
     };
     reader.readAsDataURL(file);
   });
 }
 
+export async function pickNativeImageAvatar(): Promise<string | null> {
+  const picker = window.go?.main?.App?.PickImageDataURL;
+  if (!picker) return null;
+  const raw = await picker();
+  if (!raw) return '';
+  if (raw.length <= 64_000) {
+    return raw;
+  }
+  return resizeDataURLToAvatar(raw);
+}
+
 export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettingsFormState): UpsertBotPayload {
   const renamed = !bot.is_builtin && state.handleSlug && state.handleSlug !== bot.id ? state.handleSlug : undefined;
+  const nonBrowserDenied = (bot.denied_capabilities ?? []).filter(
+    (c) => c !== 'browser.read' && c !== 'browser.control',
+  );
+  const deniedCapabilities = state.browserAccess
+    ? nonBrowserDenied
+    : [...nonBrowserDenied, 'browser.read', 'browser.control'];
   return {
     new_id: renamed,
     name: state.name.trim() || bot.name,
@@ -309,7 +352,9 @@ export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettin
     description: state.description.trim(),
     enabled: state.enabled,
     workspace_writable: state.workspaceWritable,
+    denied_capabilities: deniedCapabilities,
     project_scope: state.projectScope,
+    excluded_projects: state.excludedProjects,
     access_policy: state.accessPolicy,
     skills: state.selectedSkills,
     schedule: state.schedule,
@@ -399,6 +444,24 @@ export function useBotSettingsForm(
     }
   };
 
+  const handlePickPhoto = async (fallbackClick: () => void) => {
+    if (!window.go?.main?.App?.PickImageDataURL) {
+      fallbackClick();
+      return;
+    }
+    try {
+      const nativeResult = await pickNativeImageAvatar();
+      if (nativeResult) {
+        dispatch({ type: 'set_uploaded_avatar', dataUrl: nativeResult });
+      }
+    } catch (err) {
+      dispatch({
+        type: 'save_error',
+        message: err instanceof Error ? err.message : 'Failed to load selected image',
+      });
+    }
+  };
+
   return {
     state,
     dispatch,
@@ -408,5 +471,6 @@ export function useBotSettingsForm(
     isDirty,
     handleSave,
     handleUploadFile,
+    handlePickPhoto,
   };
 }

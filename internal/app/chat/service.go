@@ -40,7 +40,20 @@ const (
 	EventChatGlobalResumed   = "chat.global_resumed"
 	EventChatCompacted       = "chat.compacted"
 	EventChatSettingsUpdated = "chat.settings_updated"
+
+	// subChatThreadSeparator namespaces in-thread multi-bot sub-chat tabs
+	// ("<parentThreadID>__sub__<tabID>") so each sub-chat gets its own
+	// isolated conversation and member list while sharing the parent thread's
+	// worktree, files, TODOs, notes, and handovers.
+	subChatThreadSeparator = "__sub__"
 )
+
+func baseThreadID(threadID string) string {
+	if base, _, ok := strings.Cut(strings.TrimSpace(threadID), subChatThreadSeparator); ok && strings.TrimSpace(base) != "" {
+		return base
+	}
+	return strings.TrimSpace(threadID)
+}
 
 // Service exposes Conduit's group chat, 2-mode Private DM, loop-guard,
 // attachment, compaction, and slash-command application procedures.
@@ -137,7 +150,7 @@ func (s *Service) resolveWorkspace(ctx context.Context, projectID, explicitWorks
 		return ws, nil
 	}
 	pid := strings.TrimSpace(projectID)
-	if pid == "" || s.Projects == nil {
+	if pid == "" || pid == "__global__" || s.Projects == nil {
 		return "", nil
 	}
 	path, found, err := s.Projects.ProjectCanonicalPath(ctx, pid)
@@ -145,6 +158,37 @@ func (s *Service) resolveWorkspace(ctx context.Context, projectID, explicitWorks
 		return "", err
 	}
 	return path, nil
+}
+
+// StopConversation immediately cancels any active bot turns running in
+// conversationID without pausing future messages. Works for Group Chat,
+// multi-bot sub-chats, Thread Private DM, and Global Bot Home Chat.
+func (s *Service) StopConversation(_ context.Context, conversationID string) (int, error) {
+	cid := strings.TrimSpace(conversationID)
+	if cid == "" {
+		return 0, fmt.Errorf("%w: conversation_id is required", domain.ErrInvalidRequest)
+	}
+	return s.runtime().CancelConversation(cid), nil
+}
+
+func firstSnippetLine(text string, maxRunes int) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		clean := strings.TrimSpace(line)
+		clean = strings.TrimLeft(clean, "#>-* ")
+		if clean == "" {
+			continue
+		}
+		runes := []rune(clean)
+		if len(runes) > maxRunes {
+			return string(runes[:maxRunes-1]) + "…"
+		}
+		return clean
+	}
+	return ""
 }
 
 // Shutdown cancels running chat turns and drains bounded runtime workers.
@@ -361,7 +405,7 @@ func (s *Service) defaultActiveThreadBots(ctx context.Context, projectID string)
 	}
 	out := make([]bots.BotID, 0, len(all))
 	for _, b := range all {
-		if b.Enabled {
+		if b.EnabledForProject(projectID) {
 			out = append(out, b.ID)
 		}
 	}
@@ -882,7 +926,7 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 			if botProfile, berr := s.Bots.GetBot(ctx, string(candidateBotID), ref); berr == nil && botProfile.Enabled && botProfile.Mapping.Kind == bots.MappingResolved {
 				ws, _ := s.resolveWorkspace(ctx, conv.ProjectID, req.WorkspaceDir)
 				scopeKind := domainmcp.ScopeProjectThread
-				if conv.Mode == domain.ModeGlobalHome {
+				if conv.Mode == domain.ModeGlobalHome || conv.ProjectID == "__global__" {
 					scopeKind = domainmcp.ScopeGlobalHome
 				}
 				prompt := buildCompactionPrompt(prevCP, window)
@@ -1583,11 +1627,14 @@ func (s *Service) executeSingleBotTurn(
 	parallelWriters int,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (outMsg domain.Message, retErr error) {
+	baseTID := baseThreadID(conv.ThreadID)
 	s.emit(EventChatBotTurnStarted, map[string]any{
 		"conversation_id": conv.ID,
 		"mode":            conv.Mode,
 		"project_id":      conv.ProjectID,
 		"thread_id":       conv.ThreadID,
+		"base_thread_id":  baseTID,
+		"dm_bot_id":       conv.DMBotID,
 		"bot_id":          botProfile.ID,
 		"hop_depth":       hopDepth,
 	})
@@ -1596,16 +1643,28 @@ func (s *Service) executeSingleBotTurn(
 		if turnCompleteEmitted {
 			return
 		}
+		status := "failed"
 		errText := "bot turn failed"
-		if retErr != nil {
+		if errors.Is(retErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			status = "canceled"
+			errText = ""
+		} else if retErr != nil {
 			errText = s.redactor().Redact(retErr.Error()).Text
 		}
-		s.emit(EventChatBotTurnComplete, map[string]any{
+		payload := map[string]any{
 			"conversation_id": conv.ID,
+			"mode":            conv.Mode,
+			"project_id":      conv.ProjectID,
+			"thread_id":       conv.ThreadID,
+			"base_thread_id":  baseTID,
+			"dm_bot_id":       conv.DMBotID,
 			"bot_id":          botProfile.ID,
-			"status":          "failed",
-			"error":           errText,
-		})
+			"status":          status,
+		}
+		if errText != "" {
+			payload["error"] = errText
+		}
+		s.emit(EventChatBotTurnComplete, payload)
 		if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
 			s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, false, errText)
 		}
@@ -1634,13 +1693,40 @@ func (s *Service) executeSingleBotTurn(
 	if err != nil {
 		return domain.Message{}, err
 	}
+	var activeParticipants []string
+	if conv.Mode == domain.ModeGroup && s.Bots != nil {
+		if catalog, berr := s.Bots.ListBots(ctx, appbots.ProjectRef{
+			ProjectID: conv.ProjectID,
+			RepoRoot:  wsDir,
+		}); berr == nil {
+			settings, _ := s.GetThreadSettings(ctx, conv.ProjectID, conv.ThreadID)
+			var allowedSet map[bots.BotID]bool
+			if len(settings.ActiveBots) > 0 {
+				allowedSet = make(map[bots.BotID]bool, len(settings.ActiveBots))
+				for _, id := range settings.ActiveBots {
+					allowedSet[id] = true
+				}
+			}
+			for _, b := range catalog {
+				if !b.Enabled || !b.EnabledForProject(conv.ProjectID) {
+					continue
+				}
+				if allowedSet != nil && !allowedSet[b.ID] {
+					continue
+				}
+				activeParticipants = append(activeParticipants, fmt.Sprintf("%s (%s, %s)", b.Handle, b.Name, b.Role))
+			}
+		}
+	}
+
 	renderedHistory, err := domain.RenderConversationContext(domain.RenderHistoryRequest{
-		Conversation:     conv,
-		RecipientBotID:   botProfile.ID,
-		Compaction:       latestCP,
-		Messages:         historyMsgs,
-		Marker:           marker,
-		ExcludeMessageID: triggerMsg.ID,
+		Conversation:       conv,
+		RecipientBotID:     botProfile.ID,
+		Compaction:         latestCP,
+		Messages:           historyMsgs,
+		Marker:             marker,
+		ExcludeMessageID:   triggerMsg.ID,
+		ActiveParticipants: activeParticipants,
 	})
 	if err != nil {
 		return domain.Message{}, err
@@ -1652,7 +1738,7 @@ func (s *Service) executeSingleBotTurn(
 	}
 
 	scopeKind := domainmcp.ScopeProjectThread
-	if conv.Mode == domain.ModeGlobalHome {
+	if conv.Mode == domain.ModeGlobalHome || conv.ProjectID == "__global__" {
 		scopeKind = domainmcp.ScopeGlobalHome
 	}
 
@@ -1711,7 +1797,7 @@ func (s *Service) executeSingleBotTurn(
 		wtLease, allocated, werr := s.Worktrees.AllocateForBotTurn(
 			ctx,
 			conv.ProjectID,
-			conv.ThreadID,
+			baseThreadID(conv.ThreadID),
 			string(botProfile.ID),
 			botProfile.Role,
 			botProfile.WorkspaceWritable,
@@ -1795,8 +1881,14 @@ func (s *Service) executeSingleBotTurn(
 	turnCompleteEmitted = true
 	s.emit(EventChatBotTurnComplete, map[string]any{
 		"conversation_id": conv.ID,
+		"mode":            conv.Mode,
+		"project_id":      conv.ProjectID,
+		"thread_id":       conv.ThreadID,
+		"base_thread_id":  baseTID,
+		"dm_bot_id":       conv.DMBotID,
 		"bot_id":          botProfile.ID,
 		"message_id":      saved.ID,
+		"snippet":         firstSnippetLine(boundedReply, 110),
 		"status":          "completed",
 	})
 	if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
@@ -1997,7 +2089,7 @@ func (s *Service) loadRoutingCatalog(ctx context.Context, ref appbots.ProjectRef
 	}
 	for _, b := range allBots {
 		botsByID[b.ID] = b
-		knownInfo[b.ID] = rules.BotRoutingInfo{Enabled: b.Enabled}
+		knownInfo[b.ID] = rules.BotRoutingInfo{Enabled: b.EnabledForProject(ref.ProjectID)}
 	}
 	allGroups, err := s.Bots.ListGroups(ctx, ref)
 	if err != nil {

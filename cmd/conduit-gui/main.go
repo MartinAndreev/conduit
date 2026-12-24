@@ -63,6 +63,11 @@ func (a *App) ReconnectWS() {
 		a.wsBridge.TriggerReconnect()
 	}
 }
+func (a *App) ToggleMaximise() {
+	if a.ctx != nil {
+		runtime.WindowToggleMaximise(a.ctx)
+	}
+}
 func (a *App) AttachTerminal(terminalID string) error {
 	if a.termBridge != nil {
 		return a.termBridge.Attach(terminalID)
@@ -189,6 +194,18 @@ func (a *App) OpenExternalURL(rawURL string) error {
 	return fmt.Errorf("desktop runtime unavailable")
 }
 
+// PickImageDataURL opens a native OS file picker for selecting an avatar image
+// and returns it encoded as a compact base64 data URL (empty string if cancelled).
+func (a *App) PickImageDataURL() (string, error) {
+	return pickNativeImageDataURL(a.ctx)
+}
+
+// PickDirectory opens a native OS folder picker for selecting or creating a
+// local project directory (returns empty string if cancelled).
+func (a *App) PickDirectory() (string, error) {
+	return pickNativeDirectory(a.ctx)
+}
+
 func main() {
 	fixture := flag.String("fixture", "", "synthetic startup for visual verification (ready, warnings, blocked, slow)")
 	language := flag.String("lang", "en", "presentation language: en or bg")
@@ -300,6 +317,15 @@ func main() {
 		},
 		Bind: []interface{}{app},
 		Mac: &mac.Options{
+			TitleBar: &mac.TitleBar{
+				TitlebarAppearsTransparent: true,
+				HideTitle:                  true,
+				HideTitleBar:               false,
+				FullSizeContent:            true,
+				UseToolbar:                 false,
+				HideToolbarSeparator:       true,
+			},
+			Appearance: mac.NSAppearanceNameDarkAqua,
 			About: &mac.AboutInfo{
 				Title:   "Conduit",
 				Message: "Multi-Agent Local Coding Workbench",

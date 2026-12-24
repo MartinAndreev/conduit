@@ -17,6 +17,7 @@ import (
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
+	appkanban "github.com/MartinAndreev/conduit/internal/app/kanban"
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
@@ -81,6 +82,9 @@ var ErrCredentialsUnavailable = errors.New("credentials service is not configure
 
 // ErrVisualsUnavailable reports that the daemon has no configured inline chat visuals service.
 var ErrVisualsUnavailable = errors.New("visuals service is not configured")
+
+// ErrKanbanUnavailable reports that the daemon has no configured Kanban board service.
+var ErrKanbanUnavailable = errors.New("kanban service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -170,6 +174,7 @@ type ChatService interface {
 	ListSlashCommands(ctx context.Context, req appchat.SlashPaletteRequest) ([]domainchat.SlashCommandItem, error)
 	CompactConversation(ctx context.Context, req appchat.CompactRequest) (appchat.CompactResult, error)
 	SendMessage(ctx context.Context, req appchat.SendMessageRequest) (appchat.SendMessageResult, error)
+	StopConversation(ctx context.Context, conversationID string) (int, error)
 	AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcptools.AskBotResult, error)
 	Shutdown(ctx context.Context) error
 }
@@ -230,6 +235,7 @@ type Config struct {
 	Credentials     *appcredentials.Service
 	Plugins         *appplugins.Service
 	Visuals         *appvisuals.Service
+	Kanban          *appkanban.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -256,6 +262,7 @@ type Service struct {
 	credentials     *appcredentials.Service
 	plugins         *appplugins.Service
 	visuals         *appvisuals.Service
+	kanban          *appkanban.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -335,6 +342,7 @@ func New(cfg Config) (*Service, error) {
 		credentials:     cfg.Credentials,
 		plugins:         cfg.Plugins,
 		visuals:         cfg.Visuals,
+		kanban:          cfg.Kanban,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -584,6 +592,24 @@ func (s *Service) SetVisuals(v *appvisuals.Service) {
 	})
 }
 
+// Kanban returns the Global & Per-Project Kanban board service if configured.
+func (s *Service) Kanban() *appkanban.Service {
+	var k *appkanban.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		k = s.kanban
+		return nil
+	})
+	return k
+}
+
+// SetKanban attaches or replaces the Kanban board service during initialization.
+func (s *Service) SetKanban(k *appkanban.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.kanban = k
+		return nil
+	})
+}
+
 // RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
 func (s *Service) RuntimeInfo() domain.RuntimeInfo {
 	var info domain.RuntimeInfo
@@ -726,15 +752,32 @@ func (s *Service) ReadCatalog(ctx context.Context) (projects.Catalog, error) {
 	return s.projects.ReadCatalog(ctx)
 }
 
+type namedProjectRegistrar interface {
+	RegisterLocalProjectWithName(context.Context, string, string, string) (projects.RegistrationOutcome, error)
+}
+
 // RegisterLocalProject registers a project and emits projects.updated on persistence.
 func (s *Service) RegisterLocalProject(ctx context.Context, input, base string) (projects.RegistrationOutcome, error) {
+	return s.RegisterLocalProjectWithName(ctx, input, base, "")
+}
+
+// RegisterLocalProjectWithName registers a project with an optional custom display name.
+func (s *Service) RegisterLocalProjectWithName(ctx context.Context, input, base, displayName string) (projects.RegistrationOutcome, error) {
 	if s.State() != domain.StateRunning {
 		return projects.RegistrationOutcome{}, domain.ErrDraining
 	}
 	if s.projects == nil {
 		return projects.RegistrationOutcome{}, ErrProjectsUnavailable
 	}
-	outcome, err := s.projects.RegisterLocalProject(ctx, input, base)
+	var (
+		outcome projects.RegistrationOutcome
+		err     error
+	)
+	if named, ok := s.projects.(namedProjectRegistrar); ok {
+		outcome, err = named.RegisterLocalProjectWithName(ctx, input, base, displayName)
+	} else {
+		outcome, err = s.projects.RegisterLocalProject(ctx, input, base)
+	}
 	if outcome.Persisted && outcome.Kind == projectdomain.RegistrationAllowed {
 		_, _ = s.bus.Publish(domain.KindProjectsUpdated, map[string]any{
 			"action":     "registered",
