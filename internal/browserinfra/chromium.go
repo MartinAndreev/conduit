@@ -1327,8 +1327,23 @@ func (t *CDPTab) Screenshot(ctx context.Context, fullPage bool, format string) (
 	}
 	// Ensure background tabs activate their compositor surface before capture
 	// (prevents Page.captureScreenshot from stalling under --headless=new).
-	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
-	raw, err := t.cdp.Call(ctx, t.sessionID, "Page.captureScreenshot", params)
+	var raw json.RawMessage
+	var err error
+	for attempt := 0; attempt < 8; attempt++ {
+		if t.targetID != "" {
+			_, _ = t.cdp.Call(ctx, "", "Target.activateTarget", map[string]any{"targetId": t.targetID})
+		}
+		_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
+		raw, err = t.cdp.Call(ctx, t.sessionID, "Page.captureScreenshot", params)
+		if err == nil || !isTransientPageNotAttachedErr(err) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return domain.ScreenshotResult{}, ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
 	if err != nil {
 		return domain.ScreenshotResult{}, err
 	}
@@ -1446,18 +1461,47 @@ func (t *CDPTab) SubscribeFrames(ctx context.Context) (<-chan domain.Frame, func
 	return ch, unsub, nil
 }
 
+func isTransientPageNotAttachedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "not attached to an active page")
+}
+
 func (t *CDPTab) startScreencast(ctx context.Context, width, height int) error {
-	_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
-	// Stream high-quality 2x JPEG during active motion/resize for low latency,
-	// paired with lossless PNG settle frames on load/resize completion.
-	_, err := t.cdp.Call(ctx, t.sessionID, "Page.startScreencast", map[string]any{
+	params := map[string]any{
 		"format":        "jpeg",
 		"quality":       90,
 		"maxWidth":      width * 2,
 		"maxHeight":     height * 2,
 		"everyNthFrame": 1,
-	})
-	return err
+	}
+	var lastErr error
+	// Headless Chromium can transiently return "Not attached to an active page"
+	// during a cross-process RenderFrameHost swap or immediately after switching
+	// focus back from another tab. Activate the target and retry briefly.
+	for attempt := 0; attempt < 12; attempt++ {
+		if t.targetID != "" {
+			_, _ = t.cdp.Call(ctx, "", "Target.activateTarget", map[string]any{"targetId": t.targetID})
+		}
+		_, _ = t.cdp.Call(ctx, t.sessionID, "Page.bringToFront", nil)
+		// Stream high-quality 2x JPEG during active motion/resize for low latency,
+		// paired with lossless PNG settle frames on load/resize completion.
+		_, err := t.cdp.Call(ctx, t.sessionID, "Page.startScreencast", params)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !isTransientPageNotAttachedErr(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return lastErr
 }
 
 func (t *CDPTab) emitBootstrapFrame() {
