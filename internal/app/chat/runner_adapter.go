@@ -25,7 +25,53 @@ type RunnerBotExecutor struct {
 	CodexEphemeral  bool
 }
 
-var _ BotTurnExecutor = RunnerBotExecutor{}
+var (
+	_ BotTurnExecutor      = RunnerBotExecutor{}
+	_ SteerableBotExecutor = RunnerBotExecutor{}
+)
+
+// TrySteerBotTurn attempts to steer a currently running, steerable warm session
+// for (req.Conversation.ID, req.Bot.ID) without spawning a duplicate process.
+func (e RunnerBotExecutor) TrySteerBotTurn(ctx context.Context, req BotTurnRequest) (bool, error) {
+	if e.Runner.SessionPool == nil || len(req.Parts) == 0 {
+		return false, nil
+	}
+	res, attempted, err := e.Runner.SessionPool.TrySteerActive(
+		ctx,
+		e.Runner.Dispatch,
+		req.Conversation.ID,
+		string(req.Bot.ID),
+		req.Parts,
+	)
+	if !attempted {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return res.Kind == appexec.ResultDispatched, nil
+}
+
+// EvictConversationSessions closes any warm pooled sessions for conversationID.
+func (e RunnerBotExecutor) EvictConversationSessions(conversationID string) {
+	if e.Runner.SessionPool != nil {
+		e.Runner.SessionPool.EvictConversation(conversationID)
+	}
+}
+
+// EvictThreadSessions closes any warm pooled sessions for (projectID, threadID).
+func (e RunnerBotExecutor) EvictThreadSessions(projectID, threadID string) {
+	if e.Runner.SessionPool != nil {
+		e.Runner.SessionPool.EvictThread(projectID, threadID)
+	}
+}
+
+// EvictAllSessions closes all warm pooled sessions (used on pause-all / shutdown).
+func (e RunnerBotExecutor) EvictAllSessions() {
+	if e.Runner.SessionPool != nil {
+		e.Runner.SessionPool.CloseAll()
+	}
+}
 
 // RunBotTurn resolves the bot's local harness/model mapping, constructs the
 // concrete provider adapter, and runs one bounded turn via appexec.Runner.
@@ -46,7 +92,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	readOnly := !req.Bot.WorkspaceWritable || req.Bot.Role == domainmcp.RoleAssistant || req.ScopeKind == domainmcp.ScopeGlobalHome
 	factory := registry.Factory{
 		Options: registry.Options{
-			ReadOnly:       readOnly && target.HarnessID == configuration.Codex,
+			ReadOnly:       readOnly && target.HarnessID != configuration.FX,
 			Variant:        target.Variant,
 			CodexEphemeral: e.CodexEphemeral,
 		},
@@ -84,8 +130,23 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		}
 	}
 
+	poolKey := appexec.SessionPoolKey{
+		ConversationID: req.Conversation.ID,
+		ProjectID:      req.Conversation.ProjectID,
+		ThreadID:       baseThreadID(req.Conversation.ThreadID),
+		BotID:          string(req.Bot.ID),
+		WorkspaceDir:   workspaceDir,
+		HarnessID:      string(target.HarnessID),
+		ProviderID:     target.ProviderID,
+		ModelID:        target.ModelID,
+		Variant:        target.Variant,
+		ReadOnly:       readOnly,
+		ScopeKind:      string(req.ScopeKind),
+	}
+	warmReady := e.Runner.SessionPool != nil && e.Runner.SessionPool.HasIdle(poolKey)
+
 	parts := make([]provider.InputPart, 0, len(req.Parts)+1)
-	if strings.TrimSpace(req.HistoryContext) != "" {
+	if !warmReady && strings.TrimSpace(req.HistoryContext) != "" {
 		parts = append(parts, provider.InputPart{
 			Kind: provider.InputInstruction,
 			Text: req.HistoryContext,
@@ -114,6 +175,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		PermissionMode:     e.PermissionMode,
 		Parts:              parts,
 		Memory:             appexec.MemoryOptions{Mode: memMode},
+		RecordProposals:    req.ScopeKind != domainmcp.ScopeGlobalHome && strings.TrimSpace(req.Conversation.ProjectID) != "",
 		BaseCommit:         req.BaseCommit,
 		ThreadID:           baseThreadID(req.Conversation.ThreadID),
 		WorktreeID:         req.WorktreeID,
@@ -123,23 +185,28 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		BotSkills:          req.ActiveSkills,
 		DeniedCapabilities: deniedCaps,
 		EnableMCP:          e.EnableMCP,
+		PoolKey:            &poolKey,
 		OnEvent:            observe,
 	})
 	collapsible := collector.Entries()
 	if runErr != nil {
 		return BotTurnResult{
-			SessionID:    string(runRes.SessionID),
-			RunID:        string(runRes.Assignment.RunID),
-			Collapsible:  collapsible,
-			Capabilities: runRes.Capabilities,
+			SessionID:         string(runRes.SessionID),
+			RunID:             string(runRes.Assignment.RunID),
+			Collapsible:       collapsible,
+			Capabilities:      runRes.Capabilities,
+			ReusedWarmSession: runRes.ReusedWarmSession,
+			RateLimit:         runRes.RateLimit,
 		}, runErr
 	}
 	if runRes.Dispatch.Kind != appexec.ResultDispatched {
 		return BotTurnResult{
-			SessionID:    string(runRes.SessionID),
-			RunID:        string(runRes.Assignment.RunID),
-			Collapsible:  collapsible,
-			Capabilities: runRes.Capabilities,
+			SessionID:         string(runRes.SessionID),
+			RunID:             string(runRes.Assignment.RunID),
+			Collapsible:       collapsible,
+			Capabilities:      runRes.Capabilities,
+			ReusedWarmSession: runRes.ReusedWarmSession,
+			RateLimit:         runRes.RateLimit,
 		}, fmt.Errorf("bot turn dispatch %s: %s", runRes.Dispatch.Kind, runRes.Dispatch.Reason)
 	}
 	if !runRes.Report.Complete() {
@@ -148,10 +215,12 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			detail = fmt.Sprintf("%s (%s)", detail, lastNativeError)
 		}
 		return BotTurnResult{
-			SessionID:    string(runRes.SessionID),
-			RunID:        string(runRes.Assignment.RunID),
-			Collapsible:  collapsible,
-			Capabilities: runRes.Capabilities,
+			SessionID:         string(runRes.SessionID),
+			RunID:             string(runRes.Assignment.RunID),
+			Collapsible:       collapsible,
+			Capabilities:      runRes.Capabilities,
+			ReusedWarmSession: runRes.ReusedWarmSession,
+			RateLimit:         runRes.RateLimit,
 		}, fmt.Errorf("bot turn report %s: %s", runRes.Report.Kind, detail)
 	}
 
@@ -160,11 +229,12 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		reply = fmt.Sprintf("(%s completed without text output)", req.Bot.Handle)
 	}
 	return BotTurnResult{
-		ReplyText:    reply,
-		SessionID:    string(runRes.SessionID),
-		RunID:        string(runRes.Assignment.RunID),
-		Collapsible:  collapsible,
-		Capabilities: runRes.Capabilities,
+		ReplyText:         reply,
+		SessionID:         string(runRes.SessionID),
+		RunID:             string(runRes.Assignment.RunID),
+		Collapsible:       collapsible,
+		Capabilities:      runRes.Capabilities,
+		ReusedWarmSession: runRes.ReusedWarmSession,
 	}, nil
 }
 

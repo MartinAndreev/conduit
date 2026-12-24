@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -208,6 +209,44 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 		StructuredMCPServer: structuredServer,
 		AllowedMCPServers:   allowedServers,
 	})
+	if s.permissionMode == provider.PermissionAsk && decision.Kind != rules.PermissionAnswerAllowOnce {
+		var allowOpt, rejectOpt string
+		for _, opt := range options {
+			if opt.Kind == "allow_once" && allowOpt == "" && opt.OptionID != "" {
+				allowOpt = opt.OptionID
+			}
+			if opt.Kind == "reject_once" && rejectOpt == "" && opt.OptionID != "" {
+				rejectOpt = opt.OptionID
+			}
+		}
+		var permID provider.PermissionID
+		_ = lockscope.WithMutexLock(&s.permMu, func() error {
+			s.permSeq++
+			if request.ToolCall.ToolCallID != "" {
+				permID = provider.PermissionID(request.ToolCall.ToolCallID)
+			} else {
+				permID = provider.PermissionID(fmt.Sprintf("acp-perm-%d", s.permSeq))
+			}
+			if s.pendingPerms == nil {
+				s.pendingPerms = make(map[provider.PermissionID]pendingPermission)
+			}
+			s.pendingPerms[permID] = pendingPermission{
+				rpcID:          append(json.RawMessage(nil), id...),
+				allowOptionID:  allowOpt,
+				rejectOptionID: rejectOpt,
+			}
+			return nil
+		})
+		s.emit(provider.PermissionRequestedEvent{
+			PermissionID: permID,
+			Scope: provider.PermissionScope{
+				Kind:     acpPermissionScopeKind(request.ToolCall.Kind),
+				Resource: request.ToolCall.Title,
+			},
+			Rationale: request.ToolCall.Title,
+		})
+		return
+	}
 	type outcome struct {
 		Outcome  string `json:"outcome"`
 		OptionID string `json:"optionId,omitempty"`
@@ -235,4 +274,17 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 // joinText concatenates text parts with a newline separator.
 func joinText(parts []string) string {
 	return strings.Join(parts, "\n")
+}
+
+func acpPermissionScopeKind(toolKind string) provider.PermissionScopeKind {
+	switch strings.ToLower(strings.TrimSpace(toolKind)) {
+	case "execute":
+		return provider.PermissionScopeProcess
+	case "edit", "write", "delete", "move", "read", "search":
+		return provider.PermissionScopeFilesystem
+	case "fetch":
+		return provider.PermissionScopeNetwork
+	default:
+		return provider.PermissionScopeOther
+	}
 }

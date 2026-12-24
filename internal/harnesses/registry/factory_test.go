@@ -26,14 +26,13 @@ func TestFactoryCoversAllSupportedHarnesses(t *testing.T) {
 
 func TestFactoryReadOnlyEnforcedFailClosed(t *testing.T) {
 	roFactory := Factory{Options: Options{ReadOnly: true, Variant: "high"}}
-	if p, err := roFactory.Resolve(configuration.Codex, configuration.Config{}); err != nil || p == nil {
-		t.Fatalf("Resolve(codex, read-only) = (%v, %v), want provider", p, err)
-	}
-	for _, id := range []configuration.HarnessID{configuration.OpenCode, configuration.Claude, configuration.FX, configuration.Antigravity} {
-		p, err := roFactory.Resolve(id, configuration.Config{})
-		if !errors.Is(err, ErrReadOnlyUnsupported) || p != nil {
-			t.Fatalf("Resolve(%q, read-only) = (%v, %v), want ErrReadOnlyUnsupported", id, p, err)
+	for _, id := range []configuration.HarnessID{configuration.Codex, configuration.Claude, configuration.OpenCode, configuration.Antigravity} {
+		if p, err := roFactory.Resolve(id, configuration.Config{}); err != nil || p == nil {
+			t.Fatalf("Resolve(%q, read-only) = (%v, %v), want provider", id, p, err)
 		}
+	}
+	if p, err := roFactory.Resolve(configuration.FX, configuration.Config{}); !errors.Is(err, ErrReadOnlyUnsupported) || p != nil {
+		t.Fatalf("Resolve(fx, read-only) = (%v, %v), want ErrReadOnlyUnsupported", p, err)
 	}
 }
 

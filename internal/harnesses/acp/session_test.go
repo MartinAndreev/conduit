@@ -50,7 +50,7 @@ func TestOpenRejectsUnsupportedPolicyBeforeLaunch(t *testing.T) {
 	launcher := &fakeLauncher{serve: promptAgent(endTurn)}
 	adapter := newTestAdapter(launcher, nil)
 	request := openRequest(t.TempDir())
-	request.PermissionMode = provider.PermissionAsk
+	request.PermissionMode = provider.PermissionAllowByPolicy
 	_, err := adapter.OpenSession(context.Background(), request)
 	requireCode(t, err, provider.ErrorCapabilityUnsupported)
 	request = openRequest(t.TempDir())

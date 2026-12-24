@@ -544,6 +544,7 @@ func buildRunner(store *turso.Store) (appexec.Runner, error) {
 		Persistence: store,
 		Sessions:    store.Sessions(),
 		Events:      store.Events(),
+		Telemetry:   store.Telemetry(),
 		Proposals: proposals.Service{
 			Records:    recSvc,
 			Normalizer: store.SearchNormalizer(),

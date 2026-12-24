@@ -23,6 +23,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/memory/records"
 	"github.com/MartinAndreev/conduit/internal/memory/redaction"
 	"github.com/MartinAndreev/conduit/internal/memory/render"
+	"github.com/MartinAndreev/conduit/internal/projectstate"
 	"github.com/MartinAndreev/conduit/internal/sessions"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
@@ -65,6 +66,21 @@ type WorktreeFencer interface {
 	FenceWorktreeForRun(ctx context.Context, projectID, threadID, worktreeID string) (canonicalPath string, headSHA string, err error)
 }
 
+// TurnTelemetryRecorder records per-turn token, cost, duration, and error
+// telemetry into Conduit's durable quota/telemetry store.
+type TurnTelemetryRecorder interface {
+	Record(ctx context.Context, ev projectstate.TelemetryEvent) (projectstate.TelemetryEvent, error)
+}
+
+// TurnUsageTotals accumulates token and cost counters observed during one turn.
+type TurnUsageTotals struct {
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	CostMicroUSD     int64
+}
+
 // Runner owns the single-turn session lifecycle procedures (spec 003 Slice A):
 // RunTurn and RunMemoryAudit.
 type Runner struct {
@@ -84,6 +100,17 @@ type Runner struct {
 	// WorktreeFencer is optional; when wired and RunTurnRequest.WorktreeID is
 	// set, RunTurn enforces canonical path + branch fencing before OpenSession.
 	WorktreeFencer WorktreeFencer
+	// Telemetry is optional; when wired, RunTurn records one durable
+	// TelemetryTurn (or TelemetryError) event per executed turn.
+	Telemetry TurnTelemetryRecorder
+	// SessionPool is optional; when wired and RunTurnRequest.PoolKey is set,
+	// RunTurn reuses warm per-(conversation, bot) sessions across turns and
+	// enables live mid-turn Steer dispatch.
+	SessionPool *SessionPool
+	// PermissionBridge is optional; when wired, live provider.PermissionRequestedEvent
+	// emissions create 1-click Conduit Approval Cards and forward human
+	// Allow/Deny clicks back to session.RespondPermission.
+	PermissionBridge *PermissionBridge
 	// MCPRuntime and MCPBridgeBinary wire per-session capability-scoped MCP
 	// servers into RunTurn when RunTurnRequest.EnableMCP is true (CON-4).
 	MCPRuntime      *appmcp.Runtime
@@ -127,6 +154,10 @@ type RunTurnRequest struct {
 	AssignmentID sessions.AssignmentID
 	SessionID    sessions.ID
 	IntentID     domainexec.IntentID
+	// Optional warm session pool key. When Runner.SessionPool is wired and
+	// PoolKey is non-nil, RunTurn reuses idle warm sessions and keeps healthy
+	// sessions warm for subsequent turns and mid-turn Steer.
+	PoolKey *SessionPoolKey
 	// OnEvent is an optional read-only observer invoked for each provider event
 	// after observation (e.g. CLI progress rendering).
 	OnEvent func(provider.ProviderEvent)
@@ -159,6 +190,10 @@ type RunTurnResult struct {
 	Proposals         proposals.RecordResult
 	ProposalsErr      error
 	BotProfile        *domainbots.EffectiveBotProfile
+	Usage             TurnUsageTotals
+	DurationMS        int64
+	ReusedWarmSession bool
+	RateLimit         *RateLimitInfo
 	Cleanup           CleanupResult
 }
 
@@ -263,124 +298,198 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 		}
 	}
 
-	openReq := provider.OpenSessionRequest{
-		RequestID:      provider.RequestID(ids.openRequestID),
-		Assignment:     ids.assignment,
-		Workspace:      provider.WorkspaceBinding{WorkspaceID: provider.WorkspaceID(req.ProjectID), Path: req.WorkspaceDir, Writable: writable},
-		Model:          req.Model,
-		ResultContract: contract,
-		PermissionMode: permMode,
-	}
-
-	var mcpLease *appmcp.LeaseHandle
-	if req.EnableMCP {
-		if r.MCPRuntime == nil || strings.TrimSpace(r.MCPBridgeBinary) == "" {
-			return RunTurnResult{}, fmt.Errorf("%w: mcp runtime and bridge binary are required when EnableMCP is true", ErrMissingPort)
-		}
-		var err error
-		leaseProjectID := req.ProjectID
-		leaseThreadID := req.ThreadID
-		leaseWorktreeID := req.WorktreeID
-		if scopeKind == domainmcp.ScopeGlobalHome {
-			leaseProjectID = ""
-			leaseThreadID = ""
-			leaseWorktreeID = ""
-		}
-		mcpLease, err = r.MCPRuntime.OpenLease(ctx, appmcp.OpenLeaseRequest{
-			BotID:              effectiveBotID,
-			Role:               effectiveRole,
-			ScopeKind:          scopeKind,
-			ProjectID:          leaseProjectID,
-			ThreadID:           leaseThreadID,
-			WorktreeID:         leaseWorktreeID,
-			RunID:              string(ids.assignment.RunID),
-			AttemptID:          string(ids.assignment.AttemptID),
-			BaseCommit:         req.BaseCommit,
-			SessionID:          string(ids.sessionID),
-			DeniedCapabilities: deniedCaps,
-			RequireActiveTurn:  true,
-			RunTimeout:         req.RunTimeout,
-			RequireHarnessPID:  true,
-		})
-		if err != nil {
-			return RunTurnResult{
-				SessionID:  ids.sessionID,
-				Assignment: ids.assignment,
-				IntentID:   ids.intentID,
-			}, fmt.Errorf("open mcp lease: %w", err)
-		}
-		defer func() { _ = mcpLease.Revoke("turn_ended") }()
-		mcpCfg, err := mcpLease.ServerConfig(r.MCPBridgeBinary)
-		if err != nil {
-			return RunTurnResult{
-				SessionID:  ids.sessionID,
-				Assignment: ids.assignment,
-				IntentID:   ids.intentID,
-			}, fmt.Errorf("build mcp server config: %w", err)
-		}
-		if r.MCPRuntime.Registry() != nil && r.MCPRuntime.Registry().Ports().Visuals != nil && !slices.Contains(deniedCaps, domainmcp.CapVisualRender) {
-			turnParts = append([]provider.InputPart{{
-				Kind: provider.InputInstruction,
-				Text: "## Inline chat visuals\n" +
-					"Conduit can render interactive HTML visuals (charts, diagrams, galleries, grids, comparison tables, reports, or UI mockups) inline inside this chat. " +
-					"When a visual would help answer the user's request, call the MCP tool `conduit_render_visual` with a clean, self-contained HTML document styled with host CSS variables " +
-					"(`--background`, `--foreground`, `--card`, `--panel`, `--border`, `--muted-foreground`, `--primary`, `--font-sans`, `--font-mono`, `--chart-1`..`--chart-5`), " +
-					"then place the returned `::conduit-visual{id=\"...\" title=\"...\"}` directive on its own line in your reply.",
-			}}, turnParts...)
-		}
-		openReq.MCPServers = []provider.MCPServerConfig{mcpCfg}
-		openReq.OnProcessStarted = mcpLease.AttachHarnessPID
-	}
-
-	opened, err := p.OpenSession(ctx, openReq)
-	if err != nil {
-		if mcpLease != nil {
-			_ = mcpLease.Revoke("open_session_failed")
-		}
-		return RunTurnResult{
-			SessionID:  ids.sessionID,
-			Assignment: ids.assignment,
-			IntentID:   ids.intentID,
-		}, fmt.Errorf("open harness session: %w", err)
-	}
-	session := opened.Session
-	if mcpLease != nil {
-		if reporter, ok := session.(provider.ProcessPIDReporter); ok {
-			if pid := reporter.RootPID(); pid > 0 {
-				mcpLease.AttachHarnessPID(pid)
+	// Attempt warm session reuse when SessionPool + PoolKey are configured.
+	var (
+		pooledEntry      *PooledSession
+		reusedWarm       bool
+		session          provider.Session
+		stream           provider.EventStream
+		sessionPersisted bool
+		mcpLease         *appmcp.LeaseHandle
+		out              RunTurnResult
+	)
+	if r.SessionPool != nil && req.PoolKey != nil {
+		if entry, ok := r.SessionPool.CheckoutIdle(*req.PoolKey); ok {
+			pooledEntry = entry
+			reusedWarm = true
+			session = entry.Session
+			stream = entry.Stream
+			mcpLease = entry.MCPLease
+			ids.sessionID = entry.SessionID
+			ids.assignment = entry.Assignment
+			sessionPersisted = true
+			out = RunTurnResult{
+				SessionID:         entry.SessionID,
+				AdapterSessionID:  session.Ref().AdapterSessionID,
+				Assignment:        entry.Assignment,
+				IntentID:          ids.intentID,
+				Capabilities:      entry.Capabilities,
+				BotProfile:        resolvedBot,
+				ReusedWarmSession: true,
 			}
 		}
 	}
-	out := RunTurnResult{
-		SessionID:        ids.sessionID,
-		AdapterSessionID: session.Ref().AdapterSessionID,
-		Assignment:       ids.assignment,
-		IntentID:         ids.intentID,
-		Capabilities:     session.Capabilities(),
-		BotProfile:       resolvedBot,
+
+	if !reusedWarm {
+		openReq := provider.OpenSessionRequest{
+			RequestID:      provider.RequestID(ids.openRequestID),
+			Assignment:     ids.assignment,
+			Workspace:      provider.WorkspaceBinding{WorkspaceID: provider.WorkspaceID(req.ProjectID), Path: req.WorkspaceDir, Writable: writable},
+			Model:          req.Model,
+			ResultContract: contract,
+			PermissionMode: permMode,
+		}
+
+		if req.EnableMCP {
+			if r.MCPRuntime == nil || strings.TrimSpace(r.MCPBridgeBinary) == "" {
+				return RunTurnResult{}, fmt.Errorf("%w: mcp runtime and bridge binary are required when EnableMCP is true", ErrMissingPort)
+			}
+			var err error
+			leaseProjectID := req.ProjectID
+			leaseThreadID := req.ThreadID
+			leaseWorktreeID := req.WorktreeID
+			if scopeKind == domainmcp.ScopeGlobalHome {
+				leaseProjectID = ""
+				leaseThreadID = ""
+				leaseWorktreeID = ""
+			}
+			mcpLease, err = r.MCPRuntime.OpenLease(ctx, appmcp.OpenLeaseRequest{
+				BotID:              effectiveBotID,
+				Role:               effectiveRole,
+				ScopeKind:          scopeKind,
+				ProjectID:          leaseProjectID,
+				ThreadID:           leaseThreadID,
+				WorktreeID:         leaseWorktreeID,
+				RunID:              string(ids.assignment.RunID),
+				AttemptID:          string(ids.assignment.AttemptID),
+				BaseCommit:         req.BaseCommit,
+				SessionID:          string(ids.sessionID),
+				DeniedCapabilities: deniedCaps,
+				RequireActiveTurn:  true,
+				RunTimeout:         req.RunTimeout,
+				RequireHarnessPID:  true,
+			})
+			if err != nil {
+				return RunTurnResult{
+					SessionID:  ids.sessionID,
+					Assignment: ids.assignment,
+					IntentID:   ids.intentID,
+				}, fmt.Errorf("open mcp lease: %w", err)
+			}
+			mcpCfg, err := mcpLease.ServerConfig(r.MCPBridgeBinary)
+			if err != nil {
+				_ = mcpLease.Revoke("server_config_failed")
+				return RunTurnResult{
+					SessionID:  ids.sessionID,
+					Assignment: ids.assignment,
+					IntentID:   ids.intentID,
+				}, fmt.Errorf("build mcp server config: %w", err)
+			}
+			if r.MCPRuntime.Registry() != nil && r.MCPRuntime.Registry().Ports().Visuals != nil && !slices.Contains(deniedCaps, domainmcp.CapVisualRender) {
+				turnParts = append([]provider.InputPart{{
+					Kind: provider.InputInstruction,
+					Text: "## Inline chat visuals\n" +
+						"Conduit can render interactive HTML visuals (charts, diagrams, galleries, grids, comparison tables, reports, or UI mockups) inline inside this chat. " +
+						"When a visual would help answer the user's request, call the MCP tool `conduit_render_visual` with a clean, self-contained HTML document styled with host CSS variables " +
+						"(`--background`, `--foreground`, `--card`, `--panel`, `--border`, `--muted-foreground`, `--primary`, `--font-sans`, `--font-mono`, `--chart-1`..`--chart-5`), " +
+						"then place the returned `::conduit-visual{id=\"...\" title=\"...\"}` directive on its own line in your reply.",
+				}}, turnParts...)
+			}
+			openReq.MCPServers = []provider.MCPServerConfig{mcpCfg}
+			openReq.OnProcessStarted = mcpLease.AttachHarnessPID
+		}
+
+		opened, err := p.OpenSession(ctx, openReq)
+		if err != nil {
+			if mcpLease != nil {
+				_ = mcpLease.Revoke("open_session_failed")
+			}
+			return RunTurnResult{
+				SessionID:  ids.sessionID,
+				Assignment: ids.assignment,
+				IntentID:   ids.intentID,
+			}, fmt.Errorf("open harness session: %w", err)
+		}
+		session = opened.Session
+		if mcpLease != nil {
+			if reporter, ok := session.(provider.ProcessPIDReporter); ok {
+				if pid := reporter.RootPID(); pid > 0 {
+					mcpLease.AttachHarnessPID(pid)
+				}
+			}
+		}
+		out = RunTurnResult{
+			SessionID:        ids.sessionID,
+			AdapterSessionID: session.Ref().AdapterSessionID,
+			Assignment:       ids.assignment,
+			IntentID:         ids.intentID,
+			Capabilities:     session.Capabilities(),
+			BotProfile:       resolvedBot,
+		}
+
+		stream, err = session.Events(ctx, provider.EventCursor{})
+		if err != nil {
+			if mcpLease != nil {
+				_ = mcpLease.Revoke("events_subscribe_failed")
+			}
+			out.Cleanup = r.closeSession(session, ids.sessionID, ids.assignment.RunID, ids.closeRequestID, false, &out)
+			return out, fmt.Errorf("subscribe session events: %w", err)
+		}
+
+		if err := r.persistOpenedSession(ctx, ids, session, out.Capabilities); err != nil {
+			_ = stream.Close()
+			if mcpLease != nil {
+				_ = mcpLease.Revoke("persist_session_failed")
+			}
+			out.Cleanup = r.closeSession(session, ids.sessionID, ids.assignment.RunID, ids.closeRequestID, false, &out)
+			return out, err
+		}
+		sessionPersisted = true
+
+		if r.SessionPool != nil && req.PoolKey != nil {
+			capturedSession := session
+			capturedStream := stream
+			capturedLease := mcpLease
+			capturedSessionID := ids.sessionID
+			capturedRunID := ids.assignment.RunID
+			capturedCloseReqID := ids.closeRequestID
+			pooledEntry = &PooledSession{
+				Key:          *req.PoolKey,
+				Session:      capturedSession,
+				Stream:       capturedStream,
+				SessionID:    capturedSessionID,
+				Assignment:   ids.assignment,
+				Capabilities: out.Capabilities,
+				MCPLease:     capturedLease,
+				CloseFunc: func() {
+					_ = capturedStream.Close()
+					if capturedLease != nil {
+						_ = capturedLease.Revoke("session_closed")
+					}
+					var dummy RunTurnResult
+					_ = r.closeSession(capturedSession, capturedSessionID, capturedRunID, capturedCloseReqID, true, &dummy)
+				},
+			}
+			r.SessionPool.RegisterActive(pooledEntry)
+		}
 	}
 
-	sessionPersisted := false
-	finalizeClose := func() {
+	finalizeTurn := func(reusable bool) {
 		if mcpLease != nil {
 			mcpLease.UnbindTurn(string(ids.intentID))
+		}
+		if pooledEntry != nil && r.SessionPool != nil {
+			r.SessionPool.Release(pooledEntry, reusable)
+			return
+		}
+		if stream != nil {
+			_ = stream.Close()
+		}
+		if mcpLease != nil {
 			_ = mcpLease.Revoke("session_closed")
 		}
 		out.Cleanup = r.closeSession(session, ids.sessionID, ids.assignment.RunID, ids.closeRequestID, sessionPersisted, &out)
 	}
-
-	stream, err := session.Events(ctx, provider.EventCursor{})
-	if err != nil {
-		finalizeClose()
-		return out, fmt.Errorf("subscribe session events: %w", err)
-	}
-	defer stream.Close()
-
-	if err := r.persistOpenedSession(ctx, ids, session, out.Capabilities); err != nil {
-		finalizeClose()
-		return out, err
-	}
-	sessionPersisted = true
 
 	if memOpts.Mode == MemoryModeCompose && memOpts.WorkspaceDir == "" {
 		memOpts.WorkspaceDir = req.WorkspaceDir
@@ -401,27 +510,40 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 	})
 	out.Dispatch = dispRes
 	if dispErr != nil {
-		finalizeClose()
+		if rl := ClassifyRateLimit(out.Capabilities.ProviderName, dispErr.Error(), "", r.now()); rl.Limited {
+			out.RateLimit = &rl
+		}
+		finalizeTurn(false)
 		return out, dispErr
 	}
 	if dispRes.Kind != ResultDispatched || dispRes.Dispatch.IntentState != domainexec.StateAccepted {
-		finalizeClose()
+		finalizeTurn(false)
 		return out, nil
 	}
 
+	startedAt := r.now()
 	turnID := dispRes.Dispatch.Outcome.AdapterTurnID
 	if mcpLease != nil {
 		mcpLease.AttachAdapterTurnID(string(ids.intentID), string(turnID))
 	}
-	streamErr := r.observeTurnStream(ctx, stream, ids.sessionID, ids.assignment.RunID, turnID, req.OnEvent, &out)
+	if pooledEntry != nil && r.SessionPool != nil && req.PoolKey != nil {
+		r.SessionPool.SetActiveTurn(*req.PoolKey, pooledEntry, turnID)
+	}
+	streamErr := r.observeTurnStream(ctx, session, req, stream, ids.sessionID, ids.assignment.RunID, turnID, req.OnEvent, &out)
+	out.DurationMS = r.now().Sub(startedAt).Milliseconds()
+	if out.DurationMS < 0 {
+		out.DurationMS = 0
+	}
 
 	r.appendTurnFinished(ids.sessionID, ids.assignment.RunID, turnID, &out)
+	r.recordTurnTelemetry(req, ids, &out, streamErr)
 
 	if req.RecordProposals && r.Proposals != nil {
 		r.recordProposalsIfEligible(ctx, req, ids, &out)
 	}
 
-	finalizeClose()
+	keepWarm := streamErr == nil && out.Report.Complete() && ctx.Err() == nil && pooledEntry != nil
+	finalizeTurn(keepWarm)
 	return out, streamErr
 }
 
@@ -569,10 +691,12 @@ func (r Runner) persistOpenedSession(ctx context.Context, ids allocatedIDs, sess
 	return nil
 }
 
-func (r Runner) observeTurnStream(ctx context.Context, stream provider.EventStream, sessionID sessions.ID, runID sessions.RunID, turnID provider.AdapterTurnID, onEvent func(provider.ProviderEvent), out *RunTurnResult) error {
+func (r Runner) observeTurnStream(ctx context.Context, session provider.Session, req RunTurnRequest, stream provider.EventStream, sessionID sessions.ID, runID sessions.RunID, turnID provider.AdapterTurnID, onEvent func(provider.ProviderEvent), out *RunTurnResult) error {
 	assembler := NewTextAssembler(turnID)
 	redactor := r.redactor()
 	var streamErr error
+	var lastNativeErrText string
+	var lastNativeErrCode string
 
 	for {
 		ev, err := stream.Receive(ctx)
@@ -584,6 +708,19 @@ func (r Runner) observeTurnStream(ctx context.Context, stream provider.EventStre
 		}
 		out.EventCount++
 		assembler.Observe(ev)
+		switch body := ev.Body().(type) {
+		case provider.UsageEvent:
+			accumulateTurnUsage(&out.Usage, body)
+		case provider.ProtocolWarningEvent:
+			if body.Code == "native_turn_error" || strings.Contains(strings.ToLower(body.Code), "rate") {
+				lastNativeErrText = body.Detail.Text
+				lastNativeErrCode = body.Code
+			}
+		case provider.PermissionRequestedEvent:
+			if r.PermissionBridge != nil {
+				go r.PermissionBridge.HandlePermissionRequest(ctx, session, req, body)
+			}
+		}
 
 		journalEv, _, encErr := EncodeProviderEvent(events.RunID(runID), sessionID, ev, redactor, r.now())
 		if encErr != nil {
@@ -605,6 +742,15 @@ func (r Runner) observeTurnStream(ctx context.Context, stream provider.EventStre
 	facts := assembler.Facts()
 	out.Report = DecideFinalReport(facts)
 	out.ResultCandidate = facts.ResultCandidate
+	if !out.Report.Complete() {
+		errSource := strings.TrimSpace(lastNativeErrText + " " + out.Report.TerminalReason + " " + out.Report.Reason)
+		if streamErr != nil {
+			errSource = strings.TrimSpace(errSource + " " + streamErr.Error())
+		}
+		if rl := ClassifyRateLimit(out.Capabilities.ProviderName, errSource, lastNativeErrCode, r.now()); rl.Limited {
+			out.RateLimit = &rl
+		}
+	}
 	return streamErr
 }
 
@@ -635,6 +781,93 @@ func (r Runner) appendTurnFinished(sessionID sessions.ID, runID sessions.RunID, 
 		out.JournalIncomplete = true
 		out.JournalErr = errors.Join(out.JournalErr, fmt.Errorf("append turn finished event: %w", err))
 	}
+}
+
+func accumulateTurnUsage(dst *TurnUsageTotals, ev provider.UsageEvent) {
+	if dst == nil {
+		return
+	}
+	c := ev.Counters
+	switch ev.Measurement {
+	case provider.UsageCumulativeSnapshot:
+		if c.InputTokens.Present && int64(c.InputTokens.Value) > dst.InputTokens {
+			dst.InputTokens = int64(c.InputTokens.Value)
+		}
+		if c.OutputTokens.Present && int64(c.OutputTokens.Value) > dst.OutputTokens {
+			dst.OutputTokens = int64(c.OutputTokens.Value)
+		}
+		if c.CacheReadTokens.Present && int64(c.CacheReadTokens.Value) > dst.CacheReadTokens {
+			dst.CacheReadTokens = int64(c.CacheReadTokens.Value)
+		}
+		if c.CacheWriteTokens.Present && int64(c.CacheWriteTokens.Value) > dst.CacheWriteTokens {
+			dst.CacheWriteTokens = int64(c.CacheWriteTokens.Value)
+		}
+		if c.Cost.Present {
+			micros := int64(c.Cost.Value * 1_000_000)
+			if micros > dst.CostMicroUSD {
+				dst.CostMicroUSD = micros
+			}
+		}
+	default:
+		if c.InputTokens.Present {
+			dst.InputTokens += int64(c.InputTokens.Value)
+		}
+		if c.OutputTokens.Present {
+			dst.OutputTokens += int64(c.OutputTokens.Value)
+		}
+		if c.CacheReadTokens.Present {
+			dst.CacheReadTokens += int64(c.CacheReadTokens.Value)
+		}
+		if c.CacheWriteTokens.Present {
+			dst.CacheWriteTokens += int64(c.CacheWriteTokens.Value)
+		}
+		if c.Cost.Present {
+			dst.CostMicroUSD += int64(c.Cost.Value * 1_000_000)
+		}
+	}
+}
+
+func (r Runner) recordTurnTelemetry(req RunTurnRequest, ids allocatedIDs, out *RunTurnResult, streamErr error) {
+	if r.Telemetry == nil {
+		return
+	}
+	telID, err := r.newID("tel")
+	if err != nil {
+		return
+	}
+	harnessID := strings.TrimSpace(out.Capabilities.ProviderName)
+	if harnessID == "" {
+		harnessID = "unknown"
+	}
+	kind := projectstate.TelemetryTurn
+	var errCode string
+	if streamErr != nil || !out.Report.Complete() {
+		kind = projectstate.TelemetryError
+		if streamErr != nil {
+			errCode = "stream_error"
+		} else {
+			errCode = string(out.Report.Kind)
+		}
+	}
+	recCtx, cancel := context.WithTimeout(context.Background(), r.closeTimeout())
+	defer cancel()
+	_, _ = r.Telemetry.Record(recCtx, projectstate.TelemetryEvent{
+		ID:               telID,
+		ProjectID:        strings.TrimSpace(req.ProjectID),
+		ThreadID:         strings.TrimSpace(req.ThreadID),
+		BotID:            strings.TrimSpace(req.BotID),
+		HarnessID:        harnessID,
+		ModelID:          strings.TrimSpace(req.Model.ModelID),
+		EventKind:        kind,
+		InputTokens:      out.Usage.InputTokens,
+		OutputTokens:     out.Usage.OutputTokens,
+		CacheReadTokens:  out.Usage.CacheReadTokens,
+		CacheWriteTokens: out.Usage.CacheWriteTokens,
+		CostMicroUSD:     out.Usage.CostMicroUSD,
+		DurationMS:       out.DurationMS,
+		ErrorCode:        errCode,
+		ObservedAt:       r.now(),
+	})
 }
 
 func (r Runner) recordProposalsIfEligible(ctx context.Context, req RunTurnRequest, ids allocatedIDs, out *RunTurnResult) {

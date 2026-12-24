@@ -34,6 +34,8 @@ const (
 	EventChatBotTurnStarted  = "chat.bot_turn_started"
 	EventChatBotTurnActivity = "chat.bot_turn_activity"
 	EventChatBotTurnComplete = "chat.bot_turn_completed"
+	EventChatBotSteered      = "chat.bot_steered"
+	EventChatBotRateLimited  = "chat.bot_rate_limited"
 	EventChatThreadPaused    = "chat.thread_paused"
 	EventChatThreadResumed   = "chat.thread_resumed"
 	EventChatGlobalPaused    = "chat.global_paused"
@@ -168,7 +170,11 @@ func (s *Service) StopConversation(_ context.Context, conversationID string) (in
 	if cid == "" {
 		return 0, fmt.Errorf("%w: conversation_id is required", domain.ErrInvalidRequest)
 	}
-	return s.runtime().CancelConversation(cid), nil
+	canceled := s.runtime().CancelConversation(cid)
+	if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
+		steerable.EvictConversationSessions(cid)
+	}
+	return canceled, nil
 }
 
 func firstSnippetLine(text string, maxRunes int) string {
@@ -620,6 +626,9 @@ func (s *Service) PauseThread(ctx context.Context, projectID, threadID, reason s
 	canceled := 0
 	if cancelActive {
 		canceled = s.runtime().CancelThread(projectID, threadID)
+		if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
+			steerable.EvictThreadSessions(projectID, baseThreadID(threadID))
+		}
 	}
 	s.emit(EventChatThreadPaused, map[string]any{
 		"project_id":      saved.ProjectID,
@@ -674,6 +683,11 @@ func (s *Service) PauseGlobal(reason string, cancelActive bool) (GlobalPauseStat
 		reason = "global pause activated by user"
 	}
 	canceled := s.runtime().SetGlobalPaused(true, reason, cancelActive, s.now())
+	if cancelActive {
+		if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
+			steerable.EvictAllSessions()
+		}
+	}
 	state := s.runtime().GlobalState()
 	s.emit(EventChatGlobalPaused, map[string]any{
 		"reason":         state.Reason,
@@ -969,6 +983,9 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 		return CompactResult{}, err
 	}
 	s.emit(EventChatCompacted, cp)
+	if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
+		steerable.EvictConversationSessions(conv.ID)
+	}
 	return CompactResult{Decision: decision, Checkpoint: &cp}, nil
 }
 
@@ -1581,6 +1598,30 @@ func (s *Service) dispatchTargetBots(
 		wg.Add(1)
 		go func(idx int, bid bots.BotID) {
 			defer wg.Done()
+			// If this bot already has an active steerable warm session in this
+			// conversation, steer it mid-flight instead of queuing a duplicate turn.
+			if hopDepth == 0 {
+				if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
+					if steerParts, perr := s.buildTurnInputParts(ctx, triggerMsg.Content, attachments, plans[bid]); perr == nil && len(steerParts) > 0 {
+						if steered, serr := steerable.TrySteerBotTurn(ctx, BotTurnRequest{
+							Conversation: conv,
+							Bot:          botsByID[bid],
+							WorkspaceDir: wsDir,
+							Prompt:       triggerMsg.Content,
+							Parts:        steerParts,
+						}); serr == nil && steered {
+							s.emit(EventChatBotSteered, map[string]any{
+								"conversation_id": conv.ID,
+								"project_id":      conv.ProjectID,
+								"thread_id":       conv.ThreadID,
+								"bot_id":          bid,
+								"message_id":      triggerMsg.ID,
+							})
+							return
+						}
+					}
+				}
+			}
 			runCtx, release, err := s.runtime().WaitAcquireSlot(ctx, conv.ProjectID, conv.ThreadID, conv.ID, bid, maxPerThread, isPaused)
 			if err != nil {
 				errText := s.redactor().Redact(err.Error()).Text
@@ -1835,6 +1876,21 @@ func (s *Service) executeSingleBotTurn(
 		OnEvent:        eventBridge,
 	})
 	if err != nil {
+		if turnRes.RateLimit != nil && turnRes.RateLimit.Limited {
+			rl := turnRes.RateLimit
+			s.emit(EventChatBotRateLimited, map[string]any{
+				"conversation_id":     conv.ID,
+				"project_id":          conv.ProjectID,
+				"thread_id":           conv.ThreadID,
+				"bot_id":              botProfile.ID,
+				"provider_name":       rl.ProviderName,
+				"code":                rl.Code,
+				"resets_at":           rl.ResetsAt,
+				"retry_after_seconds": rl.RetryAfterSeconds,
+				"guidance":            rl.Guidance,
+			})
+			_, _ = s.appendSystemMessage(context.WithoutCancel(ctx), conv.ID, fmt.Sprintf("@%s paused by provider rate limit: %s", botProfile.ID, rl.Guidance))
+		}
 		return domain.Message{}, err
 	}
 
