@@ -11,7 +11,6 @@ import {
   MessageSquare,
   Plus,
   Search,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
@@ -473,27 +472,45 @@ export function Sidebar({
                                     </span>
                                   )}
                                 </div>
-                                <div className="flex items-center gap-1.5 pl-4 text-[10px] text-muted-foreground">
-                                  <span className="inline-flex items-center gap-0.5 text-violet-300/90">
-                                    <Sparkles className="h-2.5 w-2.5" />
-                                    {th.kind === 'task' ? 'claude' : 'codex'}
-                                  </span>
-                                  {integrationWt?.worktree.Dirty && (
-                                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" title="Modified files" />
-                                  )}
-                                  {threadPR && (
-                                    <span
-                                      className={cn(
-                                        'ml-auto inline-flex items-center gap-0.5 font-mono text-[9px] px-1 rounded border',
-                                        threadPR.CIStatus === 'passing'
-                                          ? 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10'
-                                          : 'text-amber-300 border-amber-500/30 bg-amber-500/10',
+                                {(() => {
+                                  const branchLabel = integrationWt?.worktree.BranchName || th.base_branch;
+                                  const hasMeta = Boolean(
+                                    branchLabel || th.linked_task_id || integrationWt?.worktree.Dirty || threadPR,
+                                  );
+                                  if (!hasMeta) return null;
+                                  return (
+                                    <div className="flex items-center gap-1.5 pl-4 text-[10px] text-muted-foreground min-w-0">
+                                      {branchLabel ? (
+                                        <span className="inline-flex items-center gap-1 min-w-0 text-muted-foreground/90">
+                                          <GitBranch className="h-2.5 w-2.5 shrink-0 text-sky-400/80" />
+                                          <span className="truncate font-mono">{branchLabel}</span>
+                                        </span>
+                                      ) : th.linked_task_id ? (
+                                        <span className="truncate font-mono text-violet-300/90">
+                                          {th.linked_task_id}
+                                        </span>
+                                      ) : null}
+                                      {integrationWt?.worktree.Dirty && (
+                                        <span
+                                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                                          title="Modified files"
+                                        />
                                       )}
-                                    >
-                                      <GitPullRequest className="h-2.5 w-2.5" />#{threadPR.ExternalID}
-                                    </span>
-                                  )}
-                                </div>
+                                      {threadPR && (
+                                        <span
+                                          className={cn(
+                                            'ml-auto inline-flex items-center gap-0.5 font-mono text-[9px] px-1 rounded border shrink-0',
+                                            threadPR.CIStatus === 'passing'
+                                              ? 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10'
+                                              : 'text-amber-300 border-amber-500/30 bg-amber-500/10',
+                                          )}
+                                        >
+                                          <GitPullRequest className="h-2.5 w-2.5" />#{threadPR.ExternalID}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </button>
 
                               {/* Nested Child Worktrees (└) */}
