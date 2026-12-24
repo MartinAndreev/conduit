@@ -40,6 +40,7 @@ type Tab struct {
 	Title          string        `json:"title"`
 	URL            string        `json:"url"`
 	Status         SessionStatus `json:"status"`
+	LastError      string        `json:"last_error,omitempty"`
 	Loading        bool          `json:"loading"`
 	CanGoBack      bool          `json:"can_go_back"`
 	CanGoForward   bool          `json:"can_go_forward"`
@@ -173,6 +174,8 @@ type InteractiveElement struct {
 	Href        string `json:"href,omitempty"`
 	Placeholder string `json:"placeholder,omitempty"`
 	InputType   string `json:"input_type,omitempty"`
+	Checked     *bool  `json:"checked,omitempty"`
+	Hidden      bool   `json:"hidden,omitempty"`
 	Selector    string `json:"selector"`
 }
 

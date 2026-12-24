@@ -53,6 +53,9 @@ func (f *fakeBrowserPort) Type(context.Context, appbrowser.TabActionScope, strin
 func (f *fakeBrowserPort) Logs(context.Context, appbrowser.TabActionScope, int) (domain.LogsSnapshot, error) {
 	return f.logs, nil
 }
+func (f *fakeBrowserPort) LogsFiltered(context.Context, appbrowser.TabActionScope, int, bool) (domain.LogsSnapshot, error) {
+	return f.logs, nil
+}
 func (f *fakeBrowserPort) Snapshot(_ context.Context, _ appbrowser.TabActionScope, opts domain.PageSnapshotOptions) (domain.PageSnapshot, error) {
 	f.lastSnapOpts = &opts
 	return f.snapshot, nil

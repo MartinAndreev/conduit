@@ -198,6 +198,14 @@ func (s *Service) CreateTab(ctx context.Context, req CreateTabRequest) (domain.T
 	if err != nil {
 		return domain.Tab{}, err
 	}
+	if navErr := handle.LastError(); navErr != "" {
+		if req.Actor == domain.ActorBot {
+			_ = handle.Close(context.Background())
+			return domain.Tab{}, errors.New(navErr)
+		}
+		meta.Status = domain.StatusError
+		meta.LastError = navErr
+	}
 	title, curURL, loading, canBack, canForward, vw, vh := handle.Snapshot()
 	meta.Title = title
 	meta.URL = curURL
@@ -427,6 +435,17 @@ func (s *Service) Logs(_ context.Context, scope TabActionScope, limit int) (doma
 		return domain.LogsSnapshot{}, err
 	}
 	return mt.handle.Logs(limit), nil
+}
+
+// LogsFiltered returns redacted console and network telemetry; when errorsOnly
+// is true, preserved error/warning buffers are returned so 4xx/5xx/failed
+// requests are never lost behind high-volume 200 OK traffic.
+func (s *Service) LogsFiltered(_ context.Context, scope TabActionScope, limit int, errorsOnly bool) (domain.LogsSnapshot, error) {
+	mt, err := s.resolveTab(scope)
+	if err != nil {
+		return domain.LogsSnapshot{}, err
+	}
+	return mt.handle.LogsFiltered(limit, errorsOnly), nil
 }
 
 // SubscribeFrames starts streaming live JPEG screencast frames for the tab.

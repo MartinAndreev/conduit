@@ -295,7 +295,7 @@ func (ci *ChromiumInstance) OpenTab(
 
 	if initialURL != "" && initialURL != "about:blank" {
 		if err := tab.Navigate(ctx, initialURL); err != nil {
-			// Keep the tab open even if navigation fails (e.g., dev server not up yet).
+			tab.setLastError(err.Error())
 			tab.recordInternalError("navigate: " + err.Error())
 		}
 	}
@@ -330,10 +330,27 @@ type CDPTab struct {
 	subscribers     map[uint64]chan domain.Frame
 	consoleSeq      uint64
 	console         []domain.ConsoleEntry
+	consoleErrors   []domain.ConsoleEntry
 	networkSeq      uint64
 	network         []domain.NetworkEntry
+	networkErrors   []domain.NetworkEntry
 	pendingReqs     map[string]int // requestId -> index in network slice
 	totalRedactions int
+	lastError       string
+}
+
+// LastError returns the most recent top-level navigation error, if any.
+func (t *CDPTab) LastError() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.lastError
+}
+
+func (t *CDPTab) setLastError(msg string) {
+	clean, _ := rules.RedactText(strings.TrimSpace(msg), t.redactor)
+	t.mu.Lock()
+	t.lastError = clean
+	t.mu.Unlock()
 }
 
 // Snapshot returns current tab metadata.
@@ -370,9 +387,11 @@ func (t *CDPTab) Navigate(ctx context.Context, rawURL string) error {
 		t.mu.Lock()
 		t.loading = false
 		t.mu.Unlock()
+		t.setLastError(navRes.ErrorText)
 		t.notifyMeta()
 		return errors.New(navRes.ErrorText)
 	}
+	t.setLastError("")
 	t.refreshHistoryAsync()
 	return nil
 }
@@ -1023,14 +1042,22 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 			}
 			return '[data-conduit-ref="' + ref + '"]';
 		};
-		const isVisible = (el) => {
-			if (!el || el.nodeType !== 1) return false;
-			if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+		const classifyVisibility = (el) => {
+			if (!el || el.nodeType !== 1) return 'skip';
+			if (el.closest('[hidden], [aria-hidden="true"]')) return 'hidden';
+			const tag = el.tagName.toLowerCase();
+			const inputType = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : '';
+			if (tag === 'input' && inputType === 'hidden') return 'skip';
 			const rect = el.getBoundingClientRect();
-			if (rect.width <= 0 || rect.height <= 0) return false;
 			const cs = window.getComputedStyle(el);
-			if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') === 0) return false;
-			return true;
+			if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return 'hidden';
+			const opacityZero = parseFloat(cs.opacity || '1') === 0;
+			// Styled checkboxes and radios commonly use opacity:0 over a styled label/::after.
+			if (opacityZero && (inputType === 'checkbox' || inputType === 'radio') && (rect.width > 0 || rect.height > 0)) {
+				return 'visible';
+			}
+			if (opacityZero || rect.width <= 0 || rect.height <= 0) return 'hidden';
+			return 'visible';
 		};
 		const rawText = root ? String(root.innerText || root.textContent || '') : '';
 		const cleanText = rawText.replace(/\n{3,}/g, '\n\n').trim();
@@ -1050,26 +1077,45 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 		const primary = [];
 		const secondary = [];
 		const chrome = [];
+		const hiddenBucket = [];
 		if (root) {
-			const nodes = root.querySelectorAll('a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"]');
+			const nodes = root.querySelectorAll('a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="checkbox"]');
 			const vw = window.innerWidth || 1280;
 			const vh = window.innerHeight || 800;
 			for (const el of nodes) {
-				if (!isVisible(el)) continue;
+				const vis = classifyVisibility(el);
+				if (vis === 'skip') continue;
 				const rect = el.getBoundingClientRect();
-				const label = String(el.innerText || el.getAttribute('aria-label') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-				const href = el.tagName === 'A' ? String(el.href || '').slice(0, 240) : '';
+				const tag = el.tagName.toLowerCase();
+				const inputType = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : '';
+				let label = String(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+				if (!label && el.id) {
+					const lbl = document.querySelector('label[for="' + esc(el.id) + '"]');
+					if (lbl) label = String(lbl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+				}
+				if (!label && (inputType === 'checkbox' || inputType === 'radio' || tag === 'button')) {
+					const parentText = el.parentElement ? String(el.parentElement.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+					if (parentText) label = parentText;
+				}
+				const href = tag === 'a' ? String(el.href || '').slice(0, 240) : '';
+				const isCheckable = (tag === 'input' && (inputType === 'checkbox' || inputType === 'radio')) || el.getAttribute('role') === 'checkbox';
 				const entry = {
 					el,
-					tag: el.tagName.toLowerCase(),
+					tag,
 					role: String(el.getAttribute('role') || ''),
 					text: label,
 					href,
 					placeholder: String(el.getAttribute('placeholder') || '').slice(0, 80),
-					input_type: el.tagName === 'INPUT' ? String(el.getAttribute('type') || 'text') : '',
+					input_type: inputType,
+					checked: isCheckable ? Boolean(el.checked || el.getAttribute('aria-checked') === 'true') : undefined,
+					hidden: vis === 'hidden',
 				};
+				if (vis === 'hidden') {
+					hiddenBucket.push(entry);
+					continue;
+				}
 				const inChrome = Boolean(el.closest('header, nav, footer, [role="navigation"], [role="banner"]'));
-				const inMain = !inChrome && Boolean(el.closest('main, [role="main"], article, [role="dialog"]'));
+				const inMain = !inChrome && Boolean(el.closest('main, [role="main"], article, [role="dialog"], section'));
 				const inViewport = rect.bottom >= 0 && rect.top <= vh && rect.right >= 0 && rect.left <= vw;
 				if (inMain) {
 					primary.push(entry);
@@ -1080,13 +1126,13 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 				}
 			}
 		}
-		const ranked = primary.concat(secondary, chrome);
+		const ranked = primary.concat(secondary, chrome, hiddenBucket);
 		const totalElements = ranked.length;
 		const chosen = ranked.slice(0, maxElements);
 		const elements = chosen.map((entry, idx) => {
 			const ref = 'e' + (idx + 1);
 			entry.el.setAttribute('data-conduit-ref', ref);
-			return {
+			const out = {
 				ref,
 				tag: entry.tag,
 				role: entry.role,
@@ -1094,8 +1140,11 @@ func (t *CDPTab) PageSnapshot(ctx context.Context, opts domain.PageSnapshotOptio
 				href: entry.href,
 				placeholder: entry.placeholder,
 				input_type: entry.input_type,
+				hidden: entry.hidden,
 				selector: buildSel(entry.el, ref),
 			};
+			if (entry.checked !== undefined) out.checked = entry.checked;
+			return out;
 		});
 		const elementsTruncated = totalElements > elements.length;
 		return {
@@ -1238,23 +1287,36 @@ func (t *CDPTab) Screenshot(ctx context.Context, fullPage bool, format string) (
 
 // Logs returns a defensive copy of redacted console and network telemetry.
 func (t *CDPTab) Logs(limit int) domain.LogsSnapshot {
+	return t.LogsFiltered(limit, false)
+}
+
+// LogsFiltered returns redacted console and network telemetry. When errorsOnly
+// is true, it reads from the dedicated error/warning buffers so high-volume
+// 200 OK traffic never evicts earlier 4xx/5xx/failed requests or console errors.
+func (t *CDPTab) LogsFiltered(limit int, errorsOnly bool) domain.LogsSnapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if limit <= 0 || limit > rules.MaxLogEntries {
 		limit = 100
 	}
+	consoleSrc := t.console
+	networkSrc := t.network
+	if errorsOnly {
+		consoleSrc = t.consoleErrors
+		networkSrc = t.networkErrors
+	}
 	cStart := 0
-	if len(t.console) > limit {
-		cStart = len(t.console) - limit
+	if len(consoleSrc) > limit {
+		cStart = len(consoleSrc) - limit
 	}
 	nStart := 0
-	if len(t.network) > limit {
-		nStart = len(t.network) - limit
+	if len(networkSrc) > limit {
+		nStart = len(networkSrc) - limit
 	}
-	consoleCopy := make([]domain.ConsoleEntry, len(t.console)-cStart)
-	copy(consoleCopy, t.console[cStart:])
-	networkCopy := make([]domain.NetworkEntry, len(t.network)-nStart)
-	copy(networkCopy, t.network[nStart:])
+	consoleCopy := make([]domain.ConsoleEntry, len(consoleSrc)-cStart)
+	copy(consoleCopy, consoleSrc[cStart:])
+	networkCopy := make([]domain.NetworkEntry, len(networkSrc)-nStart)
+	copy(networkCopy, networkSrc[nStart:])
 	cleanURL, _ := rules.RedactURL(t.url, t.redactor)
 	return domain.LogsSnapshot{
 		TabID:           t.tabID,
@@ -1726,6 +1788,25 @@ func (t *CDPTab) appendConsole(entry domain.ConsoleEntry) {
 		t.console = t.console[1:]
 	}
 	t.console = append(t.console, entry)
+	if entry.Level == "error" || entry.Level == "warning" {
+		if len(t.consoleErrors) >= rules.MaxLogEntries {
+			t.consoleErrors = t.consoleErrors[1:]
+		}
+		t.consoleErrors = append(t.consoleErrors, entry)
+	}
+}
+
+func (t *CDPTab) recordNetworkErrorLocked(entry domain.NetworkEntry) {
+	for i := len(t.networkErrors) - 1; i >= 0; i-- {
+		if t.networkErrors[i].RequestID == entry.RequestID {
+			t.networkErrors[i] = entry
+			return
+		}
+	}
+	if len(t.networkErrors) >= rules.MaxLogEntries {
+		t.networkErrors = t.networkErrors[1:]
+	}
+	t.networkErrors = append(t.networkErrors, entry)
 }
 
 func (t *CDPTab) recordNetworkRequest(entry domain.NetworkEntry) {
@@ -1768,6 +1849,9 @@ func (t *CDPTab) updateNetworkResponse(reqID string, status int, statusText, mim
 			entry.Headers["resp:"+k] = v
 		}
 	}
+	if status >= 400 {
+		t.recordNetworkErrorLocked(*entry)
+	}
 }
 
 func (t *CDPTab) markNetworkFailed(reqID, errText string) {
@@ -1779,6 +1863,7 @@ func (t *CDPTab) markNetworkFailed(reqID, errText string) {
 	}
 	t.network[idx].Failed = true
 	t.network[idx].ErrorText = errText
+	t.recordNetworkErrorLocked(t.network[idx])
 }
 
 func normalizeConsoleLevel(raw string) string {

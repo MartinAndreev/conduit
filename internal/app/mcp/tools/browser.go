@@ -24,6 +24,7 @@ type BrowserPort interface {
 	Click(ctx context.Context, scope appbrowser.TabActionScope, selector string, x, y *float64) (domain.Tab, error)
 	Type(ctx context.Context, scope appbrowser.TabActionScope, selector, text string, clearFirst, submit bool) (domain.Tab, error)
 	Logs(ctx context.Context, scope appbrowser.TabActionScope, limit int) (domain.LogsSnapshot, error)
+	LogsFiltered(ctx context.Context, scope appbrowser.TabActionScope, limit int, errorsOnly bool) (domain.LogsSnapshot, error)
 	Snapshot(ctx context.Context, scope appbrowser.TabActionScope, opts domain.PageSnapshotOptions) (domain.PageSnapshot, error)
 	Screenshot(ctx context.Context, scope appbrowser.TabActionScope, fullPage bool, format string) (domain.ScreenshotResult, error)
 	CloseTab(ctx context.Context, scope appbrowser.TabActionScope) error
@@ -355,7 +356,7 @@ func execBrowserLogs(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 	if scope.TabID == "" {
 		return nil, &ToolError{Code: "invalid_arguments", Message: "tab_id is required"}
 	}
-	snap, err := ports.Browser.Logs(ctx, scope, args.Limit)
+	snap, err := ports.Browser.LogsFiltered(ctx, scope, args.Limit, args.ErrorsOnly)
 	if err != nil {
 		return nil, mapBrowserToolErr(err)
 	}
