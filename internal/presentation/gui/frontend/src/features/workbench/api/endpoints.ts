@@ -2,6 +2,8 @@ import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CatalogEntryDTO,
   HealthStatus,
+  RegisterProjectPayload,
+  RegistrationOutcomeDTO,
   StartupState,
   ThreadDTO,
   WorktreeViewDTO,
@@ -23,6 +25,8 @@ export function createWorkbenchEndpoints(transport: DaemonTransport) {
     },
     commands: {
       issueWSTicket: () => transport.issueWSTicket(),
+      registerProject: (payload: RegisterProjectPayload) =>
+        transport.request<RegistrationOutcomeDTO>('POST', '/api/v1/projects', payload),
       createThread: (projectId: string, payload: { title: string; kind: 'free' | 'task' }) =>
         transport.request<{ thread: ThreadDTO }>(
           'POST',

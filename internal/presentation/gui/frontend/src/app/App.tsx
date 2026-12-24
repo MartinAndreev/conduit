@@ -180,6 +180,80 @@ export function App() {
             onSuccess: () => dispatch({ type: 'open_bots_directory' }),
           });
         }}
+        onCreateProject={async ({
+          path,
+          name,
+          selectedBotIds,
+          initialThreadTitle,
+          defaultAddressing,
+          createIfMissing,
+          initGit,
+        }) => {
+          if (!client) return;
+          const outcome = await mutations.registerProject.mutateAsync({
+            path,
+            name,
+            create_if_missing: createIfMissing,
+            init_git: initGit,
+          });
+          const projectId = outcome.project.id;
+          const projectName = outcome.project.name;
+
+          // Sync project membership for all enabled bots.
+          const enabledBots = core.bots.filter((b) => b.enabled);
+          const membershipUpdates: Array<Promise<unknown>> = [];
+          for (const bot of enabledBots) {
+            const shouldInclude = selectedBotIds.includes(bot.id);
+            const currentExcluded = bot.excluded_projects ?? [];
+            const isCurrentlyExcluded = currentExcluded.includes(projectId);
+            if (!shouldInclude && !isCurrentlyExcluded) {
+              membershipUpdates.push(
+                mutations.upsertBot.mutateAsync({
+                  botId: bot.id,
+                  payload: { excluded_projects: Array.from(new Set([...currentExcluded, projectId])) },
+                }),
+              );
+            } else if (shouldInclude) {
+              const resetScope =
+                bot.project_scope && bot.project_scope !== 'all' && bot.project_scope !== projectId ? '' : undefined;
+              if (isCurrentlyExcluded || resetScope !== undefined) {
+                membershipUpdates.push(
+                  mutations.upsertBot.mutateAsync({
+                    botId: bot.id,
+                    payload: {
+                      excluded_projects: currentExcluded.filter((id) => id !== projectId),
+                      ...(resetScope !== undefined ? { project_scope: resetScope } : {}),
+                    },
+                  }),
+                );
+              }
+            }
+          }
+          if (membershipUpdates.length > 0) {
+            await Promise.all(membershipUpdates);
+          }
+
+          if (initialThreadTitle?.trim()) {
+            const created = await mutations.createThread.mutateAsync({
+              projectId,
+              title: initialThreadTitle.trim(),
+              activeBots: selectedBotIds,
+              defaultAddressing,
+              defaultBotId: defaultAddressing === 'default_bot' ? selectedBotIds[0] : undefined,
+            });
+            if (created?.thread?.id) {
+              dispatch({
+                type: 'select_thread',
+                projectId,
+                threadId: created.thread.id,
+                worktreeId: created.thread.integration_worktree_id || undefined,
+              });
+              dispatch({ type: 'select_chat_mode', mode: 'group' });
+            }
+          }
+
+          return { projectName };
+        }}
         onCreateThread={(projectId) => {
           if (!client) return;
           const title = window.prompt('New thread title:');

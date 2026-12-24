@@ -43,6 +43,7 @@ declare global {
           NativeBrowserScreenshot?: (tabID: string) => Promise<string>;
           OpenExternalURL?: (url: string) => Promise<void>;
           PickImageDataURL?: () => Promise<string>;
+          PickDirectory?: () => Promise<string>;
           ToggleMaximise?: () => Promise<void>;
         };
       };

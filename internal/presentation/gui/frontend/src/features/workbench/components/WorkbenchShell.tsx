@@ -18,6 +18,7 @@ import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
 import { CreateChatModal, type CreateChatModalInput } from './CreateChatModal';
+import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjectModal';
 import { UsageStatusBar } from '@/features/usage';
 import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
@@ -119,6 +120,7 @@ export interface WorkbenchShellProps {
   onSaveBotProfile?: (botId: string, payload: UpsertBotPayload) => void | Promise<void>;
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   onCreateBot?: (botId: string, payload: UpsertBotPayload) => void;
+  onCreateProject?: (input: CreateProjectModalInput) => Promise<{ projectName?: string } | void> | void;
   onCreateThread?: (projectId: string) => void;
   onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
   chatMode: 'group' | 'thread_dm';
@@ -257,6 +259,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   });
   const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection, activeNoteId } = layout;
   const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
 
   const handleOpenSettings = (section: SettingsSectionId = 'general') => {
     layoutDispatch({ type: 'set_settings_section', section });
@@ -396,6 +399,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           activeSelection={activeSelection}
           onSelectThread={props.onSelectThread}
           onSelectBot={(botId) => props.onSelectBot(botId, 'home_chat')}
+          onCreateProject={props.onCreateProject ? () => setCreateProjectOpen(true) : undefined}
           onCreateThread={(projectId) => {
             if (props.onCreateChatRoom) {
               setCreateModalProjectId(projectId);
@@ -970,6 +974,16 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         )}
       </div>
       </div>
+
+      {/* Create Project Modal */}
+      {props.onCreateProject && (
+        <CreateProjectModal
+          open={createProjectOpen}
+          bots={bots}
+          onClose={() => setCreateProjectOpen(false)}
+          onCreate={props.onCreateProject}
+        />
+      )}
 
       {/* Create Group Chat / Project Thread Modal */}
       {props.onCreateChatRoom && createModalProjectId && (

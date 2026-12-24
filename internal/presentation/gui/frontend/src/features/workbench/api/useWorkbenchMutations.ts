@@ -1,6 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { WorkbenchClient } from './client';
-import type { EffectiveBotProfile, NoteDTO, TodoDTO, UpsertBotPayload } from '@/shared/api/types';
+import type {
+  EffectiveBotProfile,
+  NoteDTO,
+  RegisterProjectPayload,
+  TodoDTO,
+  UpsertBotPayload,
+} from '@/shared/api/types';
 import { daemonKeys } from '@/shared/api/keys';
 
 export function useWorkbenchMutations(client: WorkbenchClient | null) {
@@ -44,6 +50,17 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
 
   const deleteBot = useMutation({
     mutationFn: (botId: string) => client!.commands.deleteBot(botId),
+    onSuccess: invalidateCore,
+  });
+
+  const registerProject = useMutation({
+    mutationFn: async (payload: RegisterProjectPayload) => {
+      const outcome = await client!.commands.registerProject(payload);
+      if (outcome.kind === 'rejected') {
+        throw new Error(outcome.reason || outcome.directory?.cause || 'Project registration rejected');
+      }
+      return outcome;
+    },
     onSuccess: invalidateCore,
   });
 
@@ -272,6 +289,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     setAllBuiltinsEnabled,
     upsertBot,
     deleteBot,
+    registerProject,
     createThread,
     sendMessage,
     stopConversation,

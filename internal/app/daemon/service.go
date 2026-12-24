@@ -752,15 +752,32 @@ func (s *Service) ReadCatalog(ctx context.Context) (projects.Catalog, error) {
 	return s.projects.ReadCatalog(ctx)
 }
 
+type namedProjectRegistrar interface {
+	RegisterLocalProjectWithName(context.Context, string, string, string) (projects.RegistrationOutcome, error)
+}
+
 // RegisterLocalProject registers a project and emits projects.updated on persistence.
 func (s *Service) RegisterLocalProject(ctx context.Context, input, base string) (projects.RegistrationOutcome, error) {
+	return s.RegisterLocalProjectWithName(ctx, input, base, "")
+}
+
+// RegisterLocalProjectWithName registers a project with an optional custom display name.
+func (s *Service) RegisterLocalProjectWithName(ctx context.Context, input, base, displayName string) (projects.RegistrationOutcome, error) {
 	if s.State() != domain.StateRunning {
 		return projects.RegistrationOutcome{}, domain.ErrDraining
 	}
 	if s.projects == nil {
 		return projects.RegistrationOutcome{}, ErrProjectsUnavailable
 	}
-	outcome, err := s.projects.RegisterLocalProject(ctx, input, base)
+	var (
+		outcome projects.RegistrationOutcome
+		err     error
+	)
+	if named, ok := s.projects.(namedProjectRegistrar); ok {
+		outcome, err = named.RegisterLocalProjectWithName(ctx, input, base, displayName)
+	} else {
+		outcome, err = s.projects.RegisterLocalProject(ctx, input, base)
+	}
 	if outcome.Persisted && outcome.Kind == projectdomain.RegistrationAllowed {
 		_, _ = s.bus.Publish(domain.KindProjectsUpdated, map[string]any{
 			"action":     "registered",

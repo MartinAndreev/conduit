@@ -16,4 +16,5 @@ export { useSidebarState } from './hooks/useSidebarState';
 export { WorkbenchShell, type WorkbenchShellProps } from './components/WorkbenchShell';
 export { ActivityRail } from './components/ActivityRail';
 export { Sidebar } from './components/Sidebar';
+export { CreateProjectModal, type CreateProjectModalInput } from './components/CreateProjectModal';
 export { BrowserPlaceholder, RailSectionPlaceholder } from './components/PlaceholderViews';

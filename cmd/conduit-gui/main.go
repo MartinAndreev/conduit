@@ -200,6 +200,12 @@ func (a *App) PickImageDataURL() (string, error) {
 	return pickNativeImageDataURL(a.ctx)
 }
 
+// PickDirectory opens a native OS folder picker for selecting or creating a
+// local project directory (returns empty string if cancelled).
+func (a *App) PickDirectory() (string, error) {
+	return pickNativeDirectory(a.ctx)
+}
+
 func main() {
 	fixture := flag.String("fixture", "", "synthetic startup for visual verification (ready, warnings, blocked, slow)")
 	language := flag.String("lang", "en", "presentation language: en or bg")

@@ -90,6 +90,27 @@ export interface CatalogEntryDTO {
   };
 }
 
+export interface RegisterProjectPayload {
+  path: string;
+  base_dir?: string;
+  name?: string;
+  create_if_missing?: boolean;
+  init_git?: boolean;
+}
+
+export interface RegistrationOutcomeDTO {
+  kind: 'allowed' | 'existing' | 'rejected';
+  project: ProjectDTO;
+  directory: {
+    kind: string;
+    canonical_path?: string;
+    name?: string;
+    cause?: string;
+  };
+  persisted: boolean;
+  reason?: string;
+}
+
 export interface ThreadDTO {
   id: string;
   project_id: string;

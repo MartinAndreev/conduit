@@ -49,6 +49,7 @@ export interface SidebarProps {
     | { kind: 'bots_directory' };
   onSelectThread: (projectId: string, threadId: string, worktreeId?: string) => void;
   onSelectBot: (botId: string) => void;
+  onCreateProject?: () => void;
   onCreateThread?: (projectId: string) => void;
   onCreateGroupChat?: () => void;
   onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
@@ -81,6 +82,7 @@ export function Sidebar({
   activeSelection,
   onSelectThread,
   onSelectBot,
+  onCreateProject,
   onCreateThread,
   onCreateGroupChat,
   onToggleBotInProject,
@@ -334,13 +336,36 @@ export function Sidebar({
         {/* PROJECTS & NESTED THREADS / CHILD WORKTREES */}
         <section>
           <div className="flex items-center justify-between px-1 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {t(locale, 'sidebar.projects')}
-            </span>
-            <span className="text-[10px] text-muted-foreground/60">{filteredProjects.length}</span>
+            <div className="flex items-center gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {t(locale, 'sidebar.projects')}
+              </span>
+              <span className="ml-0.5 text-[10px] text-muted-foreground/60">{filteredProjects.length}</span>
+            </div>
+            {onCreateProject && (
+              <button
+                type="button"
+                onClick={onCreateProject}
+                title={t(locale, 'sidebar.newProject')}
+                aria-label={t(locale, 'sidebar.newProject')}
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="space-y-1.5">
+            {filteredProjects.length === 0 && onCreateProject && !q && (
+              <button
+                type="button"
+                onClick={onCreateProject}
+                className="w-full flex items-center gap-1.5 rounded-md border border-dashed border-border/70 px-2 py-1.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors cursor-pointer"
+              >
+                <FolderGit2 className="h-3 w-3 text-violet-400" />
+                <span>{t(locale, 'sidebar.newProject')}...</span>
+              </button>
+            )}
             {filteredProjects.map((entry) => {
               const pid = entry.project.id;
               const isCollapsed = collapsedProjects[pid];
