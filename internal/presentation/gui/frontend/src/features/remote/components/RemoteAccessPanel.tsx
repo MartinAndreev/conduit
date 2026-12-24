@@ -249,11 +249,25 @@ export function RemoteAccessPanel({
         {status.https_warning && (
           <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <div className="space-y-1 min-w-0">
+            <div className="space-y-1.5 min-w-0">
               <div className="font-medium">Tailscale HTTPS Serve needs one-time setup</div>
-              <p className="text-[11px] leading-relaxed text-amber-100/90 break-words">
+              <p className="text-[11px] leading-relaxed text-amber-100/90 break-words whitespace-pre-wrap">
                 {status.https_warning}
               </p>
+              {(() => {
+                const match = status.https_warning.match(/https:\/\/login\.tailscale\.com\/\S+/);
+                if (!match) return null;
+                return (
+                  <a
+                    href={match[0]}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-medium text-amber-200 underline underline-offset-2 hover:bg-amber-500/30"
+                  >
+                    Open Tailscale Serve Enablement Page →
+                  </a>
+                );
+              })()}
             </div>
           </div>
         )}

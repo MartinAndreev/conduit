@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 	domain "github.com/MartinAndreev/conduit/internal/remote"
 )
 
@@ -144,17 +147,60 @@ func (OSTailscaleServeController) EnableHTTPS(ctx context.Context, upstreamURL s
 	if bin == "" {
 		return fmt.Errorf("tailscale CLI not found; install Tailscale to enable HTTPS serve")
 	}
-	cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cmdCtx, bin, "serve", "--bg", "--yes", "--https=443", upstreamURL).CombinedOutput()
+
+	cmd := exec.CommandContext(cmdCtx, bin, "serve", "--bg", "--yes", "--https=443", upstreamURL)
+	cmd.WaitDelay = 1 * time.Second
+
+	var (
+		bufMu sync.Mutex
+		buf   bytes.Buffer
+	)
+	pw := &servePromptWatcher{
+		onChunk: func(p []byte) {
+			var text string
+			_ = lockscope.WithMutexLock(&bufMu, func() error {
+				_, _ = buf.Write(p)
+				text = buf.String()
+				return nil
+			})
+			// `tailscale serve` blocks indefinitely when Serve/HTTPS is not yet
+			// enabled on the tailnet; cancel immediately once the enablement URL
+			// has been printed so the UI can show it to the user right away.
+			if strings.Contains(text, "https://login.tailscale.com/") &&
+				(strings.Contains(text, "\n\n") || strings.Contains(text, "node=")) {
+				cancel()
+			}
+		},
+	}
+	cmd.Stdout = pw
+	cmd.Stderr = pw
+
+	err := cmd.Run()
+	var msg string
+	_ = lockscope.WithMutexLock(&bufMu, func() error {
+		msg = strings.TrimSpace(buf.String())
+		return nil
+	})
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
 		if msg == "" {
 			msg = err.Error()
 		}
 		return fmt.Errorf("tailscale serve HTTPS failed: %s", msg)
 	}
 	return nil
+}
+
+type servePromptWatcher struct {
+	onChunk func([]byte)
+}
+
+func (w *servePromptWatcher) Write(p []byte) (int, error) {
+	if w.onChunk != nil {
+		w.onChunk(p)
+	}
+	return len(p), nil
 }
 
 func (OSTailscaleServeController) DisableHTTPS(ctx context.Context) error {
