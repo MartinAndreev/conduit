@@ -263,7 +263,7 @@ func TestConcurrentV2MigratorsInOneProcess(t *testing.T) {
 }
 
 func TestRefusesUnsupportedSchemaVersionWithoutMutation(t *testing.T) {
-	for _, version := range []string{"10", "0", "x"} {
+	for _, version := range []string{"11", "0", "x"} {
 		t.Run(version, func(t *testing.T) {
 			ctx := context.Background()
 			path := filepath.Join(t.TempDir(), "state.db")

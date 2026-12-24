@@ -230,6 +230,9 @@ func (c schedulesCommandController) pauseAll(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	paused := svc.SetGlobalPaused(cmd.Paused)
+	if autoSvc := c.server.service.Automations(); autoSvc != nil {
+		_ = autoSvc.SetGlobalPaused(r.Context(), cmd.Paused)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"global_paused": paused})
 }
 

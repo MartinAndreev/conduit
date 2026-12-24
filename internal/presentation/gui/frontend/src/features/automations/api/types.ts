@@ -94,3 +94,115 @@ export interface UpdateScheduleInput {
   enabled?: boolean;
   expected_version?: number;
 }
+
+export type EventTriggerKind =
+  | 'on_task_completed'
+  | 'on_ci_failed'
+  | 'on_pr_comment'
+  | 'on_board_column_changed';
+
+export type EventActionKind = 'run_bot_turn' | 'notify_thread';
+export type AutomationRuleSource = 'user' | 'repo';
+export type AutomationExecutionStatus =
+  | 'executed'
+  | 'skipped_paused'
+  | 'skipped_untrusted'
+  | 'skipped_cooldown'
+  | 'skipped_loop_guard'
+  | 'failed';
+
+export interface AutomationTriggerFilterDTO {
+  source_bot_id?: string;
+  target_column?: string;
+  branch_prefix?: string;
+  only_on_success?: boolean;
+}
+
+export interface AutomationRuleDTO {
+  id: string;
+  name: string;
+  description?: string;
+  project_id?: string;
+  trigger_kind: EventTriggerKind;
+  filter: AutomationTriggerFilterDTO;
+  target_bot_id?: string;
+  action_kind: EventActionKind;
+  prompt_template?: string;
+  execution_mode: ScheduleExecutionMode;
+  enabled: boolean;
+  trusted: boolean;
+  source: AutomationRuleSource;
+  cooldown_seconds: number;
+  max_triggers_per_hour: number;
+  max_chain_depth: number;
+  last_triggered_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationExecutionDTO {
+  id: string;
+  rule_id: string;
+  project_id?: string;
+  trigger_kind: EventTriggerKind;
+  entity_key: string;
+  chain_depth: number;
+  status: AutomationExecutionStatus;
+  reason?: string;
+  summary?: string;
+  worktree_id?: string;
+  thread_id?: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface AutomationRulesListResponse {
+  rules: AutomationRuleDTO[];
+  global_paused: boolean;
+}
+
+export interface CreateAutomationRuleInput {
+  name: string;
+  description?: string;
+  project_id?: string;
+  trigger_kind: EventTriggerKind;
+  filter: AutomationTriggerFilterDTO;
+  target_bot_id?: string;
+  action_kind?: EventActionKind;
+  prompt_template?: string;
+  execution_mode?: ScheduleExecutionMode;
+  enabled?: boolean;
+  cooldown_seconds?: number;
+  max_triggers_per_hour?: number;
+  max_chain_depth?: number;
+}
+
+export interface UpdateAutomationRuleInput {
+  id: string;
+  name?: string;
+  description?: string;
+  enabled?: boolean;
+  cooldown_seconds?: number;
+  max_triggers_per_hour?: number;
+  max_chain_depth?: number;
+}
+
+export interface DispatchAutomationEventInput {
+  trigger_kind: EventTriggerKind;
+  project_id?: string;
+  thread_id?: string;
+  source_bot_id?: string;
+  branch?: string;
+  pr_number?: number;
+  card_id?: string;
+  card_title?: string;
+  from_column?: string;
+  to_column?: string;
+  assigned_bot_id?: string;
+  ci_summary?: string;
+  comment_author?: string;
+  comment_body?: string;
+  success?: boolean;
+  entity_key?: string;
+  chain_depth?: number;
+}

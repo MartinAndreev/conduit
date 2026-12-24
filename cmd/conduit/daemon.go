@@ -14,6 +14,7 @@ import (
 
 	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
+	appautomations "github.com/MartinAndreev/conduit/internal/app/automations"
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
@@ -34,7 +35,9 @@ import (
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
+	domainautomations "github.com/MartinAndreev/conduit/internal/automations"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
+	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/credentialsinfra"
@@ -240,8 +243,83 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PermissionMode: provider.PermissionDeny,
 				CodexEphemeral: true,
 			}
+			var automationsSvc *appautomations.Service
 			publishLive := func(kind string, payload any) {
 				_, _ = svc.Bus().Publish(kind, payload)
+				if automationsSvc == nil {
+					return
+				}
+				switch kind {
+				case appkanban.EventCardMoved:
+					if m, ok := payload.(map[string]any); ok {
+						card, hasCard := m["card"].(domainkanban.Card)
+						fromStatus, _ := m["from_status"].(domainkanban.Status)
+						targetStatus, _ := m["target_status"].(domainkanban.Status)
+						if hasCard && fromStatus != targetStatus {
+							go func(c domainkanban.Card, from, to string) {
+								evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+								defer cancel()
+								_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
+									TriggerKind:   domainautomations.TriggerBoardColumnChanged,
+									ProjectID:     c.ProjectID,
+									ThreadID:      c.LinkedThreadID,
+									CardID:        c.ID,
+									CardTitle:     c.Title,
+									FromColumn:    from,
+									ToColumn:      to,
+									AssignedBotID: c.Assignee,
+									Success:       true,
+								})
+							}(card, string(fromStatus), string(targetStatus))
+						}
+					}
+				case "pr.ci_failed":
+					if m, ok := payload.(map[string]any); ok {
+						pid, _ := m["project_id"].(string)
+						tid, _ := m["thread_id"].(string)
+						branch, _ := m["branch"].(string)
+						prNum, _ := m["pr_number"].(int)
+						ciSummary, _ := m["ci_summary"].(string)
+						if pid != "" {
+							go func() {
+								evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+								defer cancel()
+								_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
+									TriggerKind: domainautomations.TriggerCIFailed,
+									ProjectID:   pid,
+									ThreadID:    tid,
+									Branch:      branch,
+									PRNumber:    prNum,
+									CISummary:   ciSummary,
+									Success:     false,
+								})
+							}()
+						}
+					}
+				case "pr.comment_received":
+					if m, ok := payload.(map[string]any); ok {
+						pid, _ := m["project_id"].(string)
+						tid, _ := m["thread_id"].(string)
+						prNum, _ := m["pr_number"].(int)
+						author, _ := m["comment_author"].(string)
+						body, _ := m["comment_body"].(string)
+						if pid != "" {
+							go func() {
+								evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+								defer cancel()
+								_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
+									TriggerKind:   domainautomations.TriggerPRComment,
+									ProjectID:     pid,
+									ThreadID:      tid,
+									PRNumber:      prNum,
+									CommentAuthor: author,
+									CommentBody:   body,
+									Success:       true,
+								})
+							}()
+						}
+					}
+				}
 			}
 			threadsSvc := appthreads.NewService(appthreads.Config{
 				Store:         store.Threads(),
@@ -300,6 +378,19 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					Success:   success,
 					ErrorText: errText,
 				})
+				if automationsSvc != nil {
+					go func(pid, tid, bid string, ok bool) {
+						evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+						defer cancel()
+						_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
+							TriggerKind: domainautomations.TriggerTaskCompleted,
+							ProjectID:   pid,
+							ThreadID:    tid,
+							SourceBotID: bid,
+							Success:     ok,
+						})
+					}(projectID, threadID, string(botID), success)
+				}
 			}
 			chatSvc.OnThreadResumed = func(hookCtx context.Context, projectID, threadID string) {
 				_, _ = assistantSvc.OnThreadResumed(hookCtx, projectID, threadID)
@@ -478,8 +569,31 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			execReg.Register(domainmcp.ToolScheduleEdit, schedulesSvc.ScheduleEditApprovalExecutor())
+			automationsSvc = appautomations.NewService(appautomations.Config{
+				Store: store.Automations(),
+				Executor: &appautomations.DaemonExecutor{
+					Threads: threadsSvc,
+					Chat:    chatSvc,
+				},
+				Telemetry:   store.Telemetry(),
+				PublishLive: publishLive,
+				OnGlobalPausedChanged: func(_ context.Context, paused bool) {
+					schedulesSvc.SetGlobalPaused(paused)
+				},
+			})
+			if paused, perr := automationsSvc.GlobalPaused(lockCtx); perr == nil && paused {
+				schedulesSvc.SetGlobalPaused(true)
+			}
+			// Best-effort scan of registered projects' `.conduit/` automations on startup.
+			// New/modified repo automations always start untrusted & disabled.
+			if cat, cerr := projectsSvc.ReadCatalog(lockCtx); cerr == nil {
+				for _, entry := range cat.Entries {
+					_, _ = automationsSvc.ScanRepoAutomations(lockCtx, string(entry.Project.ID), entry.Project.CanonicalPath)
+				}
+			}
 			schedulesSvc.StartLoop(15 * time.Second)
 			svc.SetSchedules(schedulesSvc)
+			svc.SetAutomations(automationsSvc)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc)
 			return nil
 		},

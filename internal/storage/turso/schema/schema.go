@@ -8,12 +8,13 @@
 // Version6Statements are the frozen additive 5 -> 6 migration (CON-7);
 // Version7Statements are the frozen additive 6 -> 7 migration (CON-8);
 // Version8Statements are the frozen additive 7 -> 8 migration (CON-16);
-// Version9Statements are the additive 8 -> 9 migration (CON-19).
+// Version9Statements are the frozen additive 8 -> 9 migration (CON-19);
+// Version10Statements are the additive 9 -> 10 migration (CON-20).
 package schema
 
 import "slices"
 
-const Version = "9"
+const Version = "10"
 
 // Byte bounds of the memory_*, context_* and v3 project-state tables'
 // free-text columns, as their CHECKs state. MaxIdentityBytes and
@@ -865,7 +866,53 @@ var Version9Statements = []string{
 	`CREATE INDEX schedule_runs_project_started ON schedule_runs (project_id, started_at)`,
 }
 
+// Version10Statements add durable event-driven automation rules and execution
+// audit logs with loop-guard telemetry for CON-20 / spec 021. They are strictly
+// additive and do not alter v1-v9 tables.
+var Version10Statements = []string{
+	`CREATE TABLE automation_rules (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		name TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 256),
+		description TEXT CHECK (length(CAST(description AS BLOB)) <= 4096),
+		project_id TEXT CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('on_task_completed', 'on_ci_failed', 'on_pr_comment', 'on_board_column_changed')),
+		filter_json TEXT NOT NULL CHECK (length(CAST(filter_json AS BLOB)) BETWEEN 2 AND 4096),
+		target_bot_id TEXT CHECK (length(CAST(target_bot_id AS BLOB)) BETWEEN 1 AND 64),
+		action_kind TEXT NOT NULL CHECK (action_kind IN ('run_bot_turn', 'notify_thread')),
+		prompt_template TEXT CHECK (length(CAST(prompt_template AS BLOB)) <= 16384),
+		execution_mode TEXT NOT NULL CHECK (execution_mode IN ('read_only', 'action_worktree')),
+		enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+		trusted INTEGER NOT NULL CHECK (trusted IN (0, 1)),
+		source TEXT NOT NULL CHECK (source IN ('user', 'repo')),
+		cooldown_seconds INTEGER NOT NULL CHECK (typeof(cooldown_seconds) = 'integer' AND cooldown_seconds >= 0),
+		max_triggers_per_hour INTEGER NOT NULL CHECK (typeof(max_triggers_per_hour) = 'integer' AND max_triggers_per_hour >= 1),
+		max_chain_depth INTEGER NOT NULL CHECK (typeof(max_chain_depth) = 'integer' AND max_chain_depth >= 1),
+		last_triggered_at TEXT CHECK (length(CAST(last_triggered_at AS BLOB)) BETWEEN 1 AND 64),
+		created_at TEXT NOT NULL CHECK (length(CAST(created_at AS BLOB)) BETWEEN 1 AND 64),
+		updated_at TEXT NOT NULL CHECK (length(CAST(updated_at AS BLOB)) BETWEEN 1 AND 64),
+		CHECK (NOT (source = 'repo' AND trusted = 0 AND enabled = 1))
+	)`,
+	`CREATE INDEX automation_rules_project_trigger ON automation_rules (project_id, trigger_kind, enabled)`,
+	`CREATE TABLE automation_executions (
+		id TEXT NOT NULL PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 256),
+		rule_id TEXT NOT NULL CHECK (length(CAST(rule_id AS BLOB)) BETWEEN 1 AND 256),
+		project_id TEXT CHECK (length(CAST(project_id AS BLOB)) BETWEEN 1 AND 256),
+		trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('on_task_completed', 'on_ci_failed', 'on_pr_comment', 'on_board_column_changed')),
+		entity_key TEXT NOT NULL CHECK (length(CAST(entity_key AS BLOB)) BETWEEN 1 AND 512),
+		chain_depth INTEGER NOT NULL CHECK (typeof(chain_depth) = 'integer' AND chain_depth >= 0),
+		status TEXT NOT NULL CHECK (status IN ('executed', 'skipped_paused', 'skipped_untrusted', 'skipped_cooldown', 'skipped_loop_guard', 'failed')),
+		reason TEXT CHECK (length(CAST(reason AS BLOB)) <= 4096),
+		summary TEXT CHECK (length(CAST(summary AS BLOB)) <= 8192),
+		worktree_id TEXT CHECK (length(CAST(worktree_id AS BLOB)) BETWEEN 1 AND 256),
+		thread_id TEXT CHECK (length(CAST(thread_id AS BLOB)) BETWEEN 1 AND 256),
+		started_at TEXT NOT NULL CHECK (length(CAST(started_at AS BLOB)) BETWEEN 1 AND 64),
+		finished_at TEXT CHECK (length(CAST(finished_at AS BLOB)) BETWEEN 1 AND 64)
+	)`,
+	`CREATE INDEX automation_executions_rule_entity_started ON automation_executions (rule_id, entity_key, started_at)`,
+	`CREATE INDEX automation_executions_started ON automation_executions (started_at)`,
+}
+
 // Statements is the complete current schema, used for fresh databases and code
-// generation. Migrated v1-v8 databases execute the corresponding additive
+// generation. Migrated v1-v9 databases execute the corresponding additive
 // slices in order.
-var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements, Version7Statements, Version8Statements, Version9Statements)
+var Statements = slices.Concat(Version1Statements, Version2Statements, Version3Statements, Version4Statements, Version5Statements, Version6Statements, Version7Statements, Version8Statements, Version9Statements, Version10Statements)

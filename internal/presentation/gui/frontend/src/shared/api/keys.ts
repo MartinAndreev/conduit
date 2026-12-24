@@ -59,4 +59,8 @@ export const daemonKeys = {
     [...daemonKeys.all, 'schedules', scope ?? 'all', projectId ?? 'all'] as const,
   scheduleRuns: (scheduleId?: string) =>
     [...daemonKeys.all, 'schedules', 'runs', scheduleId ?? 'all'] as const,
+  automationRules: (projectId?: string) =>
+    [...daemonKeys.all, 'automations', 'rules', projectId ?? 'all'] as const,
+  automationExecutions: (ruleId?: string) =>
+    [...daemonKeys.all, 'automations', 'executions', ruleId ?? 'all'] as const,
 };

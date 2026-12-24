@@ -497,6 +497,7 @@ func (s *Service) MoveCard(ctx context.Context, req MoveCardRequest) (domain.Car
 		}
 	}
 
+	fromStatus := existing.Status
 	existing.Status = req.TargetStatus
 	existing.Position = req.TargetPosition
 	existing.UpdatedAt = s.now().UTC()
@@ -512,6 +513,7 @@ func (s *Service) MoveCard(ctx context.Context, req MoveCardRequest) (domain.Car
 		"card":          updated,
 		"project_id":    updated.ProjectID,
 		"card_id":       updated.ID,
+		"from_status":   fromStatus,
 		"target_status": updated.Status,
 		"position":      updated.Position,
 	})
