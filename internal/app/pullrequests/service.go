@@ -329,6 +329,24 @@ func (s *Service) GetMonitorView(ctx context.Context, q MonitorQuery) (MonitorVi
 		assoc := DecideThreadAssociation(summary.HeadBranch, branch, isFallback, false)
 		detail := s.hydratePullRequest(ctx, provider, remote, summary, projectID, view.ThreadID, view.WorktreeID, assoc.BindToViewingThread)
 		view.PullRequests = append(view.PullRequests, detail)
+		if detail.CI.Overall == "failing" && s.publishLive != nil {
+			ciSummary := ""
+			for _, chk := range detail.CI.Checks {
+				if chk.Status == "failing" || chk.Status == "failed" || chk.Conclusion == "failure" {
+					if ciSummary != "" {
+						ciSummary += "; "
+					}
+					ciSummary += chk.Name
+				}
+			}
+			s.publishLive("pr.ci_failed", map[string]any{
+				"project_id": projectID,
+				"thread_id":  view.ThreadID,
+				"branch":     detail.PR.HeadBranch,
+				"pr_number":  detail.PR.Number,
+				"ci_summary": ciSummary,
+			})
+		}
 	}
 	return view, nil
 }

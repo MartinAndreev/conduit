@@ -2,9 +2,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
 import type {
+  AutomationExecutionDTO,
+  AutomationRuleDTO,
+  CreateAutomationRuleInput,
   CreateScheduleInput,
+  DispatchAutomationEventInput,
   ScheduledTaskDTO,
   ScheduleRunDTO,
+  UpdateAutomationRuleInput,
   UpdateScheduleInput,
 } from './types';
 
@@ -50,6 +55,7 @@ export function useScheduleMutations(transport: DaemonTransport | null | undefin
 
   const invalidateSchedules = () => {
     void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'schedules'] });
+    void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'automations'] });
   };
 
   const create = useMutation({
@@ -93,4 +99,108 @@ export function useScheduleMutations(transport: DaemonTransport | null | undefin
   });
 
   return { create, update, remove, runNow, setGlobalPaused };
+}
+
+export function createAutomationCommands(transport: DaemonTransport) {
+  return {
+    createRule: (input: CreateAutomationRuleInput) =>
+      transport.request<AutomationRuleDTO>('POST', '/api/v1/automations/rules', input),
+    updateRule: (input: UpdateAutomationRuleInput) =>
+      transport.request<AutomationRuleDTO>(
+        'PATCH',
+        `/api/v1/automations/rules/${encodeURIComponent(input.id)}`,
+        {
+          name: input.name,
+          description: input.description,
+          enabled: input.enabled,
+          cooldown_seconds: input.cooldown_seconds,
+          max_triggers_per_hour: input.max_triggers_per_hour,
+          max_chain_depth: input.max_chain_depth,
+        },
+      ),
+    trustRule: (id: string, enable = true) =>
+      transport.request<AutomationRuleDTO>(
+        'POST',
+        `/api/v1/automations/rules/${encodeURIComponent(id)}/trust`,
+        { enable },
+      ),
+    deleteRule: (id: string) =>
+      transport.request<{ deleted: boolean; id: string }>(
+        'DELETE',
+        `/api/v1/automations/rules/${encodeURIComponent(id)}`,
+      ),
+    dispatchEvent: (input: DispatchAutomationEventInput) =>
+      transport.request<{ executions: AutomationExecutionDTO[] }>(
+        'POST',
+        '/api/v1/automations/events',
+        input,
+      ),
+    scanRepo: (projectId: string) =>
+      transport.request<{ rules: AutomationRuleDTO[] }>('POST', '/api/v1/automations/scan', {
+        project_id: projectId,
+      }),
+    setGlobalPaused: (paused: boolean) =>
+      transport.request<{ global_paused: boolean }>('POST', '/api/v1/automations/pause-all', {
+        paused,
+      }),
+  };
+}
+
+export function useAutomationRuleMutations(transport: DaemonTransport | null | undefined) {
+  const queryClient = useQueryClient();
+
+  const invalidateAll = () => {
+    void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'automations'] });
+    void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'schedules'] });
+  };
+
+  const createRule = useMutation({
+    mutationFn: async (input: CreateAutomationRuleInput) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createAutomationCommands(transport).createRule(input);
+    },
+    onSuccess: invalidateAll,
+  });
+
+  const updateRule = useMutation({
+    mutationFn: async (input: UpdateAutomationRuleInput) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createAutomationCommands(transport).updateRule(input);
+    },
+    onSuccess: invalidateAll,
+  });
+
+  const trustRule = useMutation({
+    mutationFn: async ({ id, enable = true }: { id: string; enable?: boolean }) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createAutomationCommands(transport).trustRule(id, enable);
+    },
+    onSuccess: invalidateAll,
+  });
+
+  const deleteRule = useMutation({
+    mutationFn: async (id: string) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createAutomationCommands(transport).deleteRule(id);
+    },
+    onSuccess: invalidateAll,
+  });
+
+  const dispatchEvent = useMutation({
+    mutationFn: async (input: DispatchAutomationEventInput) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createAutomationCommands(transport).dispatchEvent(input);
+    },
+    onSuccess: invalidateAll,
+  });
+
+  const scanRepo = useMutation({
+    mutationFn: async (projectId: string) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createAutomationCommands(transport).scanRepo(projectId);
+    },
+    onSuccess: invalidateAll,
+  });
+
+  return { createRule, updateRule, trustRule, deleteRule, dispatchEvent, scanRepo };
 }

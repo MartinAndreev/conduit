@@ -14,11 +14,13 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -34,9 +36,18 @@ import type {
   CatalogEntryDTO,
   EffectiveBotProfile,
 } from '@/shared/api/types';
-import { useScheduleRuns, useSchedules } from '../api/queries';
-import { useScheduleMutations } from '../api/commands';
+import {
+  useAutomationExecutions,
+  useAutomationRules,
+  useScheduleRuns,
+  useSchedules,
+} from '../api/queries';
+import { useAutomationRuleMutations, useScheduleMutations } from '../api/commands';
 import type {
+  AutomationExecutionDTO,
+  AutomationRuleDTO,
+  CreateAutomationRuleInput,
+  EventTriggerKind,
   ScheduleExecutionMode,
   ScheduleKind,
   ScheduleRunDTO,
@@ -45,19 +56,24 @@ import type {
   ScheduledTaskDTO,
 } from '../api/types';
 import {
+  buildCreateAutomationRulePayload,
   buildCreateSchedulePayload,
   useAutomationsState,
 } from '../hooks/useAutomationsState';
+import { EventTriggerModal } from './EventTriggerModal';
 
 export interface AutomationsViewProps {
   transport?: DaemonTransport | null;
   projects?: CatalogEntryDTO[];
   bots?: EffectiveBotProfile[];
   automations?: AutomationDTO[];
+  eventRules?: AutomationRuleDTO[];
   runs?: AutomationRunDTO[];
   initialShowCreateModal?: boolean;
   onToggleAutomation?: (id: string, enabled: boolean) => void;
   onCreateAutomation?: (item: Omit<AutomationDTO, 'id'>) => void;
+  onCreateEventRule?: (input: CreateAutomationRuleInput) => void;
+  onTrustEventRule?: (id: string) => void;
   onRunNow?: (id: string) => void;
 }
 
@@ -135,6 +151,21 @@ function formatShortTime(iso?: string): string {
   return dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+function triggerKindLabel(kind: EventTriggerKind): string {
+  switch (kind) {
+    case 'on_task_completed':
+      return 'Task Completed';
+    case 'on_ci_failed':
+      return 'CI Failed';
+    case 'on_pr_comment':
+      return 'PR Comment';
+    case 'on_board_column_changed':
+      return 'Board Column';
+    default:
+      return kind;
+  }
+}
+
 const runColHelper = createDataTableColumnHelper<UnifiedRunRow>();
 const runColumns = runColHelper.columns([
   runColHelper.accessor('status', {
@@ -142,14 +173,14 @@ const runColumns = runColHelper.columns([
     cell: (info) => {
       const s = info.getValue();
       const variant =
-        s === 'completed' || s === 'passed'
+        s === 'completed' || s === 'passed' || s === 'executed'
           ? 'success'
           : s === 'failed'
             ? 'destructive'
-            : s === 'skipped'
+            : s.startsWith('skipped')
               ? 'secondary'
               : 'info';
-      return <Badge variant={variant}>{s}</Badge>;
+      return <Badge variant={variant}>{s.replaceAll('_', ' ')}</Badge>;
     },
   }),
   runColHelper.accessor('scheduleName', {
@@ -211,16 +242,22 @@ export function AutomationsView({
   projects = [],
   bots = [],
   automations = [],
+  eventRules = [],
   runs = [],
   initialShowCreateModal = false,
   onToggleAutomation,
   onCreateAutomation,
+  onCreateEventRule,
+  onTrustEventRule,
   onRunNow,
 }: AutomationsViewProps) {
   const isLive = Boolean(transport);
   const schedulesQuery = useSchedules(transport);
   const runsQuery = useScheduleRuns(transport);
   const mutations = useScheduleMutations(transport);
+  const rulesQuery = useAutomationRules(transport);
+  const execsQuery = useAutomationExecutions(transport);
+  const ruleMutations = useAutomationRuleMutations(transport);
 
   const projectNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -268,23 +305,58 @@ export function AutomationsView({
     }));
   }, [isLive, schedulesQuery.data, projectNames, automations]);
 
+  const activeEventRules = useMemo<AutomationRuleDTO[]>(() => {
+    if (isLive) {
+      return rulesQuery.data?.rules ?? [];
+    }
+    return eventRules;
+  }, [isLive, rulesQuery.data, eventRules]);
+
+  const ruleNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of activeEventRules) {
+      map.set(r.id, r.name);
+    }
+    return map;
+  }, [activeEventRules]);
+
   const unifiedRuns = useMemo<UnifiedRunRow[]>(() => {
     if (isLive) {
-      return (runsQuery.data ?? []).map((r: ScheduleRunDTO) => ({
-        id: r.id,
-        status: r.status,
-        scheduleName: r.schedule_name || r.schedule_id,
-        bot: `@${r.target_bot_id}`,
-        mode: r.execution_mode,
-        trigger: r.trigger_kind,
-        summary: r.error_reason || r.summary || '—',
-        tokensLabel:
-          r.input_tokens + r.output_tokens > 0 ? formatTokens(r.input_tokens + r.output_tokens) : '—',
-        draftPrUrl: r.draft_pr_url,
-        worktreeId: r.worktree_id,
-        startedAt: formatShortTime(r.started_at),
-        durationLabel: formatDuration(r.started_at, r.finished_at),
-      }));
+      const schedRows: Array<UnifiedRunRow & { sortTs: number }> = (runsQuery.data ?? []).map(
+        (r: ScheduleRunDTO) => ({
+          id: r.id,
+          status: r.status,
+          scheduleName: r.schedule_name || r.schedule_id,
+          bot: `@${r.target_bot_id}`,
+          mode: r.execution_mode,
+          trigger: r.trigger_kind,
+          summary: r.error_reason || r.summary || '—',
+          tokensLabel:
+            r.input_tokens + r.output_tokens > 0 ? formatTokens(r.input_tokens + r.output_tokens) : '—',
+          draftPrUrl: r.draft_pr_url,
+          worktreeId: r.worktree_id,
+          startedAt: formatShortTime(r.started_at),
+          durationLabel: formatDuration(r.started_at, r.finished_at),
+          sortTs: Date.parse(r.started_at) || 0,
+        }),
+      );
+      const eventRows: Array<UnifiedRunRow & { sortTs: number }> = (execsQuery.data ?? []).map(
+        (e: AutomationExecutionDTO) => ({
+          id: e.id,
+          status: e.status,
+          scheduleName: ruleNameById.get(e.rule_id) || e.rule_id,
+          bot: `depth ${e.chain_depth}`,
+          mode: e.worktree_id ? 'action_worktree' : 'read_only',
+          trigger: triggerKindLabel(e.trigger_kind),
+          summary: e.reason || e.summary || e.entity_key,
+          tokensLabel: '—',
+          worktreeId: e.worktree_id,
+          startedAt: formatShortTime(e.started_at),
+          durationLabel: formatDuration(e.started_at, e.finished_at),
+          sortTs: Date.parse(e.started_at) || 0,
+        }),
+      );
+      return [...schedRows, ...eventRows].sort((a, b) => b.sortTs - a.sortTs);
     }
     return runs.map((r) => ({
       id: r.id,
@@ -298,15 +370,29 @@ export function AutomationsView({
       startedAt: r.startedAt,
       durationLabel: r.durationLabel,
     }));
-  }, [isLive, runsQuery.data, runs]);
+  }, [isLive, runsQuery.data, execsQuery.data, ruleNameById, runs]);
 
-  const globalPaused = isLive ? Boolean(schedulesQuery.data?.global_paused) : false;
+  const globalPaused = isLive
+    ? Boolean(schedulesQuery.data?.global_paused || rulesQuery.data?.global_paused)
+    : false;
   const defaultProjectId = projects[0]?.project.id ?? '';
   const { state, dispatch, filteredAutomations } = useAutomationsState(
     unifiedSchedules,
     initialShowCreateModal,
     defaultProjectId,
   );
+
+  const filteredEventRules = useMemo(() => {
+    const q = state.search.trim().toLowerCase();
+    if (!q) return activeEventRules;
+    return activeEventRules.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.trigger_kind.toLowerCase().includes(q) ||
+        (r.target_bot_id ?? '').toLowerCase().includes(q) ||
+        (r.prompt_template ?? '').toLowerCase().includes(q),
+    );
+  }, [activeEventRules, state.search]);
 
   const botOptions = useMemo(() => {
     if (bots.length > 0) {
@@ -383,6 +469,49 @@ export function AutomationsView({
     }
   };
 
+  const handleCreateRuleSubmit = async () => {
+    if (!state.ruleName.trim()) {
+      dispatch({ type: 'patch_form', patch: { ruleError: 'Event trigger name is required.' } });
+      return;
+    }
+    const payload = buildCreateAutomationRulePayload(state);
+    if (isLive) {
+      try {
+        await ruleMutations.createRule.mutateAsync(payload);
+        dispatch({ type: 'set_show_create_rule', open: false });
+      } catch (err) {
+        dispatch({
+          type: 'patch_form',
+          patch: { ruleError: err instanceof Error ? err.message : String(err) },
+        });
+      }
+      return;
+    }
+    onCreateEventRule?.(payload);
+    dispatch({ type: 'set_show_create_rule', open: false });
+  };
+
+  const handleTestRule = (rule: AutomationRuleDTO) => {
+    if (!isLive) return;
+    ruleMutations.dispatchEvent.mutate({
+      trigger_kind: rule.trigger_kind,
+      project_id: rule.project_id || defaultProjectId,
+      thread_id: 'test-thread',
+      source_bot_id: rule.filter.source_bot_id || 'coder',
+      branch: rule.filter.branch_prefix ? `${rule.filter.branch_prefix}test` : 'main',
+      pr_number: rule.trigger_kind === 'on_ci_failed' || rule.trigger_kind === 'on_pr_comment' ? 1 : 0,
+      card_id: rule.trigger_kind === 'on_board_column_changed' ? 'test-card' : undefined,
+      card_title: rule.trigger_kind === 'on_board_column_changed' ? 'Test Board Card' : undefined,
+      from_column: rule.trigger_kind === 'on_board_column_changed' ? 'backlog' : undefined,
+      to_column: rule.filter.target_column || 'in_progress',
+      assigned_bot_id: rule.target_bot_id || 'coder',
+      ci_summary: rule.trigger_kind === 'on_ci_failed' ? 'Synthetic CI test failure' : undefined,
+      comment_author: rule.trigger_kind === 'on_pr_comment' ? 'reviewer' : undefined,
+      comment_body: rule.trigger_kind === 'on_pr_comment' ? 'Synthetic PR review comment' : undefined,
+      success: rule.trigger_kind !== 'on_ci_failed',
+    });
+  };
+
   return (
     <div className="relative flex h-full flex-col bg-background text-foreground overflow-hidden">
       {/* Header */}
@@ -393,7 +522,7 @@ export function AutomationsView({
           <Badge variant={globalPaused ? 'destructive' : 'secondary'} className="font-mono text-[10px]">
             {globalPaused
               ? 'Globally Paused'
-              : `${unifiedSchedules.filter((a) => a.enabled).length} active`}
+              : `${unifiedSchedules.filter((a) => a.enabled).length + activeEventRules.filter((r) => r.enabled).length} active`}
           </Badge>
         </div>
 
@@ -418,20 +547,33 @@ export function AutomationsView({
               if (isLive) {
                 void schedulesQuery.refetch();
                 void runsQuery.refetch();
+                void rulesQuery.refetch();
+                void execsQuery.refetch();
               }
             }}
           >
             <RefreshCw
               className={cn(
                 'h-3.5 w-3.5',
-                (schedulesQuery.isFetching || runsQuery.isFetching) && 'animate-spin',
+                (schedulesQuery.isFetching ||
+                  runsQuery.isFetching ||
+                  rulesQuery.isFetching ||
+                  execsQuery.isFetching) &&
+                  'animate-spin',
               )}
             />
           </Button>
-          <Button size="sm" onClick={() => dispatch({ type: 'set_show_create', open: true })}>
-            <Plus className="h-3.5 w-3.5" />
-            <span>New Schedule</span>
-          </Button>
+          {state.subTab === 'triggers' ? (
+            <Button size="sm" onClick={() => dispatch({ type: 'set_show_create_rule', open: true })}>
+              <Zap className="h-3.5 w-3.5" />
+              <span>New Event Trigger</span>
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => dispatch({ type: 'set_show_create', open: true })}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Schedule</span>
+            </Button>
+          )}
         </div>
       </header>
 
@@ -441,6 +583,7 @@ export function AutomationsView({
           {(
             [
               { id: 'automations', label: `Schedules (${unifiedSchedules.length})` },
+              { id: 'triggers', label: `Event Triggers (${activeEventRules.length})` },
               { id: 'runs', label: `Run History (${unifiedRuns.length})` },
             ] as const
           ).map((tab) => (
@@ -585,13 +728,183 @@ export function AutomationsView({
               </div>
             ))
           )
+        ) : state.subTab === 'triggers' ? (
+          <div className="space-y-2.5">
+            {isLive && defaultProjectId && (
+              <div className="flex items-center justify-between rounded-xl border border-border/80 bg-panel/40 px-3.5 py-2 text-[11.5px]">
+                <span className="text-muted-foreground">
+                  Repository <code>.conduit/automations.json</code> rules always start untrusted and disabled until approved.
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={ruleMutations.scanRepo.isPending}
+                  onClick={() => ruleMutations.scanRepo.mutate(defaultProjectId)}
+                  className="h-7 text-[11px]"
+                >
+                  {ruleMutations.scanRepo.isPending ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <FolderGit2 className="h-3 w-3" />
+                  )}
+                  <span>Scan .conduit/</span>
+                </Button>
+              </div>
+            )}
+            {filteredEventRules.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border/80 bg-card/50 p-8 text-center space-y-2">
+                <Zap className="mx-auto h-6 w-6 text-amber-400/80" />
+                <div className="text-xs font-medium text-foreground">No event triggers configured yet</div>
+                <p className="text-[11.5px] text-muted-foreground max-w-md mx-auto">
+                  Automatically chain bots on task completion, triage failing CI, forward PR comments, or start an
+                  isolated worktree when a Kanban card moves — protected by built-in loop guards.
+                </p>
+                <Button size="sm" onClick={() => dispatch({ type: 'set_show_create_rule', open: true })}>
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Create First Event Trigger</span>
+                </Button>
+              </div>
+            ) : (
+              filteredEventRules.map((rule) => (
+                <div
+                  key={rule.id}
+                  className={cn(
+                    'rounded-xl border border-border bg-card p-3.5 flex items-start justify-between gap-4 transition-colors hover:border-border/90',
+                    (!rule.enabled || !rule.trusted || globalPaused) && 'opacity-70',
+                  )}
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-semibold text-foreground">{rule.name}</span>
+                      <Badge variant="secondary" className="text-[10px]">
+                        <Zap className="h-2.5 w-2.5 text-amber-400" />
+                        <span>{triggerKindLabel(rule.trigger_kind)}</span>
+                      </Badge>
+                      <Badge variant="outline" className="text-[10px]">
+                        {rule.project_id ? (
+                          <>
+                            <FolderGit2 className="h-2.5 w-2.5 text-violet-400" />
+                            <span>{projectNames.get(rule.project_id) ?? rule.project_id}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Globe className="h-2.5 w-2.5 text-sky-400" />
+                            <span>All Projects</span>
+                          </>
+                        )}
+                      </Badge>
+                      {rule.filter.source_bot_id && (
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          from @{rule.filter.source_bot_id}
+                        </Badge>
+                      )}
+                      {rule.filter.target_column && (
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          to {rule.filter.target_column}
+                        </Badge>
+                      )}
+                      {rule.target_bot_id && (
+                        <Badge variant="default" className="font-mono text-[10px]">
+                          @{rule.target_bot_id}
+                        </Badge>
+                      )}
+                      <Badge variant="outline" className="text-[10px]">
+                        {rule.execution_mode === 'action_worktree' ? (
+                          <>
+                            <GitBranch className="h-2.5 w-2.5 text-amber-400" /> Isolated Worktree
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="h-2.5 w-2.5 text-emerald-400" /> Read-only
+                          </>
+                        )}
+                      </Badge>
+                      {rule.source === 'repo' && (
+                        <Badge variant={rule.trusted ? 'outline' : 'destructive'} className="text-[10px]">
+                          <ShieldAlert className="h-2.5 w-2.5" />
+                          <span>{rule.trusted ? '.conduit/ Trusted' : '.conduit/ Untrusted'}</span>
+                        </Badge>
+                      )}
+                    </div>
+
+                    {rule.prompt_template && (
+                      <p className="text-[11.5px] text-muted-foreground line-clamp-2">{rule.prompt_template}</p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-3 text-[10.5px] text-muted-foreground/85 font-mono">
+                      <span>Cooldown: {rule.cooldown_seconds}s</span>
+                      <span>Cap: {rule.max_triggers_per_hour}/hr</span>
+                      <span>Max chain: {rule.max_chain_depth}</span>
+                      {rule.last_triggered_at && (
+                        <span>Last fired: {formatShortTime(rule.last_triggered_at)}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {!rule.trusted ? (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        disabled={ruleMutations.trustRule.isPending}
+                        onClick={() => {
+                          if (isLive) {
+                            ruleMutations.trustRule.mutate({ id: rule.id, enable: true });
+                          } else {
+                            onTrustEventRule?.(rule.id);
+                          }
+                        }}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>Approve & Trust</span>
+                      </Button>
+                    ) : (
+                      <>
+                        {isLive && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={ruleMutations.dispatchEvent.isPending}
+                            onClick={() => handleTestRule(rule)}
+                          >
+                            <Play className="h-3 w-3" />
+                            <span>Test</span>
+                          </Button>
+                        )}
+                        <Switch
+                          checked={rule.enabled}
+                          onCheckedChange={(enabled) => {
+                            if (isLive) {
+                              ruleMutations.updateRule.mutate({ id: rule.id, enabled });
+                            }
+                          }}
+                          aria-label={`Toggle ${rule.name}`}
+                        />
+                      </>
+                    )}
+                    {isLive && (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Delete ${rule.name}`}
+                        onClick={() => ruleMutations.deleteRule.mutate(rule.id)}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         ) : (
           <div className="rounded-xl border border-border bg-card overflow-hidden">
             <DataTable
               data={unifiedRuns}
               columns={runColumns}
               globalFilter={state.search}
-              emptyMessage="No scheduled task runs recorded yet."
+              emptyMessage="No automation runs or event trigger executions recorded yet."
             />
           </div>
         )}
@@ -912,6 +1225,17 @@ export function AutomationsView({
             </div>
           </div>
         </div>
+      )}
+      {/* Create Event Trigger Modal (CON-20) */}
+      {state.showCreateRule && (
+        <EventTriggerModal
+          state={state}
+          dispatch={dispatch}
+          projects={projects}
+          botOptions={botOptions}
+          isPending={ruleMutations.createRule.isPending}
+          onSubmit={() => void handleCreateRuleSubmit()}
+        />
       )}
     </div>
   );

@@ -11,6 +11,8 @@ package table
 // this method only once at the beginning of the program.
 func UseSchema(schema string) {
 	ApprovalRequests = ApprovalRequests.FromSchema(schema)
+	AutomationExecutions = AutomationExecutions.FromSchema(schema)
+	AutomationRules = AutomationRules.FromSchema(schema)
 	BotMemoryRevisions = BotMemoryRevisions.FromSchema(schema)
 	ChatAttachments = ChatAttachments.FromSchema(schema)
 	ChatCompactions = ChatCompactions.FromSchema(schema)

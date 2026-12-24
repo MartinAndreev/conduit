@@ -4,7 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import { mockBots } from '@/shared/test/mock-data';
 import { AutomationsView } from './AutomationsView';
-import { buildCreateSchedulePayload, createInitialAutomationsState } from '../hooks/useAutomationsState';
+import {
+  buildCreateAutomationRulePayload,
+  buildCreateSchedulePayload,
+  createInitialAutomationsState,
+} from '../hooks/useAutomationsState';
 
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === 'undefined') {
@@ -77,6 +81,74 @@ describe('AutomationsView (CON-19 Scheduled Tasks)', () => {
       expect.objectContaining({
         name: 'Daily Digest',
         enabled: true,
+      }),
+    );
+  });
+
+  it('builds valid CON-20 event trigger payloads and renders untrusted repo trust gate', () => {
+    const base = createInitialAutomationsState(false, 'proj-1');
+    const rulePayload = buildCreateAutomationRulePayload({
+      ...base,
+      ruleName: 'Coder -> Reviewer',
+      ruleTrigger: 'on_task_completed',
+      ruleSourceBotId: '@coder',
+      ruleTargetBotId: '@reviewer',
+      ruleCooldownSeconds: '45',
+      ruleMaxTriggersPerHour: '8',
+      ruleMaxChainDepth: '2',
+    });
+    expect(rulePayload.trigger_kind).toBe('on_task_completed');
+    expect(rulePayload.filter.source_bot_id).toBe('coder');
+    expect(rulePayload.target_bot_id).toBe('reviewer');
+    expect(rulePayload.cooldown_seconds).toBe(45);
+    expect(rulePayload.max_triggers_per_hour).toBe(8);
+    expect(rulePayload.max_chain_depth).toBe(2);
+
+    const onTrust = vi.fn();
+    const onCreateRule = vi.fn();
+    renderWithProviders(
+      <AutomationsView
+        bots={mockBots}
+        automations={[]}
+        eventRules={[
+          {
+            id: 'repo_proj1_ci',
+            name: 'Repo CI Triage',
+            project_id: 'proj-1',
+            trigger_kind: 'on_ci_failed',
+            filter: {},
+            target_bot_id: 'coder',
+            action_kind: 'run_bot_turn',
+            execution_mode: 'action_worktree',
+            enabled: false,
+            trusted: false,
+            source: 'repo',
+            cooldown_seconds: 60,
+            max_triggers_per_hour: 10,
+            max_chain_depth: 3,
+            created_at: '2026-12-24T12:00:00Z',
+            updated_at: '2026-12-24T12:00:00Z',
+          },
+        ]}
+        onTrustEventRule={onTrust}
+        onCreateEventRule={onCreateRule}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Event Triggers \(1\)/i }));
+    expect(screen.getByText('Repo CI Triage')).toBeInTheDocument();
+    expect(screen.getByText('.conduit/ Untrusted')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Approve & Trust/i }));
+    expect(onTrust).toHaveBeenCalledWith('repo_proj1_ci');
+
+    fireEvent.click(screen.getByRole('button', { name: /New Event Trigger/i }));
+    expect(screen.getByRole('dialog', { name: /Create event trigger/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Create Event Trigger/i }));
+    expect(onCreateRule).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger_kind: 'on_task_completed',
+        target_bot_id: 'reviewer',
       }),
     );
   });
