@@ -2,12 +2,18 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
 import type {
+  AddPMCommentInput,
   CreateKanbanCardInput,
   KanbanBoardViewDTO,
   KanbanCardDTO,
   MoveKanbanCardInput,
   OpenKanbanCardThreadInput,
   OpenKanbanCardThreadResponse,
+  PMStoryCommentDTO,
+  PMStoryDetailDTO,
+  PMStoryDTO,
+  ToggleSpecTaskInput,
+  TransitionPMStoryInput,
   UpdateKanbanCardInput,
 } from './types';
 
@@ -158,5 +164,70 @@ export function useKanbanMutations(transport: DaemonTransport | null | undefined
     moveCard,
     deleteCard,
     openThread,
+  };
+}
+
+export function createPMCommands(transport: DaemonTransport) {
+  return {
+    addComment: (input: AddPMCommentInput) =>
+      transport.request<PMStoryCommentDTO>('POST', '/api/v1/pm/story/comments', {
+        project_id: input.projectId,
+        provider: input.provider,
+        story_id: input.storyId,
+        body: input.body,
+      }),
+    transitionStory: (input: TransitionPMStoryInput) =>
+      transport.request<PMStoryDTO>('POST', '/api/v1/pm/story/transition', {
+        project_id: input.projectId,
+        provider: input.provider,
+        story_id: input.storyId,
+        status: input.status,
+      }),
+    toggleSpecTask: (input: ToggleSpecTaskInput) =>
+      transport.request<PMStoryDetailDTO>('POST', '/api/v1/pm/story/tasks/toggle', {
+        project_id: input.projectId,
+        story_id: input.storyId,
+        task_index: input.taskIndex,
+        done: input.done,
+      }),
+  };
+}
+
+export function usePMMutations(transport: DaemonTransport | null | undefined) {
+  const queryClient = useQueryClient();
+
+  const invalidatePM = () => {
+    void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'pm'] });
+    void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+  };
+
+  const addComment = useMutation({
+    mutationFn: async (input: AddPMCommentInput) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createPMCommands(transport).addComment(input);
+    },
+    onSuccess: invalidatePM,
+  });
+
+  const transitionStory = useMutation({
+    mutationFn: async (input: TransitionPMStoryInput) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createPMCommands(transport).transitionStory(input);
+    },
+    onSuccess: invalidatePM,
+  });
+
+  const toggleSpecTask = useMutation({
+    mutationFn: async (input: ToggleSpecTaskInput) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createPMCommands(transport).toggleSpecTask(input);
+    },
+    onSuccess: invalidatePM,
+  });
+
+  return {
+    addComment,
+    transitionStory,
+    toggleSpecTask,
   };
 }

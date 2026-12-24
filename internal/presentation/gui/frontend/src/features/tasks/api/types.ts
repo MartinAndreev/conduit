@@ -155,6 +155,101 @@ export interface OpenKanbanCardThreadResponse {
   created: boolean;
 }
 
+export interface PMRateLimitDTO {
+  provider: string;
+  window_limit?: number;
+  window_used?: number;
+  daily_limit?: number;
+  daily_used?: number;
+  remote_remaining?: number;
+  cooldown_until?: string;
+}
+
+export interface PMProviderStatusDTO {
+  plugin_id: string;
+  provider: string;
+  name: string;
+  enabled: boolean;
+  healthy: boolean;
+  supports_comment: boolean;
+  supports_tasks?: boolean;
+  rate_limit?: PMRateLimitDTO;
+  error?: string;
+}
+
+export interface PMStoryDTO {
+  id: string;
+  key: string;
+  title: string;
+  description?: string;
+  status: string;
+  status_kind?: string;
+  priority?: number;
+  assignee?: string;
+  team?: string;
+  url?: string;
+  labels?: string[];
+  metadata?: Record<string, string>;
+  updated_at?: string;
+}
+
+export interface PMStoryCommentDTO {
+  id: string;
+  story_id: string;
+  author: string;
+  body: string;
+  created_at: string;
+  url?: string;
+}
+
+export interface SpecTaskItemDTO {
+  index: number;
+  line: number;
+  text: string;
+  status: 'pending' | 'in_progress' | 'done';
+  section?: string;
+}
+
+export interface SpecTaskSummaryDTO {
+  total: number;
+  done: number;
+  in_progress: number;
+  percent: number;
+  items?: SpecTaskItemDTO[];
+}
+
+export interface PMStoryDetailDTO {
+  provider: string;
+  plugin_id: string;
+  project_id?: string;
+  story: PMStoryDTO;
+  comments: PMStoryCommentDTO[];
+  comments_error?: string;
+  spec_tasks?: SpecTaskSummaryDTO;
+  rate_limit?: PMRateLimitDTO;
+}
+
+export interface AddPMCommentInput {
+  projectId?: string;
+  provider: string;
+  storyId: string;
+  body: string;
+}
+
+export interface TransitionPMStoryInput {
+  projectId?: string;
+  provider: string;
+  storyId: string;
+  status: string;
+}
+
+export interface ToggleSpecTaskInput {
+  projectId: string;
+  storyId: string;
+  taskIndex: number;
+  done: boolean;
+}
+
 /**
  * Adapts a static/mock ExternalTaskItem (used in Storybook & shell tests when
  * no daemon transport is mounted) into a KanbanBoardCardDTO so unified and

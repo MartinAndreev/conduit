@@ -984,7 +984,7 @@ export interface DaemonEnvelope {
 
 export type WSConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
-export type TaskProvider = 'linear' | 'github' | 'jira' | 'local';
+export type TaskProvider = 'linear' | 'speckit' | 'jira' | 'clickup' | 'github' | 'local';
 
 export type TaskStatusKind = 'backlog' | 'in_progress' | 'in_review' | 'done';
 

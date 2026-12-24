@@ -22,6 +22,7 @@ import (
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
+	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
@@ -42,6 +43,7 @@ import (
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/memoryinfra"
+	"github.com/MartinAndreev/conduit/internal/pminfra"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
 	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -384,6 +386,39 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					return resolved.Secret, nil
 				},
 			}))
+			pluginsSvc.RegisterBuiltinPM("conduit.linear", pminfra.NewLinearProvider(pminfra.LinearOptions{
+				ResolveToken: func(ctx context.Context) (string, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "linear")
+					if rerr != nil {
+						return "", rerr
+					}
+					return resolved.Secret, nil
+				},
+			}))
+			pluginsSvc.RegisterBuiltinPM("conduit.speckit", pminfra.NewSpecKitProvider(pminfra.SpecKitOptions{}))
+			pluginsSvc.RegisterBuiltinPM("conduit.jira", pminfra.NewJiraProvider(pminfra.JiraOptions{
+				ResolveCredential: func(ctx context.Context) (pminfra.JiraCredential, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "jira")
+					if rerr != nil {
+						return pminfra.JiraCredential{}, rerr
+					}
+					baseURL, email := pminfra.ParseJiraAccount(resolved.Account, "")
+					return pminfra.JiraCredential{
+						BaseURL: baseURL,
+						Email:   email,
+						Token:   resolved.Secret,
+					}, nil
+				},
+			}))
+			pluginsSvc.RegisterBuiltinPM("conduit.clickup", pminfra.NewClickUpProvider(pminfra.ClickUpOptions{
+				ResolveToken: func(ctx context.Context) (string, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "clickup")
+					if rerr != nil {
+						return "", rerr
+					}
+					return resolved.Secret, nil
+				},
+			}))
 			svc.SetPlugins(pluginsSvc)
 			prSvc := apppullrequests.NewService(apppullrequests.Config{
 				Projects:    terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
@@ -394,6 +429,13 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			})
 			execReg.Register(domainmcp.ToolPRComment, prSvc.PRCommentApprovalExecutor())
 			svc.SetPullRequests(prSvc)
+			pmSvc := apppm.NewService(apppm.Config{
+				Projects:    terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				Plugins:     pluginsSvc,
+				PublishLive: publishLive,
+			})
+			execReg.Register(domainmcp.ToolPMUpdate, pmSvc.PMUpdateApprovalExecutor())
+			svc.SetPM(pmSvc)
 			visualsSvc := appvisuals.NewService(appvisuals.Config{
 				DataDir:     paths.DataDir,
 				PublishLive: publishLive,
@@ -410,7 +452,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetKanban(kanbanSvc)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

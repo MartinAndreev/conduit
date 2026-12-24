@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Columns3,
   ExternalLink,
+  FileCode2,
   Filter,
   FolderKanban,
   GitBranch,
@@ -30,7 +31,7 @@ import type {
   TaskProvider,
   TaskStatusKind,
 } from '@/shared/api/types';
-import { useKanbanBoard } from '../api/queries';
+import { useKanbanBoard, usePMProviders } from '../api/queries';
 import { useKanbanMutations } from '../api/commands';
 import {
   externalTaskToBoardCard,
@@ -43,6 +44,7 @@ import {
 import { useTasksHub, type KanbanGroupingMode } from '../hooks/useTasksHub';
 import { KanbanBoardCanvas } from './KanbanBoardCanvas';
 import { KanbanCardModal } from './KanbanCardModal';
+import { StoryViewerDrawer } from './StoryViewerDrawer';
 
 export interface TasksIntegrationsViewProps {
   transport?: DaemonTransport | null;
@@ -62,10 +64,12 @@ export interface TasksIntegrationsViewProps {
 }
 
 const PROVIDERS: Array<{ id: TaskProvider; label: string; sectionTitle: string }> = [
-  { id: 'local', label: 'Local Kanban', sectionTitle: 'ALL WORKSPACE TASKS' },
-  { id: 'github', label: 'GitHub', sectionTitle: 'GITHUB ISSUES & PRS' },
+  { id: 'local', label: 'All / Local', sectionTitle: 'ALL WORKSPACE TASKS' },
   { id: 'linear', label: 'Linear', sectionTitle: 'LINEAR ISSUES' },
+  { id: 'speckit', label: 'Spec Kit', sectionTitle: 'GITHUB SPEC KIT SPECS' },
   { id: 'jira', label: 'Jira', sectionTitle: 'JIRA ISSUES' },
+  { id: 'clickup', label: 'ClickUp', sectionTitle: 'CLICKUP TASKS' },
+  { id: 'github', label: 'GitHub', sectionTitle: 'GITHUB ISSUES & PRS' },
 ];
 
 const STATUS_STYLE: Record<TaskStatusKind, { pill: string; dot: string; colTitle: string }> = {
@@ -115,6 +119,16 @@ function ProviderGlyph({ provider, className }: { provider: TaskProvider; classN
       </svg>
     );
   }
+  if (provider === 'speckit') {
+    return <FileCode2 className={className} />;
+  }
+  if (provider === 'clickup') {
+    return (
+      <svg viewBox="0 0 24 24" className={className} fill="currentColor">
+        <path d="M5.2 15.8c1.7 2.2 4.1 3.4 6.8 3.4 2.7 0 5.1-1.2 6.8-3.4l2.4 1.9C19 20.6 15.7 22.2 12 22.2s-7-1.6-9.2-4.5l2.4-1.9ZM12 2l8.5 7.2-2 2.3L12 6l-6.5 5.5-2-2.3L12 2Z" />
+      </svg>
+    );
+  }
   return <Columns3 className={className} />;
 }
 
@@ -155,11 +169,13 @@ export function TasksIntegrationsView({
 }: TasksIntegrationsViewProps) {
   const isLive = Boolean(transport);
   const boardQuery = useKanbanBoard(transport, 'all');
+  const pmProvidersQuery = usePMProviders(transport);
   const mutations = useKanbanMutations(transport);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [editingCard, setEditingCard] = useState<KanbanBoardCardDTO | null>(null);
+  const [viewingCard, setViewingCard] = useState<KanbanBoardCardDTO | null>(null);
   const [modalDefaultProjectId, setModalDefaultProjectId] = useState<string | undefined>(undefined);
   const [modalDefaultStatus, setModalDefaultStatus] = useState<KanbanStatus>('backlog');
   const [actionError, setActionError] = useState<string | null>(null);
@@ -211,10 +227,16 @@ export function TasksIntegrationsView({
 
   const activeProviderMeta = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
   const providerStatuses = boardQuery.data?.providers ?? [];
+  const activePMProviderStatus = (pmProvidersQuery.data ?? []).find((p) => p.provider === provider);
+  const resolvedViewingCard = useMemo(() => {
+    if (!viewingCard) return null;
+    return allCards.find((c) => c.id === viewingCard.id && c.project_id === viewingCard.project_id) ?? viewingCard;
+  }, [allCards, viewingCard]);
 
   const handleRefresh = () => {
     if (isLive) {
       void boardQuery.refetch();
+      void pmProvidersQuery.refetch();
     }
     onRefresh?.();
   };
@@ -519,7 +541,9 @@ export function TasksIntegrationsView({
                         className={cn(
                           'h-3.5 w-3.5',
                           active && p.id === 'linear' && 'text-violet-300',
+                          active && p.id === 'speckit' && 'text-emerald-300',
                           active && p.id === 'jira' && 'text-sky-400',
+                          active && p.id === 'clickup' && 'text-fuchsia-300',
                           active && p.id === 'github' && 'text-foreground',
                           active && p.id === 'local' && 'text-emerald-400',
                         )}
@@ -633,6 +657,15 @@ export function TasksIntegrationsView({
               {ps.provider}: {ps.healthy ? `${ps.count} synced` : 'sync error'}
             </Badge>
           ))}
+          {activePMProviderStatus?.rate_limit?.daily_limit ? (
+            <Badge
+              variant={activePMProviderStatus.rate_limit.cooldown_until ? 'destructive' : 'outline'}
+              className="text-[9.5px] font-mono normal-case"
+            >
+              {activePMProviderStatus.provider}: {activePMProviderStatus.rate_limit.daily_used ?? 0}/
+              {activePMProviderStatus.rate_limit.daily_limit} daily
+            </Badge>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2">
@@ -728,6 +761,7 @@ export function TasksIntegrationsView({
           <DataTable
             data={filteredCards}
             columns={columns}
+            onRowClick={(row) => setViewingCard(row)}
             emptyMessage={
               isLive && allCards.length === 0
                 ? 'No Kanban cards yet. Click "+ New" to create your first card.'
@@ -748,11 +782,27 @@ export function TasksIntegrationsView({
             onToggleLane={(projectId) => dispatch({ type: 'toggle_lane', projectId })}
             onMoveCard={handleMoveCard}
             onEditCard={handleOpenEditModal}
+            onViewStory={(card) => setViewingCard(card)}
             onOpenCardThread={(card) => void handleOpenCardThread(card)}
             onQuickCreateCard={handleOpenCreateModal}
           />
         )}
       </div>
+
+      {/* Unified Story Viewer + Inline Comments Drawer (CON-18) */}
+      <StoryViewerDrawer
+        open={Boolean(resolvedViewingCard)}
+        card={resolvedViewingCard}
+        transport={transport}
+        openingThread={Boolean(resolvedViewingCard && openingCardId === resolvedViewingCard.id)}
+        onClose={() => setViewingCard(null)}
+        onOpenThread={(card) => void handleOpenCardThread(card)}
+        onEditLocalCard={(card) => {
+          setViewingCard(null);
+          handleOpenEditModal(card);
+        }}
+        onTransitionLocalCard={handleMoveCard}
+      />
 
       {/* Create / Edit Local Kanban Card Modal */}
       <KanbanCardModal

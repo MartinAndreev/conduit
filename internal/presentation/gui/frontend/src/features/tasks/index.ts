@@ -3,8 +3,9 @@ export type { KanbanGroupingMode, ProjectSwimlane, TasksHubAction, TasksHubState
 export { TasksIntegrationsView } from './components/TasksIntegrationsView';
 export { KanbanBoardCanvas } from './components/KanbanBoardCanvas';
 export { KanbanCardModal } from './components/KanbanCardModal';
-export { useKanbanBoard, createKanbanQueries } from './api/queries';
-export { useKanbanMutations, createKanbanCommands } from './api/commands';
+export { StoryViewerDrawer } from './components/StoryViewerDrawer';
+export { useKanbanBoard, usePMProviders, usePMStoryDetail, createKanbanQueries, createPMQueries } from './api/queries';
+export { useKanbanMutations, usePMMutations, createKanbanCommands, createPMCommands } from './api/commands';
 export type {
   KanbanBoardCardDTO,
   KanbanBoardViewDTO,

@@ -171,6 +171,7 @@ func (s *Service) GetBoard(ctx context.Context, q BoardQuery) (domain.BoardView,
 	}
 
 	projectNames := make(map[string]string)
+	projectPaths := make(map[string]string)
 	var orderedProjectIDs []string
 	if s.projects != nil {
 		if cat, err := s.projects.ReadCatalog(ctx); err == nil {
@@ -180,6 +181,7 @@ func (s *Service) GetBoard(ctx context.Context, q BoardQuery) (domain.BoardView,
 					continue
 				}
 				projectNames[pid] = entry.Project.Name
+				projectPaths[pid] = entry.Project.CanonicalPath
 				orderedProjectIDs = append(orderedProjectIDs, pid)
 			}
 		}
@@ -288,7 +290,7 @@ func (s *Service) GetBoard(ctx context.Context, q BoardQuery) (domain.BoardView,
 		if defaultPID == "" && len(orderedProjectIDs) > 0 {
 			defaultPID = orderedProjectIDs[0]
 		}
-		extStories, statuses := s.collectExternalStories(ctx, defaultPID, projectNameOrID(projectNames, defaultPID))
+		extStories, statuses := s.collectExternalStories(ctx, orderedProjectIDs, projectNames, projectPaths, defaultPID)
 		providerStatuses = statuses
 		if len(extStories) > 0 {
 			boardCards = domain.MergeExternalStories(boardCards, extStories)
@@ -671,25 +673,36 @@ func (s *Service) attachThreadOverlays(
 	}
 }
 
-func (s *Service) collectExternalStories(ctx context.Context, defaultProjectID, defaultProjectName string) ([]domain.ExternalStoryInput, []domain.BoardProviderStatus) {
+func (s *Service) collectExternalStories(
+	ctx context.Context,
+	orderedProjectIDs []string,
+	projectNames map[string]string,
+	projectPaths map[string]string,
+	defaultProjectID string,
+) ([]domain.ExternalStoryInput, []domain.BoardProviderStatus) {
 	snaps := s.plugins.List()
 	var stories []domain.ExternalStoryInput
 	var statuses []domain.BoardProviderStatus
 
+	defaultProjectName := projectNameOrID(projectNames, defaultProjectID)
+
 	for _, snap := range snaps {
-		if !snap.Enabled || snap.State != plugindomain.StateRunning || snap.Manifest.Backend == nil {
+		if !snap.Enabled || snap.Manifest.Backend == nil {
+			continue
+		}
+		if snap.Manifest.Backend.Transport != plugindomain.TransportBuiltin && snap.State != plugindomain.StateRunning {
 			continue
 		}
 		if !slices.Contains(snap.Manifest.Backend.Capabilities, plugindomain.CapabilityPM) {
 			continue
 		}
-		// Skip placeholder built-in manifests that have no live process attached.
-		if snap.Manifest.Backend.Transport == plugindomain.TransportBuiltin {
-			continue
-		}
 		providerName := snap.Manifest.Backend.CredentialProvider
 		if providerName == "" {
-			providerName = snap.Manifest.ID
+			if snap.Manifest.ID == "conduit.speckit" {
+				providerName = "speckit"
+			} else {
+				providerName = snap.Manifest.ID
+			}
 		}
 		pm, err := s.plugins.PMProvider(snap.Manifest.ID)
 		if err != nil {
@@ -701,7 +714,60 @@ func (s *Service) collectExternalStories(ctx context.Context, defaultProjectID, 
 			})
 			continue
 		}
-		pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+
+		// Probe provider readiness so unconfigured cloud providers (no token in OS Keychain)
+		// do not flood the Kanban board with false sync-error badges.
+		infoCtx, infoCancel := context.WithTimeout(ctx, 2*time.Second)
+		info, infoErr := pm.ProviderInfo(infoCtx)
+		infoCancel()
+		if infoErr == nil && !info.Healthy {
+			continue
+		}
+
+		if providerName == "speckit" {
+			totalSpecs := 0
+			for _, pid := range orderedProjectIDs {
+				root := strings.TrimSpace(projectPaths[pid])
+				if root == "" {
+					continue
+				}
+				pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				listed, lerr := pm.ListStories(pCtx, plugindomain.StoryFilter{ProjectKey: root, Limit: 100})
+				cancel()
+				if lerr != nil {
+					continue
+				}
+				for _, st := range listed {
+					stories = append(stories, domain.ExternalStoryInput{
+						Provider:    providerName,
+						ID:          st.ID,
+						Key:         st.Key,
+						Title:       st.Title,
+						Description: st.Description,
+						Status:      st.Status,
+						StatusKind:  st.StatusKind,
+						Priority:    st.Priority,
+						Assignee:    st.Assignee,
+						URL:         st.URL,
+						Labels:      st.Labels,
+						ProjectID:   pid,
+						ProjectName: projectNameOrID(projectNames, pid),
+					})
+					totalSpecs++
+				}
+			}
+			if totalSpecs > 0 {
+				statuses = append(statuses, domain.BoardProviderStatus{
+					PluginID: snap.Manifest.ID,
+					Provider: providerName,
+					Healthy:  true,
+					Count:    totalSpecs,
+				})
+			}
+			continue
+		}
+
+		pCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		listed, lerr := pm.ListStories(pCtx, plugindomain.StoryFilter{Limit: 100})
 		cancel()
 		if lerr != nil {
@@ -741,18 +807,20 @@ func (s *Service) collectExternalStories(ctx context.Context, defaultProjectID, 
 }
 
 func (s *Service) findPMProviderByName(name string) (plugindomain.PMProvider, error) {
+	want := strings.ToLower(strings.TrimSpace(name))
 	for _, snap := range s.plugins.List() {
-		if !snap.Enabled || snap.State != plugindomain.StateRunning || snap.Manifest.Backend == nil {
+		if !snap.Enabled || snap.Manifest.Backend == nil {
 			continue
 		}
-		if snap.Manifest.Backend.Transport == plugindomain.TransportBuiltin {
+		if snap.Manifest.Backend.Transport != plugindomain.TransportBuiltin && snap.State != plugindomain.StateRunning {
 			continue
 		}
-		if strings.EqualFold(snap.Manifest.Backend.CredentialProvider, name) || strings.EqualFold(snap.Manifest.ID, name) {
+		credProv := strings.ToLower(strings.TrimSpace(snap.Manifest.Backend.CredentialProvider))
+		if credProv == want || strings.EqualFold(snap.Manifest.ID, want) || strings.EqualFold(snap.Manifest.ID, "conduit."+want) {
 			return s.plugins.PMProvider(snap.Manifest.ID)
 		}
 	}
-	return nil, errors.New("no running external PMProvider plugin")
+	return nil, errors.New("no running PMProvider plugin for " + name)
 }
 
 func (s *Service) emit(kind string, payload any) {

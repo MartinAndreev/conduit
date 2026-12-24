@@ -81,6 +81,7 @@ export interface KanbanBoardCanvasProps {
   onToggleLane: (projectId: string) => void;
   onMoveCard: (card: KanbanBoardCardDTO, targetStatus: KanbanStatus) => void;
   onEditCard?: (card: KanbanBoardCardDTO) => void;
+  onViewStory?: (card: KanbanBoardCardDTO) => void;
   onOpenCardThread: (card: KanbanBoardCardDTO) => void;
   onQuickCreateCard?: (projectId: string | undefined, status: KanbanStatus) => void;
 }
@@ -98,6 +99,7 @@ export function KanbanBoardCanvas({
   onToggleLane,
   onMoveCard,
   onEditCard,
+  onViewStory,
   onOpenCardThread,
   onQuickCreateCard,
 }: KanbanBoardCanvasProps) {
@@ -223,10 +225,17 @@ export function KanbanBoardCanvas({
           </div>
         </div>
 
-        {/* Card Title */}
-        <div className="text-xs font-medium text-foreground leading-snug break-words">
+        {/* Card Title (click to open unified Story Viewer) */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onViewStory?.(card);
+          }}
+          className="block w-full text-left text-xs font-medium text-foreground leading-snug break-words hover:text-primary transition-colors cursor-pointer"
+        >
           {card.title}
-        </div>
+        </button>
 
         {/* Operational Overlays: TODO Progress, PR/CI, Handover */}
         {(todo || card.pr || (card.handover_count ?? 0) > 0) && (
