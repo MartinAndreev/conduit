@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -114,8 +115,8 @@ func (c remoteCommandController) issueToken(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var cmd issueRemoteTokenCommand
-	if r.ContentLength > 0 {
-		if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeAndValidateJSONBody(r, &cmd); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}

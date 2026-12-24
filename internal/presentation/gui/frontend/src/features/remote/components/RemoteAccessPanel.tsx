@@ -1,12 +1,16 @@
 import { useReducer } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Globe,
+  HelpCircle,
   KeyRound,
   Laptop,
   Loader2,
   LogOut,
+  QrCode,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -22,10 +26,12 @@ import type { DaemonTransport } from '@/shared/api/http';
 import { useRemoteStatus } from '../api/queries';
 import { useRemoteMutations } from '../api/commands';
 import type { IssuedRemoteTokenDTO, RemoteStatusDTO, RemoteTransportMode } from '../api/types';
+import { PairingQRCode } from './PairingQRCode';
 
 export interface RemoteAccessPanelProps {
   transport?: DaemonTransport | null;
   mockStatus?: RemoteStatusDTO;
+  initialIssuedToken?: IssuedRemoteTokenDTO | null;
   embeddedInSettings?: boolean;
 }
 
@@ -33,7 +39,9 @@ interface RemoteUIState {
   deviceLabel: string;
   portDraft: string;
   issued: IssuedRemoteTokenDTO | null;
-  copiedField: 'token' | 'url' | null;
+  copiedField: 'token' | 'url' | 'brew' | null;
+  showAccessQR: boolean;
+  setupGuideOverride: boolean | null;
   error: string | null;
 }
 
@@ -55,6 +63,7 @@ function remoteUIReducer(state: RemoteUIState, action: RemoteUIAction): RemoteUI
 export function RemoteAccessPanel({
   transport = null,
   mockStatus,
+  initialIssuedToken = null,
   embeddedInSettings = false,
 }: RemoteAccessPanelProps) {
   const isLive = Boolean(transport);
@@ -64,8 +73,10 @@ export function RemoteAccessPanel({
   const [ui, dispatch] = useReducer(remoteUIReducer, {
     deviceLabel: 'My Phone (PWA)',
     portDraft: '47821',
-    issued: null,
+    issued: initialIssuedToken,
     copiedField: null,
+    showAccessQR: false,
+    setupGuideOverride: null,
     error: null,
   });
 
@@ -135,7 +146,7 @@ export function RemoteAccessPanel({
     }
   };
 
-  const handleCopy = async (text: string, field: 'token' | 'url') => {
+  const handleCopy = async (text: string, field: 'token' | 'url' | 'brew') => {
     try {
       await navigator.clipboard.writeText(text);
       dispatch({ type: 'patch', patch: { copiedField: field } });
@@ -144,6 +155,12 @@ export function RemoteAccessPanel({
       // Clipboard unavailable in test/restricted contexts.
     }
   };
+
+  const setupGuideOpen = ui.setupGuideOverride ?? (!status.tailscale.available || !status.running);
+  const completedSteps =
+    (status.tailscale.available ? 1 : 0) +
+    (status.running ? 1 : 0) +
+    (status.active_sessions.length > 0 ? 1 : 0);
 
   return (
     <div
@@ -184,6 +201,147 @@ export function RemoteAccessPanel({
             <span>{ui.error || status.warning}</span>
           </div>
         )}
+
+        {/* Collapsible Setup Instructions */}
+        <div className="rounded-xl border border-border bg-card overflow-hidden">
+          <button
+            type="button"
+            onClick={() =>
+              dispatch({ type: 'patch', patch: { setupGuideOverride: !setupGuideOpen } })
+            }
+            aria-expanded={setupGuideOpen}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/40"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <HelpCircle className="h-4 w-4 shrink-0 text-sky-400" />
+              <span className="text-xs font-semibold text-foreground">
+                How to set up & connect your phone
+              </span>
+              <Badge
+                variant={completedSteps === 3 ? 'success' : 'secondary'}
+                className="text-[10px]"
+              >
+                {completedSteps}/3 ready
+              </Badge>
+            </div>
+            {setupGuideOpen ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            )}
+          </button>
+
+          {setupGuideOpen && (
+            <div className="border-t border-border/70 px-4 py-3.5 space-y-3 text-xs">
+              <ol className="space-y-2.5">
+                <li className="flex items-start gap-2.5">
+                  <span
+                    className={
+                      status.tailscale.available
+                        ? 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-[10.5px] font-semibold text-emerald-400'
+                        : 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground'
+                    }
+                  >
+                    {status.tailscale.available ? <Check className="h-3 w-3" /> : '1'}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="font-medium text-foreground">
+                      Install & sign in to Tailscale on this machine and your phone
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      Install the Tailscale app from{' '}
+                      <span className="font-mono text-foreground">tailscale.com/download</span> (macOS,
+                      Windows, Linux, iOS, Android) and sign in to the same tailnet on both devices.
+                      Once Tailscale is running, click the refresh button above.
+                    </p>
+                    {!status.tailscale.available && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <code className="rounded bg-background/80 border border-border/60 px-2 py-1 font-mono text-[10.5px] text-foreground">
+                          brew install --cask tailscale
+                        </code>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() =>
+                            void handleCopy('brew install --cask tailscale', 'brew')
+                          }
+                        >
+                          {ui.copiedField === 'brew' ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          <span>{ui.copiedField === 'brew' ? 'Copied' : 'Copy'}</span>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+
+                <li className="flex items-start gap-2.5">
+                  <span
+                    className={
+                      status.running
+                        ? 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-[10.5px] font-semibold text-emerald-400'
+                        : 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground'
+                    }
+                  >
+                    {status.running ? <Check className="h-3 w-3" /> : '2'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-foreground">
+                      Turn on Enable Tailscale Remote Listener below
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      Conduit detects your <span className="font-mono">100.x.x.x</span> Tailscale
+                      interface and binds strictly to it (never <span className="font-mono">0.0.0.0</span>{' '}
+                      or public Wi-Fi).
+                    </p>
+                  </div>
+                </li>
+
+                <li className="flex items-start gap-2.5">
+                  <span
+                    className={
+                      status.active_sessions.length > 0
+                        ? 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-[10.5px] font-semibold text-emerald-400'
+                        : 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground'
+                    }
+                  >
+                    {status.active_sessions.length > 0 ? <Check className="h-3 w-3" /> : '3'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-foreground">
+                      Generate a Pairing Token & scan the QR code on your phone
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      Make sure Tailscale is enabled on your phone, click{' '}
+                      <span className="text-foreground font-medium">Generate Pairing Token</span>, and
+                      scan the QR code with your camera to open and auto-pair Conduit in one step.
+                    </p>
+                  </div>
+                </li>
+
+                <li className="flex items-start gap-2.5">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-muted-foreground">
+                    4
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-foreground">
+                      Add to Home Screen (optional Mobile PWA)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      In iOS Safari or Android Chrome, tap{' '}
+                      <span className="text-foreground font-medium">Share → Add to Home Screen</span>{' '}
+                      to launch Conduit full-screen like a native app.
+                    </p>
+                  </div>
+                </li>
+              </ol>
+            </div>
+          )}
+        </div>
 
         {/* Status & Enable Card */}
         <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
@@ -260,19 +418,54 @@ export function RemoteAccessPanel({
           </div>
 
           {status.running && status.access_url && (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-emerald-500/5">
-              <div className="min-w-0">
-                <div className="text-[11px] font-medium text-emerald-400">Mobile PWA URL</div>
-                <div className="font-mono text-xs text-foreground truncate">{status.access_url}</div>
+            <div className="px-4 py-3 bg-emerald-500/5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium text-emerald-400">Mobile PWA URL</div>
+                  <div className="font-mono text-xs text-foreground truncate">{status.access_url}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      dispatch({ type: 'patch', patch: { showAccessQR: !ui.showAccessQR } })
+                    }
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>{ui.showAccessQR ? 'Hide QR' : 'Show QR'}</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleCopy(status.access_url!, 'url')}
+                  >
+                    {ui.copiedField === 'url' ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>Copy URL</span>
+                  </Button>
+                </div>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void handleCopy(status.access_url!, 'url')}
-              >
-                {ui.copiedField === 'url' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>Copy URL</span>
-              </Button>
+              {ui.showAccessQR && (
+                <div className="flex flex-col sm:flex-row items-center gap-4 rounded-lg border border-emerald-500/25 bg-background/60 p-3">
+                  <PairingQRCode
+                    value={status.access_url}
+                    size={140}
+                    label="Mobile PWA URL QR code"
+                  />
+                  <div className="space-y-1 text-[11.5px] text-muted-foreground">
+                    <div className="font-medium text-foreground">Open Conduit PWA on your phone</div>
+                    <p>
+                      Scan with your phone camera while connected to Tailscale, then add to Home Screen.
+                      Use <span className="text-foreground font-medium">Generate Pairing Token</span> below
+                      for a 1-scan auto-login QR code.
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -311,24 +504,49 @@ export function RemoteAccessPanel({
           </div>
 
           {ui.issued && (
-            <div className="rounded-lg border border-violet-500/35 bg-violet-500/10 p-3 space-y-2 text-xs">
-              <div className="font-medium text-violet-200">
-                One-time pairing token for {ui.issued.session.label} (shown once):
-              </div>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 truncate rounded bg-background/80 px-2 py-1 font-mono text-[11px]">
-                  {ui.issued.pairing_url || ui.issued.token}
-                </code>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    void handleCopy(ui.issued!.pairing_url || ui.issued!.token, 'token')
+            <div className="rounded-lg border border-violet-500/35 bg-violet-500/10 p-3.5 text-xs">
+              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+                <PairingQRCode
+                  value={ui.issued.pairing_url || ui.issued.token}
+                  size={152}
+                  label={`Pairing QR code for ${ui.issued.session.label}`}
+                  caption={
+                    ui.issued.pairing_url
+                      ? 'Scan with phone camera to pair'
+                      : 'Raw pairing token QR'
                   }
-                >
-                  {ui.copiedField === 'token' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>Copy</span>
-                </Button>
+                />
+                <div className="min-w-0 flex-1 w-full space-y-2.5">
+                  <div>
+                    <div className="font-medium text-violet-200">
+                      One-time pairing code for {ui.issued.session.label} (shown once)
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                      {ui.issued.pairing_url
+                        ? 'Scan the QR code on your phone (connected to Tailscale) to open Conduit PWA and auto-pair in one step. The token is stripped from the URL bar immediately.'
+                        : 'Enable the Tailscale listener above and generate a new token to get a 1-scan auto-pairing link QR. You can still paste this token manually on the login screen.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 truncate rounded bg-background/80 px-2 py-1.5 font-mono text-[11px]">
+                      {ui.issued.pairing_url || ui.issued.token}
+                    </code>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        void handleCopy(ui.issued!.pairing_url || ui.issued!.token, 'token')
+                      }
+                    >
+                      {ui.copiedField === 'token' ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>Copy</span>
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
           )}

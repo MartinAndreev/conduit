@@ -4,12 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
 	domain "github.com/MartinAndreev/conduit/internal/remote"
 )
+
+func findTailscaleBinary() string {
+	if bin, err := exec.LookPath("tailscale"); err == nil && bin != "" {
+		return bin
+	}
+	if runtime.GOOS == "darwin" {
+		const macAppCLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+		if st, err := os.Stat(macAppCLI); err == nil && !st.IsDir() {
+			return macAppCLI
+		}
+	}
+	return ""
+}
 
 // TailscaleProbe inspects the host for a live Tailscale interface and tailnet
 // identity (MagicDNS name, CGNAT IP, login user).
@@ -26,7 +41,7 @@ func (OSTailscaleProbe) Probe(ctx context.Context) domain.TailscaleInfo {
 	var info domain.TailscaleInfo
 
 	// 1. Try `tailscale status --json` for rich MagicDNS + user identity.
-	if bin, err := exec.LookPath("tailscale"); err == nil {
+	if bin := findTailscaleBinary(); bin != "" {
 		pCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		out, runErr := exec.CommandContext(pCtx, bin, "status", "--json").Output()
 		cancel()

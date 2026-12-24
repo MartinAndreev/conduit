@@ -75,6 +75,83 @@ describe('RemoteAccessPanel & RemotePairingGate (CON-22)', () => {
     expect(screen.getAllByText('http://macbook.tailnet.ts.net:47821').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('iPhone Safari')).toBeInTheDocument();
     expect(screen.getByText('Stage-2 Multi-Machine Ready')).toBeInTheDocument();
+
+    // Toggling Show QR renders the Mobile PWA URL QR SVG.
+    fireEvent.click(screen.getByRole('button', { name: /Show QR/i }));
+    const urlQR = screen.getByRole('img', { name: /Mobile PWA URL QR code/i });
+    expect(urlQR.tagName.toLowerCase()).toBe('svg');
+    expect(urlQR.querySelector('path')?.getAttribute('d')).toBeTruthy();
+
+    // Setup guide header shows 3/3 ready when Tailscale is up, listening, and paired.
+    expect(screen.getByText('How to set up & connect your phone')).toBeInTheDocument();
+    expect(screen.getByText('3/3 ready')).toBeInTheDocument();
+  });
+
+  it('auto-expands the setup instructions when Tailscale is not detected', () => {
+    renderWithProviders(
+      <RemoteAccessPanel
+        mockStatus={{
+          config: {
+            enabled: false,
+            transport: 'tailscale0',
+            port: 47821,
+            hostname: 'conduit',
+            require_device_token: true,
+          },
+          running: false,
+          tailscale: { available: false },
+          active_sessions: [],
+          machines: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByText('0/3 ready')).toBeInTheDocument();
+    expect(screen.getByText(/Install & sign in to Tailscale on this machine and your phone/i)).toBeInTheDocument();
+    expect(screen.getByText('brew install --cask tailscale')).toBeInTheDocument();
+  });
+
+  it('renders a scannable pairing QR code when a one-time pairing token is issued', () => {
+    renderWithProviders(
+      <RemoteAccessPanel
+        mockStatus={{
+          config: {
+            enabled: true,
+            transport: 'tailscale0',
+            port: 47821,
+            hostname: 'conduit',
+            require_device_token: true,
+          },
+          running: true,
+          listen_addr: '100.88.12.5:47821',
+          access_url: 'http://macbook.tailnet.ts.net:47821',
+          tailscale: {
+            available: true,
+            ipv4: '100.88.12.5',
+            dns_name: 'macbook.tailnet.ts.net',
+          },
+          active_sessions: [],
+          machines: [],
+        }}
+        initialIssuedToken={{
+          session: {
+            id: 'rsess_qr',
+            label: 'Martin iPhone',
+            token_preview: 'cnd_re••••9abc',
+            created_at: '2026-12-24T20:00:00Z',
+            last_seen_at: '2026-12-24T20:00:00Z',
+            revoked: false,
+          },
+          token: 'cnd_rem_secret123456',
+          pairing_url: 'http://macbook.tailnet.ts.net:47821/#pair=cnd_rem_secret123456',
+        }}
+      />,
+    );
+
+    const qr = screen.getByRole('img', { name: /Pairing QR code for Martin iPhone/i });
+    expect(qr.tagName.toLowerCase()).toBe('svg');
+    expect(qr.querySelector('path')?.getAttribute('d')).toBeTruthy();
+    expect(screen.getByText(/Scan with phone camera to pair/i)).toBeInTheDocument();
   });
 
   it('submits device token in RemotePairingGate and handles 401 vs 200 cleanly', async () => {
