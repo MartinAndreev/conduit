@@ -740,20 +740,53 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					out := make([]appresources.WorktreeInfo, 0, len(wts))
 					for _, wt := range wts {
 						missing := false
+						updatedAt := wt.Worktree.SyncedAt
 						if wt.Worktree.CanonicalPath != "" {
-							if _, serr := os.Stat(wt.Worktree.CanonicalPath); errors.Is(serr, os.ErrNotExist) {
+							if info, serr := os.Stat(wt.Worktree.CanonicalPath); errors.Is(serr, os.ErrNotExist) {
 								missing = true
+							} else if serr == nil && info.ModTime().After(updatedAt) {
+								updatedAt = info.ModTime()
 							}
 						}
 						out = append(out, appresources.WorktreeInfo{
-							ID:      wt.Worktree.ID,
-							Branch:  wt.Worktree.BranchName,
-							Path:    wt.Worktree.CanonicalPath,
-							Role:    string(wt.Worktree.Role),
-							Missing: missing,
+							ID:        wt.Worktree.ID,
+							ThreadID:  wt.Worktree.ThreadID,
+							Branch:    wt.Worktree.BranchName,
+							Path:      wt.Worktree.CanonicalPath,
+							Role:      string(wt.Worktree.Role),
+							Missing:   missing,
+							Dirty:     wt.Worktree.Dirty,
+							UpdatedAt: updatedAt,
 						})
 					}
 					return out
+				},
+				InspectWorktreeDirty: func(rctx context.Context, _, canonicalPath string) bool {
+					if canonicalPath == "" {
+						return false
+					}
+					obs, ierr := (worktreeinfra.GitAdapter{}).InspectWorktree(rctx, "", canonicalPath)
+					if ierr != nil {
+						return false
+					}
+					return obs.Dirty
+				},
+				DeleteWorktree: func(rctx context.Context, projectID, worktreeID string, deleteBranch, forceDirty bool) error {
+					if threadsSvc == nil {
+						return errors.New("threads service unavailable")
+					}
+					_, derr := threadsSvc.DeleteWorktree(rctx, appthreads.DeleteWorktreeRequest{
+						ProjectID:      projectID,
+						WorktreeID:     worktreeID,
+						DeleteBranch:   deleteBranch,
+						HumanConfirmed: forceDirty,
+					})
+					return derr
+				},
+				PruneProject: func(rctx context.Context, projectID string) {
+					if threadsSvc != nil {
+						_, _ = threadsSvc.ReconcileProjectWorktrees(rctx, projectID, "")
+					}
 				},
 				ListTerminals: func(rctx context.Context) []domainterminal.Session {
 					if terminalsSvc == nil {
@@ -761,11 +794,20 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					}
 					return terminalsSvc.ListTerminals(rctx, appterminal.ListFilter{})
 				},
+				CloseTerminal: func(rctx context.Context, terminalID domainterminal.ID) error {
+					if terminalsSvc == nil {
+						return nil
+					}
+					return terminalsSvc.CloseTerminal(rctx, terminalID)
+				},
 				ListSessions: func() []appexec.PooledSessionInfo {
 					return sessionPool.Snapshot()
 				},
 				EvictSession: func(conversationID, botID string) int {
 					return sessionPool.EvictSession(conversationID, botID)
+				},
+				EvictWorkspaceDir: func(dirPath string) int {
+					return sessionPool.EvictByWorkspaceDir(dirPath)
 				},
 				ListBrowserInstances: func() []appbrowser.InstanceSnapshot {
 					if browserSvc == nil {
@@ -779,6 +821,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					}
 					return pluginsSvc.List()
 				},
+				PublishLive: publishLive,
 			})
 			svc.SetResources(resourcesSvc)
 			// Start background loops ONLY after all services (including watchersSvc)

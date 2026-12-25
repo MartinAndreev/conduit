@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -18,17 +20,29 @@ import {
   X,
 } from 'lucide-react';
 import type { DaemonTransport } from '@/shared/api/http';
-import type { PTYResourceDTO, ResourceNodeDTO, ResourceSnapshotDTO } from '@/shared/api/types';
+import type {
+  CleanupCandidateDTO,
+  CleanupJobDTO,
+  PTYResourceDTO,
+  ResourceNodeDTO,
+  ResourceSnapshotDTO,
+  StartCleanupPayload,
+} from '@/shared/api/types';
 import { cn } from '@/shared/lib/utils';
 import {
+  cleanupCandidateKey,
+  formatAgeDays,
   formatBytes,
   useResourceMonitor,
   type ResourceMonitorTab,
 } from '../hooks/useResourceMonitor';
+import { BulkCleanupProgressModal } from './BulkCleanupProgressModal';
 
 export interface ResourceMonitorPopoverProps {
   transport?: DaemonTransport | null;
   mockSnapshot?: ResourceSnapshotDTO | null;
+  mockCandidates?: CleanupCandidateDTO[] | null;
+  mockActiveJob?: CleanupJobDTO | null;
   fallbackPTYCount?: number;
   initialOpen?: boolean;
   initialTab?: ResourceMonitorTab;
@@ -36,6 +50,7 @@ export interface ResourceMonitorPopoverProps {
   onOpenProjectWorktrees?: (projectId: string) => void;
   onClosePTYOverride?: (terminalId: string) => void;
   onEvictSessionOverride?: (conversationId: string, botId: string) => void;
+  onStartCleanupOverride?: (payload: StartCleanupPayload) => void;
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -70,6 +85,8 @@ function NodeKindIcon({ kind }: { kind: string }) {
 export function ResourceMonitorPopover({
   transport,
   mockSnapshot,
+  mockCandidates,
+  mockActiveJob,
   fallbackPTYCount = 0,
   initialOpen = false,
   initialTab = 'resources',
@@ -77,21 +94,29 @@ export function ResourceMonitorPopover({
   onOpenProjectWorktrees,
   onClosePTYOverride,
   onEvictSessionOverride,
+  onStartCleanupOverride,
 }: ResourceMonitorPopoverProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const {
     state,
     dispatch,
     snapshot,
+    candidates,
+    activeJob,
     isLoading,
     isFetching,
+    isLoadingCandidates,
+    isStartingCleanup,
     error,
     refresh,
     closePTY,
     evictSession,
+    startCleanup,
   } = useResourceMonitor({
     transport,
     mockSnapshot,
+    mockCandidates,
+    mockActiveJob,
     initialOpen,
     initialTab,
   });
@@ -233,8 +258,45 @@ export function ResourceMonitorPopover({
     );
   };
 
+  const selectedCandidates = candidates.filter(
+    (c) => state.selectedCleanupKeys[cleanupCandidateKey(c)],
+  );
+  const selectedHasDirty = selectedCandidates.some((c) => c.dirty);
+
+  const handleStartBulkCleanup = () => {
+    if (selectedCandidates.length === 0) return;
+    const payload: StartCleanupPayload = {
+      items: selectedCandidates.map((c) => ({
+        project_id: c.project_id,
+        worktree_id: c.worktree_id,
+      })),
+      delete_branches: state.deleteBranches,
+      force_dirty: state.forceDirty,
+    };
+    if (onStartCleanupOverride) {
+      onStartCleanupOverride(payload);
+      return;
+    }
+    startCleanup(payload);
+  };
+
   return (
-    <div ref={containerRef} className="relative flex items-center">
+    <div ref={containerRef} className="relative flex items-center gap-1.5">
+      {/* Background Bulk Cleanup Progress Pill (shown when running in background) */}
+      {activeJob && activeJob.status === 'running' && !state.progressModalOpen && (
+        <button
+          type="button"
+          onClick={() => dispatch({ type: 'reopen_progress_modal' })}
+          title="View background workspace cleanup progress"
+          className="inline-flex items-center gap-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:bg-sky-500/25 cursor-pointer transition-colors"
+        >
+          <Loader2 className="h-3 w-3 animate-spin" />
+          <span>
+            Cleaning {activeJob.completed}/{activeJob.total}
+          </span>
+        </button>
+      )}
+
       {/* Status Bar Trigger Pill */}
       <button
         type="button"
@@ -497,65 +559,253 @@ export function ResourceMonitorPopover({
                 )}
               </div>
             ) : (
-              /* Tab 3: Cleanup */
+              /* Tab 3: Cleanup — Bulk Worktree & Workspace Cleanup (CON-25) */
               <div className="space-y-3">
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-lg border border-border/70 bg-background/60 p-2.5 text-center">
-                    <div className="font-mono text-base font-semibold text-foreground">
-                      {snapshot.cleanup.total_worktrees}
+                  <div className="rounded-lg border border-border/70 bg-background/60 p-2 text-center">
+                    <div className="font-mono text-sm font-semibold text-foreground">
+                      {candidates.length || snapshot.cleanup.total_worktrees}
                     </div>
                     <div className="text-[10px] text-muted-foreground">Total worktrees</div>
                   </div>
-                  <div className="rounded-lg border border-border/70 bg-background/60 p-2.5 text-center">
-                    <div className="font-mono text-base font-semibold text-amber-300">
-                      {snapshot.cleanup.stale_worktrees}
+                  <div className="rounded-lg border border-border/70 bg-background/60 p-2 text-center">
+                    <div className="font-mono text-sm font-semibold text-amber-300">
+                      {candidates.length > 0
+                        ? candidates.filter((c) => c.recommended).length
+                        : snapshot.cleanup.stale_worktrees}
                     </div>
-                    <div className="text-[10px] text-muted-foreground">Stale / archived</div>
+                    <div className="text-[10px] text-muted-foreground">Recommended</div>
                   </div>
-                  <div className="rounded-lg border border-border/70 bg-background/60 p-2.5 text-center">
-                    <div className="font-mono text-base font-semibold text-muted-foreground">
+                  <div className="rounded-lg border border-border/70 bg-background/60 p-2 text-center">
+                    <div className="font-mono text-sm font-semibold text-muted-foreground">
                       {snapshot.cleanup.archived_threads}
                     </div>
                     <div className="text-[10px] text-muted-foreground">Archived threads</div>
                   </div>
                 </div>
 
-                {snapshot.cleanup.projects.length === 0 ? (
-                  <div className="py-6 text-center text-xs text-muted-foreground">
-                    No registered projects with worktrees yet.
+                {/* Multi-select candidate discovery list */}
+                {isLoadingCandidates && candidates.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Scanning worktrees across projects...</span>
+                  </div>
+                ) : candidates.length === 0 ? (
+                  <div className="space-y-2">
+                    <div className="py-4 text-center text-xs text-muted-foreground">
+                      No worktrees found to clean up right now.
+                    </div>
+                    {snapshot.cleanup.projects.length > 0 && (
+                      <div className="space-y-1.5">
+                        {snapshot.cleanup.projects.map((proj) => (
+                          <div
+                            key={proj.project_id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-2.5 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                                <HardDrive className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                                <span className="truncate">{proj.project_name}</span>
+                              </div>
+                              <div className="text-[10.5px] text-muted-foreground font-mono">
+                                {proj.total_worktrees} worktrees · {proj.stale_worktrees} stale ·{' '}
+                                {proj.archived_threads} archived
+                              </div>
+                            </div>
+                            {onOpenProjectWorktrees && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onOpenProjectWorktrees(proj.project_id);
+                                  dispatch({ type: 'set_open', open: false });
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[10.5px] text-foreground hover:bg-accent cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="h-3 w-3 text-amber-300" />
+                                <span>Manage</span>
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <div className="space-y-1.5">
-                    {snapshot.cleanup.projects.map((proj) => (
-                      <div
-                        key={proj.project_id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-2.5 py-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                            <HardDrive className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                            <span className="truncate">{proj.project_name}</span>
-                          </div>
-                          <div className="text-[10.5px] text-muted-foreground font-mono">
-                            {proj.total_worktrees} worktrees · {proj.stale_worktrees} stale ·{' '}
-                            {proj.archived_threads} archived
-                          </div>
-                        </div>
-                        {onOpenProjectWorktrees && (
+                  <div className="space-y-2">
+                    {/* Quick select controls */}
+                    <div className="flex items-center justify-between text-[10.5px]">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            dispatch({
+                              type: 'set_cleanup_selection',
+                              keys: candidates
+                                .filter((c) => c.recommended)
+                                .map((c) => cleanupCandidateKey(c)),
+                            })
+                          }
+                          className="rounded border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                        >
+                          Select recommended
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            dispatch({
+                              type: 'set_cleanup_selection',
+                              keys: candidates.map((c) => cleanupCandidateKey(c)),
+                            })
+                          }
+                          className="rounded border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                        >
+                          Select all
+                        </button>
+                        {selectedCandidates.length > 0 && (
                           <button
                             type="button"
-                            onClick={() => {
-                              onOpenProjectWorktrees(proj.project_id);
-                              dispatch({ type: 'set_open', open: false });
-                            }}
-                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[10.5px] text-foreground hover:bg-accent cursor-pointer shrink-0"
+                            onClick={() =>
+                              dispatch({ type: 'set_cleanup_selection', keys: [] })
+                            }
+                            className="rounded px-1.5 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                           >
-                            <Trash2 className="h-3 w-3 text-amber-300" />
-                            <span>Manage</span>
+                            Clear
                           </button>
                         )}
                       </div>
-                    ))}
+                      <span className="font-mono text-muted-foreground">
+                        {selectedCandidates.length} selected
+                      </span>
+                    </div>
+
+                    {/* Candidate rows */}
+                    <div className="space-y-1.5 max-h-[220px] overflow-y-auto pr-0.5">
+                      {candidates.map((cand) => {
+                        const key = cleanupCandidateKey(cand);
+                        const checked = Boolean(state.selectedCleanupKeys[key]);
+                        return (
+                          <label
+                            key={key}
+                            className={cn(
+                              'flex items-start gap-2 rounded-lg border p-2 transition-colors cursor-pointer',
+                              checked
+                                ? 'border-primary/60 bg-primary/8'
+                                : 'border-border/70 bg-background/60 hover:bg-accent/40',
+                            )}
+                          >
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={checked}
+                              aria-label={`Select ${cand.branch_name || cand.worktree_id}`}
+                              onClick={() => dispatch({ type: 'toggle_cleanup_key', key })}
+                              className={cn(
+                                'mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer',
+                                checked
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-border bg-background',
+                              )}
+                            >
+                              {checked && <Check className="h-3 w-3" />}
+                            </button>
+
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate font-mono text-[11.5px] font-medium text-foreground">
+                                    {cand.branch_name || cand.worktree_id}
+                                  </span>
+                                  <span className="rounded bg-secondary px-1 py-px text-[9.5px] text-muted-foreground shrink-0">
+                                    {cand.project_name}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                                  {formatAgeDays(cand.age_days)}
+                                  {cand.size_bytes > 0
+                                    ? ` · ${cand.size_approximate ? '~' : ''}${formatBytes(cand.size_bytes)}`
+                                    : ''}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                <span
+                                  className={cn(
+                                    'rounded px-1.5 py-px',
+                                    cand.recommended
+                                      ? 'bg-amber-500/15 text-amber-300'
+                                      : 'bg-secondary text-muted-foreground',
+                                  )}
+                                >
+                                  {cand.reason}
+                                </span>
+                                {cand.dirty && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/15 px-1.5 py-px text-rose-300">
+                                    <AlertTriangle className="h-2.5 w-2.5" />
+                                    <span>Uncommitted changes</span>
+                                  </span>
+                                )}
+                                {cand.active_pty_count > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-px text-emerald-300">
+                                    <Terminal className="h-2.5 w-2.5" />
+                                    <span>{cand.active_pty_count} PTY</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {/* Options + Bulk Delete Button */}
+                    <div className="rounded-lg border border-border/70 bg-background/60 p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-muted-foreground hover:text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={state.deleteBranches}
+                            onChange={(e) =>
+                              dispatch({ type: 'set_delete_branches', value: e.target.checked })
+                            }
+                            className="accent-violet-500"
+                          />
+                          <span>Delete local branches</span>
+                        </label>
+                        <label
+                          className={cn(
+                            'inline-flex items-center gap-1.5 cursor-pointer',
+                            selectedHasDirty ? 'text-amber-300 font-medium' : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={state.forceDirty}
+                            onChange={(e) =>
+                              dispatch({ type: 'set_force_dirty', value: e.target.checked })
+                            }
+                            className="accent-amber-500"
+                          />
+                          <span>Force dirty worktrees</span>
+                        </label>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={selectedCandidates.length === 0 || isStartingCleanup}
+                        onClick={handleStartBulkCleanup}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-500/90 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      >
+                        {isStartingCleanup ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          Delete {selectedCandidates.length} workspace
+                          {selectedCandidates.length === 1 ? '' : 's'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -563,6 +813,14 @@ export function ResourceMonitorPopover({
           </div>
         </div>
       )}
+
+      {/* Bulk Cleanup Progress Modal (with Run in background) */}
+      <BulkCleanupProgressModal
+        open={state.progressModalOpen}
+        job={activeJob}
+        onRunInBackground={() => dispatch({ type: 'run_cleanup_in_background' })}
+        onClose={(clearJob) => dispatch({ type: 'close_progress_modal', clearJob })}
+      />
     </div>
   );
 }

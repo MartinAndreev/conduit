@@ -124,5 +124,43 @@ export const ActivePTYs: Story = {
 };
 
 export const CleanupOverview: Story = {
-  args: { initialTab: 'cleanup' },
+  args: {
+    initialTab: 'cleanup',
+    mockCandidates: [
+      {
+        project_id: 'proj_conduit',
+        project_name: 'conduit-go',
+        worktree_id: 'wt_1',
+        branch_name: 'feat/con-18-old-coder',
+        canonical_path: '/Users/dev/.conduit/worktrees/conduit-go/con-18-old-coder',
+        role: 'child',
+        dirty: false,
+        missing: false,
+        size_bytes: 142 * 1024 * 1024,
+        updated_at: '2026-11-21T00:00:00Z',
+        age_days: 35,
+        recommended: true,
+        reason: 'Archived thread',
+        active_pty_count: 1,
+        thread_archived: true,
+      },
+      {
+        project_id: 'proj_conduit',
+        project_name: 'conduit-go',
+        worktree_id: 'wt_2',
+        branch_name: 'feat/wip-dirty',
+        canonical_path: '/Users/dev/.conduit/worktrees/conduit-go/wip-dirty',
+        role: 'integration',
+        dirty: true,
+        missing: false,
+        size_bytes: 68 * 1024 * 1024,
+        updated_at: '2026-12-24T00:00:00Z',
+        age_days: 2,
+        recommended: false,
+        reason: 'Active (2d ago)',
+        active_pty_count: 0,
+        thread_archived: false,
+      },
+    ],
+  },
 };

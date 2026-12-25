@@ -176,6 +176,20 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (
+        env.kind === 'worktree.cleanup_progress' ||
+        env.kind === 'worktree.cleanup_completed'
+      ) {
+        const job = env.payload as { id?: string } | null;
+        if (job?.id) {
+          queryClient.setQueryData(daemonKeys.cleanupJob(job.id), job);
+        }
+        if (env.kind === 'worktree.cleanup_completed') {
+          void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
+          void queryClient.invalidateQueries({ queryKey: daemonKeys.cleanupCandidates() });
+          void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'worktrees'] });
+          void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
+        }
+      } else if (
         env.kind.startsWith('projects.') ||
         env.kind.startsWith('thread.') ||
         env.kind.startsWith('worktree.') ||

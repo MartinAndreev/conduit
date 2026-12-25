@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
@@ -35,12 +36,14 @@ type ThreadInfo struct {
 
 // WorktreeInfo is the minimal worktree projection needed for Cleanup summary.
 type WorktreeInfo struct {
-	ID      string
-	Branch  string
-	Path    string
-	Role    string
-	Missing bool
-	Dirty   bool
+	ID        string
+	ThreadID  string
+	Branch    string
+	Path      string
+	Role      string
+	Missing   bool
+	Dirty     bool
+	UpdatedAt time.Time
 }
 
 // Config injects read-only ports into the resources service.
@@ -50,11 +53,17 @@ type Config struct {
 	ListProjects         func(ctx context.Context) []ProjectInfo
 	ListThreads          func(ctx context.Context, projectID string) []ThreadInfo
 	ListWorktrees        func(ctx context.Context, projectID, threadID string) []WorktreeInfo
+	InspectWorktreeDirty func(ctx context.Context, projectID, canonicalPath string) bool
+	DeleteWorktree       func(ctx context.Context, projectID, worktreeID string, deleteBranch, forceDirty bool) error
+	PruneProject         func(ctx context.Context, projectID string)
 	ListTerminals        func(ctx context.Context) []domainterminal.Session
+	CloseTerminal        func(ctx context.Context, terminalID domainterminal.ID) error
 	ListSessions         func() []appexec.PooledSessionInfo
 	EvictSession         func(conversationID, botID string) int
+	EvictWorkspaceDir    func(dirPath string) int
 	ListBrowserInstances func() []appbrowser.InstanceSnapshot
 	ListPlugins          func() []domainplugins.RuntimeSnapshot
+	PublishLive          func(kind string, payload any)
 	Now                  func() time.Time
 }
 
@@ -140,9 +149,14 @@ type ResourceSnapshot struct {
 	Cleanup          CleanupSummaryDTO   `json:"cleanup"`
 }
 
-// Service collects on-demand resource snapshots across Conduit subsystems.
+// Service collects on-demand resource snapshots across Conduit subsystems
+// and runs background bulk worktree cleanup jobs (CON-24 / CON-25).
 type Service struct {
 	cfg Config
+
+	cleanupMu   sync.Mutex
+	cleanupJobs map[string]*CleanupJobDTO
+	jobOrder    []string
 }
 
 // NewService constructs a Resource Monitor application service.
@@ -156,7 +170,10 @@ func NewService(cfg Config) *Service {
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Service{cfg: cfg}
+	return &Service{
+		cfg:         cfg,
+		cleanupJobs: make(map[string]*CleanupJobDTO),
+	}
 }
 
 // EvictSession stops and evicts any pooled agent session matching conversationID/botID.

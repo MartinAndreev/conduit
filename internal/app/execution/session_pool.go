@@ -497,6 +497,35 @@ func (p *SessionPool) EvictSession(conversationID, botID string) int {
 	return len(toClose)
 }
 
+// EvictByWorkspaceDir closes any pooled warm session whose WorkspaceDir is
+// equal to or nested inside dirPath (used before removing a worktree on disk).
+func (p *SessionPool) EvictByWorkspaceDir(dirPath string) int {
+	if p == nil {
+		return 0
+	}
+	target := strings.TrimRight(strings.TrimSpace(dirPath), "/\\")
+	if target == "" {
+		return 0
+	}
+	var toClose []func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for k, e := range p.entries {
+			ws := strings.TrimRight(strings.TrimSpace(k.WorkspaceDir), "/\\")
+			if ws == target || strings.HasPrefix(ws, target+"/") || strings.HasPrefix(ws, target+"\\") {
+				delete(p.entries, k)
+				if e.CloseFunc != nil {
+					toClose = append(toClose, e.CloseFunc)
+				}
+			}
+		}
+		return nil
+	})
+	for _, fn := range toClose {
+		fn()
+	}
+	return len(toClose)
+}
+
 // Size returns the current number of pooled warm sessions.
 func (p *SessionPool) Size() int {
 	if p == nil {

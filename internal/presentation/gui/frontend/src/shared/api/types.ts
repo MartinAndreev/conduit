@@ -1516,3 +1516,60 @@ export interface ResourceSnapshotDTO {
   ptys: PTYResourceDTO[];
   cleanup: CleanupSummaryDTO;
 }
+
+export interface CleanupCandidateDTO {
+  project_id: string;
+  project_name: string;
+  thread_id?: string;
+  thread_title?: string;
+  thread_archived: boolean;
+  worktree_id: string;
+  branch_name: string;
+  canonical_path: string;
+  role: string;
+  dirty: boolean;
+  missing: boolean;
+  size_bytes: number;
+  size_approximate?: boolean;
+  updated_at: string;
+  age_days: number;
+  recommended: boolean;
+  reason: string;
+  active_pty_count: number;
+}
+
+export interface CleanupTargetDTO {
+  project_id: string;
+  worktree_id: string;
+}
+
+export interface StartCleanupPayload {
+  items: CleanupTargetDTO[];
+  delete_branches: boolean;
+  force_dirty: boolean;
+}
+
+export interface CleanupJobItemDTO {
+  project_id: string;
+  project_name?: string;
+  worktree_id: string;
+  branch_name?: string;
+  canonical_path?: string;
+  role?: string;
+  status: 'pending' | 'deleting' | 'deleted' | 'failed';
+  error?: string;
+}
+
+export interface CleanupJobDTO {
+  id: string;
+  status: 'running' | 'completed' | 'completed_with_errors';
+  total: number;
+  completed: number;
+  deleted: number;
+  failed: number;
+  delete_branches: boolean;
+  force_dirty: boolean;
+  started_at: string;
+  finished_at?: string;
+  items: CleanupJobItemDTO[];
+}

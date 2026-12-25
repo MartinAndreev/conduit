@@ -87,3 +87,69 @@ func TestSystemResourcesHTTPGetAndEvict(t *testing.T) {
 		t.Fatalf("expected 1 evicted call, got %d", evictedCalls)
 	}
 }
+
+func TestWorktreeCleanupHTTPFlow(t *testing.T) {
+	resSvc := appresources.NewService(appresources.Config{
+		ListProjects: func(_ context.Context) []appresources.ProjectInfo {
+			return []appresources.ProjectInfo{{ID: "proj_1", Name: "Conduit", Path: "/repo"}}
+		},
+		ListWorktrees: func(_ context.Context, _, _ string) []appresources.WorktreeInfo {
+			return []appresources.WorktreeInfo{
+				{ID: "wt_1", Branch: "feat/old", Path: "/tmp/nonexistent-wt", Role: "child", Missing: true},
+			}
+		},
+		DeleteWorktree: func(_ context.Context, _, _ string, _, _ bool) error {
+			return nil
+		},
+	})
+
+	homeDir := shortHomeDir(t, "conduit-clean-")
+	paths, err := lock.ResolvePaths(context.Background(), func() (string, error) { return homeDir, nil })
+	if err != nil {
+		t.Fatalf("ResolvePaths: %v", err)
+	}
+	svc, err := appdaemon.New(appdaemon.Config{
+		Locker:    realLocker{paths: paths},
+		Resources: resSvc,
+	})
+	if err != nil {
+		t.Fatalf("daemon.New: %v", err)
+	}
+	srv := httpapi.NewServer(svc, httpapi.Options{})
+	token := svc.RuntimeInfo().AuthToken
+
+	// 1. List candidates
+	reqCand := httptest.NewRequest(http.MethodGet, "/api/v1/worktrees/cleanup/candidates", nil)
+	reqCand.Header.Set("Authorization", "Bearer "+token)
+	recCand := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recCand, reqCand)
+	if recCand.Code != http.StatusOK {
+		t.Fatalf("expected 200 on candidates, got %d: %s", recCand.Code, recCand.Body.String())
+	}
+
+	// 2. Start bulk cleanup
+	reqStart := httptest.NewRequest(http.MethodPost, "/api/v1/worktrees/cleanup", bytes.NewBufferString(`{"items":[{"project_id":"proj_1","worktree_id":"wt_1"}],"delete_branches":true}`))
+	reqStart.Header.Set("Authorization", "Bearer "+token)
+	reqStart.Header.Set("Content-Type", "application/json")
+	recStart := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recStart, reqStart)
+	if recStart.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted on cleanup start, got %d: %s", recStart.Code, recStart.Body.String())
+	}
+	var job appresources.CleanupJobDTO
+	if err := json.Unmarshal(recStart.Body.Bytes(), &job); err != nil {
+		t.Fatalf("decode cleanup job: %v", err)
+	}
+	if job.ID == "" || job.Total != 1 {
+		t.Fatalf("unexpected job payload: %+v", job)
+	}
+
+	// 3. Get job by ID
+	reqGet := httptest.NewRequest(http.MethodGet, "/api/v1/worktrees/cleanup/"+job.ID, nil)
+	reqGet.Header.Set("Authorization", "Bearer "+token)
+	recGet := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recGet, reqGet)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("expected 200 on get job, got %d: %s", recGet.Code, recGet.Body.String())
+	}
+}
