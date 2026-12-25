@@ -140,9 +140,9 @@ const INITIAL_STATE: ModalState = {
 };
 
 const PM_PROVIDERS: ReadonlyArray<{ id: string; label: string; teamPlaceholder: string; projPlaceholder: string }> = [
-  { id: 'linear', label: 'Linear', teamPlaceholder: 'Team key (e.g. CON)', projPlaceholder: 'Project name (optional)' },
-  { id: 'jira', label: 'Jira', teamPlaceholder: 'Project key (e.g. KOM)', projPlaceholder: 'Board / Project (optional)' },
-  { id: 'clickup', label: 'ClickUp', teamPlaceholder: 'Team / Space', projPlaceholder: 'List / Folder (optional)' },
+  { id: 'linear', label: 'Linear', teamPlaceholder: 'Team keys (e.g. CON, OPS)', projPlaceholder: 'Project names (optional, CSV)' },
+  { id: 'jira', label: 'Jira', teamPlaceholder: 'Project keys (e.g. DEVEURO, KOM)', projPlaceholder: 'Boards / Projects (optional, CSV)' },
+  { id: 'clickup', label: 'ClickUp', teamPlaceholder: 'Teams / Spaces (comma-separated)', projPlaceholder: 'Lists / Folders (optional, CSV)' },
 ];
 
 export function ProjectSettingsModal({

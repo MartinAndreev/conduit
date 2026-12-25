@@ -13,7 +13,7 @@ func TestMatchProjectForExternalStory(t *testing.T) {
 		"proj-fakturirane": {
 			ProjectID: "proj-fakturirane",
 			PMMappings: []PMMapping{
-				{Provider: "jira", Team: "KOM"},
+				{Provider: "jira", Team: "DEVEURO, KOM"},
 			},
 		},
 	}
@@ -23,6 +23,9 @@ func TestMatchProjectForExternalStory(t *testing.T) {
 	}
 	if pid, ok := MatchProjectForExternalStory(all, "jira", "KOM", "", "KOM-89"); !ok || pid != "proj-fakturirane" {
 		t.Fatalf("expected proj-fakturirane for Jira KOM-89, got pid=%q ok=%v", pid, ok)
+	}
+	if pid, ok := MatchProjectForExternalStory(all, "jira", "DEVEURO", "", "DEVEURO-12"); !ok || pid != "proj-fakturirane" {
+		t.Fatalf("expected proj-fakturirane for comma-separated Jira DEVEURO-12, got pid=%q ok=%v", pid, ok)
 	}
 	if pid, ok := MatchProjectForExternalStory(all, "linear", "OTHER", "Other Project", "OTH-1"); ok || pid != "" {
 		t.Fatalf("expected unmapped story to return empty, got pid=%q ok=%v", pid, ok)

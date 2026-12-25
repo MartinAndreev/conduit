@@ -92,27 +92,37 @@ func MatchProjectForExternalStory(
 			if !strings.EqualFold(strings.TrimSpace(m.Provider), prov) {
 				continue
 			}
-			mTeam := strings.TrimSpace(m.Team)
-			mProj := strings.TrimSpace(m.ProjectKey)
-			if mTeam == "" && mProj == "" {
+			mTeams := splitCSVTerms(m.Team)
+			mProjs := splitCSVTerms(m.ProjectKey)
+			if len(mTeams) == 0 && len(mProjs) == 0 {
 				continue
 			}
 
-			teamOK := mTeam == "" ||
-				(team != "" && strings.EqualFold(team, mTeam)) ||
-				(keyPrefix != "" && strings.EqualFold(keyPrefix, mTeam))
+			teamOK := len(mTeams) == 0
+			for _, mt := range mTeams {
+				if (team != "" && strings.EqualFold(team, mt)) ||
+					(keyPrefix != "" && strings.EqualFold(keyPrefix, mt)) {
+					teamOK = true
+					break
+				}
+			}
 
-			projOK := mProj == "" ||
-				(proj != "" && (strings.EqualFold(proj, mProj) || strings.Contains(strings.ToLower(proj), strings.ToLower(mProj)))) ||
-				(team != "" && strings.EqualFold(team, mProj)) ||
-				(keyPrefix != "" && strings.EqualFold(keyPrefix, mProj))
+			projOK := len(mProjs) == 0
+			for _, mp := range mProjs {
+				if (proj != "" && (strings.EqualFold(proj, mp) || strings.Contains(strings.ToLower(proj), strings.ToLower(mp)))) ||
+					(team != "" && strings.EqualFold(team, mp)) ||
+					(keyPrefix != "" && strings.EqualFold(keyPrefix, mp)) {
+					projOK = true
+					break
+				}
+			}
 
 			if !teamOK || !projOK {
 				continue
 			}
 
 			score := 1
-			if mTeam != "" && mProj != "" {
+			if len(mTeams) > 0 && len(mProjs) > 0 {
 				score = 2
 			}
 			if score > bestScore {
@@ -125,6 +135,17 @@ func MatchProjectForExternalStory(
 		return "", false
 	}
 	return bestPID, true
+}
+
+func splitCSVTerms(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func extractKeyPrefix(storyKey string) string {
