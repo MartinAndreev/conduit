@@ -184,4 +184,27 @@ func TestDaemonConversationModelSwitchHTTPAPI(t *testing.T) {
 	if grpResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for group chat model override, got %d", grpResp.StatusCode)
 	}
+
+	// GET /context returns context window telemetry for direct chat.
+	ctxResp := doReq(http.MethodGet, "/api/v1/conversations/"+homeConv.ID+"/context", nil)
+	defer ctxResp.Body.Close()
+	if ctxResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET context status = %d", ctxResp.StatusCode)
+	}
+	var ctxView domainchat.ConversationContextView
+	if err := json.NewDecoder(ctxResp.Body).Decode(&ctxView); err != nil {
+		t.Fatal(err)
+	}
+	if ctxView.ConversationID != homeConv.ID || !ctxView.AutoCompactEnabled || len(ctxView.Bots) != 1 {
+		t.Fatalf("unexpected GET context view: %+v", ctxView)
+	}
+
+	// POST /compact with targeted bot_id on group chat succeeds cleanly.
+	cmpResp := doReq(http.MethodPost, "/api/v1/conversations/"+groupConv.ID+"/compact", map[string]any{
+		"bot_id": "coder",
+	})
+	defer cmpResp.Body.Close()
+	if cmpResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST targeted compact status = %d", cmpResp.StatusCode)
+	}
 }

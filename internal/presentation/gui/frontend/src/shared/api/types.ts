@@ -329,6 +329,36 @@ export interface ConversationModelViewDTO {
   handoff_applied?: boolean;
 }
 
+export interface BotContextWindowDTO {
+  bot_id: string;
+  bot_name: string;
+  handle: string;
+  avatar?: string;
+  avatar_image?: string;
+  model: ModelSelectionDTO;
+  used_tokens: number;
+  context_limit_tokens: number;
+  usage_percent: number;
+  source: 'provider_usage' | 'estimated' | string;
+  warm_session_active: boolean;
+  auto_compact_threshold: number;
+  last_compacted_at?: string;
+  updated_at?: string;
+}
+
+export interface ConversationContextViewDTO {
+  conversation_id: string;
+  mode: 'group' | 'thread_dm' | 'global_home';
+  max_usage_percent: number;
+  total_messages: number;
+  uncompacted_messages: number;
+  compacted_through_seq: number;
+  last_compacted_at?: string;
+  auto_compact_enabled: boolean;
+  auto_compact_threshold: number;
+  bots: BotContextWindowDTO[];
+}
+
 export interface CollapsibleEntryDTO {
   kind: string;
   label: string;

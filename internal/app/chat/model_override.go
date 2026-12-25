@@ -313,6 +313,7 @@ func (s *Service) SetConversationModel(ctx context.Context, req SetConversationM
 	if !matchesDefault {
 		view.UpdatedAt = &now
 	}
+	s.resetConversationContextUsage(conv.ID, -1, false)
 	s.emit(EventChatModelSwitched, view)
 	return view, nil
 }
@@ -398,6 +399,7 @@ func (s *Service) ResetConversationModel(ctx context.Context, conversationID str
 		Overridden:     false,
 		HandoffApplied: hasPriorContext,
 	}
+	s.resetConversationContextUsage(conv.ID, -1, false)
 	s.emit(EventChatModelSwitched, view)
 	return view, nil
 }

@@ -72,5 +72,14 @@ export function createChatCommands(transport: DaemonTransport) {
         'DELETE',
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/model`,
       ),
+    compactConversation: (
+      conversationId: string,
+      payload?: { bot_id?: string; keep_recent?: number; announce?: boolean },
+    ) =>
+      transport.request<unknown>(
+        'POST',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/compact`,
+        payload ?? {},
+      ),
   };
 }

@@ -315,6 +315,59 @@ func (p *SessionPool) EvictConversation(conversationID string) int {
 	return len(toClose)
 }
 
+// EvictConversationBot removes and closes warm sessions belonging strictly to
+// (conversationID, botID) without disrupting sibling bots in the same group chat.
+func (p *SessionPool) EvictConversationBot(conversationID, botID string) int {
+	if p == nil {
+		return 0
+	}
+	cid := strings.TrimSpace(conversationID)
+	bid := strings.TrimSpace(botID)
+	if cid == "" || bid == "" {
+		return 0
+	}
+	var toClose []func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for k, e := range p.entries {
+			if k.ConversationID == cid && k.BotID == bid {
+				delete(p.entries, k)
+				if e.CloseFunc != nil {
+					toClose = append(toClose, e.CloseFunc)
+				}
+			}
+		}
+		return nil
+	})
+	for _, fn := range toClose {
+		fn()
+	}
+	return len(toClose)
+}
+
+// HasConversationBot reports whether at least one warm session exists in the
+// pool for (conversationID, botID).
+func (p *SessionPool) HasConversationBot(conversationID, botID string) bool {
+	if p == nil {
+		return false
+	}
+	cid := strings.TrimSpace(conversationID)
+	bid := strings.TrimSpace(botID)
+	if cid == "" || bid == "" {
+		return false
+	}
+	found := false
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for k := range p.entries {
+			if k.ConversationID == cid && k.BotID == bid {
+				found = true
+				return nil
+			}
+		}
+		return nil
+	})
+	return found
+}
+
 // EvictThread removes and closes all warm sessions belonging to (projectID, threadID).
 func (p *SessionPool) EvictThread(projectID, threadID string) int {
 	if p == nil {

@@ -65,6 +65,7 @@ import {
   CenterTab,
   ChangesSummaryDTO,
   ChatMessageDTO,
+  ConversationContextViewDTO,
   ConversationModelViewDTO,
   CrossLinkDTO,
   EffectiveBotProfile,
@@ -131,6 +132,11 @@ export interface WorkbenchShellProps {
   onResetConversationModel?: () => void | Promise<unknown>;
   onSelectBotHomeModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
   onResetBotHomeModel?: () => void | Promise<unknown>;
+  conversationContext?: ConversationContextViewDTO | null;
+  botHomeContext?: ConversationContextViewDTO | null;
+  compactingTarget?: string | null;
+  onCompactConversation?: (botId?: string) => void | Promise<unknown>;
+  onCompactBotHome?: (botId?: string) => void | Promise<unknown>;
   activeSelection:
     | { kind: 'thread'; projectId: string; threadId: string; worktreeId?: string }
     | { kind: 'bot'; botId: string }
@@ -784,6 +790,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onSelectConversationModel={props.onSelectBotHomeModel}
                       onResetConversationModel={props.onResetBotHomeModel}
                       onRefreshHarnesses={props.onRefreshHarnesses}
+                      conversationContext={props.botHomeContext}
+                      compactingTarget={props.compactingTarget}
+                      onCompactConversation={props.onCompactBotHome}
                       onSendMessage={(content) => props.onSendBotHomeMessage?.(content)}
                       onStopGeneration={props.onStopBotHomeGeneration}
                       stopping={props.stoppingGeneration}
@@ -835,6 +844,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onSelectConversationModel={props.onSelectConversationModel}
                       onResetConversationModel={props.onResetConversationModel}
                       onRefreshHarnesses={props.onRefreshHarnesses}
+                      conversationContext={props.conversationContext}
+                      compactingTarget={props.compactingTarget}
+                      onCompactConversation={props.onCompactConversation}
                       onPauseThread={props.onPauseThread}
                       onResumeThread={props.onResumeThread}
                       onApproveCard={props.onApproveCard}
@@ -887,6 +899,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectConversationModel={props.onSelectConversationModel}
                         onResetConversationModel={props.onResetConversationModel}
                         onRefreshHarnesses={props.onRefreshHarnesses}
+                        conversationContext={props.conversationContext}
+                        compactingTarget={props.compactingTarget}
+                        onCompactConversation={props.onCompactConversation}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
@@ -1007,6 +1022,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectConversationModel={props.onSelectConversationModel}
                         onResetConversationModel={props.onResetConversationModel}
                         onRefreshHarnesses={props.onRefreshHarnesses}
+                        conversationContext={props.conversationContext}
+                        compactingTarget={props.compactingTarget}
+                        onCompactConversation={props.onCompactConversation}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}

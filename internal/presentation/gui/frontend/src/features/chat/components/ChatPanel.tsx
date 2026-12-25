@@ -2,12 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   ChevronRight,
   Globe,
   Loader2,
   Lock,
+  Minimize2,
   Pause,
   PenLine,
   Play,
@@ -39,6 +41,7 @@ import {
   type ApprovalCardDTO,
   type BotGroupDTO,
   type ChatMessageDTO,
+  type ConversationContextViewDTO,
   type ConversationModelViewDTO,
   type EffectiveBotProfile,
   type HarnessCatalogItemDTO,
@@ -121,6 +124,9 @@ export interface ChatPanelProps {
   onSelectConversationModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
   onResetConversationModel?: () => void | Promise<unknown>;
   onRefreshHarnesses?: () => void | Promise<unknown>;
+  conversationContext?: ConversationContextViewDTO | null;
+  compactingTarget?: string | null;
+  onCompactConversation?: (botId?: string) => void | Promise<unknown>;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
@@ -179,6 +185,9 @@ export function ChatPanel({
   onSelectConversationModel,
   onResetConversationModel,
   onRefreshHarnesses,
+  conversationContext = null,
+  compactingTarget = null,
+  onCompactConversation,
   onPauseThread,
   onResumeThread,
   onApproveCard,
@@ -681,6 +690,29 @@ export function ChatPanel({
                   {row.kind === 'message' ? (
                     (() => {
                       const msg = row.msg;
+                      if (msg.author_kind === 'system') {
+                        const lower = msg.content.toLowerCase();
+                        const isCompactNotice = lower.includes('compact');
+                        const isSwitchNotice =
+                          lower.includes('switched to') || lower.includes('reset to bot default');
+                        return (
+                          <div className="flex items-center justify-center py-0.5">
+                            <div className="inline-flex max-w-2xl items-center gap-1.5 rounded-full border border-border/70 bg-panel/80 px-3 py-1 text-[11px] text-muted-foreground shadow-sm">
+                              {isCompactNotice ? (
+                                <Minimize2 className="h-3 w-3 shrink-0 text-sky-400" />
+                              ) : isSwitchNotice ? (
+                                <ArrowLeftRight className="h-3 w-3 shrink-0 text-violet-400" />
+                              ) : (
+                                <Sparkles className="h-3 w-3 shrink-0 text-amber-400" />
+                              )}
+                              <span className="text-foreground/85">{msg.content}</span>
+                              <span className="shrink-0 text-[10px] text-muted-foreground/70">
+                                {formatRelativeTime(msg.created_at)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
                       const isHuman = msg.author_kind === 'human';
                       const bot = !isHuman ? botById[msg.author_id] : undefined;
                       const displayName = isHuman ? 'You' : bot?.name ?? `@${msg.author_id}`;
@@ -914,6 +946,15 @@ export function ChatPanel({
         onRemoveAttachment={onRemoveAttachment}
         onSend={handleSendFromComposer}
         modelSwitcher={directModelSwitcher}
+        contextWindow={
+          conversationContext || onCompactConversation
+            ? {
+                context: conversationContext,
+                compactingTarget,
+                onCompact: onCompactConversation,
+              }
+            : undefined
+        }
         isGenerating={activeBots.length > 0}
         onStop={onStopGeneration}
         stopping={stopping}

@@ -43,6 +43,7 @@ const (
 	EventChatCompacted       = "chat.compacted"
 	EventChatSettingsUpdated = "chat.settings_updated"
 	EventChatModelSwitched   = "chat.model_switched"
+	EventChatContextUpdated  = "chat.context_updated"
 
 	// subChatThreadSeparator namespaces in-thread multi-bot sub-chat tabs
 	// ("<parentThreadID>__sub__<tabID>") so each sub-chat gets its own
@@ -84,7 +85,8 @@ type Service struct {
 	PublishLive       func(kind string, payload any)
 	DataDir           string
 
-	overrides *modelOverrideStore
+	overrides    *modelOverrideStore
+	contextUsage *contextUsageStore
 }
 
 var (
@@ -102,6 +104,9 @@ func NewService(s Service) *Service {
 	}
 	if s.overrides == nil {
 		s.overrides = newModelOverrideStore()
+	}
+	if s.contextUsage == nil {
+		s.contextUsage = newContextUsageStore()
 	}
 	return &s
 }
@@ -868,30 +873,47 @@ func (s *Service) loadSlashSkillFacts(ctx context.Context, mode domain.Conversat
 	return out, nil
 }
 
-// CompactRequest triggers durable `/compact` context compression for a conversation.
+// CompactRequest triggers durable `/compact` context compression for a conversation
+// or a targeted single-agent compaction when TargetBotID is set in a group chat.
 type CompactRequest struct {
 	ConversationID string
 	KeepRecent     int
 	Explicit       bool
+	// TargetBotID optionally scopes compaction to a single bot's warm session
+	// and context window (useful in multi-agent group chats).
+	TargetBotID bots.BotID
 	// SummaryBotID optionally names a bot whose harness produces the summary;
 	// if empty or unmapped/unavailable, deterministic extractive compaction runs.
-	SummaryBotID bots.BotID
-	WorkspaceDir string
+	SummaryBotID   bots.BotID
+	WorkspaceDir   string
+	Announce       bool
+	AutoTriggered  bool
+	TriggerPercent float64
+	TriggerUsed    int64
+	TriggerLimit   int64
 }
 
 // CompactResult reports the outcome of CompactConversation.
 type CompactResult struct {
-	Decision   domain.CompactionDecision    `json:"decision"`
-	Checkpoint *domain.CompactionCheckpoint `json:"checkpoint,omitempty"`
+	Decision     domain.CompactionDecision    `json:"decision"`
+	Checkpoint   *domain.CompactionCheckpoint `json:"checkpoint,omitempty"`
+	TargetBotID  bots.BotID                   `json:"target_bot_id,omitempty"`
+	BeforeTokens int64                        `json:"before_tokens,omitempty"`
+	AfterTokens  int64                        `json:"after_tokens,omitempty"`
 }
 
 // CompactConversation creates a durable CompactionCheckpoint over older messages
-// while keeping full message history intact in Turso.
+// while keeping full message history intact in Turso. When TargetBotID is set
+// in a group conversation, only that bot's warm session and context are compacted.
 func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (CompactResult, error) {
 	conv, err := s.GetConversation(ctx, req.ConversationID)
 	if err != nil {
 		return CompactResult{}, err
 	}
+	if req.TargetBotID != "" {
+		return s.compactBotContext(ctx, conv, req.TargetBotID, req)
+	}
+
 	latestSeq, err := s.Store.LatestMessageSequence(ctx, conv.ID)
 	if err != nil {
 		return CompactResult{}, err
@@ -909,12 +931,28 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 		LatestCompactedSequence: latestCompacted,
 		LatestMessageSequence:   latestSeq,
 		KeepRecent:              req.KeepRecent,
-		Explicit:                req.Explicit,
+		Explicit:                req.Explicit || req.AutoTriggered,
 	})
 	switch decision.Kind {
 	case rules.CompactInvalidFacts:
 		return CompactResult{Decision: decision}, fmt.Errorf("%w: %s", domain.ErrInvalidRequest, decision.Reason)
 	case rules.CompactNoOp:
+		// If the user explicitly triggered compaction (or auto-compact fired on
+		// a long single-turn warm session), still evict warm sessions so the
+		// provider's internal context window actually shrinks.
+		if req.Explicit || req.AutoTriggered {
+			if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
+				steerable.EvictConversationSessions(conv.ID)
+			}
+			s.resetConversationContextUsage(conv.ID, -1, false)
+			if req.Announce {
+				notice := decision.Reason
+				if req.AutoTriggered && req.TriggerPercent > 0 {
+					notice = fmt.Sprintf("Auto-compacted warm session at %.0f%% (%s/%s tokens)", req.TriggerPercent, formatCompactTokens(req.TriggerUsed), formatCompactTokens(req.TriggerLimit))
+				}
+				_, _ = s.appendSystemMessage(ctx, conv.ID, notice)
+			}
+		}
 		return CompactResult{Decision: decision}, nil
 	}
 
@@ -933,7 +971,8 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 	summaryBotID := ""
 	summary := domain.BuildExtractiveCompactionSummary(prevCP, window, domain.MaxSummaryBytes)
 
-	// If a summarizer bot and executor are available, attempt a bot-generated summary.
+	// If a summarizer bot and executor are available, attempt a bounded bot-generated
+	// summary (capped at 12s so /compact never hangs; falls back cleanly to extractive).
 	if s.Executor != nil && s.Bots != nil {
 		candidateBotID := req.SummaryBotID
 		if candidateBotID == "" && conv.DMBotID != "" {
@@ -945,23 +984,26 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 				ref = appbots.ProjectRef{ProjectID: conv.ProjectID, RepoRoot: req.WorkspaceDir}
 			}
 			if botProfile, berr := s.Bots.GetBot(ctx, string(candidateBotID), ref); berr == nil && botProfile.Enabled && botProfile.Mapping.Kind == bots.MappingResolved {
+				effectiveProfile := s.applyConversationModelOverride(conv, botProfile)
 				ws, _ := s.resolveWorkspace(ctx, conv.ProjectID, req.WorkspaceDir)
 				scopeKind := domainmcp.ScopeProjectThread
 				if conv.Mode == domain.ModeGlobalHome || conv.ProjectID == "__global__" {
 					scopeKind = domainmcp.ScopeGlobalHome
 				}
 				prompt := buildCompactionPrompt(prevCP, window)
-				turnRes, terr := s.Executor.RunBotTurn(ctx, BotTurnRequest{
+				sumCtx, sumCancel := context.WithTimeout(ctx, 12*time.Second)
+				turnRes, terr := s.Executor.RunBotTurn(sumCtx, BotTurnRequest{
 					Conversation: conv,
-					Bot:          botProfile,
+					Bot:          effectiveProfile,
 					WorkspaceDir: ws,
 					ScopeKind:    scopeKind,
 					Prompt:       prompt,
 					Parts:        []provider.InputPart{{Kind: provider.InputInstruction, Text: prompt}},
 				})
+				sumCancel()
 				if terr == nil && strings.TrimSpace(turnRes.ReplyText) != "" {
 					strategy = "bot_summary"
-					summaryBotID = string(botProfile.ID)
+					summaryBotID = string(effectiveProfile.ID)
 					summary = strings.TrimSpace(turnRes.ReplyText)
 				}
 			}
@@ -993,7 +1035,38 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 	if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
 		steerable.EvictConversationSessions(conv.ID)
 	}
-	return CompactResult{Decision: decision, Checkpoint: &cp}, nil
+
+	remainingMsgs, _ := s.Store.ListMessages(ctx, conv.ID, cp.ThroughSequence, 200)
+	afterTokens := domain.EstimateConversationTokens(&cp, remainingMsgs)
+	s.resetConversationContextUsage(conv.ID, afterTokens, true)
+
+	if req.Announce {
+		notice := fmt.Sprintf(
+			"Compacted messages %d..%d (%s) — context now ~%s tokens. Full history remains preserved.",
+			cp.FromSequence,
+			cp.ThroughSequence,
+			cp.Strategy,
+			formatCompactTokens(afterTokens),
+		)
+		if req.AutoTriggered && req.TriggerPercent > 0 {
+			notice = fmt.Sprintf(
+				"Auto-compacted messages %d..%d at %.0f%% (%s/%s) — context now ~%s tokens.",
+				cp.FromSequence,
+				cp.ThroughSequence,
+				req.TriggerPercent,
+				formatCompactTokens(req.TriggerUsed),
+				formatCompactTokens(req.TriggerLimit),
+				formatCompactTokens(afterTokens),
+			)
+		}
+		_, _ = s.appendSystemMessage(ctx, conv.ID, notice)
+	}
+
+	return CompactResult{
+		Decision:    decision,
+		Checkpoint:  &cp,
+		AfterTokens: afterTokens,
+	}, nil
 }
 
 func buildCompactionPrompt(prev *domain.CompactionCheckpoint, msgs []domain.Message) string {
@@ -1465,10 +1538,11 @@ func (s *Service) handleBuiltinSlashCommand(
 ) (SendMessageResult, error) {
 	switch slashDec.Command {
 	case "/compact":
-		keepRecent := parseCompactKeepArg(slashDec.Args)
+		targetBotID, keepRecent := parseCompactArgs(slashDec.Args)
 		compRes, err := s.CompactConversation(ctx, CompactRequest{
 			ConversationID: conv.ID,
 			KeepRecent:     keepRecent,
+			TargetBotID:    targetBotID,
 			Explicit:       true,
 			WorkspaceDir:   wsDir,
 		})
@@ -1477,8 +1551,10 @@ func (s *Service) handleBuiltinSlashCommand(
 		}
 		res.Compaction = &compRes
 		notice := compRes.Decision.Reason
-		if compRes.Checkpoint != nil {
-			notice = fmt.Sprintf("Compacted messages %d..%d (%s). Full history remains preserved.", compRes.Checkpoint.FromSequence, compRes.Checkpoint.ThroughSequence, compRes.Checkpoint.Strategy)
+		if compRes.TargetBotID != "" {
+			notice = fmt.Sprintf("Compacted context for @%s (%s → %s tokens)", compRes.TargetBotID, formatCompactTokens(compRes.BeforeTokens), formatCompactTokens(compRes.AfterTokens))
+		} else if compRes.Checkpoint != nil {
+			notice = fmt.Sprintf("Compacted messages %d..%d (%s) — context now ~%s tokens. Full history remains preserved.", compRes.Checkpoint.FromSequence, compRes.Checkpoint.ThroughSequence, compRes.Checkpoint.Strategy, formatCompactTokens(compRes.AfterTokens))
 		}
 		sysMsg, serr := s.appendSystemMessage(ctx, conv.ID, notice)
 		if serr != nil {
@@ -1770,6 +1846,20 @@ func (s *Service) executeSingleBotTurn(
 	}
 
 	pendingHandoff := s.peekPendingHandoff(conv.ID)
+	botBriefing := s.peekBotCompactionBriefing(conv.ID, botProfile.ID)
+	combinedPreface := strings.TrimSpace(strings.Join(
+		func() []string {
+			var parts []string
+			if pendingHandoff != "" {
+				parts = append(parts, pendingHandoff)
+			}
+			if botBriefing != "" {
+				parts = append(parts, botBriefing)
+			}
+			return parts
+		}(),
+		"\n\n",
+	))
 	renderedHistory, err := domain.RenderConversationContext(domain.RenderHistoryRequest{
 		Conversation:       conv,
 		RecipientBotID:     botProfile.ID,
@@ -1778,7 +1868,7 @@ func (s *Service) executeSingleBotTurn(
 		Marker:             marker,
 		ExcludeMessageID:   triggerMsg.ID,
 		ActiveParticipants: activeParticipants,
-		HandoffPreface:     pendingHandoff,
+		HandoffPreface:     combinedPreface,
 	})
 	if err != nil {
 		return domain.Message{}, err
@@ -1912,7 +2002,7 @@ func (s *Service) executeSingleBotTurn(
 		BaseCommit:          baseCommit,
 		ScopeKind:           scopeKind,
 		HistoryContext:      renderedHistory.Text,
-		ForceHistoryContext: pendingHandoff != "",
+		ForceHistoryContext: combinedPreface != "",
 		Prompt:              triggerMsg.Content,
 		Parts:               parts,
 		ActiveSkills:        extraSkills,
@@ -1920,8 +2010,13 @@ func (s *Service) executeSingleBotTurn(
 		HopDepth:            hopDepth,
 		OnEvent:             eventBridge,
 	})
-	if err == nil && pendingHandoff != "" {
-		s.clearPendingHandoff(conv.ID)
+	if err == nil {
+		if pendingHandoff != "" {
+			s.clearPendingHandoff(conv.ID)
+		}
+		if botBriefing != "" {
+			s.clearBotCompactionBriefing(conv.ID, botProfile.ID)
+		}
 	}
 	if err != nil {
 		if turnRes.RateLimit != nil && turnRes.RateLimit.Limited {
@@ -1998,6 +2093,7 @@ func (s *Service) executeSingleBotTurn(
 	if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
 		s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, true, "")
 	}
+	s.recordBotTurnContextUsage(ctx, conv, botProfile, turnRes.Usage, renderedHistory.EstimatedTokens, len(boundedReply), wsDir)
 	return saved, nil
 }
 
@@ -2292,22 +2388,31 @@ func (s *Service) buildTurnInputParts(ctx context.Context, prompt string, attach
 	return parts, nil
 }
 
-func parseCompactKeepArg(raw string) int {
+func parseCompactArgs(raw string) (bots.BotID, int) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return 0
+		return "", 0
 	}
+	var targetBot bots.BotID
+	var keep int
 	for _, tok := range strings.Fields(raw) {
-		if after, ok := strings.CutPrefix(strings.ToLower(tok), "keep="); ok {
-			if n, err := strconv.Atoi(after); err == nil && n > 0 {
-				return n
+		if strings.HasPrefix(tok, "@") && targetBot == "" {
+			if bid, ok := botsrules.NormalizeBotID(strings.TrimPrefix(tok, "@")); ok {
+				targetBot = bid
+				continue
 			}
 		}
+		if after, ok := strings.CutPrefix(strings.ToLower(tok), "keep="); ok {
+			if n, err := strconv.Atoi(after); err == nil && n > 0 {
+				keep = n
+			}
+			continue
+		}
 		if n, err := strconv.Atoi(tok); err == nil && n > 0 {
-			return n
+			keep = n
 		}
 	}
-	return 0
+	return targetBot, keep
 }
 
 func boundCollapsibleEntries(entries []domain.CollapsibleEntry, maxBytes int) []domain.CollapsibleEntry {

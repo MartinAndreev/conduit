@@ -212,7 +212,12 @@ export function App() {
       ? mutations.setConversationModel.error.message
       : mutations.resetConversationModel.error instanceof Error
         ? mutations.resetConversationModel.error.message
-        : null;
+        : mutations.compactConversation.error instanceof Error
+          ? mutations.compactConversation.error.message
+          : null;
+  const compactingTarget = mutations.compactConversation.isPending
+    ? (mutations.compactConversation.variables?.botId ?? '__all__')
+    : null;
   const threadChatError =
     botActivity.getErrorForConversation(threadCtx.conversation?.id) ??
     (activeThreadSelection ? (sendMutationError ?? modelSwitchError) : null);
@@ -279,6 +284,21 @@ export function App() {
           mutations.setConversationModel.reset();
           mutations.resetConversationModel.reset();
           return mutations.resetConversationModel.mutateAsync(convId);
+        }}
+        conversationContext={threadCtx.conversationContext}
+        botHomeContext={botHome.botHomeContext}
+        compactingTarget={compactingTarget}
+        onCompactConversation={(botId) => {
+          const convId = threadCtx.conversation?.id;
+          if (!client || !convId) return;
+          mutations.compactConversation.reset();
+          return mutations.compactConversation.mutateAsync({ conversationId: convId, botId });
+        }}
+        onCompactBotHome={(botId) => {
+          const convId = botHome.botHomeConv?.id;
+          if (!client || !convId) return;
+          mutations.compactConversation.reset();
+          return mutations.compactConversation.mutateAsync({ conversationId: convId, botId });
         }}
         activeSelection={nav.activeSelection}
         initialBotSubTab={nav.botSubTab}
@@ -442,6 +462,7 @@ export function App() {
           mutations.sendMessage.reset();
           mutations.setConversationModel.reset();
           mutations.resetConversationModel.reset();
+          mutations.compactConversation.reset();
         }}
         hasMoreMessages={threadCtx.hasMoreMessages}
         loadingOlderMessages={threadCtx.loadingOlderMessages}
@@ -456,6 +477,7 @@ export function App() {
           mutations.sendMessage.reset();
           mutations.setConversationModel.reset();
           mutations.resetConversationModel.reset();
+          mutations.compactConversation.reset();
         }}
         botHomeHasMoreMessages={botHome.botHomeHasMoreMessages}
         botHomeLoadingOlderMessages={botHome.botHomeLoadingOlderMessages}

@@ -202,6 +202,7 @@ type ChatService interface {
 	GetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)
 	SetConversationModel(ctx context.Context, req appchat.SetConversationModelRequest) (domainchat.ConversationModelView, error)
 	ResetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)
+	GetConversationContext(ctx context.Context, conversationID string) (domainchat.ConversationContextView, error)
 	AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcptools.AskBotResult, error)
 	Shutdown(ctx context.Context) error
 }

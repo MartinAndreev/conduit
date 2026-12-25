@@ -1,0 +1,203 @@
+package chat_test
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	domain "github.com/MartinAndreev/conduit/internal/chat"
+	"github.com/MartinAndreev/conduit/internal/lockscope"
+)
+
+type inspectingFakeExecutor struct {
+	steerableFakeExecutor
+	botEvictMu  sync.Mutex
+	evictedBots []string
+}
+
+func (f *inspectingFakeExecutor) EvictConversationBotSession(conversationID, botID string) int {
+	_ = lockscope.WithMutexLock(&f.botEvictMu, func() error {
+		f.evictedBots = append(f.evictedBots, conversationID+":"+botID)
+		return nil
+	})
+	return 1
+}
+
+func (f *inspectingFakeExecutor) HasConversationBotSession(_, _ string) bool {
+	return true
+}
+
+func (f *inspectingFakeExecutor) botEvictions() []string {
+	var out []string
+	_ = lockscope.WithMutexLock(&f.botEvictMu, func() error {
+		out = append([]string(nil), f.evictedBots...)
+		return nil
+	})
+	return out
+}
+
+func TestGroupChatPerAgentContextAndTargetedCompact(t *testing.T) {
+	ctx := context.Background()
+	exec := &inspectingFakeExecutor{}
+	exec.handler = func(_ context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		tokens := int64(50_000)
+		if req.Bot.ID == "coder" {
+			tokens = 180_000 // ~66% of 272k
+		}
+		return appchat.BotTurnResult{
+			ReplyText: "Reply from " + req.Bot.Handle,
+			Usage: domain.TurnTokenUsage{
+				InputTokens:   tokens,
+				OutputTokens:  1200,
+				ContextTokens: tokens + 1200,
+			},
+		}, nil
+	}
+
+	h := newTestHarness(t, nil)
+	h.chatSvc.Executor = exec
+
+	groupConv, err := h.chatSvc.OpenGroupChat(ctx, "proj-1", "thr-ctx")
+	if err != nil {
+		t.Fatalf("OpenGroupChat: %v", err)
+	}
+
+	// Send turns to @coder and @architect in the same group chat.
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: groupConv.ID,
+		Content:        "@coder @architect review the database layer",
+	}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+
+	view, err := h.chatSvc.GetConversationContext(ctx, groupConv.ID)
+	if err != nil {
+		t.Fatalf("GetConversationContext: %v", err)
+	}
+	if view.Mode != domain.ModeGroup || len(view.Bots) < 2 {
+		t.Fatalf("expected group view with >=2 bots, got %+v", view)
+	}
+	// Hottest bot (@coder at 181.2k/272k = 66.6%) must sort first.
+	if view.Bots[0].BotID != "coder" || view.Bots[0].Source != "provider_usage" || view.Bots[0].UsedTokens != 181_200 {
+		t.Fatalf("unexpected hottest bot entry: %+v", view.Bots[0])
+	}
+
+	// Compact ONLY @coder via targeted CompactConversation.
+	res, err := h.chatSvc.CompactConversation(ctx, appchat.CompactRequest{
+		ConversationID: groupConv.ID,
+		TargetBotID:    "coder",
+		Explicit:       true,
+		Announce:       true,
+	})
+	if err != nil {
+		t.Fatalf("targeted CompactConversation: %v", err)
+	}
+	if res.TargetBotID != "coder" || res.BeforeTokens != 181_200 || res.AfterTokens >= res.BeforeTokens {
+		t.Fatalf("unexpected targeted compact result: %+v", res)
+	}
+
+	// Only @coder's warm session should be evicted (not the whole conversation).
+	if ev := exec.botEvictions(); len(ev) != 1 || ev[0] != groupConv.ID+":coder" {
+		t.Fatalf("expected single per-bot eviction for coder, got %v", ev)
+	}
+	if convEv := exec.evicted(); len(convEv) != 0 {
+		t.Fatalf("expected no full-conversation eviction on per-bot compact, got %v", convEv)
+	}
+
+	// Verify @coder's usage dropped while @architect's stayed untouched.
+	afterView, err := h.chatSvc.GetConversationContext(ctx, groupConv.ID)
+	if err != nil {
+		t.Fatalf("GetConversationContext after compact: %v", err)
+	}
+	var coderAfter, archAfter domain.BotContextWindowView
+	for _, b := range afterView.Bots {
+		if b.BotID == "coder" {
+			coderAfter = b
+		}
+		if b.BotID == "architect" {
+			archAfter = b
+		}
+	}
+	if coderAfter.UsedTokens >= 10_000 {
+		t.Fatalf("expected @coder tokens to drop after compact, got %d", coderAfter.UsedTokens)
+	}
+	if archAfter.UsedTokens != 51_200 {
+		t.Fatalf("expected @architect tokens to remain 51200, got %d", archAfter.UsedTokens)
+	}
+
+	// Next turn to @coder injects the one-shot compacted briefing.
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: groupConv.ID,
+		Content:        "@coder continue migration",
+	}); err != nil {
+		t.Fatalf("follow-up SendMessage: %v", err)
+	}
+	turns := exec.allTurns()
+	last := turns[len(turns)-1].Req
+	if !last.ForceHistoryContext || !strings.Contains(last.HistoryContext, "Context for @coder was compacted") {
+		t.Fatalf("expected compacted briefing for @coder, got force=%v history=%s", last.ForceHistoryContext, last.HistoryContext)
+	}
+}
+
+func TestAutoCompactionTriggersAtThreshold(t *testing.T) {
+	ctx := context.Background()
+	exec := &inspectingFakeExecutor{}
+	exec.handler = func(_ context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		// Compaction summarizer prompt returns a crisp summary; normal turns report 90% usage.
+		if strings.Contains(req.Prompt, "concise, factual compaction summary") {
+			return appchat.BotTurnResult{ReplyText: "Compacted summary of payment pipeline."}, nil
+		}
+		// 245k / 272k = 90.1% (>= 85% auto-compact threshold).
+		return appchat.BotTurnResult{
+			ReplyText: "Detailed response from " + req.Bot.Handle,
+			Usage: domain.TurnTokenUsage{
+				InputTokens:   244_000,
+				OutputTokens:  1_000,
+				ContextTokens: 245_000,
+			},
+		}, nil
+	}
+
+	h := newTestHarness(t, nil)
+	h.chatSvc.Executor = exec
+
+	dmConv, err := h.chatSvc.OpenThreadDM(ctx, "proj-1", "thr-auto", "coder")
+	if err != nil {
+		t.Fatalf("OpenThreadDM: %v", err)
+	}
+
+	// Send 3 turns so there is enough history to compact when threshold hits.
+	for i := 0; i < 2; i++ {
+		if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+			ConversationID: dmConv.ID,
+			Content:        "Analyze module part",
+		}); err != nil {
+			t.Fatalf("SendMessage %d: %v", i, err)
+		}
+	}
+
+	// Poll briefly for background auto-compaction goroutine to post its system notice.
+	deadline := time.Now().Add(3 * time.Second)
+	foundAuto := false
+	for time.Now().Before(deadline) {
+		msgs, err := h.chatSvc.ListMessages(ctx, dmConv.ID, 0, 50)
+		if err == nil {
+			for _, m := range msgs {
+				if m.AuthorKind == domain.AuthorSystem && strings.Contains(m.Content, "Auto-compacted") {
+					foundAuto = true
+					break
+				}
+			}
+		}
+		if foundAuto {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !foundAuto {
+		t.Fatalf("expected Auto-compacted system notice after crossing 85%% context threshold")
+	}
+}

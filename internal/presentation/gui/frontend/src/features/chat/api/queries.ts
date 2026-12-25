@@ -1,6 +1,7 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
   ChatMessageDTO,
+  ConversationContextViewDTO,
   ConversationModelViewDTO,
   SlashCommandItem,
   ThreadSettingsDTO,
@@ -64,6 +65,11 @@ export function createChatQueries(transport: DaemonTransport) {
       transport.request<ConversationModelViewDTO>(
         'GET',
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/model`,
+      ),
+    getConversationContext: (conversationId: string) =>
+      transport.request<ConversationContextViewDTO>(
+        'GET',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/context`,
       ),
   };
 }

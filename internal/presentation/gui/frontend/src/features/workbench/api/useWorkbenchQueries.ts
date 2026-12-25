@@ -256,6 +256,12 @@ export function useThreadContextQuery(
     queryFn: () => client!.queries.getConversationModel(threadConversationId!),
   });
 
+  const conversationContextQuery = useQuery({
+    queryKey: daemonKeys.conversationContext(threadConversationId ?? ''),
+    enabled: Boolean(client) && Boolean(threadConversationId),
+    queryFn: () => client!.queries.getConversationContext(threadConversationId!),
+  });
+
   const fileContentQuery = useQuery({
     queryKey: daemonKeys.fileContent(projectId, worktreeId, selectedFilePath ?? ''),
     enabled: Boolean(client) && isThread && Boolean(selectedFilePath),
@@ -271,6 +277,7 @@ export function useThreadContextQuery(
   return {
     conversation: contextQuery.data?.conversation ?? null,
     conversationModel: chatMode === 'thread_dm' ? (conversationModelQuery.data ?? null) : null,
+    conversationContext: conversationContextQuery.data ?? null,
     messages: chatFeed.messages,
     hasMoreMessages: chatFeed.hasMore,
     loadingOlderMessages: chatFeed.loadingOlder,
@@ -331,9 +338,16 @@ export function useBotHomeContextQuery(
     queryFn: () => client!.queries.getConversationModel(botHomeConvId!),
   });
 
+  const botHomeContextQuery = useQuery({
+    queryKey: daemonKeys.conversationContext(botHomeConvId ?? ''),
+    enabled: Boolean(client) && isBot && Boolean(botHomeConvId),
+    queryFn: () => client!.queries.getConversationContext(botHomeConvId!),
+  });
+
   return {
     botHomeConv: query.data?.conversation ?? null,
     botHomeModel: botHomeModelQuery.data ?? null,
+    botHomeContext: botHomeContextQuery.data ?? null,
     botHomeMessages: botFeed.messages,
     botHomeHasMoreMessages: botFeed.hasMore,
     botHomeLoadingOlderMessages: botFeed.loadingOlder,

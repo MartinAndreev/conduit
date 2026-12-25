@@ -30,6 +30,7 @@ import type {
   BotMemoryRevision,
   CatalogEntryDTO,
   ChatMessageDTO,
+  ConversationContextViewDTO,
   ConversationModelViewDTO,
   EffectiveBotProfile,
   HarnessCatalogItemDTO,
@@ -69,6 +70,9 @@ export interface BotHomeViewProps {
   onSelectConversationModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
   onResetConversationModel?: () => void | Promise<unknown>;
   onRefreshHarnesses?: () => void | Promise<unknown>;
+  conversationContext?: ConversationContextViewDTO | null;
+  compactingTarget?: string | null;
+  onCompactConversation?: (botId?: string) => void | Promise<unknown>;
   onSendMessage: (content: string) => void;
   onStopGeneration?: () => void;
   stopping?: boolean;
@@ -110,6 +114,9 @@ export function BotHomeView({
   onSelectConversationModel,
   onResetConversationModel,
   onRefreshHarnesses,
+  conversationContext = null,
+  compactingTarget = null,
+  onCompactConversation,
   onSendMessage,
   onStopGeneration,
   stopping = false,
@@ -233,6 +240,9 @@ export function BotHomeView({
             onSelectConversationModel={onSelectConversationModel}
             onResetConversationModel={onResetConversationModel}
             onRefreshHarnesses={onRefreshHarnesses}
+            conversationContext={conversationContext}
+            compactingTarget={compactingTarget}
+            onCompactConversation={onCompactConversation}
             locale={locale}
           />
         </div>

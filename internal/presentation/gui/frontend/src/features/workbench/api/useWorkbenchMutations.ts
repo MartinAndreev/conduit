@@ -125,6 +125,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     }) => client!.commands.setConversationModel(conversationId, selection),
     onSuccess: (data, variables) => {
       queryClient.setQueryData(daemonKeys.conversationModel(variables.conversationId), data);
+      void queryClient.invalidateQueries({ queryKey: daemonKeys.conversationContext(variables.conversationId) });
       void queryClient.invalidateQueries({ queryKey: daemonKeys.chatMessages(variables.conversationId) });
     },
   });
@@ -133,7 +134,30 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     mutationFn: (conversationId: string) => client!.commands.resetConversationModel(conversationId),
     onSuccess: (data, conversationId) => {
       queryClient.setQueryData(daemonKeys.conversationModel(conversationId), data);
+      void queryClient.invalidateQueries({ queryKey: daemonKeys.conversationContext(conversationId) });
       void queryClient.invalidateQueries({ queryKey: daemonKeys.chatMessages(conversationId) });
+    },
+  });
+
+  const compactConversation = useMutation({
+    mutationFn: ({
+      conversationId,
+      botId,
+    }: {
+      conversationId: string;
+      botId?: string;
+    }) =>
+      client!.commands.compactConversation(conversationId, {
+        ...(botId ? { bot_id: botId } : {}),
+        announce: true,
+      }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({
+        queryKey: daemonKeys.conversationContext(variables.conversationId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: daemonKeys.chatMessages(variables.conversationId),
+      });
     },
   });
 
@@ -318,6 +342,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     stopConversation,
     setConversationModel,
     resetConversationModel,
+    compactConversation,
     uploadAttachment,
     pauseThread,
     resumeThread,

@@ -63,6 +63,7 @@ type BotTurnResult struct {
 	Collapsible       []domain.CollapsibleEntry
 	Capabilities      provider.CapabilitySnapshot
 	ReusedWarmSession bool
+	Usage             domain.TurnTokenUsage
 	RateLimit         *appexec.RateLimitInfo
 }
 
@@ -79,6 +80,13 @@ type SteerableBotExecutor interface {
 	EvictConversationSessions(conversationID string)
 	EvictThreadSessions(projectID, threadID string)
 	EvictAllSessions()
+}
+
+// BotSessionInspector is an optional extension implemented by executors backed
+// by a warm SessionPool for per-bot session inspection and targeted eviction.
+type BotSessionInspector interface {
+	EvictConversationBotSession(conversationID, botID string) int
+	HasConversationBotSession(conversationID, botID string) bool
 }
 
 // HarnessCapabilityInfo reports attachment-delivery capabilities for a bot's

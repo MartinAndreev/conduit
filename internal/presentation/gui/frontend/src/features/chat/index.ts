@@ -16,3 +16,4 @@ export { ChatPanel } from './components/ChatPanel';
 export { BotTasksTray } from './components/BotTasksTray';
 export { Composer, type PendingAttachment } from './components/Composer';
 export { ModelSwitcherPopover, type ModelSwitcherPopoverProps } from './components/ModelSwitcherPopover';
+export { ContextWindowPopover, type ContextWindowPopoverProps } from './components/ContextWindowPopover';

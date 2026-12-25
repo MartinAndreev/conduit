@@ -36,6 +36,7 @@ func (s *Server) registerChatRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/conversations/{conversationId}/model", s.requireBearer(http.HandlerFunc(s.handleGetConversationModel)))
 	mux.Handle("PUT /api/v1/conversations/{conversationId}/model", s.requireBearer(http.HandlerFunc(s.handleSetConversationModel)))
 	mux.Handle("DELETE /api/v1/conversations/{conversationId}/model", s.requireBearer(http.HandlerFunc(s.handleResetConversationModel)))
+	mux.Handle("GET /api/v1/conversations/{conversationId}/context", s.requireBearer(http.HandlerFunc(s.handleGetConversationContext)))
 	mux.Handle("GET /api/v1/conversations/{conversationId}/messages", s.requireBearer(http.HandlerFunc(s.handleListMessages)))
 	mux.Handle("POST /api/v1/conversations/{conversationId}/messages", s.requireBearer(http.HandlerFunc(s.handleSendMessage)))
 	mux.Handle("POST /api/v1/conversations/{conversationId}/stop", s.requireBearer(http.HandlerFunc(s.handleStopConversation)))
@@ -165,6 +166,19 @@ func (s *Server) handleResetConversationModel(w http.ResponseWriter, r *http.Req
 		return
 	}
 	view, err := c.ResetConversationModel(r.Context(), r.PathValue("conversationId"))
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleGetConversationContext(w http.ResponseWriter, r *http.Request) {
+	c := s.requireChatService(w, false)
+	if c == nil {
+		return
+	}
+	view, err := c.GetConversationContext(r.Context(), r.PathValue("conversationId"))
 	if err != nil {
 		writeChatError(w, err)
 		return
@@ -496,8 +510,11 @@ func (s *Server) handleCompactConversation(w http.ResponseWriter, r *http.Reques
 	}
 	var body struct {
 		KeepRecent   int              `json:"keep_recent"`
+		BotID        domainbots.BotID `json:"bot_id"`
+		TargetBotID  domainbots.BotID `json:"target_bot_id"`
 		SummaryBotID domainbots.BotID `json:"summary_bot_id"`
 		WorkspaceDir string           `json:"workspace_dir"`
+		Announce     *bool            `json:"announce"`
 	}
 	if r.ContentLength != 0 {
 		if err := decodeJSONBody(r, &body); err != nil {
@@ -505,12 +522,22 @@ func (s *Server) handleCompactConversation(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	targetBot := body.BotID
+	if targetBot == "" {
+		targetBot = body.TargetBotID
+	}
+	announce := true
+	if body.Announce != nil {
+		announce = *body.Announce
+	}
 	res, err := c.CompactConversation(r.Context(), appchat.CompactRequest{
 		ConversationID: r.PathValue("conversationId"),
 		KeepRecent:     body.KeepRecent,
+		TargetBotID:    targetBot,
 		Explicit:       true,
 		SummaryBotID:   body.SummaryBotID,
 		WorkspaceDir:   body.WorkspaceDir,
+		Announce:       announce,
 	})
 	if err != nil {
 		writeChatError(w, err)

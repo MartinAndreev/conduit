@@ -28,6 +28,7 @@ type RunnerBotExecutor struct {
 var (
 	_ BotTurnExecutor      = RunnerBotExecutor{}
 	_ SteerableBotExecutor = RunnerBotExecutor{}
+	_ BotSessionInspector  = RunnerBotExecutor{}
 )
 
 // TrySteerBotTurn attempts to steer a currently running, steerable warm session
@@ -57,6 +58,22 @@ func (e RunnerBotExecutor) EvictConversationSessions(conversationID string) {
 	if e.Runner.SessionPool != nil {
 		e.Runner.SessionPool.EvictConversation(conversationID)
 	}
+}
+
+// EvictConversationBotSession closes warm pooled sessions strictly for (conversationID, botID).
+func (e RunnerBotExecutor) EvictConversationBotSession(conversationID, botID string) int {
+	if e.Runner.SessionPool != nil {
+		return e.Runner.SessionPool.EvictConversationBot(conversationID, botID)
+	}
+	return 0
+}
+
+// HasConversationBotSession reports whether a warm session is active for (conversationID, botID).
+func (e RunnerBotExecutor) HasConversationBotSession(conversationID, botID string) bool {
+	if e.Runner.SessionPool != nil {
+		return e.Runner.SessionPool.HasConversationBot(conversationID, botID)
+	}
+	return false
 }
 
 // EvictThreadSessions closes any warm pooled sessions for (projectID, threadID).
@@ -228,6 +245,13 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	if reply == "" {
 		reply = fmt.Sprintf("(%s completed without text output)", req.Bot.Handle)
 	}
+	turnUsage := domain.TurnTokenUsage{
+		InputTokens:      runRes.Usage.InputTokens,
+		OutputTokens:     runRes.Usage.OutputTokens,
+		CacheReadTokens:  runRes.Usage.CacheReadTokens,
+		CacheWriteTokens: runRes.Usage.CacheWriteTokens,
+	}
+	turnUsage.ContextTokens = domain.ComputeContextOccupancyTokens(target.HarnessID, turnUsage)
 	return BotTurnResult{
 		ReplyText:         reply,
 		SessionID:         string(runRes.SessionID),
@@ -235,6 +259,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		Collapsible:       collapsible,
 		Capabilities:      runRes.Capabilities,
 		ReusedWarmSession: runRes.ReusedWarmSession,
+		Usage:             turnUsage,
 	}, nil
 }
 
