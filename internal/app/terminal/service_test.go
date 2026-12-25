@@ -83,6 +83,7 @@ func TestMultiTabPTYStreamingBotFencingAndZeroLeakCleanup(t *testing.T) {
 		Name:       "tests",
 		Cwd:        "sub",
 		Shell:      "/bin/sh",
+		OwnerActor: domain.ActorBot,
 	})
 	if err != nil {
 		t.Fatalf("CreateTerminal tab2: %v", err)
@@ -92,6 +93,7 @@ func TestMultiTabPTYStreamingBotFencingAndZeroLeakCleanup(t *testing.T) {
 		ThreadID:   "thr-2",
 		WorktreeID: "wt-b",
 		Shell:      "/bin/sh",
+		OwnerActor: domain.ActorBot,
 	})
 	if err != nil {
 		t.Fatalf("CreateTerminal tabB: %v", err)

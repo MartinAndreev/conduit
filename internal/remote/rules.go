@@ -151,6 +151,13 @@ func DecideRemoteBind(f BindFacts) BindDecision {
 		}
 
 	case TransportLAN:
+		if !f.Config.RequireDeviceToken {
+			return BindDecision{
+				Kind:     BindRejected,
+				Provider: ProviderLAN,
+				Reason:   "Local Wi-Fi (LAN) transport requires device token authentication (require_device_token cannot be disabled)",
+			}
+		}
 		if port < MinUserPort || port > MaxUserPort {
 			return BindDecision{
 				Kind:     BindRejected,
@@ -199,6 +206,13 @@ func DecideRemoteBind(f BindFacts) BindDecision {
 		}
 
 	case TransportCloudflare:
+		if !f.Config.RequireDeviceToken {
+			return BindDecision{
+				Kind:     BindRejected,
+				Provider: ProviderCloudflare,
+				Reason:   "Cloudflare Tunnel transport requires device token authentication (require_device_token cannot be disabled)",
+			}
+		}
 		if !f.Cloudflare.Available {
 			return BindDecision{
 				Kind:     BindRejected,
@@ -350,8 +364,9 @@ func DecideRemoteAuth(f AuthFacts) AuthDecision {
 	}
 }
 
-// DecideRemoteOrigin validates CORS/WebSocket Origin headers against the bound
-// host/IP (preventing cross-site WebSocket hijacking from arbitrary public sites).
+// DecideRemoteOrigin validates CORS/WebSocket Origin headers strictly against
+// the bound remote access host(s), preventing cross-site requests from other
+// hosts on the same tailnet or arbitrary public sites.
 func DecideRemoteOrigin(rawOrigin string, allowedHosts ...string) bool {
 	if strings.TrimSpace(rawOrigin) == "" {
 		return true
@@ -374,7 +389,102 @@ func DecideRemoteOrigin(rawOrigin string, allowedHosts ...string) bool {
 			return true
 		}
 	}
-	return IsTailscaleIP(reqHost) || strings.HasSuffix(reqHost, ".ts.net")
+	return false
+}
+
+// DecideRemoteEndpoint enforces a strict endpoint allowlist for authenticated
+// remote mobile/PWA sessions. Workstation-admin routes (daemon shutdown, remote
+// config/token management, interactive PTY shells, Chromium browser control,
+// Keychain credentials/OAuth, plugin management, arbitrary file writes, and
+// mutating bot/automation/project definitions) are strictly denied remotely.
+func DecideRemoteEndpoint(method, rawPath string) (bool, string) {
+	m := strings.ToUpper(strings.TrimSpace(method))
+	p := strings.TrimSpace(rawPath)
+	if !strings.HasPrefix(p, "/api/v1/") {
+		return false, "only /api/v1 endpoints may be forwarded"
+	}
+
+	// Explicit high-risk workstation-admin deny prefixes (fail-closed first).
+	switch {
+	case p == "/api/v1/shutdown":
+		return false, "daemon shutdown is not permitted over remote access"
+	case strings.HasPrefix(p, "/api/v1/remote/"):
+		return false, "remote configuration and token management require local workstation access"
+	case strings.HasPrefix(p, "/api/v1/terminals"), strings.Contains(p, "/terminals"):
+		return false, "interactive PTY terminals are not permitted over remote access"
+	case strings.HasPrefix(p, "/api/v1/browser"):
+		return false, "embedded browser control is not permitted over remote access"
+	case strings.HasPrefix(p, "/api/v1/plugins"), strings.HasPrefix(p, "/api/v1/credentials"), strings.HasPrefix(p, "/api/v1/oauth"):
+		return false, "plugins, credentials, and OAuth management require local workstation access"
+	case strings.HasPrefix(p, "/api/v1/lsp"):
+		return false, "LSP endpoints require local workstation access"
+	}
+
+	// Explicitly allowed mobile/PWA remote routes.
+	switch {
+	case m == "GET" && (p == "/api/v1/health" || p == "/api/v1/startup" || p == "/api/v1/quota"):
+		return true, "allowed"
+	case m == "POST" && p == "/api/v1/ws-tickets":
+		return true, "allowed"
+	case m == "GET" && p == "/api/v1/events":
+		return true, "allowed"
+	case strings.HasPrefix(p, "/api/v1/approvals"), strings.HasPrefix(p, "/api/v1/notifications"):
+		return true, "allowed"
+	case strings.HasPrefix(p, "/api/v1/conversations/"):
+		return true, "allowed"
+	case strings.HasPrefix(p, "/api/v1/kanban/"), strings.HasPrefix(p, "/api/v1/pm/"):
+		return true, "allowed"
+	case strings.HasPrefix(p, "/api/v1/visuals/") && m == "GET":
+		return true, "allowed"
+	case strings.HasPrefix(p, "/api/v1/bots"):
+		// Allow reading bot profiles/directory and opening/messaging Global Home Chats,
+		// but block mutating bot definitions, souls, or harness mappings remotely.
+		if m == "GET" || strings.Contains(p, "/home-chat") {
+			return true, "allowed"
+		}
+		return false, "modifying bot definitions requires local workstation access"
+	case strings.HasPrefix(p, "/api/v1/automations"), strings.HasPrefix(p, "/api/v1/schedules"):
+		if m == "GET" {
+			return true, "allowed"
+		}
+		return false, "modifying automations and schedules requires local workstation access"
+	case p == "/api/v1/projects" && m == "GET":
+		return true, "allowed"
+	case p == "/api/v1/projects/last-opened" && m == "GET":
+		return true, "allowed"
+	case p == "/api/v1/projects/open" && m == "POST":
+		return true, "allowed"
+	case strings.HasPrefix(p, "/api/v1/projects/"):
+		rest := strings.TrimPrefix(p, "/api/v1/projects/")
+		slash := strings.Index(rest, "/")
+		if slash <= 0 {
+			return false, "project administration requires local workstation access"
+		}
+		sub := rest[slash:]
+		switch {
+		case sub == "/settings":
+			if m == "GET" {
+				return true, "allowed"
+			}
+			return false, "modifying project settings requires local workstation access"
+		case sub == "/files" || sub == "/file" || sub == "/search" || sub == "/changes" || sub == "/diff":
+			if m == "GET" {
+				return true, "allowed"
+			}
+			return false, "writing workspace files directly requires local workstation access"
+		case strings.HasPrefix(sub, "/threads"),
+			strings.HasPrefix(sub, "/worktrees") && m == "GET",
+			strings.HasPrefix(sub, "/kanban"),
+			strings.HasPrefix(sub, "/pr-monitor") && m == "GET",
+			strings.HasPrefix(sub, "/pull-requests"),
+			strings.HasPrefix(sub, "/notes"),
+			strings.HasPrefix(sub, "/memory") && m == "GET",
+			strings.HasPrefix(sub, "/watchers") && m == "GET":
+			return true, "allowed"
+		}
+	}
+
+	return false, fmt.Sprintf("endpoint %s %s is not permitted over remote access", m, p)
 }
 
 // PairRateLimiter defends /api/v1/remote/pair against brute-force token

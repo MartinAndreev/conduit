@@ -45,6 +45,7 @@ type CreateRequest struct {
 	Shell          string
 	Cols           int
 	Rows           int
+	OwnerActor     domain.ActorKind
 	SharedWithBots *bool
 }
 
@@ -222,7 +223,11 @@ func (s *Service) CreateTerminal(ctx context.Context, req CreateRequest) (domain
 	}
 	termID := domain.ID(rawID)
 
-	shared := true
+	ownerActor := req.OwnerActor
+	if ownerActor == "" {
+		ownerActor = domain.ActorHuman
+	}
+	shared := ownerActor == domain.ActorBot
 	if req.SharedWithBots != nil {
 		shared = *req.SharedWithBots
 	}
@@ -238,12 +243,13 @@ func (s *Service) CreateTerminal(ctx context.Context, req CreateRequest) (domain
 	}
 
 	proc, err := terminalinfra.StartPTY(terminalinfra.SpawnSpec{
-		ID:    termID,
-		Cwd:   decision.ResolvedCwd,
-		Shell: req.Shell,
-		Cols:  dims.Cols,
-		Rows:  dims.Rows,
-		Env:   extraEnv,
+		ID:       termID,
+		Cwd:      decision.ResolvedCwd,
+		Shell:    req.Shell,
+		Cols:     dims.Cols,
+		Rows:     dims.Rows,
+		Env:      extraEnv,
+		ScrubEnv: ownerActor == domain.ActorBot,
 		OnExit: func(exitCode int, exitedAt time.Time) {
 			var snap domain.Session
 			var found bool
@@ -283,6 +289,7 @@ func (s *Service) CreateTerminal(ctx context.Context, req CreateRequest) (domain
 		Cols:           dims.Cols,
 		Rows:           dims.Rows,
 		Status:         domain.StatusRunning,
+		OwnerActor:     ownerActor,
 		SharedWithBots: shared,
 		PID:            proc.PID(),
 		CreatedAt:      now,
@@ -376,6 +383,11 @@ func (s *Service) WriteInput(_ context.Context, req WriteInputRequest) (domain.S
 	}
 
 	if req.Actor == domain.ActorBot {
+		// Bots may NEVER type commands into human-opened interactive tabs; they
+		// may only execute commands in dedicated bot-owned scrubbed PTY tabs.
+		if tab.session.OwnerActor != domain.ActorBot {
+			return domain.Session{}, fmt.Errorf("%w: bots cannot write commands into human-opened terminal tabs", domain.ErrBotAccessDenied)
+		}
 		decision := rules.DecideBotAccess(rules.BotAccessFacts{
 			SharedWithBots:     tab.session.SharedWithBots,
 			TerminalProjectID:  tab.session.ProjectID,

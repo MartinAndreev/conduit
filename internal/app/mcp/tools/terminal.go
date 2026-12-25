@@ -60,15 +60,15 @@ func terminalTools() []ToolEntry {
 		{
 			Spec: mcp.ToolSpec{
 				Name:               mcp.ToolTerminalRun,
-				Description:        "Run a command in a shared per-worktree PTY terminal tab (or create one if terminal_id is omitted) and return recent output.",
+				Description:        "Run a command in a dedicated bot-owned scrubbed PTY terminal tab (requires human approval by default).",
 				RequiredCapability: mcp.CapTerminalExec,
 				Scope:              mcp.ToolScopeThread,
 				InputSchema: json.RawMessage(`{
 					"type": "object",
 					"required": ["command"],
 					"properties": {
-						"terminal_id": {"type": "string", "description": "Existing shared terminal ID. If omitted, reuses the first shared tab or creates a new tab."},
-						"tab_name": {"type": "string", "description": "Optional tab name when creating a new shared tab (e.g. 'tests', 'dev-server')."},
+						"terminal_id": {"type": "string", "description": "Existing bot-owned terminal ID. If omitted, reuses an active bot tab or creates a new scrubbed bot tab."},
+						"tab_name": {"type": "string", "description": "Optional tab name when creating a new bot tab (e.g. 'tests', 'dev-server')."},
 						"command": {"type": "string", "description": "Shell command to send (a trailing newline is appended automatically unless raw=true)."},
 						"raw": {"type": "boolean", "description": "Send command bytes verbatim without appending a newline (e.g. Ctrl+C '\\u0003')."},
 						"wait_ms": {"type": "integer", "minimum": 0, "maximum": 10000, "description": "Milliseconds to wait before capturing output tail (default 350, max 10000)."},
@@ -76,8 +76,9 @@ func terminalTools() []ToolEntry {
 					}
 				}`),
 			},
-			PortAvailable: func(p Ports) bool { return p.Terminals != nil },
-			Execute:       execTerminalRun,
+			PortAvailable:        func(p Ports) bool { return p.Terminals != nil },
+			ValidateApprovalArgs: validateTerminalRunApprovalArgs,
+			Execute:              execTerminalRun,
 		},
 	}
 }
@@ -171,7 +172,7 @@ func execTerminalRun(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 			WorktreeID: lease.WorktreeID,
 		})
 		for _, s := range existing {
-			if s.SharedWithBots && s.Status == domain.StatusRunning {
+			if s.OwnerActor == domain.ActorBot && s.SharedWithBots && s.Status == domain.StatusRunning {
 				if args.TabName == "" || strings.EqualFold(s.Name, strings.TrimSpace(args.TabName)) {
 					tid = s.ID
 					break
@@ -185,6 +186,7 @@ func execTerminalRun(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 				ThreadID:       lease.ThreadID,
 				WorktreeID:     lease.WorktreeID,
 				Name:           args.TabName,
+				OwnerActor:     domain.ActorBot,
 				SharedWithBots: &shared,
 			})
 			if err != nil {
@@ -262,6 +264,32 @@ func execTerminalRun(ctx context.Context, ports Ports, lease mcp.SessionLease, r
 		"output":      res.Text,
 		"truncated":   snap.Truncated,
 	}, nil
+}
+
+func validateTerminalRunApprovalArgs(rawArgs json.RawMessage) (json.RawMessage, string, error) {
+	var args struct {
+		TerminalID string `json:"terminal_id,omitempty"`
+		TabName    string `json:"tab_name,omitempty"`
+		Command    string `json:"command"`
+		Raw        bool   `json:"raw,omitempty"`
+		WaitMS     *int   `json:"wait_ms,omitempty"`
+		TailLines  int    `json:"tail_lines,omitempty"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, "", &ToolError{Code: "invalid_arguments", Message: err.Error()}
+	}
+	if strings.TrimSpace(args.Command) == "" {
+		return nil, "", &ToolError{Code: "invalid_arguments", Message: "command is required"}
+	}
+	canonical, err := json.Marshal(args)
+	if err != nil {
+		return nil, "", err
+	}
+	summary := strings.TrimSpace(args.Command)
+	if len(summary) > 120 {
+		summary = summary[:120] + "…"
+	}
+	return canonical, "Run terminal command in scrubbed bot PTY: " + summary, nil
 }
 
 func mapTerminalToolError(err error) error {

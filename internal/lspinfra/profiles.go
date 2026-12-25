@@ -11,19 +11,17 @@ import (
 	"github.com/MartinAndreev/conduit/internal/lsp/rules"
 )
 
-// LoadProfiles merges built-in profiles with optional declarative user
-// (~/.conduit/lsp-profiles.json) and repo (<worktree>/.conduit/lsp-profiles.json)
-// profiles, and resolves local executable availability.
-func LoadProfiles(homeDir, worktreeRoot string) []lsp.Profile {
+// LoadProfiles merges built-in profiles with optional user-owned
+// (~/.conduit/lsp-profiles.json) profiles, and resolves local executable
+// availability. Untrusted repository-local `.conduit/lsp-profiles.json` files
+// are intentionally ignored so opening files in an untrusted repository can
+// never execute arbitrary commands outside the harness sandbox.
+func LoadProfiles(homeDir, _ string) []lsp.Profile {
 	var userProfiles []lsp.Profile
 	if homeDir != "" {
 		userProfiles = readProfilesFile(filepath.Join(homeDir, ".conduit", "lsp-profiles.json"), "user")
 	}
-	var repoProfiles []lsp.Profile
-	if worktreeRoot != "" {
-		repoProfiles = readProfilesFile(filepath.Join(worktreeRoot, ".conduit", "lsp-profiles.json"), "plugin")
-	}
-	merged := rules.MergeProfiles(rules.DefaultProfiles(), userProfiles, repoProfiles)
+	merged := rules.MergeProfiles(rules.DefaultProfiles(), userProfiles, nil)
 	for i := range merged {
 		if exe, ok := FindServerExecutable(merged[i].Command, homeDir); ok {
 			merged[i].Installed = true

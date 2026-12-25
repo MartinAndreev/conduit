@@ -305,6 +305,11 @@ func (c terminalQueryController) streamTerminalWS(w http.ResponseWriter, r *http
 
 	connCtx, cancelConn := context.WithCancel(s.wsCtx)
 	defer cancelConn()
+	stopReq := context.AfterFunc(r.Context(), func() {
+		cancelConn()
+		_ = conn.CloseNow()
+	})
+	defer stopReq()
 
 	writeFrame := func(frame terminalWSServerFrame) error {
 		wCtx, cancel := context.WithTimeout(connCtx, s.writeTimeout)

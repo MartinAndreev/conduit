@@ -577,10 +577,15 @@ func (s *Server) handleEventsWS(w http.ResponseWriter, r *http.Request) {
 	connCtx, connCancel := context.WithCancel(s.wsCtx)
 	defer connCancel()
 
-	// Hard deadline safety net: if s.wsCtx cancels while conn.Close is waiting
-	// for an unresponsive peer, CloseNow immediately unblocks it.
+	// Hard deadline safety net: if s.wsCtx OR r.Context() (e.g. revoked remote
+	// session) cancels, immediately abort the WebSocket connection.
 	stopAbort := context.AfterFunc(s.wsCtx, func() { _ = conn.CloseNow() })
 	defer stopAbort()
+	stopReq := context.AfterFunc(r.Context(), func() {
+		connCancel()
+		_ = conn.CloseNow()
+	})
+	defer stopReq()
 
 	// Drain client frames so peer close and pong frames are processed cleanly.
 	readerDone := make(chan struct{})

@@ -464,6 +464,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				WorktreeCache: store.WorktreeCache(),
 				PublishLive:   publishLive,
 			})
+			execReg.Register(domainmcp.ToolTerminalRun, terminalsSvc.TerminalRunApprovalExecutor())
 			svc.SetTerminals(terminalsSvc)
 			lspSvc := applsp.NewService(applsp.Config{
 				Roots: workspacequeries.WorktreeRootResolver{

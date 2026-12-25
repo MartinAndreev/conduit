@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -248,14 +249,23 @@ func main() {
 	}
 
 	if *serveAddr != "" {
+		host, _, splitErr := net.SplitHostPort(*serveAddr)
+		if splitErr != nil || (host != "127.0.0.1" && !strings.EqualFold(host, "localhost") && host != "::1") {
+			fmt.Fprintf(os.Stderr, "refusing non-loopback --serve address %q (use 127.0.0.1:<port> or localhost:<port>; for remote access enable Remote Access in Settings)\n", *serveAddr)
+			os.Exit(2)
+		}
 		serveBoot := func() views.BootstrapConfig {
 			b := resolveBoot()
 			b.Mode = "proxy"
 			return b
 		}
 		srv := &http.Server{
-			Addr:              *serveAddr,
-			Handler:           views.Handler(locale, views.WithBootstrapFunc(serveBoot)),
+			Addr: *serveAddr,
+			Handler: views.Handler(
+				locale,
+				views.WithBootstrapFunc(serveBoot),
+				views.WithServeGuard(*serveAddr),
+			),
 			ReadHeaderTimeout: 5 * time.Second,
 		}
 		sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

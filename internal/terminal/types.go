@@ -54,6 +54,7 @@ type Session struct {
 	Rows           int        `json:"rows"`
 	Status         Status     `json:"status"`
 	ExitCode       *int       `json:"exit_code,omitempty"`
+	OwnerActor     ActorKind  `json:"owner_actor,omitempty"`
 	SharedWithBots bool       `json:"shared_with_bots"`
 	LastActor      ActorKind  `json:"last_actor,omitempty"`
 	LastBotID      string     `json:"last_bot_id,omitempty"`

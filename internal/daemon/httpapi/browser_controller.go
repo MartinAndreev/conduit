@@ -388,6 +388,11 @@ func (c browserQueryController) streamTabWS(w http.ResponseWriter, r *http.Reque
 
 	connCtx, cancelConn := context.WithCancel(s.wsCtx)
 	defer cancelConn()
+	stopReq := context.AfterFunc(r.Context(), func() {
+		cancelConn()
+		_ = conn.CloseNow()
+	})
+	defer stopReq()
 
 	// Reader goroutine forwards interactive mouse/wheel/keyboard input & resize to Chromium.
 	readDone := make(chan struct{})

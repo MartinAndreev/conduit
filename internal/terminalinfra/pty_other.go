@@ -16,6 +16,7 @@ type SpawnSpec struct {
 	Cols       int
 	Rows       int
 	Env        []string
+	ScrubEnv   bool
 	CloseGrace time.Duration
 	OnExit     func(exitCode int, exitedAt time.Time)
 }

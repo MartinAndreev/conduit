@@ -96,7 +96,8 @@ func TestRemoteHTTPControllersAndAuthBoundary(t *testing.T) {
 	var issued remote.IssuedToken
 	_ = json.Unmarshal(tokRec.Body.Bytes(), &issued)
 
-	// 5. Remote health fails without token and succeeds with issued device token.
+	// 5. Remote health fails without token, fails with un-exchanged pairing token,
+	// and succeeds after one-time pairing exchange at POST /api/v1/remote/pair.
 	unauthResp, err := http.Get(enabledSt.AccessURL + "/api/v1/health")
 	if err != nil {
 		t.Fatalf("unauth remote health: %v", err)
@@ -106,8 +107,23 @@ func TestRemoteHTTPControllersAndAuthBoundary(t *testing.T) {
 		t.Fatalf("unauth remote health = %d, want 401", unauthResp.StatusCode)
 	}
 
+	pairPayload, _ := json.Marshal(map[string]string{"token": issued.Token})
+	pairResp, err := http.Post(enabledSt.AccessURL+"/api/v1/remote/pair", "application/json", bytes.NewReader(pairPayload))
+	if err != nil {
+		t.Fatalf("pair remote device: %v", err)
+	}
+	var paired struct {
+		Authenticated bool   `json:"authenticated"`
+		SessionToken  string `json:"session_token"`
+	}
+	_ = json.NewDecoder(pairResp.Body).Decode(&paired)
+	pairResp.Body.Close()
+	if pairResp.StatusCode != http.StatusOK || !paired.Authenticated || paired.SessionToken == "" {
+		t.Fatalf("pair status = %d, paired = %+v", pairResp.StatusCode, paired)
+	}
+
 	req, _ := http.NewRequest(http.MethodGet, enabledSt.AccessURL+"/api/v1/health", nil)
-	req.Header.Set("Authorization", "Bearer "+issued.Token)
+	req.Header.Set("Authorization", "Bearer "+paired.SessionToken)
 	authResp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("auth remote health: %v", err)

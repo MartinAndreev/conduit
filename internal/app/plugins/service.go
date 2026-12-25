@@ -150,8 +150,9 @@ func (s *Service) Reload(ctx context.Context, workspaceRoot string) (ReloadResul
 				item.Trusted = existing.discovered.Trusted
 				existing.discovered = item
 				if changed {
-					// If a workspace plugin manifest changes on disk, require re-trust before running new code.
-					if item.Source == domain.SourceWorkspace {
+					// If a workspace or user-dir plugin manifest changes on disk, require
+					// explicit re-trust before running updated code or newly requested capabilities.
+					if item.Source == domain.SourceWorkspace || item.Source == domain.SourceUserDir {
 						existing.discovered.Trusted = false
 						existing.enabled = false
 					}
@@ -167,7 +168,7 @@ func (s *Service) Reload(ctx context.Context, workspaceRoot string) (ReloadResul
 			}
 			seen[id] = true
 			if saved, ok := s.persisted[id]; ok && saved.Trusted != nil {
-				if item.Source == domain.SourceWorkspace {
+				if item.Source == domain.SourceWorkspace || item.Source == domain.SourceUserDir {
 					item.Trusted = *saved.Trusted
 				}
 			}
