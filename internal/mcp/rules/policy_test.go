@@ -139,6 +139,15 @@ func TestDecideMCPCallMatrixAndPrecedence(t *testing.T) {
 			want: CallCrossProjectDenied,
 		},
 		{
+			name: "project lease can invoke bot-self soul tool",
+			edit: func() MCPCallFacts {
+				f := baseLease(RoleCoder)
+				f.Tool = ToolSpec{Name: ToolUpdateSoul, RequiredCapability: CapBotUpdateSoul, Scope: ToolScopeBotSelf}
+				return f
+			},
+			want: CallAllowed,
+		},
+		{
 			name: "project lease cannot invoke global home soul tool",
 			edit: func() MCPCallFacts {
 				f := baseLease(RoleCoder)

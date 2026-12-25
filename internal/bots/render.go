@@ -67,6 +67,14 @@ func RenderBotContext(req RenderContextRequest) (RenderedBotContext, error) {
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "Bot: %s (%s) | Role: %s\n", req.Bot.Handle, sanitize(req.Bot.Name), req.Bot.Role)
 
+	b.WriteString("\n## Soul, Memory & Skills Policy\n")
+	b.WriteString("- **SOUL.md (`conduit_update_soul`)**: Defines who you are and how you work (standing workflow rules, boundaries, tone, output structure — e.g. \"never push before I ask\" or \"list real bugs before edge cases\"). When the user gives a durable instruction about how you work, update `SOUL.md` immediately (preserving existing rules while adding or updating the changed one) and briefly tell them what you saved. Never modify `SOUL.md` on your own initiative; if unclear whether a rule is one-off or permanent, ask briefly.\n")
+	b.WriteString("- **Global Bot Memory (`conduit_read_bot_memory` / `conduit_update_bot_memory`, `scope=\"global\"`)**: Proactively save durable user preferences, corrections, and cross-project habits whenever you learn them.\n")
+	b.WriteString("- **Project Bot Memory (`scope=\"project\"`, project threads only)**: Proactively save project decisions, accepted trade-offs (intentional behavior not to re-flag), and non-obvious local setup/architecture facts.\n")
+	b.WriteString("- **Memory Format & Upkeep**: Keep entries concise (one dated fact per bullet: `- [YYYY-MM-DD] ...`). Always read current memory first and write with `expected_version` and a short `summary`. On every write — and during explicit audits or Memory Upkeep — replace contradicted or stale lines and deduplicate instead of appending endlessly.\n")
+	b.WriteString("- **Never store**: transient task/PR status, speculation, facts already obvious in repo code/docs, or secrets/tokens/credentials.\n")
+	b.WriteString("- **Skills (`conduit_update_skill`)**: Always ask whether to save a bot-private copy (`scope=\"bot\"`) or update the shared global skill (`scope=\"global\"`) before writing.\n")
+
 	if soul := strings.TrimSpace(req.Bot.Soul); soul != "" {
 		b.WriteString("\n## Bot Soul (SOUL.md)\n")
 		b.WriteString(sanitize(soul))

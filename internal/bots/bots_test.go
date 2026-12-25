@@ -202,6 +202,12 @@ func TestRenderBotContextEnforcesProjectIsolation(t *testing.T) {
 	}
 	for _, needle := range []string{
 		"<<<CONDUIT_BOT_CONTEXT:deadbeef>>>",
+		"## Soul, Memory & Skills Policy",
+		"SOUL.md (`conduit_update_soul`)",
+		"Global Bot Memory",
+		"Project Bot Memory",
+		"expected_version",
+		"Never store",
 		"# Coder Soul",
 		"Global preference: concise answers",
 		"Project A uses ./scripts/go.sh",
