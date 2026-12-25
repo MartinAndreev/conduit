@@ -224,6 +224,8 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/v1/health", s.requireBearer(http.HandlerFunc(s.handleHealth)))
 	mux.Handle("GET /api/v1/system/resources", s.requireBearer(http.HandlerFunc(s.handleGetSystemResources)))
 	mux.Handle("POST /api/v1/system/resources/evict-session", s.requireBearer(http.HandlerFunc(s.handleEvictResourceSession)))
+	mux.Handle("GET /api/v1/system/awake", s.requireBearer(http.HandlerFunc(s.handleGetSystemAwake)))
+	mux.Handle("PUT /api/v1/system/awake", s.requireBearer(http.HandlerFunc(s.handleUpdateSystemAwake)))
 	mux.Handle("GET /api/v1/worktrees/cleanup/candidates", s.requireBearer(http.HandlerFunc(s.handleListWorktreeCleanupCandidates)))
 	mux.Handle("GET /api/v1/worktrees/cleanup", s.requireBearer(http.HandlerFunc(s.handleListWorktreeCleanupJobs)))
 	mux.Handle("POST /api/v1/worktrees/cleanup", s.requireBearer(http.HandlerFunc(s.handleStartWorktreeCleanup)))

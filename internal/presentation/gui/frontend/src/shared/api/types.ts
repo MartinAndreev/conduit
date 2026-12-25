@@ -1573,3 +1573,22 @@ export interface CleanupJobDTO {
   finished_at?: string;
   items: CleanupJobItemDTO[];
 }
+
+export type AwakeMode = 'off' | 'agent' | 'on';
+
+export interface AwakeStatusDTO {
+  mode: AwakeMode;
+  keep_screen_on: boolean;
+  active: boolean;
+  active_work_count: number;
+  status_label: string;
+  backend: string;
+  supported: boolean;
+  error?: string;
+  updated_at: string;
+}
+
+export interface UpdateAwakePayload {
+  mode?: AwakeMode;
+  keep_screen_on?: boolean;
+}

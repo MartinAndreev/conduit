@@ -17,6 +17,7 @@ import (
 	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appautomations "github.com/MartinAndreev/conduit/internal/app/automations"
+	appawake "github.com/MartinAndreev/conduit/internal/app/awake"
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
@@ -261,6 +262,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}
 			var automationsSvc *appautomations.Service
 			var watchersSvc *appwatchers.Service
+			var awakeSvc *appawake.Service
 			dispatchAutomationAsync := func(ev domainautomations.Event) {
 				if automationsSvc == nil {
 					return
@@ -280,6 +282,36 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}
 			publishLive := func(kind string, payload any) {
 				_, _ = svc.Bus().Publish(kind, payload)
+				if awakeSvc != nil {
+					switch kind {
+					case appchat.EventChatBotTurnStarted:
+						if m, ok := payload.(map[string]any); ok {
+							cid, _ := m["conversation_id"].(string)
+							bid, _ := m["bot_id"].(string)
+							if cid != "" || bid != "" {
+								awakeSvc.SetWorkActive("turn:"+cid+":"+bid, true)
+							}
+						}
+					case appchat.EventChatBotTurnComplete:
+						if m, ok := payload.(map[string]any); ok {
+							cid, _ := m["conversation_id"].(string)
+							bid, _ := m["bot_id"].(string)
+							if cid != "" || bid != "" {
+								awakeSvc.SetWorkActive("turn:"+cid+":"+bid, false)
+							}
+						}
+					case appchat.EventChatGlobalPaused:
+						awakeSvc.ClearWorkPrefix("turn:")
+					case "worktree.cleanup_progress":
+						if job, ok := payload.(appresources.CleanupJobDTO); ok && job.ID != "" {
+							awakeSvc.SetWorkActive("cleanup:"+job.ID, job.Status == "running")
+						}
+					case "worktree.cleanup_completed":
+						if job, ok := payload.(appresources.CleanupJobDTO); ok && job.ID != "" {
+							awakeSvc.SetWorkActive("cleanup:"+job.ID, false)
+						}
+					}
+				}
 				if automationsSvc == nil {
 					return
 				}
@@ -824,6 +856,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetResources(resourcesSvc)
+			awakeSvc = appawake.NewService(appawake.Config{
+				StatePath:   filepath.Join(paths.DataDir, "awake-config.json"),
+				PublishLive: publishLive,
+			})
+			svc.SetAwake(awakeSvc)
+			svc.RegisterCloser(awakeSvc)
 			// Start background loops ONLY after all services (including watchersSvc)
 			// are wired so early callbacks never race on nil pointers (B4).
 			assistantSvc.StartTimerLoop(2 * time.Second)

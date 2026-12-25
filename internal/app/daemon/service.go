@@ -15,6 +15,7 @@ import (
 	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appautomations "github.com/MartinAndreev/conduit/internal/app/automations"
+	appawake "github.com/MartinAndreev/conduit/internal/app/awake"
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
@@ -274,6 +275,7 @@ type Config struct {
 	Automations     *appautomations.Service
 	Remote          *appremote.Service
 	Resources       *appresources.Service
+	Awake           *appawake.Service
 	Watchers        *appwatchers.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
@@ -309,6 +311,7 @@ type Service struct {
 	automations     *appautomations.Service
 	remote          *appremote.Service
 	resources       *appresources.Service
+	awake           *appawake.Service
 	watchers        *appwatchers.Service
 	mcp             MCPRuntime
 	listenAddr      string
@@ -396,6 +399,7 @@ func New(cfg Config) (*Service, error) {
 		automations:     cfg.Automations,
 		remote:          cfg.Remote,
 		resources:       cfg.Resources,
+		awake:           cfg.Awake,
 		watchers:        cfg.Watchers,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
@@ -588,6 +592,24 @@ func (s *Service) Resources() *appresources.Service {
 func (s *Service) SetResources(r *appresources.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.resources = r
+		return nil
+	})
+}
+
+// Awake returns the daemon's optional Keep Computer Awake service.
+func (s *Service) Awake() *appawake.Service {
+	var a *appawake.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		a = s.awake
+		return nil
+	})
+	return a
+}
+
+// SetAwake attaches or replaces the Keep Computer Awake service during initialization.
+func (s *Service) SetAwake(a *appawake.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.awake = a
 		return nil
 	})
 }
