@@ -13,6 +13,11 @@ import {
   DEFAULT_DESKTOP_NOTIFICATION_PREFS,
   type DesktopNotifyWhen,
 } from '@/shared/lib/desktopNotifications';
+import {
+  DEFAULT_LINK_CLICK_PREFS,
+  type DefaultFileLinkAction,
+  type DefaultWebLinkAction,
+} from '@/shared/lib/linkActions';
 
 export const BRANCH_PREFIX_OPTIONS = [
   'feature/',
@@ -63,6 +68,8 @@ export interface ConduitLocalPrefs {
   notifyApprovals: boolean;
   notifyBotDone: boolean;
   notifyCIFailed: boolean;
+  defaultFileLinkAction: DefaultFileLinkAction;
+  defaultWebLinkAction: DefaultWebLinkAction;
   usageRefreshSeconds: number;
 }
 
@@ -87,6 +94,7 @@ export const DEFAULT_LOCAL_PREFS: ConduitLocalPrefs = {
   compactDensity: true,
   ...DEFAULT_APPEARANCE_PREFS,
   ...DEFAULT_DESKTOP_NOTIFICATION_PREFS,
+  ...DEFAULT_LINK_CLICK_PREFS,
   usageRefreshSeconds: 60,
 };
 
@@ -111,7 +119,7 @@ export interface SettingsNavItem {
 }
 
 export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
-  { id: 'general', label: 'General', group: 'Core', keywords: 'language daemon workspaces editor diff open in' },
+  { id: 'general', label: 'General', group: 'Core', keywords: 'language daemon workspaces editor diff open in links file browser hover popover' },
   { id: 'plugins', label: 'Plugins', group: 'Core', keywords: 'plugin.json lsp extensions providers' },
   { id: 'agents', label: 'Agents & Harnesses', group: 'Agents', keywords: 'claude codex opencode antigravity cli protocol' },
   { id: 'accounts', label: 'AI Provider Accounts', group: 'Agents', keywords: 'usage quota credits oauth keychain api limits' },

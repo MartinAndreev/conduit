@@ -42,6 +42,8 @@ declare global {
           NativeBrowserSetAnnotateMode?: (tabID: string, enabled: boolean) => Promise<void>;
           NativeBrowserScreenshot?: (tabID: string) => Promise<string>;
           OpenExternalURL?: (url: string) => Promise<void>;
+          OpenLocalPath?: (path: string) => Promise<void>;
+          RevealInFileManager?: (path: string) => Promise<void>;
           PickImageDataURL?: () => Promise<string>;
           PickDirectory?: () => Promise<string>;
           SendDesktopNotification?: (

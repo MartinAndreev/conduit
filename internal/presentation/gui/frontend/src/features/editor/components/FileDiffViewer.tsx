@@ -36,6 +36,7 @@ export interface FileDiffViewerProps {
   worktreeId?: string;
   openFileTabs?: string[];
   activeFilePath?: string;
+  jumpRequest?: { path: string; line: number; col?: number; nonce: number } | null;
   onSelectFile?: (path: string) => void;
   onCloseFileTab?: (path: string) => void;
   onCloseOtherTabs?: (keepPath: string) => void;
@@ -52,6 +53,7 @@ export function FileDiffViewer({
   worktreeId,
   openFileTabs = [],
   activeFilePath,
+  jumpRequest,
   onSelectFile,
   onCloseFileTab,
   onCloseOtherTabs,
@@ -108,6 +110,16 @@ export function FileDiffViewer({
   const effectiveTabs =
     openFileTabs.length > 0 ? openFileTabs : activeTabPath ? [activeTabPath] : [];
   const hasAnyDirtyBuffer = Object.values(dirtyByPath).some(Boolean);
+
+  useEffect(() => {
+    if (!jumpRequest) return;
+    dispatch({
+      type: 'jump_to',
+      path: jumpRequest.path,
+      line: jumpRequest.line,
+      col: jumpRequest.col,
+    });
+  }, [dispatch, jumpRequest]);
 
   useEffect(() => {
     if (!hasAnyDirtyBuffer || typeof window === 'undefined') return;
