@@ -109,9 +109,24 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
       };
     }
     case 'evict_buffer': {
-      if (!(action.path in state.buffersByPath)) return state;
       const nextBuffers = { ...state.buffersByPath };
       delete nextBuffers[action.path];
+      if (state.filePath === action.path) {
+        return {
+          ...state,
+          filePath: '',
+          draft: '',
+          savedContent: '',
+          dirty: false,
+          diagnostics: [],
+          lspAvailable: false,
+          lspServerName: '',
+          lspReason: '',
+          statusMessage: null,
+          buffersByPath: nextBuffers,
+        };
+      }
+      if (!(action.path in state.buffersByPath)) return state;
       return { ...state, buffersByPath: nextBuffers };
     }
     case 'set_draft': {

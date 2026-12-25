@@ -100,7 +100,7 @@ export function FileDiffViewer({
     searching,
     statusMessage,
   } = state;
-  const activePath = mode === 'diff' ? diff?.path ?? file?.path : file?.path ?? diff?.path;
+  const activePath = mode === 'diff' ? diff?.path : file?.path;
   const errorCount = diagnostics.filter((d) => d.severity === 1).length;
   const warnCount = diagnostics.filter((d) => d.severity === 2).length;
 
@@ -275,7 +275,7 @@ export function FileDiffViewer({
           <span className="truncate font-mono text-[11.5px] text-foreground/95">
             {activePath || 'Select a file or change from Inspector'}
           </span>
-          {mode === 'file' && dirty && (
+          {mode === 'file' && Boolean(file) && dirty && (
             <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title="Unsaved changes" />
           )}
 
