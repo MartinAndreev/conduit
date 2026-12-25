@@ -23,3 +23,12 @@ type GitDiffPort interface {
 	ListChanges(ctx context.Context, rootDir string) (ChangesSummary, error)
 	ReadFileDiff(ctx context.Context, rootDir, relPath string) (FileDiff, error)
 }
+
+// GitWritePort executes explicit human-initiated Git staging, commit, and push
+// operations strictly inside a canonical worktree root.
+type GitWritePort interface {
+	Stage(ctx context.Context, rootDir string, paths []string, all bool) error
+	Unstage(ctx context.Context, rootDir string, paths []string, all bool) error
+	Commit(ctx context.Context, rootDir, message string) (GitCommitResult, error)
+	Push(ctx context.Context, rootDir, remote string, setUpstream bool) (GitPushResult, error)
+}

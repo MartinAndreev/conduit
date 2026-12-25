@@ -367,6 +367,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				DataDir:        paths.DataDir,
 			})
 			threadsSvc.SetNotifier(chatSvc)
+			threadsSvc.SetTurnCanceller(func(cancelCtx context.Context, projectID, threadID string) {
+				_, _, _ = chatSvc.PauseThread(cancelCtx, projectID, threadID, "thread archived", true)
+			})
 			execReg := domainapprovals.NewExecutorRegistry()
 			execReg.Register(domainmcp.ToolWorktreeDelete, threadsSvc.WorktreeDeleteApprovalExecutor())
 			approvalsSvc := &appapprovals.Service{
@@ -685,6 +688,22 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			assistantSvc.StartTimerLoop(2 * time.Second)
 			schedulesSvc.StartLoop(15 * time.Second)
 			watchersSvc.StartLoop(5 * time.Second)
+			fsWatcher := appworkspace.NewProjectWatcher(func(watchCtx context.Context) []appworkspace.WatchedRoot {
+				cat, cerr := projectsSvc.ReadCatalog(watchCtx)
+				if cerr != nil {
+					return nil
+				}
+				out := make([]appworkspace.WatchedRoot, 0, len(cat.Entries))
+				for _, entry := range cat.Entries {
+					out = append(out, appworkspace.WatchedRoot{
+						ProjectID: string(entry.Project.ID),
+						RootPath:  entry.Project.CanonicalPath,
+					})
+				}
+				return out
+			}, publishLive, 3*time.Second)
+			fsWatcher.Start()
+			svc.RegisterCloser(fsWatcher)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc, watchersSvc)
 			return nil
 		},

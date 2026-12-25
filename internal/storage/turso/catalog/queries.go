@@ -92,3 +92,20 @@ func writePreference(ctx context.Context, conn *sql.Conn, application domain.App
 	}
 	return nil
 }
+
+func deleteProject(ctx context.Context, conn *sql.Conn, project domain.ID) (bool, error) {
+	delPrefQuery, delPrefArgs := table.LastOpened.DELETE().WHERE(table.LastOpened.ProjectID.EQ(jet.String(string(project)))).Sql()
+	if _, err := conn.ExecContext(ctx, delPrefQuery, delPrefArgs...); err != nil {
+		return false, fmt.Errorf("delete last-opened preference for project: %w", err)
+	}
+	delProjQuery, delProjArgs := table.Projects.DELETE().WHERE(table.Projects.ID.EQ(jet.String(string(project)))).Sql()
+	res, err := conn.ExecContext(ctx, delProjQuery, delProjArgs...)
+	if err != nil {
+		return false, fmt.Errorf("delete catalog project: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("inspect deleted catalog project rows: %w", err)
+	}
+	return affected > 0, nil
+}

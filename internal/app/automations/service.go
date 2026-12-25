@@ -517,6 +517,93 @@ func (s *Service) DispatchEvent(ctx context.Context, ev domain.Event) ([]domain.
 	return results, nil
 }
 
+// DryRunResult describes what one automation rule would do for a synthetic
+// event without executing any bot turn or mutating execution history.
+type DryRunResult struct {
+	RuleID         string                 `json:"rule_id"`
+	RuleName       string                 `json:"rule_name"`
+	TargetBotID    string                 `json:"target_bot_id"`
+	ExecutionMode  domain.ExecutionMode   `json:"execution_mode"`
+	GuardStatus    domain.ExecutionStatus `json:"guard_status"`
+	GuardReason    string                 `json:"guard_reason"`
+	WouldExecute   bool                   `json:"would_execute"`
+	RenderedPrompt string                 `json:"rendered_prompt"`
+}
+
+// DryRunEvent evaluates all matching automation rules against ev (including
+// filters, loop guards, cooldown, and prompt rendering) with zero side effects.
+func (s *Service) DryRunEvent(ctx context.Context, ev domain.Event) ([]DryRunResult, error) {
+	if s.store == nil {
+		return nil, fmt.Errorf("automations store is not configured")
+	}
+	now := s.now().UTC()
+	globalPaused, err := s.GlobalPaused(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := s.store.ListRules(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	entityKey := domain.NormalizeEntityKey(ev)
+
+	out := make([]DryRunResult, 0)
+	for _, rule := range rules {
+		if !domain.RuleMatchesEvent(rule, ev) {
+			continue
+		}
+		targetBot := strings.TrimPrefix(strings.TrimSpace(rule.TargetBotID), "@")
+		if targetBot == "" && ev.TriggerKind == domain.TriggerBoardColumnChanged {
+			targetBot = strings.TrimPrefix(strings.TrimSpace(ev.AssignedBotID), "@")
+		}
+		count, lastAt, err := s.store.RecentRuleEntityStats(ctx, rule.ID, entityKey, now.Add(-time.Hour))
+		if err != nil {
+			return out, err
+		}
+		effectiveEnabled := rule.Enabled || !rule.Trusted
+		guard := domain.DecideAutomationLoopGuard(domain.LoopGuardFacts{
+			Now:                    now,
+			GlobalPaused:           globalPaused,
+			RuleEnabled:            effectiveEnabled,
+			RuleTrusted:            rule.Trusted,
+			TriggerKind:            ev.TriggerKind,
+			SourceBotID:            ev.SourceBotID,
+			TargetBotID:            targetBot,
+			ChainDepth:             ev.ChainDepth,
+			MaxChainDepth:          rule.MaxChainDepth,
+			CooldownSeconds:        rule.CooldownSeconds,
+			MaxTriggersPerHour:     rule.MaxTriggersPerHour,
+			RecentEntityExecutions: count,
+			LastEntityExecutionAt:  lastAt,
+		})
+		status := guard.Status
+		reason := guard.Reason
+		wouldExec := guard.Kind == domain.LoopGuardAllow && rule.Enabled
+		if !rule.Enabled && rule.Trusted {
+			status = domain.ExecSkippedPaused
+			reason = "rule is disabled"
+			wouldExec = false
+		}
+		if wouldExec {
+			status = domain.ExecExecuted
+			if reason == "" {
+				reason = "would execute"
+			}
+		}
+		out = append(out, DryRunResult{
+			RuleID:         rule.ID,
+			RuleName:       rule.Name,
+			TargetBotID:    targetBot,
+			ExecutionMode:  rule.ExecutionMode,
+			GuardStatus:    status,
+			GuardReason:    reason,
+			WouldExecute:   wouldExec,
+			RenderedPrompt: domain.RenderPromptTemplate(rule.PromptTemplate, ev),
+		})
+	}
+	return out, nil
+}
+
 func (s *Service) executeSafely(ctx context.Context, req ExecuteRuleRequest) (res ExecuteRuleResult, err error) {
 	if s.executor == nil {
 		return ExecuteRuleResult{}, fmt.Errorf("automation executor is unavailable")

@@ -43,6 +43,23 @@ type saveFileRequestDTO struct {
 	Content    string `json:"content"`
 }
 
+type gitStageRequestDTO struct {
+	WorktreeID string   `json:"worktree_id" validate:"omitempty,max=256"`
+	Paths      []string `json:"paths" validate:"omitempty,dive,max=1024"`
+	All        bool     `json:"all"`
+}
+
+type gitCommitRequestDTO struct {
+	WorktreeID string `json:"worktree_id" validate:"omitempty,max=256"`
+	Message    string `json:"message" validate:"required,min=1,max=4096"`
+}
+
+type gitPushRequestDTO struct {
+	WorktreeID  string `json:"worktree_id" validate:"omitempty,max=256"`
+	Remote      string `json:"remote" validate:"omitempty,max=128"`
+	SetUpstream bool   `json:"set_upstream"`
+}
+
 // filesQueryController handles strictly read-only worktree file tree, file
 // preview, worktree search, live Git changes, and structured diff queries.
 type filesQueryController struct {
@@ -66,6 +83,10 @@ func (c filesQueryController) register(mux *http.ServeMux) {
 func (c filesCommandController) register(mux *http.ServeMux) {
 	s := c.server
 	mux.Handle("PUT /api/v1/projects/{projectId}/file", s.requireBearer(http.HandlerFunc(c.saveFile)))
+	mux.Handle("POST /api/v1/projects/{projectId}/git/stage", s.requireBearer(http.HandlerFunc(c.gitStage)))
+	mux.Handle("POST /api/v1/projects/{projectId}/git/unstage", s.requireBearer(http.HandlerFunc(c.gitUnstage)))
+	mux.Handle("POST /api/v1/projects/{projectId}/git/commit", s.requireBearer(http.HandlerFunc(c.gitCommit)))
+	mux.Handle("POST /api/v1/projects/{projectId}/git/push", s.requireBearer(http.HandlerFunc(c.gitPush)))
 }
 
 func (c filesQueryController) requireQueries(w http.ResponseWriter) (*queries.FilesHandler, *queries.ChangesHandler) {
@@ -250,6 +271,101 @@ func (c filesCommandController) saveFile(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
+}
+
+func (c filesCommandController) gitStage(w http.ResponseWriter, r *http.Request) {
+	wb := c.server.service.Workbench()
+	if wb == nil {
+		writeError(w, http.StatusServiceUnavailable, "workbench_unavailable", appdaemon.ErrWorkbenchUnavailable.Error())
+		return
+	}
+	var req gitStageRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if err := wb.Commands.Git.Stage(r.Context(), commands.GitStageCommand{
+		ProjectID:  strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID: strings.TrimSpace(req.WorktreeID),
+		Paths:      req.Paths,
+		All:        req.All,
+	}); err != nil {
+		writeWorkspaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"staged": true})
+}
+
+func (c filesCommandController) gitUnstage(w http.ResponseWriter, r *http.Request) {
+	wb := c.server.service.Workbench()
+	if wb == nil {
+		writeError(w, http.StatusServiceUnavailable, "workbench_unavailable", appdaemon.ErrWorkbenchUnavailable.Error())
+		return
+	}
+	var req gitStageRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if err := wb.Commands.Git.Unstage(r.Context(), commands.GitStageCommand{
+		ProjectID:  strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID: strings.TrimSpace(req.WorktreeID),
+		Paths:      req.Paths,
+		All:        req.All,
+	}); err != nil {
+		writeWorkspaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"unstaged": true})
+}
+
+func (c filesCommandController) gitCommit(w http.ResponseWriter, r *http.Request) {
+	wb := c.server.service.Workbench()
+	if wb == nil {
+		writeError(w, http.StatusServiceUnavailable, "workbench_unavailable", appdaemon.ErrWorkbenchUnavailable.Error())
+		return
+	}
+	var req gitCommitRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	res, err := wb.Commands.Git.Commit(r.Context(), commands.GitCommitCommand{
+		ProjectID:  strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID: strings.TrimSpace(req.WorktreeID),
+		Message:    req.Message,
+	})
+	if err != nil {
+		writeWorkspaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (c filesCommandController) gitPush(w http.ResponseWriter, r *http.Request) {
+	wb := c.server.service.Workbench()
+	if wb == nil {
+		writeError(w, http.StatusServiceUnavailable, "workbench_unavailable", appdaemon.ErrWorkbenchUnavailable.Error())
+		return
+	}
+	var req gitPushRequestDTO
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeAndValidateJSONBody(r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+	}
+	res, err := wb.Commands.Git.Push(r.Context(), commands.GitPushCommand{
+		ProjectID:   strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID:  strings.TrimSpace(req.WorktreeID),
+		Remote:      strings.TrimSpace(req.Remote),
+		SetUpstream: req.SetUpstream,
+	})
+	if err != nil {
+		writeWorkspaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func writeWorkspaceError(w http.ResponseWriter, err error) {

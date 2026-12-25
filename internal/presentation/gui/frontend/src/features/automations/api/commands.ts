@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
 import type {
+  AutomationDryRunResultDTO,
   AutomationExecutionDTO,
   AutomationRuleDTO,
   CreateAutomationRuleInput,
@@ -112,6 +113,8 @@ export function createAutomationCommands(transport: DaemonTransport) {
         {
           name: input.name,
           description: input.description,
+          target_bot_id: input.target_bot_id,
+          prompt_template: input.prompt_template,
           enabled: input.enabled,
           cooldown_seconds: input.cooldown_seconds,
           max_triggers_per_hour: input.max_triggers_per_hour,
@@ -133,6 +136,12 @@ export function createAutomationCommands(transport: DaemonTransport) {
       transport.request<{ executions: AutomationExecutionDTO[] }>(
         'POST',
         '/api/v1/automations/events',
+        input,
+      ),
+    dryRunEvent: (input: DispatchAutomationEventInput) =>
+      transport.request<{ dry_run: boolean; results: AutomationDryRunResultDTO[] }>(
+        'POST',
+        '/api/v1/automations/dry-run',
         input,
       ),
     scanRepo: (projectId: string) =>
@@ -194,6 +203,13 @@ export function useAutomationRuleMutations(transport: DaemonTransport | null | u
     onSuccess: invalidateAll,
   });
 
+  const dryRunEvent = useMutation({
+    mutationFn: async (input: DispatchAutomationEventInput) => {
+      if (!transport) throw new Error('Daemon transport unavailable');
+      return createAutomationCommands(transport).dryRunEvent(input);
+    },
+  });
+
   const scanRepo = useMutation({
     mutationFn: async (projectId: string) => {
       if (!transport) throw new Error('Daemon transport unavailable');
@@ -202,5 +218,5 @@ export function useAutomationRuleMutations(transport: DaemonTransport | null | u
     onSuccess: invalidateAll,
   });
 
-  return { createRule, updateRule, trustRule, deleteRule, dispatchEvent, scanRepo };
+  return { createRule, updateRule, trustRule, deleteRule, dispatchEvent, dryRunEvent, scanRepo };
 }

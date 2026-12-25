@@ -227,6 +227,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/v1/startup/cancel", s.requireBearer(http.HandlerFunc(s.handleCancelStartup)))
 	mux.Handle("GET /api/v1/projects", s.requireBearer(http.HandlerFunc(s.handleListProjects)))
 	mux.Handle("POST /api/v1/projects", s.requireBearer(http.HandlerFunc(s.handleRegisterProject)))
+	mux.Handle("DELETE /api/v1/projects/{projectId}", s.requireBearer(http.HandlerFunc(s.handleDeleteProject)))
 	mux.Handle("GET /api/v1/projects/last-opened", s.requireBearer(http.HandlerFunc(s.handleLastOpenedProject)))
 	mux.Handle("POST /api/v1/projects/open", s.requireBearer(http.HandlerFunc(s.handleOpenProject)))
 	registerProjectSettingsControllers(s, mux)
@@ -339,6 +340,28 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		resp.Warnings = err.Error()
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	pid := strings.TrimSpace(r.PathValue("projectId"))
+	if pid == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "projectId is required")
+		return
+	}
+	deleted, err := s.service.UnregisterProject(r.Context(), projectdomain.ID(pid))
+	if err != nil {
+		if errors.Is(err, domain.ErrDraining) {
+			writeError(w, http.StatusServiceUnavailable, "draining", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "project_unregister_failed", err.Error())
+		return
+	}
+	if !deleted {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": pid})
 }
 
 type registerProjectRequest struct {

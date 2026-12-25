@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Check,
   FolderGit2,
   GitBranch,
+  GitMerge,
   Link2,
   Loader2,
   Plus,
+  RefreshCw,
   Settings,
   Terminal,
   Trash2,
@@ -14,16 +17,20 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
+import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { pushErrorToast, pushToast } from '@/shared/ui/toast';
 import { cn } from '@/shared/lib/utils';
+import type { DaemonTransport } from '@/shared/api/http';
 import {
   isBotEnabledForProject,
   type CatalogEntryDTO,
   type EffectiveBotProfile,
   type ProjectPMMappingDTO,
   type ProjectSettingsDTO,
+  type WorktreeViewDTO,
 } from '@/shared/api/types';
 
 export interface SaveProjectSettingsInput {
@@ -39,9 +46,11 @@ export interface ProjectSettingsModalProps {
   open: boolean;
   entry: CatalogEntryDTO | null;
   bots: EffectiveBotProfile[];
+  transport?: DaemonTransport | null;
   onClose: () => void;
   onLoadSettings: (projectId: string) => Promise<ProjectSettingsDTO>;
   onSave: (input: SaveProjectSettingsInput) => Promise<void> | void;
+  onUnregisterProject?: (projectId: string) => Promise<void> | void;
 }
 
 interface ModalState {
@@ -149,17 +158,45 @@ export function ProjectSettingsModal({
   open,
   entry,
   bots,
+  transport,
   onClose,
   onLoadSettings,
   onSave,
+  onUnregisterProject,
 }: ProjectSettingsModalProps) {
   const enabledBots = useMemo(() => bots.filter((b) => b.enabled), [bots]);
   const [state, dispatch] = useReducer(reducer, INITIAL_STATE);
+  const [worktrees, setWorktrees] = useState<WorktreeViewDTO[]>([]);
+  const [worktreesBusy, setWorktreesBusy] = useState(false);
+  const [confirmUnregister, setConfirmUnregister] = useState(false);
+  const [unregistering, setUnregistering] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
 
   const projectId = entry?.project.id ?? '';
   const projectName = entry?.project.name ?? '';
   const projectPath = entry?.project.canonical_path ?? '';
+
+  const refreshWorktrees = useCallback(async () => {
+    if (!transport || !projectId) return;
+    setWorktreesBusy(true);
+    try {
+      const res = await transport.request<{ worktrees: WorktreeViewDTO[] }>(
+        'GET',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees`,
+      );
+      setWorktrees(res.worktrees ?? []);
+    } catch {
+      setWorktrees([]);
+    } finally {
+      setWorktreesBusy(false);
+    }
+  }, [transport, projectId]);
+
+  useEffect(() => {
+    if (!open || !projectId) return;
+    setConfirmUnregister(false);
+    void refreshWorktrees();
+  }, [open, projectId, refreshWorktrees]);
 
   useEffect(() => {
     if (!open || !projectId) return;
@@ -497,6 +534,188 @@ export function ProjectSettingsModal({
                   })}
                 </div>
               </section>
+
+              {/* Worktrees Management */}
+              {transport && (
+                <section className="space-y-2.5 border-t border-border/60 pt-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <GitBranch className="h-3.5 w-3.5 text-sky-400" />
+                      <span>Worktrees ({worktrees.length})</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={worktreesBusy}
+                      className="h-7 text-[11px]"
+                      onClick={async () => {
+                        setWorktreesBusy(true);
+                        try {
+                          await transport.request(
+                            'POST',
+                            `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/reconcile`,
+                            {},
+                          );
+                          await refreshWorktrees();
+                          pushToast({ title: 'Worktrees reconciled', variant: 'success' });
+                        } catch (err) {
+                          pushErrorToast(err, 'Reconcile worktrees failed');
+                        } finally {
+                          setWorktreesBusy(false);
+                        }
+                      }}
+                    >
+                      <RefreshCw className={cn('h-3 w-3', worktreesBusy && 'animate-spin')} />
+                      <span>Reconcile</span>
+                    </Button>
+                  </div>
+                  {worktrees.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-border/60 px-3 py-2.5 text-[11px] text-muted-foreground">
+                      No isolated thread worktrees created for this project yet.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-border/50 rounded-lg border border-border/70 bg-background/40">
+                      {worktrees.map((wt) => {
+                        const isChild = wt.worktree.Role === 'child';
+                        return (
+                          <div key={wt.worktree.ID} className="flex items-center justify-between gap-2 px-3 py-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-mono text-[11px] font-medium text-foreground">
+                                  {wt.worktree.BranchName}
+                                </span>
+                                <Badge variant="secondary" className="text-[9.5px]">
+                                  {wt.worktree.Role || 'worktree'}
+                                </Badge>
+                                {wt.worktree.Dirty && (
+                                  <Badge variant="warning" className="text-[9.5px]">
+                                    dirty
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="truncate font-mono text-[10px] text-muted-foreground/80">
+                                {wt.worktree.CanonicalPath}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isChild && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={worktreesBusy}
+                                  className="h-6 px-2 text-[10px]"
+                                  onClick={async () => {
+                                    setWorktreesBusy(true);
+                                    try {
+                                      await transport.request(
+                                        'POST',
+                                        `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(wt.worktree.ID)}/merge-back`,
+                                        {},
+                                      );
+                                      await refreshWorktrees();
+                                      pushToast({ title: `Merged ${wt.worktree.BranchName}`, variant: 'success' });
+                                    } catch (err) {
+                                      pushErrorToast(err, 'Worktree merge-back failed');
+                                    } finally {
+                                      setWorktreesBusy(false);
+                                    }
+                                  }}
+                                >
+                                  <GitMerge className="h-3 w-3" />
+                                  <span>Merge back</span>
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                disabled={worktreesBusy}
+                                aria-label={`Delete worktree ${wt.worktree.BranchName}`}
+                                onClick={async () => {
+                                  setWorktreesBusy(true);
+                                  try {
+                                    await transport.request(
+                                      'DELETE',
+                                      `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(wt.worktree.ID)}`,
+                                    );
+                                    await refreshWorktrees();
+                                    pushToast({ title: `Deleted worktree ${wt.worktree.BranchName}`, variant: 'success' });
+                                  } catch (err) {
+                                    pushErrorToast(err, 'Delete worktree failed');
+                                  } finally {
+                                    setWorktreesBusy(false);
+                                  }
+                                }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Danger Zone — Unregister Project */}
+              {onUnregisterProject && (
+                <section className="space-y-2 border-t border-rose-500/25 pt-4">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-500/8 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-rose-200">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        <span>Remove project from Conduit</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        Unregisters this project from Conduit without deleting any files on disk.
+                      </p>
+                    </div>
+                    {!confirmUnregister ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0 border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
+                        onClick={() => setConfirmUnregister(true)}
+                      >
+                        Remove
+                      </Button>
+                    ) : (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={unregistering}
+                          onClick={() => setConfirmUnregister(false)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={unregistering}
+                          onClick={async () => {
+                            setUnregistering(true);
+                            try {
+                              await onUnregisterProject(projectId);
+                              onClose();
+                            } finally {
+                              setUnregistering(false);
+                            }
+                          }}
+                        >
+                          {unregistering ? 'Removing…' : 'Confirm Remove'}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
 
               {state.error && (
                 <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">

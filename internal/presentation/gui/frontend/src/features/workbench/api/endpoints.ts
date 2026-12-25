@@ -34,6 +34,11 @@ export function createWorkbenchEndpoints(transport: DaemonTransport) {
       issueWSTicket: () => transport.issueWSTicket(),
       registerProject: (payload: RegisterProjectPayload) =>
         transport.request<RegistrationOutcomeDTO>('POST', '/api/v1/projects', payload),
+      unregisterProject: (projectId: string) =>
+        transport.request<{ deleted: boolean; id: string }>(
+          'DELETE',
+          `/api/v1/projects/${encodeURIComponent(projectId)}`,
+        ),
       updateProjectSettings: (projectId: string, payload: UpdateProjectSettingsPayload) =>
         transport.request<{ settings: ProjectSettingsDTO }>(
           'PUT',
@@ -46,11 +51,34 @@ export function createWorkbenchEndpoints(transport: DaemonTransport) {
           `/api/v1/projects/${encodeURIComponent(projectId)}/threads`,
           payload,
         ),
+      archiveThread: (projectId: string, threadId: string) =>
+        transport.request<ThreadDTO>(
+          'POST',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/archive`,
+          {},
+        ),
       createChildWorktree: (projectId: string, threadId: string, payload: { bot_id?: string; child_slug: string }) =>
         transport.request<WorktreeViewDTO>(
           'POST',
           `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/worktrees`,
           { role: 'child', ...payload },
+        ),
+      mergeBackWorktree: (projectId: string, worktreeId: string) =>
+        transport.request<unknown>(
+          'POST',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}/merge-back`,
+          {},
+        ),
+      deleteWorktree: (projectId: string, worktreeId: string) =>
+        transport.request<unknown>(
+          'DELETE',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}`,
+        ),
+      reconcileWorktrees: (projectId: string) =>
+        transport.request<unknown>(
+          'POST',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/worktrees/reconcile`,
+          {},
         ),
     },
   };

@@ -30,6 +30,7 @@ export interface HealthStatus {
   instance_id: string;
   pid: number;
   state: string;
+  version?: string;
   head_cursor: number;
   started_at: string;
   uptime_ms: number;

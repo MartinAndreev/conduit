@@ -80,9 +80,9 @@ func LaunchChromium(ctx context.Context, opts LaunchOptions) (*ChromiumInstance,
 		"--window-size=1280,800",
 	}
 	if runtime.GOOS == "linux" {
-		args = append(args, "--disable-gpu")
+		args = append(args, "--disable-gpu", "--disable-extensions")
 		if os.Getenv("CI") != "" {
-			args = append(args, "--no-sandbox")
+			args = append(args, "--no-sandbox", "--disable-setuid-sandbox")
 		}
 	}
 	if opts.ProfileDir != "" {
@@ -136,7 +136,7 @@ func LaunchChromium(ctx context.Context, opts LaunchOptions) (*ChromiumInstance,
 
 	cleanup := process.NewCleanupOwnerWithDrain(proc, drainDone)
 
-	waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	var wsURL string
@@ -152,6 +152,12 @@ func LaunchChromium(ctx context.Context, opts LaunchOptions) (*ChromiumInstance,
 	case <-waitCtx.Done():
 		cleanup.BeginCleanup()
 		_, _ = cleanup.Await(context.Background())
+		tailMu.Lock()
+		msg := strings.Join(stderrTail, " | ")
+		tailMu.Unlock()
+		if msg != "" {
+			return nil, fmt.Errorf("timed out waiting for chromium DevTools endpoint: %w (stderr: %s)", waitCtx.Err(), msg)
+		}
 		return nil, fmt.Errorf("timed out waiting for chromium DevTools endpoint: %w", waitCtx.Err())
 	}
 
