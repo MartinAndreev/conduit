@@ -1,4 +1,5 @@
 import type { DaemonTransport } from '@/shared/api/http';
+import type { CleanupJobDTO, StartCleanupPayload } from '@/shared/api/types';
 
 export function createResourcesCommands(transport: DaemonTransport) {
   return {
@@ -12,5 +13,7 @@ export function createResourcesCommands(transport: DaemonTransport) {
         'DELETE',
         `/api/v1/terminals/${encodeURIComponent(terminalId)}`,
       ),
+    startBulkCleanup: (payload: StartCleanupPayload) =>
+      transport.request<CleanupJobDTO>('POST', '/api/v1/worktrees/cleanup', payload),
   };
 }

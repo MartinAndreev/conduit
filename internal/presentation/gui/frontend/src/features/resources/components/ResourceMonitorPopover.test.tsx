@@ -136,11 +136,72 @@ describe('ResourceMonitorPopover', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(onJump).toHaveBeenCalledWith(SAMPLE_SNAPSHOT.ptys[0]);
 
-    // Reopen and test Cleanup tab.
+    // Reopen and test Cleanup tab multi-select bulk deletion.
     fireEvent.click(screen.getByRole('button', { name: 'Resource Monitor and Active PTYs' }));
     fireEvent.click(screen.getByRole('button', { name: /^Cleanup/i }));
     expect(screen.getByText('Total worktrees')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Manage' }));
     expect(onManage).toHaveBeenCalledWith('proj_1');
+  });
+
+  it('supports multi-select bulk cleanup candidates with dirty warnings and dispatches cleanup', () => {
+    const onStartCleanup = vi.fn();
+    renderWithQuery(
+      <ResourceMonitorPopover
+        mockSnapshot={SAMPLE_SNAPSHOT}
+        mockCandidates={[
+          {
+            project_id: 'proj_1',
+            project_name: 'conduit-go',
+            worktree_id: 'wt_old',
+            branch_name: 'feat/old-branch',
+            canonical_path: '/repo/wt-old',
+            role: 'child',
+            dirty: false,
+            missing: false,
+            size_bytes: 50 * 1024 * 1024,
+            updated_at: '2026-11-20T00:00:00Z',
+            age_days: 35,
+            recommended: true,
+            reason: 'Child agent worktree',
+            active_pty_count: 1,
+            thread_archived: true,
+          },
+          {
+            project_id: 'proj_1',
+            project_name: 'conduit-go',
+            worktree_id: 'wt_dirty',
+            branch_name: 'feat/wip',
+            canonical_path: '/repo/wt-wip',
+            role: 'integration',
+            dirty: true,
+            missing: false,
+            size_bytes: 12 * 1024 * 1024,
+            updated_at: '2026-12-25T00:00:00Z',
+            age_days: 1,
+            recommended: false,
+            reason: 'Active (1d ago)',
+            active_pty_count: 0,
+            thread_archived: false,
+          },
+        ]}
+        initialOpen
+        initialTab="cleanup"
+        onStartCleanupOverride={onStartCleanup}
+      />,
+    );
+
+    expect(screen.getByText('feat/old-branch')).toBeInTheDocument();
+    expect(screen.getByText('Uncommitted changes')).toBeInTheDocument();
+    expect(screen.getByText(/35d ago/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select recommended' }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete 1 workspace/i }));
+
+    expect(onStartCleanup).toHaveBeenCalledWith({
+      items: [{ project_id: 'proj_1', worktree_id: 'wt_old' }],
+      delete_branches: true,
+      force_dirty: false,
+    });
   });
 });
