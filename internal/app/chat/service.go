@@ -2094,7 +2094,7 @@ func (s *Service) executeSingleBotTurn(
 	if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
 		s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, true, "")
 	}
-	s.recordBotTurnContextUsage(ctx, conv, botProfile, turnRes.Usage, renderedHistory.EstimatedTokens, len(boundedReply), wsDir)
+	s.recordBotTurnContextUsage(ctx, conv, botProfile, turnRes.Usage, turnRes.ContextReport, renderedHistory.EstimatedTokens, len(boundedReply), wsDir)
 	return saved, nil
 }
 

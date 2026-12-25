@@ -16,27 +16,34 @@ import (
 	botsrules "github.com/MartinAndreev/conduit/internal/bots/rules"
 	domain "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/chat/rules"
+	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
 const contextUsageFileName = "chat-context-usage.json"
 
 type botContextSample struct {
-	UsedTokens         int64      `json:"used_tokens"`
-	ContextLimitTokens int64      `json:"context_limit_tokens,omitempty"`
-	Source             string     `json:"source"`
-	UpdatedAt          time.Time  `json:"updated_at"`
-	LastCompactedAt    *time.Time `json:"last_compacted_at,omitempty"`
+	UsedTokens          int64                         `json:"used_tokens"`
+	ContextLimitTokens  int64                         `json:"context_limit_tokens,omitempty"`
+	AutoCompactAtTokens int64                         `json:"auto_compact_at_tokens,omitempty"`
+	Source              string                        `json:"source"`
+	BreakdownSource     string                        `json:"breakdown_source,omitempty"`
+	Categories          []domain.ContextBreakdownItem `json:"categories,omitempty"`
+	UpdatedAt           time.Time                     `json:"updated_at"`
+	LastCompactedAt     *time.Time                    `json:"last_compacted_at,omitempty"`
 }
 
 type persistedContextUsage struct {
-	Samples map[string]botContextSample `json:"samples,omitempty"`
+	Samples      map[string]botContextSample `json:"samples,omitempty"`
+	ModelWindows map[string]int64            `json:"model_windows,omitempty"`
 }
 
 type contextUsageStore struct {
 	mu                 sync.Mutex
 	loaded             bool
 	samples            map[string]botContextSample // key: conversationID + "\x00" + botID
+	modelWindows       map[string]int64            // key: harnessID + ":" + modelID
 	botBriefings       map[string]string           // key: conversationID + "\x00" + botID
 	autoCompactRunning map[string]bool             // key: conversationID or conversationID + "\x00" + botID
 }
@@ -44,6 +51,7 @@ type contextUsageStore struct {
 func newContextUsageStore() *contextUsageStore {
 	return &contextUsageStore{
 		samples:            make(map[string]botContextSample),
+		modelWindows:       make(map[string]int64),
 		botBriefings:       make(map[string]string),
 		autoCompactRunning: make(map[string]bool),
 	}
@@ -64,6 +72,15 @@ func (s *Service) contextUsageFilePath() string {
 	return filepath.Join(dir, contextUsageFileName)
 }
 
+func modelWindowKey(harnessID configuration.HarnessID, modelID string) string {
+	h := strings.ToLower(strings.TrimSpace(string(harnessID)))
+	m := strings.ToLower(strings.TrimSpace(modelID))
+	if h == "" || m == "" {
+		return ""
+	}
+	return h + ":" + m
+}
+
 // ensureLoadedLocked MUST be called while holding st.mu.
 func (st *contextUsageStore) ensureLoadedLocked(path string) {
 	if st.loaded {
@@ -72,6 +89,9 @@ func (st *contextUsageStore) ensureLoadedLocked(path string) {
 	st.loaded = true
 	if st.samples == nil {
 		st.samples = make(map[string]botContextSample)
+	}
+	if st.modelWindows == nil {
+		st.modelWindows = make(map[string]int64)
 	}
 	if path == "" {
 		return
@@ -87,15 +107,24 @@ func (st *contextUsageStore) ensureLoadedLocked(path string) {
 	for k, v := range disk.Samples {
 		st.samples[k] = v
 	}
+	for k, v := range disk.ModelWindows {
+		if v > 0 {
+			st.modelWindows[k] = v
+		}
+	}
 }
 
 // copySnapshotLocked MUST be called while holding st.mu.
 func (st *contextUsageStore) copySnapshotLocked() persistedContextUsage {
 	snap := persistedContextUsage{
-		Samples: make(map[string]botContextSample, len(st.samples)),
+		Samples:      make(map[string]botContextSample, len(st.samples)),
+		ModelWindows: make(map[string]int64, len(st.modelWindows)),
 	}
 	for k, v := range st.samples {
 		snap.Samples[k] = v
+	}
+	for k, v := range st.modelWindows {
+		snap.ModelWindows[k] = v
 	}
 	return snap
 }
@@ -147,9 +176,13 @@ func (s *Service) resolveModelContextLimit(
 	ctx context.Context,
 	sel domain.ModelSelection,
 	providerReported int64,
+	learnedWindow int64,
 ) int64 {
 	if providerReported > 0 {
 		return providerReported
+	}
+	if learnedWindow > 0 {
+		return learnedWindow
 	}
 	if s.ContextLimits != nil && sel.HarnessID != "" && sel.ModelID != "" {
 		if discovered := s.ContextLimits.ResolveModelContextWindow(ctx, sel.HarnessID, sel.ModelID); discovered > 0 {
@@ -219,14 +252,19 @@ func (s *Service) GetConversationContext(ctx context.Context, conversationID str
 		}
 
 		var sample botContextSample
+		var learnedWindow int64
 		hasSample := false
+		mwKey := modelWindowKey(sel.HarnessID, sel.ModelID)
 		_ = lockscope.WithMutexLock(&st.mu, func() error {
 			st.ensureLoadedLocked(path)
 			sample, hasSample = st.samples[contextBotKey(conv.ID, profile.ID)]
+			if mwKey != "" {
+				learnedWindow = st.modelWindows[mwKey]
+			}
 			return nil
 		})
 
-		limit := s.resolveModelContextLimit(ctx, sel, sample.ContextLimitTokens)
+		limit := s.resolveModelContextLimit(ctx, sel, sample.ContextLimitTokens, learnedWindow)
 
 		used := estimatedBase
 		source := "estimated"
@@ -253,6 +291,21 @@ func (s *Service) GetConversationContext(ctx context.Context, conversationID str
 		if hasInspector {
 			warmActive = inspector.HasConversationBotSession(conv.ID, string(profile.ID))
 		}
+
+		breakdown := sample.Categories
+		breakdownSource := sample.BreakdownSource
+		if len(breakdown) == 0 {
+			soulTokens := int64((len(profile.Soul) + 3) / 4)
+			breakdown = domain.BuildEstimatedContextBreakdown(
+				used,
+				limit,
+				domain.DefaultAutoCompactThresholdPercent,
+				estimatedBase,
+				soulTokens,
+			)
+			breakdownSource = "estimated"
+		}
+
 		views = append(views, domain.BotContextWindowView{
 			BotID:                profile.ID,
 			BotName:              profile.Name,
@@ -266,6 +319,9 @@ func (s *Service) GetConversationContext(ctx context.Context, conversationID str
 			Source:               source,
 			WarmSessionActive:    warmActive,
 			AutoCompactThreshold: domain.DefaultAutoCompactThresholdPercent,
+			AutoCompactAtTokens:  sample.AutoCompactAtTokens,
+			Breakdown:            breakdown,
+			BreakdownSource:      breakdownSource,
 			LastCompactedAt:      botCompactedAt,
 			UpdatedAt:            updatedAt,
 		})
@@ -342,13 +398,14 @@ func (s *Service) resolveConversationActiveBots(ctx context.Context, conv domain
 }
 
 // recordBotTurnContextUsage updates the tracked context window for (conv, bot)
-// after a completed turn and schedules automatic compaction if usage reaches
-// DefaultAutoCompactThresholdPercent.
+// after a completed turn (preferring a native provider ContextUsageReport when
+// available) and schedules automatic compaction if usage reaches threshold.
 func (s *Service) recordBotTurnContextUsage(
 	ctx context.Context,
 	conv domain.Conversation,
 	botProfile bots.EffectiveBotProfile,
 	usage domain.TurnTokenUsage,
+	report *provider.ContextUsageReport,
 	historyTokens int64,
 	replyBytes int,
 	wsDir string,
@@ -357,38 +414,78 @@ func (s *Service) recordBotTurnContextUsage(
 	if botProfile.Mapping.Kind == bots.MappingResolved {
 		sel = domain.ModelSelectionFromTarget(botProfile.Mapping.Target)
 	}
-	limit := s.resolveModelContextLimit(ctx, sel, usage.ContextWindowTokens)
 
-	used := domain.ComputeContextOccupancyTokens(sel.HarnessID, usage)
-	source := "provider_usage"
-	if used <= 0 {
-		source = "estimated"
-		used = historyTokens + int64((replyBytes+3)/4) + 256
+	var used int64
+	var providerWindow int64
+	var autoCompactAt int64
+	var source string
+	var breakdownSource string
+	var categories []domain.ContextBreakdownItem
+
+	if report != nil && report.WindowTokens > 0 {
+		used = report.UsedTokens
+		providerWindow = report.WindowTokens
+		autoCompactAt = report.AutoCompactAtTokens
+		source = "provider_report"
+		if len(report.Categories) > 0 {
+			breakdownSource = "provider_report"
+			categories = make([]domain.ContextBreakdownItem, 0, len(report.Categories))
+			for _, c := range report.Categories {
+				categories = append(categories, domain.ContextBreakdownItem{
+					ID:       c.ID,
+					Name:     c.Name,
+					Tokens:   c.Tokens,
+					Percent:  domain.ComputeContextUsagePercent(c.Tokens, report.WindowTokens),
+					Deferred: c.Deferred,
+				})
+			}
+		}
+	} else {
+		providerWindow = usage.ContextWindowTokens
+		used = domain.ComputeContextOccupancyTokens(sel.HarnessID, usage)
+		source = "provider_usage"
+		if used <= 0 {
+			source = "estimated"
+			used = historyTokens + int64((replyBytes+3)/4) + 256
+		}
 	}
+
 	now := s.now()
 	st := s.contextStore()
 	path := s.contextUsageFilePath()
 	key := contextBotKey(conv.ID, botProfile.ID)
+	mwKey := modelWindowKey(sel.HarnessID, sel.ModelID)
+	var learnedWindow int64
 	var snap persistedContextUsage
 	_ = lockscope.WithMutexLock(&st.mu, func() error {
 		st.ensureLoadedLocked(path)
 		prev := st.samples[key]
-		ctxWin := usage.ContextWindowTokens
+		ctxWin := providerWindow
 		if ctxWin <= 0 {
 			ctxWin = prev.ContextLimitTokens
 		}
+		if ctxWin > 0 && mwKey != "" {
+			st.modelWindows[mwKey] = ctxWin
+		}
+		if mwKey != "" {
+			learnedWindow = st.modelWindows[mwKey]
+		}
 		st.samples[key] = botContextSample{
-			UsedTokens:         used,
-			ContextLimitTokens: ctxWin,
-			Source:             source,
-			UpdatedAt:          now,
-			LastCompactedAt:    prev.LastCompactedAt,
+			UsedTokens:          used,
+			ContextLimitTokens:  ctxWin,
+			AutoCompactAtTokens: autoCompactAt,
+			Source:              source,
+			BreakdownSource:     breakdownSource,
+			Categories:          categories,
+			UpdatedAt:           now,
+			LastCompactedAt:     prev.LastCompactedAt,
 		}
 		snap = st.copySnapshotLocked()
 		return nil
 	})
 	s.persistContextUsageSnapshot(snap)
 
+	limit := s.resolveModelContextLimit(ctx, sel, providerWindow, learnedWindow)
 	pct := domain.ComputeContextUsagePercent(used, limit)
 	s.emit(EventChatContextUpdated, map[string]any{
 		"conversation_id": conv.ID,
@@ -583,6 +680,8 @@ func (s *Service) resetConversationContextUsage(conversationID string, afterToke
 			if afterTokens >= 0 {
 				sample.UsedTokens = afterTokens
 				sample.Source = "estimated"
+				sample.BreakdownSource = ""
+				sample.Categories = nil
 				sample.UpdatedAt = now
 				if markCompacted {
 					ts := now

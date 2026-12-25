@@ -192,6 +192,7 @@ type RunTurnResult struct {
 	ProposalsErr      error
 	BotProfile        *domainbots.EffectiveBotProfile
 	Usage             TurnUsageTotals
+	ContextReport     *provider.ContextUsageReport
 	DurationMS        int64
 	ReusedWarmSession bool
 	RateLimit         *RateLimitInfo
@@ -541,6 +542,16 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 
 	if req.RecordProposals && r.Proposals != nil {
 		r.recordProposalsIfEligible(ctx, req, ids, &out)
+	}
+
+	if streamErr == nil && out.Report.Complete() && ctx.Err() == nil {
+		if ctxReporter, ok := session.(provider.ContextUsageReporter); ok {
+			probeCtx, probeCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			if report, ok := ctxReporter.GetContextUsage(probeCtx); ok {
+				out.ContextReport = &report
+			}
+			probeCancel()
+		}
 	}
 
 	keepWarm := streamErr == nil && out.Report.Complete() && ctx.Err() == nil && pooledEntry != nil

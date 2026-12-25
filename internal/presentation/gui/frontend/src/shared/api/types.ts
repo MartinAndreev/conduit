@@ -340,6 +340,14 @@ export interface ConversationModelViewDTO {
   handoff_applied?: boolean;
 }
 
+export interface ContextBreakdownItemDTO {
+  id?: string;
+  name: string;
+  tokens: number;
+  percent: number;
+  deferred?: boolean;
+}
+
 export interface BotContextWindowDTO {
   bot_id: string;
   bot_name: string;
@@ -350,9 +358,12 @@ export interface BotContextWindowDTO {
   used_tokens: number;
   context_limit_tokens: number;
   usage_percent: number;
-  source: 'provider_usage' | 'estimated' | string;
+  source: 'provider_report' | 'provider_usage' | 'estimated' | string;
   warm_session_active: boolean;
   auto_compact_threshold: number;
+  auto_compact_at_tokens?: number;
+  breakdown?: ContextBreakdownItemDTO[];
+  breakdown_source?: 'provider_report' | 'estimated' | string;
   last_compacted_at?: string;
   updated_at?: string;
 }

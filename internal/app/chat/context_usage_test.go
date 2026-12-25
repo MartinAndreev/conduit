@@ -11,6 +11,7 @@ import (
 	domain "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
 type inspectingFakeExecutor struct {
@@ -266,5 +267,74 @@ func TestContextWindowUsesCatalogAndPersistsProviderUsage(t *testing.T) {
 	}
 	if after.Bots[0].UsedTokens != 122_000 || after.Bots[0].ContextLimitTokens != 1_000_000 || after.Bots[0].Source != "provider_usage" {
 		t.Fatalf("expected persisted 122k/1M provider_usage, got %+v", after.Bots[0])
+	}
+}
+
+func TestContextUsageReportPersistsBreakdownAndLearnedSmallerWindow(t *testing.T) {
+	ctx := context.Background()
+	exec := &inspectingFakeExecutor{}
+	exec.handler = func(_ context.Context, _ appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		return appchat.BotTurnResult{
+			ReplyText: "Reply",
+			ContextReport: &provider.ContextUsageReport{
+				Model:               "gpt-5",
+				UsedTokens:          275_900,
+				WindowTokens:        400_000,
+				Percentage:          69,
+				AutoCompactEnabled:  true,
+				AutoCompactAtTokens: 367_000,
+				Categories: []provider.ContextUsageCategory{
+					{ID: "messages", Name: "Messages", Tokens: 248_800},
+					{ID: "mcp_instructions", Name: "MCP instructions", Tokens: 1_600},
+					{ID: "mcp_tools", Name: "MCP tools (deferred)", Tokens: 37_100, Deferred: true},
+				},
+			},
+		}, nil
+	}
+
+	h := newTestHarness(t, nil)
+	h.chatSvc.Executor = exec
+	h.chatSvc.DataDir = h.dataDir
+	// Catalog reports 1M, but Claude/provider actually runs with a 400k window.
+	h.chatSvc.ContextLimits = stubContextLimitPort{limit: 1_000_000}
+
+	dmConv, err := h.chatSvc.OpenThreadDM(ctx, "proj-1", "thr-report", "coder")
+	if err != nil {
+		t.Fatalf("OpenThreadDM: %v", err)
+	}
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: dmConv.ID,
+		Content:        "Inspect MCP context",
+	}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+
+	restarted := appchat.NewService(appchat.Service{
+		Store:         h.store.Chat(),
+		Bots:          h.botsSvc,
+		Executor:      exec,
+		ContextLimits: stubContextLimitPort{limit: 1_000_000},
+		DataDir:       h.dataDir,
+	})
+	view, err := restarted.GetConversationContext(ctx, dmConv.ID)
+	if err != nil {
+		t.Fatalf("GetConversationContext: %v", err)
+	}
+	b := view.Bots[0]
+	if b.ContextLimitTokens != 400_000 || b.UsedTokens != 275_900 || b.BreakdownSource != "provider_report" || len(b.Breakdown) != 3 {
+		t.Fatalf("expected persisted 275.9k/400k provider_report breakdown, got %+v", b)
+	}
+
+	// A brand-new conversation using the same model inherits the learned 400k effective window!
+	freshDM, err := restarted.OpenThreadDM(ctx, "proj-1", "thr-fresh-400k", "coder")
+	if err != nil {
+		t.Fatalf("OpenThreadDM fresh: %v", err)
+	}
+	freshView, err := restarted.GetConversationContext(ctx, freshDM.ID)
+	if err != nil {
+		t.Fatalf("GetConversationContext fresh: %v", err)
+	}
+	if freshView.Bots[0].ContextLimitTokens != 400_000 {
+		t.Fatalf("expected fresh conversation to inherit learned 400k window, got %d", freshView.Bots[0].ContextLimitTokens)
 	}
 }

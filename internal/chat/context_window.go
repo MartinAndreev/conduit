@@ -24,23 +24,36 @@ type TurnTokenUsage struct {
 	ContextWindowTokens int64 `json:"context_window_tokens,omitempty"`
 }
 
+// ContextBreakdownItem represents one category slice of a bot's context window
+// (either reported natively by Claude's get_context_usage or estimated).
+type ContextBreakdownItem struct {
+	ID       string  `json:"id,omitempty"`
+	Name     string  `json:"name"`
+	Tokens   int64   `json:"tokens"`
+	Percent  float64 `json:"percent"`
+	Deferred bool    `json:"deferred,omitempty"`
+}
+
 // BotContextWindowView reports one bot's live context-window occupancy inside a
 // direct or group conversation.
 type BotContextWindowView struct {
-	BotID                bots.BotID     `json:"bot_id"`
-	BotName              string         `json:"bot_name"`
-	Handle               string         `json:"handle"`
-	Avatar               string         `json:"avatar,omitempty"`
-	AvatarImage          string         `json:"avatar_image,omitempty"`
-	Model                ModelSelection `json:"model"`
-	UsedTokens           int64          `json:"used_tokens"`
-	ContextLimitTokens   int64          `json:"context_limit_tokens"`
-	UsagePercent         float64        `json:"usage_percent"`
-	Source               string         `json:"source"` // "provider_usage" | "estimated"
-	WarmSessionActive    bool           `json:"warm_session_active"`
-	AutoCompactThreshold int            `json:"auto_compact_threshold"`
-	LastCompactedAt      *time.Time     `json:"last_compacted_at,omitempty"`
-	UpdatedAt            *time.Time     `json:"updated_at,omitempty"`
+	BotID                bots.BotID             `json:"bot_id"`
+	BotName              string                 `json:"bot_name"`
+	Handle               string                 `json:"handle"`
+	Avatar               string                 `json:"avatar,omitempty"`
+	AvatarImage          string                 `json:"avatar_image,omitempty"`
+	Model                ModelSelection         `json:"model"`
+	UsedTokens           int64                  `json:"used_tokens"`
+	ContextLimitTokens   int64                  `json:"context_limit_tokens"`
+	UsagePercent         float64                `json:"usage_percent"`
+	Source               string                 `json:"source"` // "provider_report" | "provider_usage" | "estimated"
+	WarmSessionActive    bool                   `json:"warm_session_active"`
+	AutoCompactThreshold int                    `json:"auto_compact_threshold"`
+	AutoCompactAtTokens  int64                  `json:"auto_compact_at_tokens,omitempty"`
+	Breakdown            []ContextBreakdownItem `json:"breakdown,omitempty"`
+	BreakdownSource      string                 `json:"breakdown_source,omitempty"` // "provider_report" | "estimated"
+	LastCompactedAt      *time.Time             `json:"last_compacted_at,omitempty"`
+	UpdatedAt            *time.Time             `json:"updated_at,omitempty"`
 }
 
 // ConversationContextView is the HTTP view returned by
@@ -150,6 +163,66 @@ func EstimateConversationTokens(cp *CompactionCheckpoint, msgs []Message) int64 
 		return 0
 	}
 	return (totalBytes + 3) / 4
+}
+
+// BuildEstimatedContextBreakdown constructs a transparent estimated category
+// breakdown when a provider does not expose native get_context_usage categories.
+func BuildEstimatedContextBreakdown(
+	usedTokens, limitTokens int64,
+	autoCompactThresholdPct int,
+	messagesTokens, systemPromptTokens int64,
+) []ContextBreakdownItem {
+	if limitTokens <= 0 {
+		return nil
+	}
+	if autoCompactThresholdPct <= 0 || autoCompactThresholdPct >= 100 {
+		autoCompactThresholdPct = DefaultAutoCompactThresholdPercent
+	}
+	bufferTokens := (limitTokens * int64(100-autoCompactThresholdPct)) / 100
+	msgTok := maxInt64(0, messagesTokens)
+	sysTok := maxInt64(0, systemPromptTokens)
+	if usedTokens > msgTok+sysTok {
+		// Attribute remaining measured provider prompt tokens (tool outputs, etc.) to Messages.
+		msgTok = usedTokens - sysTok
+	}
+	if usedTokens <= 0 {
+		msgTok = 0
+		sysTok = 0
+	}
+	freeTokens := limitTokens - msgTok - sysTok - bufferTokens
+	if freeTokens < 0 {
+		freeTokens = 0
+	}
+
+	items := []ContextBreakdownItem{
+		{
+			ID:      "messages",
+			Name:    "Messages",
+			Tokens:  msgTok,
+			Percent: ComputeContextUsagePercent(msgTok, limitTokens),
+		},
+		{
+			ID:      "free_space",
+			Name:    "Free space",
+			Tokens:  freeTokens,
+			Percent: ComputeContextUsagePercent(freeTokens, limitTokens),
+		},
+		{
+			ID:      "autocompact_buffer",
+			Name:    "Autocompact buffer",
+			Tokens:  bufferTokens,
+			Percent: ComputeContextUsagePercent(bufferTokens, limitTokens),
+		},
+	}
+	if sysTok > 0 {
+		items = append(items, ContextBreakdownItem{
+			ID:      "system_prompt",
+			Name:    "System prompt & SOUL",
+			Tokens:  sysTok,
+			Percent: ComputeContextUsagePercent(sysTok, limitTokens),
+		})
+	}
+	return items
 }
 
 func maxInt64(a, b int64) int64 {

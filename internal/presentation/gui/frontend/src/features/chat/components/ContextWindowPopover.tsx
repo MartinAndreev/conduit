@@ -1,11 +1,15 @@
 import { useEffect, useReducer, useRef } from 'react';
-import { Loader2, Minimize2, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Minimize2, Sparkles } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { HarnessGlyph } from '@/features/usage';
 import { cn } from '@/shared/lib/utils';
-import type { BotContextWindowDTO, ConversationContextViewDTO } from '@/shared/api/types';
+import type {
+  BotContextWindowDTO,
+  ContextBreakdownItemDTO,
+  ConversationContextViewDTO,
+} from '@/shared/api/types';
 
 export interface ContextWindowPopoverProps {
   context: ConversationContextViewDTO | null | undefined;
@@ -17,12 +21,14 @@ export interface ContextWindowPopoverProps {
 interface PopoverState {
   open: boolean;
   pinned: boolean;
+  expandedBotId: string | null;
 }
 
 type PopoverAction =
   | { type: 'hover_open' }
   | { type: 'hover_close' }
   | { type: 'toggle_pin' }
+  | { type: 'toggle_bot_breakdown'; botId: string }
   | { type: 'close' };
 
 function popoverReducer(state: PopoverState, action: PopoverAction): PopoverState {
@@ -30,14 +36,20 @@ function popoverReducer(state: PopoverState, action: PopoverAction): PopoverStat
     case 'hover_open':
       return { ...state, open: true };
     case 'hover_close':
-      return state.pinned ? state : { open: false, pinned: false };
+      return state.pinned ? state : { ...state, open: false, pinned: false };
     case 'toggle_pin':
       if (state.open && state.pinned) {
-        return { open: false, pinned: false };
+        return { ...state, open: false, pinned: false };
       }
-      return { open: true, pinned: true };
+      return { ...state, open: true, pinned: true };
+    case 'toggle_bot_breakdown':
+      return {
+        ...state,
+        pinned: true,
+        expandedBotId: state.expandedBotId === action.botId ? null : action.botId,
+      };
     case 'close':
-      return { open: false, pinned: false };
+      return { ...state, open: false, pinned: false };
     default:
       return state;
   }
@@ -51,10 +63,16 @@ export function formatContextTokens(tokens: number): string {
   }
   if (tokens >= 1_000) {
     const k = tokens / 1_000;
-    if (k >= 100) return `${Math.round(k)}k`;
+    if (k >= 100 && Number.isInteger(k)) return `${k}k`;
     return `${k.toFixed(1)}k`;
   }
   return String(Math.round(tokens));
+}
+
+function formatBreakdownPercent(pct: number): string {
+  if (!Number.isFinite(pct) || pct <= 0) return '0%';
+  if (pct < 0.1) return '<0.1%';
+  return `${pct.toFixed(1)}%`;
 }
 
 function toneStrokeClass(pct: number): string {
@@ -73,7 +91,6 @@ function ContextRing({ percent, spinning }: { percent: number; spinning?: boolea
   const clamped = Math.min(100, Math.max(0, percent));
   const r = 7;
   const circumference = 2 * Math.PI * r;
-  // Show at least a subtle visible arc whenever > 0%
   const visiblePct = clamped > 0 ? Math.max(clamped, 3) : 0;
   const dashOffset = circumference * (1 - visiblePct / 100);
 
@@ -127,13 +144,100 @@ function ProgressBar({ percent, threshold = 85 }: { percent: number; threshold?:
   );
 }
 
+function BreakdownSection({
+  items,
+  source,
+  compact = false,
+}: {
+  items?: ContextBreakdownItemDTO[];
+  source?: string;
+  compact?: boolean;
+}) {
+  if (!items || items.length === 0) return null;
+  const activeItems = items.filter((i) => !i.deferred);
+  const deferredItems = items.filter((i) => i.deferred);
+
+  return (
+    <div className={cn('space-y-2', compact && 'pt-1.5 border-t border-border/50')}>
+      {activeItems.length > 0 && (
+        <div className="space-y-1">
+          {activeItems.map((item) => {
+            const isMCP = item.name.toLowerCase().includes('mcp');
+            return (
+              <div
+                key={`${item.id ?? item.name}-active`}
+                title={`${item.name}: ${formatContextTokens(item.tokens)} tokens (${formatBreakdownPercent(item.percent)})`}
+                className="flex items-center justify-between gap-3 text-[11.5px] leading-snug"
+              >
+                <span
+                  className={cn(
+                    'truncate',
+                    isMCP ? 'text-amber-200/95 font-medium' : 'text-foreground/85',
+                  )}
+                >
+                  {item.name}
+                </span>
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {formatBreakdownPercent(item.percent)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {deferredItems.length > 0 && (
+        <div className="border-t border-border/60 pt-2 space-y-1.5">
+          <p className="text-[10.5px] leading-snug text-muted-foreground">
+            Loaded on demand. Not counted in the used total.
+          </p>
+          <div className="space-y-1">
+            {deferredItems.map((item) => {
+              const isMCP = item.name.toLowerCase().includes('mcp');
+              return (
+                <div
+                  key={`${item.id ?? item.name}-deferred`}
+                  title={`${item.name}: ${item.tokens.toLocaleString()} tokens (deferred)`}
+                  className="flex items-center justify-between gap-3 text-[11.5px] leading-snug"
+                >
+                  <span
+                    className={cn(
+                      'truncate',
+                      isMCP ? 'text-amber-300/90' : 'text-muted-foreground',
+                    )}
+                  >
+                    {item.name}
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {formatContextTokens(item.tokens)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {source === 'estimated' && (
+        <p className="text-[10px] text-muted-foreground/80">
+          Estimated breakdown (exact MCP &amp; tool breakdown updates after Claude response).
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ContextWindowPopover({
   context,
   compactingTarget = null,
   disabled = false,
   onCompact,
 }: ContextWindowPopoverProps) {
-  const [state, dispatch] = useReducer(popoverReducer, { open: false, pinned: false });
+  const [state, dispatch] = useReducer(popoverReducer, {
+    open: false,
+    pinned: false,
+    expandedBotId: null,
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
 
@@ -227,8 +331,8 @@ export function ContextWindowPopover({
           role="dialog"
           aria-label="Context window usage"
           className={cn(
-            'absolute bottom-full left-0 mb-2 z-30 rounded-xl border border-border bg-popover p-3 shadow-2xl',
-            isGroupMulti ? 'w-[340px] max-w-[calc(100vw-2rem)]' : 'w-[280px] max-w-[calc(100vw-2rem)]',
+            'absolute bottom-full left-0 mb-2 z-30 rounded-xl border border-border bg-popover p-3.5 shadow-2xl',
+            isGroupMulti ? 'w-[368px] max-w-[calc(100vw-2rem)]' : 'w-[316px] max-w-[calc(100vw-2rem)]',
           )}
         >
           {isGroupMulti ? (
@@ -260,17 +364,38 @@ export function ContextWindowPopover({
                 )}
               </div>
 
-              {/* Per-agent rows */}
-              <div className="max-h-56 overflow-y-auto space-y-2 pr-0.5">
+              {/* Per-agent rows (click to inspect category & MCP breakdown) */}
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-0.5">
                 {bots.map((b) => {
                   const rowCompacting = compactingTarget === b.bot_id || compactingTarget === '__all__';
+                  const expanded = state.expandedBotId === b.bot_id;
+                  const hasBreakdown = Boolean(b.breakdown && b.breakdown.length > 0);
                   return (
                     <div
                       key={b.bot_id}
                       className="rounded-lg border border-border/70 bg-panel/60 p-2 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            hasBreakdown && dispatch({ type: 'toggle_bot_breakdown', botId: b.bot_id })
+                          }
+                          aria-expanded={hasBreakdown ? expanded : undefined}
+                          className={cn(
+                            'flex items-center gap-1.5 min-w-0 flex-1 text-left',
+                            hasBreakdown && 'cursor-pointer',
+                          )}
+                        >
+                          {hasBreakdown && (
+                            <span className="text-muted-foreground shrink-0">
+                              {expanded ? (
+                                <ChevronDown className="h-3 w-3" />
+                              ) : (
+                                <ChevronRight className="h-3 w-3" />
+                              )}
+                            </span>
+                          )}
                           <Avatar
                             label={b.avatar || b.bot_name || b.bot_id}
                             src={b.avatar_image || undefined}
@@ -290,7 +415,7 @@ export function ContextWindowPopover({
                               {formatContextTokens(b.used_tokens)}/{formatContextTokens(b.context_limit_tokens)} ({Math.round(b.usage_percent)}%)
                             </div>
                           </div>
-                        </div>
+                        </button>
 
                         {onCompact && (
                           <Button
@@ -312,6 +437,13 @@ export function ContextWindowPopover({
                         )}
                       </div>
                       <ProgressBar percent={b.usage_percent} threshold={threshold} />
+                      {expanded && (
+                        <BreakdownSection
+                          items={b.breakdown}
+                          source={b.breakdown_source}
+                          compact
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -331,10 +463,10 @@ export function ContextWindowPopover({
               </div>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {/* Direct chat Orca-style header */}
+            <div className="space-y-3">
+              {/* Direct chat header */}
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-xs font-semibold text-foreground">Context</span>
+                <span className="text-[13px] font-semibold text-foreground">Context</span>
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">
                   {formatContextTokens(primaryBot?.used_tokens ?? 0)}/
                   {formatContextTokens(primaryBot?.context_limit_tokens ?? 200_000)} (
@@ -347,37 +479,31 @@ export function ContextWindowPopover({
                 threshold={threshold}
               />
 
-              <div className="space-y-1 text-[11px] text-muted-foreground">
-                <p>
-                  {primaryBot?.source === 'provider_usage'
-                    ? 'Measured from the last response.'
-                    : 'Estimated from conversation history.'}
-                </p>
-                <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                  <span className="inline-flex items-center gap-1">
-                    <Sparkles className="h-3 w-3 text-sky-400" />
-                    Auto-compacts at {threshold}%
-                  </span>
-                  {context && context.compacted_through_seq > 0 && (
-                    <span className="font-mono text-[10px] text-foreground/80">
-                      Compacted #{context.compacted_through_seq}
-                    </span>
-                  )}
-                </div>
-              </div>
+              {/* Native Claude / Estimated Category & Deferred MCP Breakdown */}
+              <BreakdownSection
+                items={primaryBot?.breakdown}
+                source={primaryBot?.breakdown_source}
+              />
 
-              {onCompact && (
-                <div className="border-t border-border/60 pt-2 flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] text-muted-foreground">
-                    {context?.uncompacted_messages ?? 0} recent msg{(context?.uncompacted_messages ?? 0) === 1 ? '' : 's'}
+              <div className="border-t border-border/60 pt-2 flex items-center justify-between gap-2">
+                <div className="min-w-0 text-[10.5px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    <Sparkles className="h-3 w-3 text-sky-400 shrink-0" />
+                    <span className="truncate">
+                      {primaryBot?.auto_compact_at_tokens
+                        ? `Auto-compact at ${formatContextTokens(primaryBot.auto_compact_at_tokens)}`
+                        : `Auto-compacts at ${threshold}%`}
+                    </span>
                   </span>
+                </div>
+                {onCompact && (
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     disabled={disabled || isCompactingAny}
                     onClick={() => void onCompact(undefined)}
-                    className="h-6 px-2.5 text-[11px]"
+                    className="h-6 px-2.5 text-[11px] shrink-0"
                   >
                     {isCompactingAny ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -386,8 +512,8 @@ export function ContextWindowPopover({
                     )}
                     <span>{isCompactingAny ? 'Compacting...' : 'Compact now'}</span>
                   </Button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>

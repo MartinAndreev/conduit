@@ -64,6 +64,7 @@ type BotTurnResult struct {
 	Capabilities      provider.CapabilitySnapshot
 	ReusedWarmSession bool
 	Usage             domain.TurnTokenUsage
+	ContextReport     *provider.ContextUsageReport
 	RateLimit         *appexec.RateLimitInfo
 }
 

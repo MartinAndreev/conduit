@@ -254,6 +254,9 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ContextWindowTokens: runRes.Usage.ContextWindowTokens,
 	}
 	turnUsage.ContextTokens = domain.ComputeContextOccupancyTokens(target.HarnessID, turnUsage)
+	if runRes.ContextReport != nil && runRes.ContextReport.WindowTokens > 0 {
+		turnUsage.ContextWindowTokens = runRes.ContextReport.WindowTokens
+	}
 	return BotTurnResult{
 		ReplyText:         reply,
 		SessionID:         string(runRes.SessionID),
@@ -262,6 +265,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		Capabilities:      runRes.Capabilities,
 		ReusedWarmSession: runRes.ReusedWarmSession,
 		Usage:             turnUsage,
+		ContextReport:     runRes.ContextReport,
 	}, nil
 }
 
