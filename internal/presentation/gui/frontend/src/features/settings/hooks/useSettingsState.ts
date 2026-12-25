@@ -120,7 +120,7 @@ export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
   { id: 'automations', label: 'Automations', group: 'Agents', keywords: 'schedule cron pause missed run trust' },
   { id: 'skills_mcp', label: 'Skills & MCP', group: 'Agents', keywords: 'mcp server tools skills catalog registry' },
   { id: 'integrations', label: 'Integrations', group: 'Connections', keywords: 'github gitlab linear jira clickup spec kit' },
-  { id: 'remote', label: 'Remote / Tailscale', group: 'Connections', keywords: 'tailscale tsnet mobile pwa remote access' },
+  { id: 'remote', label: 'Remote Access', group: 'Connections', keywords: 'tailscale lan wifi cloudflare tunnel tsnet mobile pwa remote access' },
   { id: 'terminal', label: 'Terminal', group: 'Workspace', keywords: 'pty xterm shell zsh font shared bot' },
   { id: 'git_review', label: 'Git & Review', group: 'Workspace', keywords: 'worktree branch prefix merge pr fetch' },
   { id: 'appearance', label: 'Appearance', group: 'App', keywords: 'theme dark density font' },

@@ -655,8 +655,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				LocalAuthToken: func() string {
 					return svc.RuntimeInfo().AuthToken
 				},
-				SPAHandler:  views.Handler(i18n.English),
-				PublishLive: publishLive,
+				SPAHandler:    views.Handler(i18n.English),
+				TunnelSecrets: keychainTunnelSecrets{creds: credsSvc},
+				PublishLive:   publishLive,
 			})
 			if srv != nil {
 				remoteSvc.SetAPIHandler(srv.Handler())

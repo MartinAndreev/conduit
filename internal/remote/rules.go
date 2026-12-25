@@ -7,7 +7,12 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 )
 
 // BindDecisionKind classifies the pure outcome of DecideRemoteBind.
@@ -21,18 +26,31 @@ const (
 
 // BindFacts are the pure inputs to DecideRemoteBind.
 type BindFacts struct {
-	Config    Config
-	Tailscale TailscaleInfo
+	Config                Config
+	Tailscale             TailscaleInfo
+	LAN                   LANInfo
+	Cloudflare            CloudflareInfo
+	HasCloudflareToken    bool
 }
 
 // BindDecision specifies whether and where the optional remote listener may bind.
 type BindDecision struct {
 	Kind       BindDecisionKind
+	Provider   ProviderID
 	BindHost   string
 	Port       int
 	AccessHost string
 	Reason     string
 }
+
+var (
+	tailscaleV4Prefix = netip.MustParsePrefix("100.64.0.0/10")
+	tailscaleV6Prefix = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+	privateLAN10      = netip.MustParsePrefix("10.0.0.0/8")
+	privateLAN172     = netip.MustParsePrefix("172.16.0.0/12")
+	privateLAN192     = netip.MustParsePrefix("192.168.0.0/16")
+	privateULA        = netip.MustParsePrefix("fc00::/7")
+)
 
 // IsTailscaleIP reports whether rawIP falls strictly within Tailscale's CGNAT
 // IPv4 range (100.64.0.0/10) or Tailscale's ULA IPv6 prefix (fd7a:115c:a1e0::/48).
@@ -42,13 +60,35 @@ func IsTailscaleIP(rawIP string) bool {
 	if err != nil {
 		return false
 	}
-	v4Prefix := netip.MustParsePrefix("100.64.0.0/10")
-	v6Prefix := netip.MustParsePrefix("fd7a:115c:a1e0::/48")
-	return v4Prefix.Contains(addr) || v6Prefix.Contains(addr)
+	addr = addr.Unmap()
+	return tailscaleV4Prefix.Contains(addr) || tailscaleV6Prefix.Contains(addr)
+}
+
+// IsPrivateLANIP reports whether rawIP falls strictly within RFC 1918 private
+// IPv4 space (10/8, 172.16/12, 192.168/16) or RFC 4193 ULA IPv6 (fc00::/7)
+// excluding Tailscale addresses, wildcard (0.0.0.0/::), loopback, link-local,
+// and public routable IPs.
+func IsPrivateLANIP(rawIP string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(rawIP))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if addr.IsUnspecified() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+		return false
+	}
+	if IsTailscaleIP(addr.String()) {
+		return false
+	}
+	return privateLAN10.Contains(addr) ||
+		privateLAN172.Contains(addr) ||
+		privateLAN192.Contains(addr) ||
+		privateULA.Contains(addr)
 }
 
 // DecideRemoteBind deterministically validates remote listener configuration and
-// guarantees Conduit never binds to 0.0.0.0 or starts remotely when disabled.
+// guarantees Conduit never binds to 0.0.0.0 or public IPs, and never starts
+// remotely when disabled.
 func DecideRemoteBind(f BindFacts) BindDecision {
 	if !f.Config.Enabled {
 		return BindDecision{Kind: BindDisabled, Reason: "remote access is disabled by default"}
@@ -58,59 +98,165 @@ func DecideRemoteBind(f BindFacts) BindDecision {
 		mode = TransportTailscaleInterface
 	}
 	port := f.Config.Port
-	if port == 0 && mode != TransportLoopbackTest {
+	if port == 0 && mode != TransportLoopbackTest && mode != TransportCloudflare {
 		port = DefaultRemotePort
 	}
-	if mode != TransportLoopbackTest && (port < MinUserPort || port > MaxUserPort) {
-		return BindDecision{
-			Kind:   BindRejected,
-			Reason: fmt.Sprintf("port %d must be between %d and %d", port, MinUserPort, MaxUserPort),
-		}
-	}
-	if mode == TransportLoopbackTest {
+
+	switch mode {
+	case TransportLoopbackTest:
 		if port < 0 || port > MaxUserPort {
-			return BindDecision{Kind: BindRejected, Reason: "invalid loopback test port"}
+			return BindDecision{Kind: BindRejected, Provider: ProviderLoopback, Reason: "invalid loopback test port"}
 		}
 		return BindDecision{
 			Kind:       BindAllowed,
+			Provider:   ProviderLoopback,
 			BindHost:   "127.0.0.1",
 			Port:       port,
 			AccessHost: "127.0.0.1",
 			Reason:     "loopback test transport allowed",
 		}
-	}
 
-	if mode != TransportTailscaleInterface && mode != TransportTSNet {
+	case TransportTailscaleInterface, TransportTSNet:
+		if port < MinUserPort || port > MaxUserPort {
+			return BindDecision{
+				Kind:     BindRejected,
+				Provider: ProviderTailscale,
+				Reason:   fmt.Sprintf("port %d must be between %d and %d", port, MinUserPort, MaxUserPort),
+			}
+		}
+		bindHost := ""
+		switch {
+		case IsTailscaleIP(f.Tailscale.IPv4):
+			bindHost = strings.TrimSpace(f.Tailscale.IPv4)
+		case IsTailscaleIP(f.Tailscale.IPv6):
+			bindHost = strings.TrimSpace(f.Tailscale.IPv6)
+		default:
+			return BindDecision{
+				Kind:     BindRejected,
+				Provider: ProviderTailscale,
+				Reason:   "no active Tailscale interface IP (100.64.0.0/10 or fd7a:115c:a1e0::/48) detected; refusing to bind non-tailnet address",
+			}
+		}
+		accessHost := strings.TrimSuffix(strings.TrimSpace(f.Tailscale.DNSName), ".")
+		if accessHost == "" {
+			accessHost = bindHost
+		}
+		return BindDecision{
+			Kind:       BindAllowed,
+			Provider:   ProviderTailscale,
+			BindHost:   bindHost,
+			Port:       port,
+			AccessHost: accessHost,
+			Reason:     "validated Tailscale tailnet address",
+		}
+
+	case TransportLAN:
+		if port < MinUserPort || port > MaxUserPort {
+			return BindDecision{
+				Kind:     BindRejected,
+				Provider: ProviderLAN,
+				Reason:   fmt.Sprintf("port %d must be between %d and %d", port, MinUserPort, MaxUserPort),
+			}
+		}
+		bindHost := ""
+		if requested := strings.TrimSpace(f.Config.LANBindIP); requested != "" {
+			if !IsPrivateLANIP(requested) {
+				return BindDecision{
+					Kind:     BindRejected,
+					Provider: ProviderLAN,
+					Reason:   fmt.Sprintf("LAN bind address %q is not a private LAN IP (refusing wildcard or public address)", requested),
+				}
+			}
+			if len(f.LAN.Addresses) > 0 && !slices.Contains(f.LAN.Addresses, requested) {
+				return BindDecision{
+					Kind:     BindRejected,
+					Provider: ProviderLAN,
+					Reason:   fmt.Sprintf("LAN bind address %q is not present on any local network interface", requested),
+				}
+			}
+			bindHost = requested
+		} else {
+			switch {
+			case IsPrivateLANIP(f.LAN.IPv4):
+				bindHost = strings.TrimSpace(f.LAN.IPv4)
+			case IsPrivateLANIP(f.LAN.IPv6):
+				bindHost = strings.TrimSpace(f.LAN.IPv6)
+			default:
+				return BindDecision{
+					Kind:     BindRejected,
+					Provider: ProviderLAN,
+					Reason:   "no active private Wi-Fi/LAN interface IP (192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, fc00::/7) detected; refusing to bind wildcard or public address",
+				}
+			}
+		}
+		return BindDecision{
+			Kind:       BindAllowed,
+			Provider:   ProviderLAN,
+			BindHost:   bindHost,
+			Port:       port,
+			AccessHost: bindHost,
+			Reason:     "validated private LAN interface address",
+		}
+
+	case TransportCloudflare:
+		if !f.Cloudflare.Available {
+			return BindDecision{
+				Kind:     BindRejected,
+				Provider: ProviderCloudflare,
+				Reason:   "cloudflared CLI was not found on PATH; install it (e.g. `brew install cloudflared`) to use Cloudflare Tunnel",
+			}
+		}
+		if f.Config.NormalizedCloudflareMode() == CloudflareModeNamed {
+			if !f.HasCloudflareToken && !f.Cloudflare.NamedConfigured {
+				return BindDecision{
+					Kind:     BindRejected,
+					Provider: ProviderCloudflare,
+					Reason:   "Cloudflare Named Tunnel requires a tunnel token stored in OS Keychain",
+				}
+			}
+			host := sanitizeHostname(f.Config.CloudflareHostname)
+			if host == "" {
+				return BindDecision{
+					Kind:     BindRejected,
+					Provider: ProviderCloudflare,
+					Reason:   "Cloudflare Named Tunnel requires a valid public hostname (e.g. conduit.example.com)",
+				}
+			}
+			return BindDecision{
+				Kind:       BindAllowed,
+				Provider:   ProviderCloudflare,
+				BindHost:   "127.0.0.1",
+				Port:       0,
+				AccessHost: host,
+				Reason:     "validated Cloudflare Named Tunnel with loopback-only upstream",
+			}
+		}
+		return BindDecision{
+			Kind:       BindAllowed,
+			Provider:   ProviderCloudflare,
+			BindHost:   "127.0.0.1",
+			Port:       0,
+			AccessHost: "",
+			Reason:     "validated Cloudflare Quick Tunnel with loopback-only upstream",
+		}
+
+	default:
 		return BindDecision{
 			Kind:   BindRejected,
 			Reason: fmt.Sprintf("unsupported remote transport %q", mode),
 		}
 	}
+}
 
-	bindHost := ""
-	switch {
-	case IsTailscaleIP(f.Tailscale.IPv4):
-		bindHost = strings.TrimSpace(f.Tailscale.IPv4)
-	case IsTailscaleIP(f.Tailscale.IPv6):
-		bindHost = strings.TrimSpace(f.Tailscale.IPv6)
-	default:
-		return BindDecision{
-			Kind:   BindRejected,
-			Reason: "no active Tailscale interface IP (100.64.0.0/10 or fd7a:115c:a1e0::/48) detected; refusing to bind non-tailnet address",
-		}
+func sanitizeHostname(raw string) string {
+	h := strings.TrimSpace(raw)
+	h = strings.TrimPrefix(h, "https://")
+	h = strings.TrimPrefix(h, "http://")
+	h = strings.TrimRight(h, "/")
+	if h == "" || strings.ContainsAny(h, " \t\r\n/@?#") || !strings.Contains(h, ".") {
+		return ""
 	}
-
-	accessHost := strings.TrimSuffix(strings.TrimSpace(f.Tailscale.DNSName), ".")
-	if accessHost == "" {
-		accessHost = bindHost
-	}
-	return BindDecision{
-		Kind:       BindAllowed,
-		BindHost:   bindHost,
-		Port:       port,
-		AccessHost: accessHost,
-		Reason:     "validated Tailscale tailnet address",
-	}
+	return strings.ToLower(h)
 }
 
 // AuthDecisionKind classifies DecideRemoteAuth outcomes.
@@ -133,10 +279,10 @@ type AuthFacts struct {
 
 // AuthDecision is the deterministic result of DecideRemoteAuth.
 type AuthDecision struct {
-	Kind           AuthDecisionKind
-	MatchedIndex   int
-	TailscaleUser  string
-	Reason         string
+	Kind          AuthDecisionKind
+	MatchedIndex  int
+	TailscaleUser string
+	Reason        string
 }
 
 // HashToken deterministically hashes a plaintext device token with SHA-256 so
@@ -205,7 +351,7 @@ func DecideRemoteAuth(f AuthFacts) AuthDecision {
 }
 
 // DecideRemoteOrigin validates CORS/WebSocket Origin headers against the bound
-// tailnet host/IP (preventing cross-site WebSocket hijacking from public sites).
+// host/IP (preventing cross-site WebSocket hijacking from arbitrary public sites).
 func DecideRemoteOrigin(rawOrigin string, allowedHosts ...string) bool {
 	if strings.TrimSpace(rawOrigin) == "" {
 		return true
@@ -229,4 +375,112 @@ func DecideRemoteOrigin(rawOrigin string, allowedHosts ...string) bool {
 		}
 	}
 	return IsTailscaleIP(reqHost) || strings.HasSuffix(reqHost, ".ts.net")
+}
+
+// PairRateLimiter defends /api/v1/remote/pair against brute-force token
+// guessing (critical for public Cloudflare Tunnel endpoints).
+type PairRateLimiter struct {
+	maxFailures int
+	window      time.Duration
+	now         func() time.Time
+
+	mu       sync.Mutex
+	failures map[string][]time.Time
+}
+
+// NewPairRateLimiter creates a sliding-window failure limiter (defaults: 5 failures / 5m).
+func NewPairRateLimiter(maxFailures int, window time.Duration, nowFn func() time.Time) *PairRateLimiter {
+	if maxFailures <= 0 {
+		maxFailures = 5
+	}
+	if window <= 0 {
+		window = 5 * time.Minute
+	}
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	return &PairRateLimiter{
+		maxFailures: maxFailures,
+		window:      window,
+		now:         nowFn,
+		failures:    make(map[string][]time.Time),
+	}
+}
+
+// Check returns (allowed, retryAfter) for clientKey.
+func (l *PairRateLimiter) Check(clientKey string) (bool, time.Duration) {
+	if l == nil {
+		return true, 0
+	}
+	key := normalizeClientKey(clientKey)
+	now := l.now()
+	cutoff := now.Add(-l.window)
+	var allowed bool
+	var retryAfter time.Duration
+	_ = lockscope.WithMutexLock(&l.mu, func() error {
+		entries := pruneTimestamps(l.failures[key], cutoff)
+		if len(entries) == 0 {
+			delete(l.failures, key)
+			allowed = true
+			return nil
+		}
+		l.failures[key] = entries
+		if len(entries) >= l.maxFailures {
+			allowed = false
+			retryAfter = entries[0].Add(l.window).Sub(now)
+			if retryAfter < time.Second {
+				retryAfter = time.Second
+			}
+			return nil
+		}
+		allowed = true
+		return nil
+	})
+	return allowed, retryAfter
+}
+
+// RecordFailure records one failed pairing attempt for clientKey.
+func (l *PairRateLimiter) RecordFailure(clientKey string) {
+	if l == nil {
+		return
+	}
+	key := normalizeClientKey(clientKey)
+	now := l.now()
+	cutoff := now.Add(-l.window)
+	_ = lockscope.WithMutexLock(&l.mu, func() error {
+		entries := pruneTimestamps(l.failures[key], cutoff)
+		entries = append(entries, now)
+		l.failures[key] = entries
+		return nil
+	})
+}
+
+// Reset clears failure history for clientKey after a successful pairing.
+func (l *PairRateLimiter) Reset(clientKey string) {
+	if l == nil {
+		return
+	}
+	key := normalizeClientKey(clientKey)
+	_ = lockscope.WithMutexLock(&l.mu, func() error {
+		delete(l.failures, key)
+		return nil
+	})
+}
+
+func pruneTimestamps(in []time.Time, cutoff time.Time) []time.Time {
+	out := in[:0]
+	for _, ts := range in {
+		if ts.After(cutoff) {
+			out = append(out, ts)
+		}
+	}
+	return out
+}
+
+func normalizeClientKey(raw string) string {
+	k := strings.TrimSpace(raw)
+	if k == "" {
+		return "unknown"
+	}
+	return k
 }
