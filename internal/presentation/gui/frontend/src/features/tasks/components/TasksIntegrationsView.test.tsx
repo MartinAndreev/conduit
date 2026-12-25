@@ -80,7 +80,8 @@ describe('TasksIntegrationsView (CON-16 Kanban Board)', () => {
     );
   });
 
-  it('exposes Spec Kit and ClickUp provider tabs and opens StoryViewerDrawer on card click', () => {
+  it('hides unconfigured provider tabs, exposes Add source link to settings, and opens StoryViewerDrawer on card click', () => {
+    const onOpenIntegrations = vi.fn();
     renderWithProviders(
       <TasksIntegrationsView
         tasks={mockExternalTasks}
@@ -88,11 +89,18 @@ describe('TasksIntegrationsView (CON-16 Kanban Board)', () => {
         groups={mockGroups}
         initialProvider="local"
         initialViewMode="board"
+        onOpenIntegrations={onOpenIntegrations}
       />,
     );
 
-    expect(screen.getByRole('tab', { name: 'Spec Kit' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'ClickUp' })).toBeInTheDocument();
+    // Configured/present sources from mockExternalTasks appear; unconfigured Spec Kit & ClickUp stay hidden.
+    expect(screen.getByRole('tab', { name: 'All / Local' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Linear' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Spec Kit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'ClickUp' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add integration source' }));
+    expect(onOpenIntegrations).toHaveBeenCalledTimes(1);
 
     const firstTitle = mockExternalTasks[0].title;
     fireEvent.click(screen.getByRole('button', { name: firstTitle }));

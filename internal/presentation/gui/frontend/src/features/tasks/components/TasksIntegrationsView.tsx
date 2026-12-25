@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Columns3,
@@ -10,6 +10,7 @@ import {
   Globe,
   Layers,
   LayoutList,
+  Plug,
   Plus,
   RefreshCw,
   Rows3,
@@ -59,6 +60,7 @@ export interface TasksIntegrationsViewProps {
   initialScopeProjectId?: string;
   onOpenTaskWorkspace?: (task: ExternalTaskItem) => void;
   onNavigateToThread?: (projectId: string, threadId: string) => void;
+  onOpenIntegrations?: () => void;
   onCreateTask?: (provider: TaskProvider) => void;
   onRefresh?: () => void;
 }
@@ -164,6 +166,7 @@ export function TasksIntegrationsView({
   initialScopeProjectId = 'all',
   onOpenTaskWorkspace,
   onNavigateToThread,
+  onOpenIntegrations,
   onCreateTask,
   onRefresh,
 }: TasksIntegrationsViewProps) {
@@ -225,9 +228,39 @@ export function TasksIntegrationsView({
   );
   const { provider, subTab, viewMode, grouping, scopeProjectId, statusFilter, search, collapsedLanes } = state;
 
-  const activeProviderMeta = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
   const providerStatuses = boardQuery.data?.providers ?? [];
-  const activePMProviderStatus = (pmProvidersQuery.data ?? []).find((p) => p.provider === provider);
+  const pmProviders = pmProvidersQuery.data ?? [];
+
+  // Only expose external sources that are actually configured/healthy or have synced cards.
+  const visibleProviders = useMemo(() => {
+    const activeSet = new Set<TaskProvider>(['local']);
+    for (const st of pmProviders) {
+      if (st.enabled && st.healthy) {
+        activeSet.add(st.provider as TaskProvider);
+      }
+    }
+    for (const st of providerStatuses) {
+      if (st.healthy || st.count > 0) {
+        activeSet.add(st.provider as TaskProvider);
+      }
+    }
+    for (const c of allCards) {
+      const p = (c.external_provider || c.source) as TaskProvider;
+      if (p) activeSet.add(p);
+    }
+    return PROVIDERS.filter((p) => activeSet.has(p.id));
+  }, [pmProviders, providerStatuses, allCards]);
+
+  const unconfiguredCount = PROVIDERS.length - visibleProviders.length;
+
+  useEffect(() => {
+    if (visibleProviders.length > 0 && !visibleProviders.some((p) => p.id === provider)) {
+      dispatch({ type: 'set_provider', provider: 'local' });
+    }
+  }, [visibleProviders, provider, dispatch]);
+
+  const activeProviderMeta = PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
+  const activePMProviderStatus = pmProviders.find((p) => p.provider === provider);
   const resolvedViewingCard = useMemo(() => {
     if (!viewingCard) return null;
     return allCards.find((c) => c.id === viewingCard.id && c.project_id === viewingCard.project_id) ?? viewingCard;
@@ -512,13 +545,13 @@ export function TasksIntegrationsView({
             </SelectContent>
           </Select>
 
-          {/* Provider Tabs */}
+          {/* Configured Provider Tabs */}
           <div
             role="tablist"
             aria-label="Issue provider"
             className="inline-flex items-center gap-0.5 rounded-md border border-border bg-background/80 p-0.5"
           >
-            {PROVIDERS.map((p) => {
+            {visibleProviders.map((p) => {
               const active = provider === p.id;
               return (
                 <Tooltip key={p.id}>
@@ -556,6 +589,25 @@ export function TasksIntegrationsView({
               );
             })}
           </div>
+
+          {unconfiguredCount > 0 && onOpenIntegrations && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={onOpenIntegrations}
+                  aria-label="Add integration source"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-border/80 bg-background/40 px-2 text-[11px] font-medium text-muted-foreground hover:border-primary/50 hover:bg-accent/50 hover:text-foreground transition-colors cursor-pointer shrink-0"
+                >
+                  <Plug className="h-3 w-3" />
+                  <span className="hidden sm:inline">Add source</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                Connect Linear, Jira, ClickUp, GitHub, or Spec Kit in Settings → Integrations
+              </TooltipContent>
+            </Tooltip>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

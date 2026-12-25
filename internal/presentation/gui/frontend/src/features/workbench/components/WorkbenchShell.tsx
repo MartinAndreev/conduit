@@ -518,6 +518,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             initialProvider={props.initialTasksProvider ?? (props.daemonTransport ? 'local' : 'linear')}
             initialViewMode={props.initialTasksViewMode ?? (props.daemonTransport ? 'board' : 'list')}
             onOpenTaskWorkspace={props.onOpenExternalTask}
+            onOpenIntegrations={() => handleOpenSettings('integrations')}
             onNavigateToThread={(projectId, threadId) => {
               props.onSelectThread(projectId, threadId);
               props.onSelectRailSection('workspace');
