@@ -30,6 +30,7 @@ import (
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
@@ -105,6 +106,9 @@ var ErrAutomationsUnavailable = errors.New("automations service is not configure
 
 // ErrRemoteUnavailable reports that the daemon has no configured optional Tailscale remote service.
 var ErrRemoteUnavailable = errors.New("remote access service is not configured")
+
+// ErrWatchersUnavailable reports that the daemon has no configured agent watchers service.
+var ErrWatchersUnavailable = errors.New("watchers service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -261,6 +265,7 @@ type Config struct {
 	Schedules       *appschedules.Service
 	Automations     *appautomations.Service
 	Remote          *appremote.Service
+	Watchers        *appwatchers.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -293,6 +298,7 @@ type Service struct {
 	schedules       *appschedules.Service
 	automations     *appautomations.Service
 	remote          *appremote.Service
+	watchers        *appwatchers.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -378,6 +384,7 @@ func New(cfg Config) (*Service, error) {
 		schedules:       cfg.Schedules,
 		automations:     cfg.Automations,
 		remote:          cfg.Remote,
+		watchers:        cfg.Watchers,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -735,6 +742,24 @@ func (s *Service) SetRemote(r *appremote.Service) {
 	})
 }
 
+// Watchers returns the CON-31 one-shot agent watchers service if configured.
+func (s *Service) Watchers() *appwatchers.Service {
+	var w *appwatchers.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		w = s.watchers
+		return nil
+	})
+	return w
+}
+
+// SetWatchers attaches or replaces the agent watchers service during initialization.
+func (s *Service) SetWatchers(w *appwatchers.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.watchers = w
+		return nil
+	})
+}
+
 // RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
 func (s *Service) RuntimeInfo() domain.RuntimeInfo {
 	var info domain.RuntimeInfo
@@ -1030,6 +1055,9 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 	var remoteDrainErr error
 	if rm := s.Remote(); rm != nil {
 		remoteDrainErr = rm.Shutdown(shutdownCtx)
+	}
+	if ws := s.Watchers(); ws != nil {
+		ws.Stop()
 	}
 
 	startupDrainErr := s.startup.Drain(shutdownCtx)

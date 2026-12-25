@@ -33,6 +33,7 @@ import (
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
@@ -248,6 +249,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				CodexEphemeral: true,
 			}
 			var automationsSvc *appautomations.Service
+			var watchersSvc *appwatchers.Service
 			publishLive := func(kind string, payload any) {
 				_, _ = svc.Bus().Publish(kind, payload)
 				if automationsSvc == nil {
@@ -395,9 +397,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 						})
 					}(projectID, threadID, string(botID), success)
 				}
+				if watchersSvc != nil {
+					go watchersSvc.OnBotTurnCompleted(context.Background(), projectID, threadID, string(botID))
+				}
 			}
 			chatSvc.OnThreadResumed = func(hookCtx context.Context, projectID, threadID string) {
 				_, _ = assistantSvc.OnThreadResumed(hookCtx, projectID, threadID)
+				if watchersSvc != nil {
+					go watchersSvc.OnThreadResumed(context.Background(), projectID, threadID)
+				}
 			}
 			chatSvc.OnGlobalResumed = func(hookCtx context.Context) {
 				_, _ = assistantSvc.OnGlobalResumed(hookCtx)
@@ -611,7 +619,16 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				remoteSvc.SetAPIHandler(srv.Handler())
 			}
 			svc.SetRemote(remoteSvc)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc)
+			watchersSvc = appwatchers.NewService(appwatchers.Config{
+				DataDir:     paths.DataDir,
+				Chat:        watcherChatAdapter{chat: chatSvc},
+				PRCI:        watcherPRCIAdapter{prs: prSvc},
+				Terminal:    watcherTerminalAdapter{terminals: terminalsSvc},
+				PublishLive: publishLive,
+			})
+			watchersSvc.StartLoop(5 * time.Second)
+			svc.SetWatchers(watchersSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc, watchersSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

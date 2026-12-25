@@ -17,6 +17,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
@@ -169,6 +170,7 @@ func wireDaemonMCPStorePorts(
 	browserSvc *appbrowser.Service,
 	visualsSvc *appvisuals.Service,
 	pmSvc *apppm.Service,
+	watchersSvc *appwatchers.Service,
 ) {
 	if rt == nil || store == nil {
 		return
@@ -220,6 +222,9 @@ func wireDaemonMCPStorePorts(
 		}
 		if pmSvc != nil {
 			p.PM = pmSvc
+		}
+		if watchersSvc != nil {
+			p.Watchers = watchersSvc
 		}
 	})
 }

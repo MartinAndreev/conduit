@@ -394,6 +394,8 @@ export function App() {
         }
         messages={threadCtx.messages}
         activeBots={botActivity.getActiveForConversation(threadCtx.conversation?.id)}
+        activeTasks={botActivity.getTasksForConversation(threadCtx.conversation?.id)}
+        onClearCompletedTasks={() => botActivity.clearCompletedTasks(threadCtx.conversation?.id)}
         chatError={threadChatError}
         onDismissChatError={() => {
           botActivity.clearErrorForConversation(threadCtx.conversation?.id);
@@ -404,6 +406,8 @@ export function App() {
         onLoadOlderMessages={threadCtx.loadOlderMessages}
         botHomeMessages={botHome.botHomeMessages}
         botHomeActiveBots={botActivity.getActiveForConversation(botHome.botHomeConv?.id)}
+        botHomeActiveTasks={botActivity.getTasksForConversation(botHome.botHomeConv?.id)}
+        onClearBotHomeCompletedTasks={() => botActivity.clearCompletedTasks(botHome.botHomeConv?.id)}
         botHomeChatError={botHomeChatError}
         onDismissBotHomeChatError={() => {
           botActivity.clearErrorForConversation(botHome.botHomeConv?.id);

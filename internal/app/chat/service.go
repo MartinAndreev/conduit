@@ -1813,14 +1813,47 @@ func (s *Service) executeSingleBotTurn(
 		s.emit(EventChatBotTurnActivity, payload)
 	}
 
+	taskObs := newBotTaskObserver()
+	emitTask := func(task observedBotTask, status string) {
+		payload := map[string]any{
+			"conversation_id": conv.ID,
+			"project_id":      conv.ProjectID,
+			"thread_id":       conv.ThreadID,
+			"base_thread_id":  baseThreadID(conv.ThreadID),
+			"bot_id":          string(botProfile.ID),
+			"task_id":         task.TaskID,
+			"kind":            task.Kind,
+			"title":           task.Title,
+			"status":          status,
+		}
+		if task.Detail != "" {
+			payload["detail"] = task.Detail
+		}
+		s.emit(EventChatBotTaskUpdated, payload)
+	}
+
 	eventBridge := func(ev provider.ProviderEvent) {
 		switch body := ev.Body().(type) {
 		case provider.ReasoningSummaryEvent:
 			emitActivity("thinking", "")
 		case provider.ToolStartedEvent:
 			emitActivity("tool", strings.TrimSpace(body.ToolName))
+			if task, ok := taskObs.OnToolStarted(body); ok {
+				emitTask(task, "running")
+			}
+		case provider.ToolCompletedEvent:
+			if task, status, ok := taskObs.OnToolCompleted(body); ok {
+				emitTask(task, status)
+			}
 		case provider.CommandStartedEvent:
 			emitActivity("tool", "shell")
+			if task, ok := taskObs.OnCommandStarted(body); ok {
+				emitTask(task, "running")
+			}
+		case provider.CommandCompletedEvent:
+			if task, status, ok := taskObs.OnCommandCompleted(body); ok {
+				emitTask(task, status)
+			}
 		case provider.FileActivityEvent:
 			emitActivity("tool", "files")
 		case provider.AssistantTextEvent:

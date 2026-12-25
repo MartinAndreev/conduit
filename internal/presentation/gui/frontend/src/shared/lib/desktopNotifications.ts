@@ -261,6 +261,28 @@ export function classifyDaemonNotification(
     };
   }
 
+  if (kind === 'watcher.triggered') {
+    const id = str('id') || 'watcher';
+    const wKind = str('kind');
+    const botId = str('target_bot_id');
+    const botName = botNames[botId] || botId || 'Bot';
+    const detail = str('detail') || str('prompt') || 'Watcher triggered';
+    const prNum = p['pr_number'];
+    const title =
+      wKind === 'pr_ci' && prNum
+        ? `PR #${String(prNum)} watcher triggered`
+        : wKind === 'timer'
+          ? `Timer woke ${botName}`
+          : `Watcher woke ${botName}`;
+    return {
+      category: wKind === 'pr_ci' ? 'ci_failed' : 'bot_done',
+      dedupeKey: `watcher:${id}`,
+      title,
+      subtitle: botName,
+      body: detail,
+    };
+  }
+
   if (kind === 'notification.created') {
     const notifKind = str('kind').toLowerCase();
     if (notifKind.includes('approval')) {

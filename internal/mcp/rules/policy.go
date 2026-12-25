@@ -82,6 +82,7 @@ const (
 	CapThreadPause        Capability = "thread.pause"
 	CapCollabPingBot      Capability = "collab.ping_bot"
 	CapChatDeferTask      Capability = "chat.defer_task"
+	CapChatWatch          Capability = "chat.watch"
 	CapPRComment          Capability = "pr.comment"
 	CapPMRead             Capability = "pm.read"
 	CapPMWrite            Capability = "pm.write"
@@ -117,6 +118,9 @@ const (
 	ToolDeferTask          ToolName = "conduit_defer_task"
 	ToolListDeferredTasks  ToolName = "conduit_list_deferred_tasks"
 	ToolCancelDeferredTask ToolName = "conduit_cancel_deferred_task"
+	ToolWatch              ToolName = "conduit_watch"
+	ToolListWatchers       ToolName = "conduit_list_watchers"
+	ToolCancelWatcher      ToolName = "conduit_cancel_watcher"
 	ToolPRComment          ToolName = "conduit_pr_comment"
 	ToolPMListStories      ToolName = "conduit_pm_list_stories"
 	ToolPMGetStory         ToolName = "conduit_pm_get_story"
@@ -169,6 +173,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapTodoRead,
 			CapHandoverWrite,
 			CapCollabAskBot,
+			CapChatWatch,
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapBrowserRead,
@@ -190,6 +195,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapHandoverWrite,
 			CapVerificationRecord,
 			CapCollabAskBot,
+			CapChatWatch,
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapTerminalExec,
@@ -210,6 +216,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapHandoverWrite,
 			CapVerificationRecord,
 			CapCollabAskBot,
+			CapChatWatch,
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapBrowserRead,
@@ -234,6 +241,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapHandoverWrite,
 			CapVerificationRecord,
 			CapCollabAskBot,
+			CapChatWatch,
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapTerminalExec,
@@ -259,6 +267,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapThreadSummarize,
 			CapThreadPause,
 			CapChatDeferTask,
+			CapChatWatch,
 			CapApprovalRequest,
 			CapTerminalRead,
 			CapBrowserRead,
