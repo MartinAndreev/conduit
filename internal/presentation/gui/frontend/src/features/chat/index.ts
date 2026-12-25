@@ -6,7 +6,11 @@ export {
   botTurnActivityReducer,
   type ActiveBotTurn,
   type BotTurnPhase,
+  type ObservedBotTask,
+  type ObservedBotTaskKind,
+  type ObservedBotTaskStatus,
 } from './hooks/useBotTurnActivity';
 export { useComposerState } from './hooks/useComposerState';
 export { ChatPanel } from './components/ChatPanel';
+export { BotTasksTray } from './components/BotTasksTray';
 export { Composer, type PendingAttachment } from './components/Composer';

@@ -93,6 +93,7 @@ type Ports struct {
 	BotMessenger      BotMessenger
 	ApprovalGate      ApprovalGate
 	Assistant         AssistantOrchestratorPort
+	Watchers          WatchersPort
 	BotMemory         BotMemoryPort
 	BotProfiles       BotProfilePort
 	Terminals         TerminalPort
@@ -160,6 +161,7 @@ func NewRegistry(ports Ports) *Registry {
 		collabTools(),
 		botTools(),
 		assistantTools(),
+		watcherTools(),
 		terminalTools(),
 		browserTools(),
 		visualTools(),

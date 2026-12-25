@@ -26,6 +26,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useInspectorState } from '@/features/inspector';
 import { usePRMonitor } from '../hooks/usePRMonitor';
 import { PRMonitorPanel } from './PRMonitorPanel';
+import { WatchersCard } from './WatchersCard';
 import { MarkdownPreview } from '@/features/notes';
 import type { DaemonTransport } from '@/shared/api/http';
 import { useActionFeedback } from '@/shared/lib/useActionFeedback';
@@ -284,6 +285,13 @@ export function InspectorPanel({
 
         {activeTab === 'todo' && (
           <div className="space-y-4 px-1">
+            {/* Active Agent Watchers & Self-Wake Timers */}
+            <WatchersCard
+              transport={transport}
+              projectId={projectId}
+              threadId={threadId}
+            />
+
             {/* Thread TODOs */}
             <section className="space-y-1.5">
               <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">

@@ -32,7 +32,7 @@ import { MobileFeedView } from './MobileFeedView';
 import { CreateChatModal, type CreateChatModalInput } from './CreateChatModal';
 import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjectModal';
 import { UsageStatusBar } from '@/features/usage';
-import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
+import { ChatPanel, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
 import { InspectorPanel } from '@/features/inspector';
 import { BotHomeView, BotsDirectoryView } from '@/features/bots';
@@ -146,6 +146,8 @@ export interface WorkbenchShellProps {
   ) => Promise<{ id: string; title: string; botIds: string[] } | void> | void;
   messages: ChatMessageDTO[];
   activeBots?: ActiveBotTurn[];
+  activeTasks?: ObservedBotTask[];
+  onClearCompletedTasks?: () => void;
   chatError?: string | null;
   onDismissChatError?: () => void;
   hasMoreMessages?: boolean;
@@ -153,6 +155,8 @@ export interface WorkbenchShellProps {
   onLoadOlderMessages?: () => void;
   botHomeMessages?: ChatMessageDTO[];
   botHomeActiveBots?: ActiveBotTurn[];
+  botHomeActiveTasks?: ObservedBotTask[];
+  onClearBotHomeCompletedTasks?: () => void;
   botHomeChatError?: string | null;
   onDismissBotHomeChatError?: () => void;
   botHomeHasMoreMessages?: boolean;
@@ -747,6 +751,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       projects={projects}
                       messages={props.botHomeMessages ?? []}
                       activeBots={props.botHomeActiveBots}
+                      activeTasks={props.botHomeActiveTasks}
+                      onClearCompletedTasks={props.onClearBotHomeCompletedTasks}
                       transport={props.daemonTransport}
                       chatError={props.botHomeChatError}
                       onDismissChatError={props.onDismissBotHomeChatError}
@@ -787,6 +793,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onSelectMode={props.onSelectChatMode}
                       messages={props.messages}
                       activeBots={props.activeBots}
+                      activeTasks={props.activeTasks}
+                      onClearCompletedTasks={props.onClearCompletedTasks}
                       transport={props.daemonTransport}
                       errorBanner={props.chatError}
                       onDismissError={props.onDismissChatError}
@@ -826,6 +834,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
+                        activeTasks={props.activeTasks}
+                        onClearCompletedTasks={props.onClearCompletedTasks}
                         transport={props.daemonTransport}
                         errorBanner={props.chatError}
                         onDismissError={props.onDismissChatError}
@@ -938,6 +948,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSelectMode={props.onSelectChatMode}
                         messages={props.messages}
                         activeBots={props.activeBots}
+                        activeTasks={props.activeTasks}
+                        onClearCompletedTasks={props.onClearCompletedTasks}
                         transport={props.daemonTransport}
                         errorBanner={props.chatError}
                         onDismissError={props.onDismissChatError}
