@@ -1,0 +1,104 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { FileDiffViewer } from './FileDiffViewer';
+import { TooltipProvider } from '@/shared/ui/tooltip';
+
+vi.mock('./CodeMirrorEditor', () => ({
+  CodeMirrorEditor: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (next: string) => void;
+  }) => (
+    <textarea
+      aria-label="Mock Code Editor"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
+function renderViewer(props: Partial<React.ComponentProps<typeof FileDiffViewer>> = {}) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onCloseFileTab = vi.fn();
+  const onSelectFile = vi.fn();
+  const res = render(
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <FileDiffViewer
+          mode="file"
+          file={{
+            name: 'app.php',
+            path: 'app.php',
+            language: 'php',
+            preview: 'text',
+            content: '<?php echo 1;',
+            size_bytes: 13,
+            line_count: 1,
+            mod_time: '2026-12-25T19:00:00Z',
+          }}
+          diff={null}
+          openFileTabs={['app.php']}
+          activeFilePath="app.php"
+          onSelectFile={onSelectFile}
+          onCloseFileTab={onCloseFileTab}
+          {...props}
+        />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  return { ...res, onCloseFileTab, onSelectFile };
+}
+
+describe('FileDiffViewer unsaved close confirmation', () => {
+  it('shows in-app Save & Close / Discard / Cancel dialog when closing a dirty tab', async () => {
+    const { onCloseFileTab } = renderViewer();
+
+    fireEvent.change(screen.getByLabelText('Mock Code Editor'), {
+      target: { value: '<?php echo 2;' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Close app\.php/i }));
+
+    expect(screen.getByRole('dialog', { name: /Unsaved changes/i })).toBeTruthy();
+    expect(onCloseFileTab).not.toHaveBeenCalled();
+
+    // Cancel keeps tab open
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: /Unsaved changes/i })).toBeNull();
+    expect(onCloseFileTab).not.toHaveBeenCalled();
+
+    // Re-open and click Discard
+    fireEvent.click(screen.getByRole('button', { name: /Close app\.php/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+
+    await waitFor(() => {
+      expect(onCloseFileTab).toHaveBeenCalledWith('app.php');
+    });
+  });
+
+  it('saves buffer and closes when clicking Save & Close', async () => {
+    const request = vi.fn().mockResolvedValue({ path: 'app.php', content: '<?php echo 3;' });
+    const { onCloseFileTab } = renderViewer({
+      projectId: 'proj-1',
+      transport: { request } as unknown as React.ComponentProps<typeof FileDiffViewer>['transport'],
+    });
+
+    fireEvent.change(screen.getByLabelText('Mock Code Editor'), {
+      target: { value: '<?php echo 3;' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Close app\.php/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save & Close/i }));
+
+    await waitFor(() => {
+      expect(request).toHaveBeenCalledWith(
+        'PUT',
+        '/api/v1/projects/proj-1/file',
+        expect.objectContaining({ path: 'app.php', content: '<?php echo 3;' }),
+      );
+      expect(onCloseFileTab).toHaveBeenCalledWith('app.php');
+    });
+  });
+});
