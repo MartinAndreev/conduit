@@ -332,6 +332,9 @@ func (f FSAdapter) ReadFile(ctx context.Context, rootDir, relPath string) (works
 	if previewDecision.Kind == rules.PreviewText {
 		text := string(data)
 		out.Content = text
+		if out.Language == "text" {
+			out.Language = DetectLanguageFromContent(decision.Normalized, text)
+		}
 		if text == "" {
 			out.LineCount = 0
 		} else {
@@ -395,7 +398,43 @@ func DetectLanguage(relPath string) string {
 		return "python"
 	case ".rs":
 		return "rust"
+	case ".php", ".phtml":
+		return "php"
 	default:
 		return "text"
 	}
+}
+
+// DetectLanguageFromContent refines extension-based language detection using
+// shebang lines or PHP open tags for extensionless scripts (e.g. Symfony `console`).
+func DetectLanguageFromContent(relPath, content string) string {
+	if lang := DetectLanguage(relPath); lang != "text" {
+		return lang
+	}
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return "text"
+	}
+	lines := strings.SplitN(trimmed, "\n", 4)
+	first := strings.TrimSpace(lines[0])
+	if strings.HasPrefix(first, "#!") {
+		lower := strings.ToLower(first)
+		switch {
+		case strings.Contains(lower, "php"):
+			return "php"
+		case strings.Contains(lower, "python"):
+			return "python"
+		case strings.Contains(lower, "node"), strings.Contains(lower, "deno"), strings.Contains(lower, "bun"):
+			return "javascript"
+		case strings.Contains(lower, "bash"), strings.Contains(lower, "zsh"), strings.HasSuffix(lower, "/sh"), strings.Contains(lower, " sh"):
+			return "bash"
+		}
+	}
+	for _, line := range lines {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "<?php") || l == "<?" {
+			return "php"
+		}
+	}
+	return "text"
 }

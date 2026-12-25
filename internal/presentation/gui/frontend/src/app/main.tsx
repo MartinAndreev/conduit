@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { App } from './App';
+import { ToastViewport } from '@/shared/ui/toast';
 import { createAppQueryClient } from '@/shared/lib/query-client';
 import { applyStoredAppearancePrefs } from '@/shared/lib/appearance';
 import './index.css';
@@ -28,6 +29,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <App />
+      <ToastViewport />
     </QueryClientProvider>
   </StrictMode>,
 );

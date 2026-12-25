@@ -69,6 +69,8 @@ const (
 	DefaultRemotePort          = 47821
 	MinUserPort                = 1024
 	MaxUserPort                = 65535
+	DefaultPairingTTL          = 15 * time.Minute
+	DefaultSessionTTL          = 30 * 24 * time.Hour
 	CloudflareModeQuick        = "quick"
 	CloudflareModeNamed        = "named"
 	CloudflareTunnelCredKey    = "cloudflare_tunnel"
@@ -155,14 +157,17 @@ type ProviderAvailability struct {
 
 // DeviceSession tracks one active or revocable remote device token/session.
 type DeviceSession struct {
-	ID            string    `json:"id"`
-	Label         string    `json:"label"`
-	TokenPreview  string    `json:"token_preview,omitempty"`
-	TailscaleUser string    `json:"tailscale_user,omitempty"`
-	RemoteAddr    string    `json:"remote_addr,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	LastSeenAt    time.Time `json:"last_seen_at"`
-	Revoked       bool      `json:"revoked"`
+	ID               string     `json:"id"`
+	Label            string     `json:"label"`
+	TokenPreview     string     `json:"token_preview,omitempty"`
+	TailscaleUser    string     `json:"tailscale_user,omitempty"`
+	RemoteAddr       string     `json:"remote_addr,omitempty"`
+	Paired           bool       `json:"paired"`
+	CreatedAt        time.Time  `json:"created_at"`
+	LastSeenAt       time.Time  `json:"last_seen_at"`
+	PairingExpiresAt *time.Time `json:"pairing_expires_at,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	Revoked          bool       `json:"revoked"`
 }
 
 // IssuedToken is returned ONCE when generating a new pairing device token.

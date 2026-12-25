@@ -37,6 +37,7 @@ type SpawnSpec struct {
 	Cols       int
 	Rows       int
 	Env        []string
+	ScrubEnv   bool
 	CloseGrace time.Duration
 	OnExit     func(exitCode int, exitedAt time.Time)
 }
@@ -85,6 +86,45 @@ func ResolveShell(requested string) string {
 	return "/bin/sh"
 }
 
+// scrubBotPTYEnv strips daemon auth tokens, cloud/VCS/AI API keys, and Conduit
+// runtime paths from bot-created PTY shells while keeping standard toolchain
+// variables needed to build and test code.
+func scrubBotPTYEnv(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		upper := strings.ToUpper(strings.TrimSpace(k))
+		if upper == "" {
+			continue
+		}
+		if strings.HasPrefix(upper, "CONDUIT_") ||
+			strings.HasPrefix(upper, "AWS_") ||
+			strings.HasPrefix(upper, "GITHUB_") ||
+			strings.HasPrefix(upper, "GH_") ||
+			strings.HasPrefix(upper, "GITLAB_") ||
+			strings.HasPrefix(upper, "LINEAR_") ||
+			strings.HasPrefix(upper, "JIRA_") ||
+			strings.HasPrefix(upper, "ATLASSIAN_") ||
+			strings.HasPrefix(upper, "ANTHROPIC_") ||
+			strings.HasPrefix(upper, "OPENAI_") ||
+			strings.HasPrefix(upper, "GEMINI_") ||
+			strings.HasPrefix(upper, "GOOGLE_API_") ||
+			strings.HasPrefix(upper, "CLOUDFLARE_") ||
+			strings.HasPrefix(upper, "TURSO_") ||
+			strings.Contains(upper, "SECRET") ||
+			strings.Contains(upper, "TOKEN") ||
+			strings.Contains(upper, "API_KEY") ||
+			strings.Contains(upper, "PASSWORD") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 // StartPTY launches an interactive shell inside a real PTY with its own
 // session/process group (Setsid + Setctty via creack/pty).
 func StartPTY(spec SpawnSpec) (*PTYProcess, error) {
@@ -92,7 +132,12 @@ func StartPTY(spec SpawnSpec) (*PTYProcess, error) {
 	cmd := exec.Command(shell)
 	cmd.Dir = spec.Cwd
 
-	env := append([]string(nil), os.Environ()...)
+	var env []string
+	if spec.ScrubEnv {
+		env = scrubBotPTYEnv(os.Environ())
+	} else {
+		env = append([]string(nil), os.Environ()...)
+	}
 	env = append(env,
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",

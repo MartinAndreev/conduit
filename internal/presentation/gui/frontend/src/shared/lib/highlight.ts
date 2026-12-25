@@ -11,6 +11,7 @@ import xml from 'highlight.js/lib/languages/xml';
 import sql from 'highlight.js/lib/languages/sql';
 import python from 'highlight.js/lib/languages/python';
 import rust from 'highlight.js/lib/languages/rust';
+import php from 'highlight.js/lib/languages/php';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 
 hljs.registerLanguage('go', go);
@@ -38,6 +39,8 @@ hljs.registerLanguage('python', python);
 hljs.registerLanguage('py', python);
 hljs.registerLanguage('rust', rust);
 hljs.registerLanguage('rs', rust);
+hljs.registerLanguage('php', php);
+hljs.registerLanguage('phtml', php);
 hljs.registerLanguage('dockerfile', dockerfile);
 
 function escapeHTML(raw: string): string {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +60,28 @@ func baseThreadID(threadID string) string {
 	return strings.TrimSpace(threadID)
 }
 
+type botTurnState struct {
+	mu               sync.Mutex
+	botTurnLocks     map[string]chan struct{} // key: convID + "\x00" + botID (serialized per-bot turns)
+	botLastSeenSeq   map[string]int64         // key: convID + "\x00" + botID (delta context for warm sessions)
+	threadChainDepth map[string]int           // key: projectID + "\x00" + threadID (automation chain depth)
+}
+
+func newBotTurnState() *botTurnState {
+	return &botTurnState{
+		botTurnLocks:     make(map[string]chan struct{}),
+		botLastSeenSeq:   make(map[string]int64),
+		threadChainDepth: make(map[string]int),
+	}
+}
+
+func (s *Service) turnStateStore() *botTurnState {
+	if s.turnState == nil {
+		s.turnState = newBotTurnState()
+	}
+	return s.turnState
+}
+
 // Service exposes Conduit's group chat, 2-mode Private DM, loop-guard,
 // attachment, compaction, and slash-command application procedures.
 // It also satisfies mcptools.BotMessenger for `conduit_ask_bot`.
@@ -88,6 +111,7 @@ type Service struct {
 
 	overrides    *modelOverrideStore
 	contextUsage *contextUsageStore
+	turnState    *botTurnState
 }
 
 var (
@@ -109,7 +133,77 @@ func NewService(s Service) *Service {
 	if s.contextUsage == nil {
 		s.contextUsage = newContextUsageStore()
 	}
+	if s.turnState == nil {
+		s.turnState = newBotTurnState()
+	}
 	return &s
+}
+
+// CurrentChainDepth returns the current automation chain depth tracked for
+// a project thread so OnBotTurnFinished hooks can enforce MaxChainDepth (C5).
+func (s *Service) CurrentChainDepth(projectID, threadID string) int {
+	key := strings.TrimSpace(projectID) + "\x00" + strings.TrimSpace(threadID)
+	st := s.turnStateStore()
+	depth := 0
+	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		depth = st.threadChainDepth[key]
+		return nil
+	})
+	return depth
+}
+
+func (s *Service) acquireBotTurnLock(ctx context.Context, conversationID string, botID bots.BotID) (func(), error) {
+	key := conversationID + "\x00" + string(botID)
+	st := s.turnStateStore()
+	var ch chan struct{}
+	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		if st.botTurnLocks == nil {
+			st.botTurnLocks = make(map[string]chan struct{})
+		}
+		var ok bool
+		ch, ok = st.botTurnLocks[key]
+		if !ok {
+			ch = make(chan struct{}, 1)
+			st.botTurnLocks[key] = ch
+		}
+		return nil
+	})
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Service) getBotLastSeenSeq(conversationID string, botID bots.BotID) int64 {
+	key := conversationID + "\x00" + string(botID)
+	st := s.turnStateStore()
+	var seq int64
+	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		if st.botLastSeenSeq != nil {
+			seq = st.botLastSeenSeq[key]
+		}
+		return nil
+	})
+	return seq
+}
+
+func (s *Service) setBotLastSeenSeq(conversationID string, botID bots.BotID, seq int64) {
+	if seq <= 0 {
+		return
+	}
+	key := conversationID + "\x00" + string(botID)
+	st := s.turnStateStore()
+	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		if st.botLastSeenSeq == nil {
+			st.botLastSeenSeq = make(map[string]int64)
+		}
+		if seq > st.botLastSeenSeq[key] {
+			st.botLastSeenSeq[key] = seq
+		}
+		return nil
+	})
 }
 
 func (s *Service) now() time.Time {
@@ -994,12 +1088,13 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 				prompt := buildCompactionPrompt(prevCP, window)
 				sumCtx, sumCancel := context.WithTimeout(ctx, 12*time.Second)
 				turnRes, terr := s.Executor.RunBotTurn(sumCtx, BotTurnRequest{
-					Conversation: conv,
-					Bot:          effectiveProfile,
-					WorkspaceDir: ws,
-					ScopeKind:    scopeKind,
-					Prompt:       prompt,
-					Parts:        []provider.InputPart{{Kind: provider.InputInstruction, Text: prompt}},
+					Conversation:   conv,
+					Bot:            effectiveProfile,
+					WorkspaceDir:   ws,
+					ScopeKind:      scopeKind,
+					DisablePooling: true,
+					Prompt:         prompt,
+					Parts:          []provider.InputPart{{Kind: provider.InputInstruction, Text: prompt}},
 				})
 				sumCancel()
 				if terr == nil && strings.TrimSpace(turnRes.ReplyText) != "" {
@@ -1085,11 +1180,25 @@ func buildCompactionPrompt(prev *domain.CompactionCheckpoint, msgs []domain.Mess
 	return b.String()
 }
 
-// SendMessageRequest posts a human message (with optional attachments or `/`
+// MessageOrigin identifies who initiated a chat message so automated triggers
+// (automations, schedules, watchers, assistant pings) never reset human loop guards.
+type MessageOrigin string
+
+const (
+	OriginHuman      MessageOrigin = "human"
+	OriginAutomation MessageOrigin = "automation"
+	OriginSchedule   MessageOrigin = "schedule"
+	OriginWatcher    MessageOrigin = "watcher"
+	OriginAssistant  MessageOrigin = "assistant"
+)
+
+// SendMessageRequest posts a message (with optional attachments or `/`
 // slash command) to a group chat, Thread Private DM, or Global Bot Home Chat.
 type SendMessageRequest struct {
 	ConversationID  string
 	AuthorID        string
+	Origin          MessageOrigin
+	ChainDepth      int
 	Content         string
 	ExplicitTargets []string
 	AttachmentIDs   []string
@@ -1263,7 +1372,13 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 		}
 	}
 
-	// Step 4: Persist redacted user message and reset consecutive bot hops on human intervention.
+	// Step 4: Persist redacted message. Only genuine human messages reset
+	// ConsecutiveBotHops; automated origins preserve loop guards (C5).
+	isAutomatedOrigin := req.Origin != "" && req.Origin != OriginHuman
+	msgAuthorKind := domain.AuthorHuman
+	if isAutomatedOrigin {
+		msgAuthorKind = domain.AuthorSystem
+	}
 	red := s.redactor()
 	redContent := red.Redact(rawContent)
 	msgID, err := s.newID("msg")
@@ -1273,12 +1388,13 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	userMsg, err := s.Store.AppendMessage(ctx, domain.Message{
 		ID:                     msgID,
 		ConversationID:         conv.ID,
-		AuthorKind:             domain.AuthorHuman,
+		AuthorKind:             msgAuthorKind,
 		AuthorID:               authorID,
 		Content:                redContent.Text,
 		Mentions:               rules.ParseMentions(effectiveText),
 		TargetBots:             routingDec.Targets,
 		SlashCommand:           slashDec.Command,
+		HopDepth:               req.ChainDepth,
 		RedactionPolicyVersion: redContent.PolicyVersion,
 		CreatedAt:              s.now(),
 	}, req.AttachmentIDs)
@@ -1289,6 +1405,22 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	s.emit(EventChatMessageCreated, userMsg)
 
 	if conv.Mode == domain.ModeGroup {
+		chainKey := conv.ProjectID + "\x00" + conv.ThreadID
+		st := s.turnStateStore()
+		_ = lockscope.WithMutexLock(&st.mu, func() error {
+			if st.threadChainDepth == nil {
+				st.threadChainDepth = make(map[string]int)
+			}
+			if !isAutomatedOrigin {
+				st.threadChainDepth[chainKey] = 0
+			} else if req.ChainDepth > 0 {
+				st.threadChainDepth[chainKey] = req.ChainDepth
+			}
+			return nil
+		})
+	}
+
+	if conv.Mode == domain.ModeGroup && !isAutomatedOrigin {
 		_ = s.runtime().WithThreadSettingsLock(conv.ProjectID, conv.ThreadID, func() error {
 			latest, gerr := s.GetThreadSettings(ctx, conv.ProjectID, conv.ThreadID)
 			if gerr != nil || latest.ConsecutiveBotHops == 0 {
@@ -1310,20 +1442,31 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	}
 
 	if req.Async {
-		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 		go func() {
 			defer cancel()
-			botReplies, _ := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
+			defer func() {
+				if rec := recover(); rec != nil {
+					slog.Error("panic in async chat dispatch", "conversation_id", conv.ID, "panic", rec)
+				}
+			}()
+			botReplies, dErr := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, req.ChainDepth, req.OnEvent)
+			if dErr != nil {
+				slog.Warn("async bot turn dispatch finished with error", "conversation_id", conv.ID, "error", dErr)
+			}
 			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
 				return
 			}
-			_, _, _, _, _ = s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+			_, _, _, _, hopErr := s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+			if hopErr != nil {
+				slog.Warn("async mention hops finished with error", "conversation_id", conv.ID, "error", hopErr)
+			}
 		}()
 		return res, nil
 	}
 
 	// Step 5: Execute targeted bot turns bounded by per-thread & global concurrency limits.
-	botReplies, dispatchErr := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, 0, req.OnEvent)
+	botReplies, dispatchErr := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, req.ChainDepth, req.OnEvent)
 	res.BotMessages = append(res.BotMessages, botReplies...)
 
 	// Step 6: In group chat, process explicit @bot/@group mentions in successful bot
@@ -1753,6 +1896,14 @@ func (s *Service) executeSingleBotTurn(
 	parallelWriters int,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (outMsg domain.Message, retErr error) {
+	// Serialize concurrent turns for the exact same (conversation, bot) so a
+	// second follow-up, hop, or automation never kills an in-flight turn (C1).
+	releaseTurnLock, lockErr := s.acquireBotTurnLock(ctx, conv.ID, botProfile.ID)
+	if lockErr != nil {
+		return domain.Message{}, lockErr
+	}
+	defer releaseTurnLock()
+
 	botProfile = s.applyConversationModelOverride(conv, botProfile)
 	baseTID := baseThreadID(conv.ThreadID)
 	s.emit(EventChatBotTurnStarted, map[string]any{
@@ -1806,15 +1957,21 @@ func (s *Service) executeSingleBotTurn(
 	} else if found {
 		latestCP = &cp
 	}
+	// Load newest up-to-500 messages after the latest compaction checkpoint (B2).
 	var historyMsgs []domain.Message
 	var err error
-	if latestCP != nil {
-		historyMsgs, err = s.Store.ListMessages(ctx, conv.ID, latestCP.ThroughSequence, 500)
-	} else {
-		historyMsgs, err = s.Store.ListRecentMessages(ctx, conv.ID, 500)
-	}
+	historyMsgs, err = s.Store.ListRecentMessages(ctx, conv.ID, 500)
 	if err != nil {
 		return domain.Message{}, err
+	}
+	if latestCP != nil && len(historyMsgs) > 0 {
+		filtered := make([]domain.Message, 0, len(historyMsgs))
+		for _, m := range historyMsgs {
+			if m.Sequence > latestCP.ThroughSequence {
+				filtered = append(filtered, m)
+			}
+		}
+		historyMsgs = filtered
 	}
 	marker, err := s.newMarker()
 	if err != nil {
@@ -1873,6 +2030,31 @@ func (s *Service) executeSingleBotTurn(
 	})
 	if err != nil {
 		return domain.Message{}, err
+	}
+
+	// Build delta history for warm sessions so peer messages posted since this
+	// bot's previous turn are never missed (B3).
+	var deltaHistoryText string
+	lastSeenSeq := s.getBotLastSeenSeq(conv.ID, botProfile.ID)
+	if lastSeenSeq > 0 {
+		deltaMsgs := make([]domain.Message, 0, len(historyMsgs))
+		for _, m := range historyMsgs {
+			if m.Sequence > lastSeenSeq && m.ID != triggerMsg.ID {
+				deltaMsgs = append(deltaMsgs, m)
+			}
+		}
+		if len(deltaMsgs) > 0 {
+			if deltaRendered, derr := domain.RenderConversationContext(domain.RenderHistoryRequest{
+				Conversation:       conv,
+				RecipientBotID:     botProfile.ID,
+				Messages:           deltaMsgs,
+				Marker:             marker,
+				ExcludeMessageID:   triggerMsg.ID,
+				ActiveParticipants: activeParticipants,
+			}); derr == nil {
+				deltaHistoryText = deltaRendered.Text
+			}
+		}
 	}
 
 	parts, err := s.buildTurnInputParts(ctx, triggerMsg.Content, attachments, attachPlan)
@@ -2003,6 +2185,7 @@ func (s *Service) executeSingleBotTurn(
 		BaseCommit:          baseCommit,
 		ScopeKind:           scopeKind,
 		HistoryContext:      renderedHistory.Text,
+		DeltaHistoryContext: deltaHistoryText,
 		ForceHistoryContext: combinedPreface != "",
 		Prompt:              triggerMsg.Content,
 		Parts:               parts,
@@ -2012,6 +2195,13 @@ func (s *Service) executeSingleBotTurn(
 		OnEvent:             eventBridge,
 	})
 	if err == nil {
+		maxSeq := triggerMsg.Sequence
+		for _, m := range historyMsgs {
+			if m.Sequence > maxSeq {
+				maxSeq = m.Sequence
+			}
+		}
+		s.setBotLastSeenSeq(conv.ID, botProfile.ID, maxSeq)
 		if pendingHandoff != "" {
 			s.clearPendingHandoff(conv.ID)
 		}

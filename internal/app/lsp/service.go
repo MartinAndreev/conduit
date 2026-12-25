@@ -123,6 +123,15 @@ func (s *Service) ListProfiles(ctx context.Context, projectID, worktreeID string
 	return profiles
 }
 
+// SaveUserProfiles validates and persists user-owned LSP profiles in
+// ~/.conduit/lsp-profiles.json, then returns the refreshed merged profile list.
+func (s *Service) SaveUserProfiles(ctx context.Context, profiles []domain.Profile) ([]domain.Profile, error) {
+	if err := lspinfra.SaveUserProfiles(s.home(), profiles); err != nil {
+		return nil, err
+	}
+	return s.ListProfiles(ctx, "", ""), nil
+}
+
 func (s *Service) ensureClient(ctx context.Context, root string, profile domain.Profile) (*lspinfra.Client, error) {
 	key := serverKey{root: root, profileID: profile.ID}
 	for {
@@ -198,7 +207,7 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 	}
 
 	profiles := lspinfra.LoadProfiles(s.home(), root)
-	profile, langID, matched := rules.DecideProfileForFile(req.RelPath, profiles)
+	profile, langID, matched := rules.DecideProfileForFileWithContent(req.RelPath, req.Content, profiles)
 	if !matched {
 		return domain.SyncResult{
 			Available:   false,
@@ -259,7 +268,7 @@ func (s *Service) clientForPosition(ctx context.Context, req PositionRequest) (*
 		return nil, "", domain.ErrInvalidPath
 	}
 	profiles := lspinfra.LoadProfiles(s.home(), root)
-	profile, langID, matched := rules.DecideProfileForFile(req.RelPath, profiles)
+	profile, langID, matched := rules.DecideProfileForFileWithContent(req.RelPath, req.Content, profiles)
 	if !matched {
 		return nil, "", domain.ErrNoProfileForFile
 	}

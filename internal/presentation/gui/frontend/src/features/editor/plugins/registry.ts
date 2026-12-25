@@ -9,6 +9,7 @@ import { html } from '@codemirror/lang-html';
 import { sql } from '@codemirror/lang-sql';
 import { rust } from '@codemirror/lang-rust';
 import { yaml } from '@codemirror/lang-yaml';
+import { php } from '@codemirror/lang-php';
 
 /**
  * Declarative CodeMirror 6 plugin extension descriptor (Spec 018).
@@ -37,6 +38,7 @@ const builtInLanguageFactories: Record<string, () => Extension> = {
   sql: () => sql(),
   rust: () => rust(),
   yaml: () => yaml(),
+  php: () => php(),
 };
 
 const customPlugins: EditorPluginExtension[] = [];
@@ -91,6 +93,8 @@ export function resolveLanguageExtension(language?: string, filePath?: string): 
     matched.push(css());
   } else if (ext === '.html' || ext === '.htm') {
     matched.push(html());
+  } else if (ext === '.php' || ext === '.phtml') {
+    matched.push(php());
   }
 
   for (const plugin of customPlugins) {

@@ -6,6 +6,7 @@ package remote
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -28,11 +29,20 @@ const (
 	EventRemoteStatusChanged = "remote.status_changed"
 	remoteSessionCookieName  = "conduit_remote_session"
 	remoteConfigFileName     = "remote-config.json"
+	remoteSessionsFileName   = "remote-sessions.json"
 )
 
 type storedSession struct {
-	session   domain.DeviceSession
-	tokenHash string
+	session     domain.DeviceSession
+	tokenHash   string
+	pairingHash string
+	ctx         context.Context
+	cancel      context.CancelFunc
+}
+
+type persistedSessionRecord struct {
+	Session   domain.DeviceSession `json:"session"`
+	TokenHash string               `json:"token_hash"`
 }
 
 // Config injects all consumer-side ports into the optional Remote Access service.
@@ -153,6 +163,7 @@ func NewService(cfg Config) *Service {
 		cfg:         domain.DefaultConfig(),
 	}
 	s.loadPersistedConfig()
+	s.loadPersistedSessions()
 	return s
 }
 
@@ -362,21 +373,30 @@ func (s *Service) IssueDeviceToken(ctx context.Context, label string) (domain.Is
 		lbl = "Mobile PWA Device"
 	}
 	now := s.now().UTC()
+	pairExp := now.Add(domain.DefaultPairingTTL)
 	preview := rawToken
 	if len(preview) > 10 {
 		preview = preview[:6] + "••••" + preview[len(preview)-4:]
 	}
 	sess := domain.DeviceSession{
-		ID:           sessID,
-		Label:        lbl,
-		TokenPreview: preview,
-		CreatedAt:    now,
-		LastSeenAt:   now,
+		ID:               sessID,
+		Label:            lbl,
+		TokenPreview:     preview,
+		Paired:           false,
+		CreatedAt:        now,
+		LastSeenAt:       now,
+		PairingExpiresAt: &pairExp,
 	}
-	hash := domain.HashToken(rawToken)
+	pairHash := domain.HashToken(rawToken)
+	sCtx, sCancel := context.WithCancel(context.Background())
 	var accessURL string
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
-		s.sessions = append(s.sessions, storedSession{session: sess, tokenHash: hash})
+		s.sessions = append(s.sessions, storedSession{
+			session:     sess,
+			pairingHash: pairHash,
+			ctx:         sCtx,
+			cancel:      sCancel,
+		})
 		accessURL = s.accessURL
 		return nil
 	})
@@ -393,22 +413,28 @@ func (s *Service) IssueDeviceToken(ctx context.Context, label string) (domain.Is
 }
 
 // RevokeSession immediately revokes one remote device token and drops active
-// remote WS connections so the revoked device loses access instantaneously.
+// remote WS connections belonging to that session (and active ticket streams).
 func (s *Service) RevokeSession(ctx context.Context, sessionID string) error {
 	sid := strings.TrimSpace(sessionID)
 	found := false
-	var cancelOld context.CancelFunc
+	var cancelSess context.CancelFunc
+	var cancelStream context.CancelFunc
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		for i := range s.sessions {
 			if s.sessions[i].session.ID == sid {
 				s.sessions[i].session.Revoked = true
 				s.sessions[i].tokenHash = ""
+				s.sessions[i].pairingHash = ""
+				cancelSess = s.sessions[i].cancel
+				s.sessions[i].cancel = nil
 				found = true
 				break
 			}
 		}
+		// Rotate shared remote stream context too so any WS opened via a
+		// ticket minted by the revoked session is terminated immediately.
 		if found && s.sessionCancel != nil {
-			cancelOld = s.sessionCancel
+			cancelStream = s.sessionCancel
 			s.sessionCtx, s.sessionCancel = context.WithCancel(context.Background())
 		}
 		return nil
@@ -416,38 +442,48 @@ func (s *Service) RevokeSession(ctx context.Context, sessionID string) error {
 	if !found {
 		return domain.ErrSessionUnknown
 	}
-	if cancelOld != nil {
-		cancelOld()
+	if cancelSess != nil {
+		cancelSess()
 	}
+	if cancelStream != nil {
+		cancelStream()
+	}
+	s.persistSessions()
 	s.emit(EventRemoteStatusChanged, s.Status(ctx))
 	return nil
 }
 
 // RevokeAllSessions revokes every device token and drops all active remote streams.
 func (s *Service) RevokeAllSessions(ctx context.Context) error {
-	var cancelOld context.CancelFunc
+	var cancels []context.CancelFunc
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		for i := range s.sessions {
 			s.sessions[i].session.Revoked = true
 			s.sessions[i].tokenHash = ""
+			s.sessions[i].pairingHash = ""
+			if s.sessions[i].cancel != nil {
+				cancels = append(cancels, s.sessions[i].cancel)
+				s.sessions[i].cancel = nil
+			}
 		}
 		if s.sessionCancel != nil {
-			cancelOld = s.sessionCancel
+			cancels = append(cancels, s.sessionCancel)
 			s.sessionCtx, s.sessionCancel = context.WithCancel(context.Background())
 		}
 		return nil
 	})
-	if cancelOld != nil {
-		cancelOld()
+	for _, fn := range cancels {
+		fn()
 	}
+	s.persistSessions()
 	s.emit(EventRemoteStatusChanged, s.Status(ctx))
 	return nil
 }
 
-// Shutdown cleanly stops the remote listener and drops all remote sessions
-// during daemon shutdown.
+// Shutdown cleanly stops the remote listener and drops all active remote
+// streams during daemon shutdown while preserving persisted paired sessions.
 func (s *Service) Shutdown(ctx context.Context) error {
-	return s.stopListener(ctx, true)
+	return s.stopListener(ctx, false)
 }
 
 func (s *Service) strategyForTransport(mode domain.TransportMode) RemoteTransportProvider {
@@ -514,10 +550,18 @@ func (s *Service) stopListener(ctx context.Context, revokeSessions bool) error {
 			for i := range s.sessions {
 				s.sessions[i].session.Revoked = true
 				s.sessions[i].tokenHash = ""
+				s.sessions[i].pairingHash = ""
+				if s.sessions[i].cancel != nil {
+					s.sessions[i].cancel()
+					s.sessions[i].cancel = nil
+				}
 			}
 		}
 		return nil
 	})
+	if revokeSessions {
+		s.persistSessions()
+	}
 	if cancelSess != nil {
 		cancelSess()
 	}
@@ -528,18 +572,23 @@ func (s *Service) stopListener(ctx context.Context, revokeSessions bool) error {
 }
 
 // remoteHandler serves the mobile-friendly PWA and enforces strict device-token
-// + Tailscale authentication on every /api/v1/* endpoint.
+// + endpoint allowlist + origin checks on every /api/v1/* request.
 func (s *Service) remoteHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Remote CORS strictly limited to tailnet/bound host origins.
+		// Remote CORS strictly limited to the bound remote host (never blanket *.ts.net).
 		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-			var host string
+			var allowedHosts []string
 			_ = lockscope.WithMutexLock(&s.mu, func() error {
-				host = s.accessHost
+				if s.accessHost != "" {
+					allowedHosts = append(allowedHosts, s.accessHost)
+				}
+				if s.cfg.Transport == domain.TransportLoopbackTest {
+					allowedHosts = append(allowedHosts, "127.0.0.1", "localhost")
+				}
 				return nil
 			})
-			if !domain.DecideRemoteOrigin(origin, host) {
-				writeRemoteError(w, http.StatusForbidden, "origin_not_allowed", "cross-origin request blocked by remote tailscale policy")
+			if !domain.DecideRemoteOrigin(origin, allowedHosts...) {
+				writeRemoteError(w, http.StatusForbidden, "origin_not_allowed", "cross-origin request blocked by remote access policy")
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -569,19 +618,29 @@ func (s *Service) remoteHandler() http.Handler {
 			return
 		}
 
-		// All other /api/v1/* endpoints MUST pass remote auth before touching the daemon!
+		// All other /api/v1/* endpoints MUST pass both endpoint allowlist AND remote auth!
 		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
-			// Single-use WS tickets on /api/v1/events are already authenticated by
-			// POST /api/v1/ws-tickets (which required valid remote auth).
+			if allowed, reason := domain.DecideRemoteEndpoint(r.Method, r.URL.Path); !allowed {
+				writeRemoteError(w, http.StatusForbidden, "remote_endpoint_forbidden", reason)
+				return
+			}
+
+			// Single-use WS tickets on /api/v1/events are validated by the daemon's
+			// TicketStore.Consume. Never inject the daemon master bearer token when
+			// forwarding a ticket-authenticated WebSocket upgrade!
 			allowWSTicket := r.URL.Path == "/api/v1/events" && strings.TrimSpace(r.URL.Query().Get("ticket")) != ""
-			var matchedSess *domain.DeviceSession
+			var (
+				matchedSess    *domain.DeviceSession
+				perSessionCtx  context.Context
+			)
 			if !allowWSTicket {
-				sess, err := s.authenticateRequest(r)
+				sess, sctx, err := s.authenticateRequestWithContext(r)
 				if err != nil {
 					writeRemoteError(w, http.StatusUnauthorized, "remote_unauthorized", err.Error())
 					return
 				}
 				matchedSess = sess
+				perSessionCtx = sctx
 			}
 
 			var (
@@ -598,20 +657,29 @@ func (s *Service) remoteHandler() http.Handler {
 				return
 			}
 
-			// Forward authenticated request into the daemon API with the internal
-			// local bearer token and bound to the revocable remote session context.
+			// Forward authenticated request bound to both the remote listener's
+			// revocable stream context and the specific device session context.
 			fwdCtx := r.Context()
 			if sessCtx != nil {
 				var cancel context.CancelFunc
-				fwdCtx, cancel = mergeCancel(r.Context(), sessCtx)
+				fwdCtx, cancel = mergeCancel(fwdCtx, sessCtx)
+				defer cancel()
+			}
+			if perSessionCtx != nil {
+				var cancel context.CancelFunc
+				fwdCtx, cancel = mergeCancel(fwdCtx, perSessionCtx)
 				defer cancel()
 			}
 			fwd := r.Clone(fwdCtx)
 			// Remote Origin has already been strictly validated by DecideRemoteOrigin
 			// above; delete it before forwarding into the local loopback router so
-			// WebSocket upgrades from verified Tailscale origins succeed cleanly.
+			// WebSocket upgrades from verified remote origins succeed cleanly.
 			fwd.Header.Del("Origin")
-			if s.localAuthToken != nil {
+			if allowWSTicket {
+				// CRITICAL: strip any Authorization header so authenticateWS MUST
+				// verify & consume the single-use WS ticket!
+				fwd.Header.Del("Authorization")
+			} else if s.localAuthToken != nil {
 				if tok := s.localAuthToken(); tok != "" {
 					fwd.Header.Set("Authorization", "Bearer "+tok)
 				}
@@ -656,7 +724,7 @@ func (s *Service) handleRemotePair(w http.ResponseWriter, r *http.Request) {
 		writeRemoteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
 		return
 	}
-	clientIP := remoteClientIP(r)
+	clientIP := s.remoteClientIP(r)
 	if allowed, retryAfter := s.pairLimiter.Check(clientIP); !allowed {
 		secs := int(retryAfter.Seconds())
 		if secs < 1 {
@@ -673,46 +741,133 @@ func (s *Service) handleRemotePair(w http.ResponseWriter, r *http.Request) {
 		writeRemoteError(w, http.StatusBadRequest, "invalid_request", "invalid JSON payload")
 		return
 	}
-	sess, err := s.authenticateToken(strings.TrimSpace(body.Token), r.Header.Get("Tailscale-User-Login"), r.RemoteAddr)
+	rawToken := strings.TrimSpace(body.Token)
+	tsUser := s.trustedTailscaleUser(r)
+	sess, sessionSecret, err := s.exchangePairingToken(rawToken, tsUser, r.RemoteAddr)
 	if err != nil {
 		s.pairLimiter.RecordFailure(clientIP)
 		writeRemoteError(w, http.StatusUnauthorized, "remote_unauthorized", err.Error())
 		return
 	}
 	s.pairLimiter.Reset(clientIP)
-	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	isHTTPS := r.TLS != nil || (s.isCloudflareActive() && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
 	http.SetCookie(w, &http.Cookie{
 		Name:     remoteSessionCookieName,
-		Value:    strings.TrimSpace(body.Token),
+		Value:    sessionSecret,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 		Secure:   isHTTPS,
-		MaxAge:   7 * 24 * 3600,
+		MaxAge:   int(domain.DefaultSessionTTL.Seconds()),
 	})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"authenticated": true,
 		"session":       sess,
+		"session_token": sessionSecret,
 		"machine_name":  s.machineName,
 	})
 }
 
-func remoteClientIP(r *http.Request) string {
-	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
-		return cf
+func (s *Service) isCloudflareActive() bool {
+	var cf bool
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		cf = s.activeProvider == domain.ProviderCloudflare
+		return nil
+	})
+	return cf
+}
+
+func (s *Service) trustedTailscaleUser(r *http.Request) string {
+	var trust bool
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		// Tailscale-User-Login is only trustworthy when injected locally by `tailscale serve`.
+		trust = s.isHTTPS && (s.cfg.Transport == domain.TransportTailscaleInterface || s.cfg.Transport == domain.TransportTSNet)
+		return nil
+	})
+	if !trust {
+		return ""
 	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		if first := strings.TrimSpace(parts[0]); first != "" {
-			return first
+	return strings.TrimSpace(r.Header.Get("Tailscale-User-Login"))
+}
+
+func (s *Service) remoteClientIP(r *http.Request) string {
+	if s.isCloudflareActive() {
+		if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+			return cf
+		}
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			if first := strings.TrimSpace(parts[0]); first != "" {
+				return first
+			}
 		}
 	}
 	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
 		return host
 	}
 	return strings.TrimSpace(r.RemoteAddr)
+}
+
+func (s *Service) exchangePairingToken(rawToken, tsUser, remoteAddr string) (*domain.DeviceSession, string, error) {
+	if rawToken == "" {
+		return nil, "", fmt.Errorf("%w: pairing token is required", domain.ErrUnauthorized)
+	}
+	providedHash := domain.HashToken(rawToken)
+	now := s.now().UTC()
+	newSecret, err := generateRandomToken()
+	if err != nil {
+		return nil, "", err
+	}
+	newHash := domain.HashToken(newSecret)
+	sessionExp := now.Add(domain.DefaultSessionTTL)
+
+	var matched *domain.DeviceSession
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		if !s.cfg.Enabled || !s.running {
+			return nil
+		}
+		for i := range s.sessions {
+			st := &s.sessions[i]
+			if st.session.Revoked || st.pairingHash == "" {
+				continue
+			}
+			if st.session.PairingExpiresAt != nil && now.After(*st.session.PairingExpiresAt) {
+				st.pairingHash = ""
+				continue
+			}
+			if len(providedHash) == len(st.pairingHash) &&
+				subtle.ConstantTimeCompare([]byte(providedHash), []byte(st.pairingHash)) == 1 {
+				// Consume single-use pairing token and mint a fresh device session secret.
+				st.pairingHash = ""
+				st.tokenHash = newHash
+				st.session.Paired = true
+				st.session.PairingExpiresAt = nil
+				st.session.ExpiresAt = &sessionExp
+				st.session.LastSeenAt = now
+				if remoteAddr != "" {
+					st.session.RemoteAddr = remoteAddr
+				}
+				if tsUser != "" {
+					st.session.TailscaleUser = tsUser
+				}
+				if st.ctx == nil {
+					st.ctx, st.cancel = context.WithCancel(context.Background())
+				}
+				cp := st.session
+				matched = &cp
+				return nil
+			}
+		}
+		return nil
+	})
+	if matched == nil {
+		return nil, "", fmt.Errorf("%w: invalid, expired, or already-used pairing token", domain.ErrUnauthorized)
+	}
+	s.persistSessions()
+	s.emit(EventRemoteStatusChanged, s.Status(context.Background()))
+	return matched, newSecret, nil
 }
 
 func (s *Service) handleRemoteLogout(w http.ResponseWriter, r *http.Request) {
@@ -746,6 +901,11 @@ func (s *Service) handleRemoteMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) authenticateRequest(r *http.Request) (*domain.DeviceSession, error) {
+	sess, _, err := s.authenticateRequestWithContext(r)
+	return sess, err
+}
+
+func (s *Service) authenticateRequestWithContext(r *http.Request) (*domain.DeviceSession, context.Context, error) {
 	token := ""
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		token = strings.TrimSpace(auth[7:])
@@ -755,24 +915,28 @@ func (s *Service) authenticateRequest(r *http.Request) (*domain.DeviceSession, e
 			token = strings.TrimSpace(cookie.Value)
 		}
 	}
-	if token == "" {
-		token = strings.TrimSpace(r.URL.Query().Get("token"))
-	}
-	return s.authenticateToken(token, r.Header.Get("Tailscale-User-Login"), r.RemoteAddr)
+	// Never accept bearer/session secrets in URL query parameters (prevents log/referrer leaks).
+	return s.authenticateTokenWithContext(token, s.trustedTailscaleUser(r), r.RemoteAddr)
 }
 
-func (s *Service) authenticateToken(token, tsUser, remoteAddr string) (*domain.DeviceSession, error) {
+func (s *Service) authenticateTokenWithContext(token, tsUser, remoteAddr string) (*domain.DeviceSession, context.Context, error) {
 	providedHash := domain.HashToken(token)
+	now := s.now().UTC()
 	var (
 		matched *domain.DeviceSession
+		sctx    context.Context
 		dec     domain.AuthDecision
 	)
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		hashes := make([]string, len(s.sessions))
 		for i, st := range s.sessions {
-			if !st.session.Revoked {
-				hashes[i] = st.tokenHash
+			if st.session.Revoked || st.tokenHash == "" {
+				continue
 			}
+			if st.session.ExpiresAt != nil && now.After(*st.session.ExpiresAt) {
+				continue
+			}
+			hashes[i] = st.tokenHash
 		}
 		dec = domain.DecideRemoteAuth(domain.AuthFacts{
 			Enabled:               s.cfg.Enabled && s.running,
@@ -783,22 +947,24 @@ func (s *Service) authenticateToken(token, tsUser, remoteAddr string) (*domain.D
 			TailscaleUserHeader:   tsUser,
 		})
 		if dec.Kind == domain.AuthAllowed && dec.MatchedIndex >= 0 && dec.MatchedIndex < len(s.sessions) {
-			s.sessions[dec.MatchedIndex].session.LastSeenAt = s.now().UTC()
+			st := &s.sessions[dec.MatchedIndex]
+			st.session.LastSeenAt = now
 			if remoteAddr != "" {
-				s.sessions[dec.MatchedIndex].session.RemoteAddr = remoteAddr
+				st.session.RemoteAddr = remoteAddr
 			}
 			if dec.TailscaleUser != "" {
-				s.sessions[dec.MatchedIndex].session.TailscaleUser = dec.TailscaleUser
+				st.session.TailscaleUser = dec.TailscaleUser
 			}
-			copySess := s.sessions[dec.MatchedIndex].session
+			copySess := st.session
 			matched = &copySess
+			sctx = st.ctx
 		}
 		return nil
 	})
 	if dec.Kind != domain.AuthAllowed {
-		return nil, fmt.Errorf("%w: %s", domain.ErrUnauthorized, dec.Reason)
+		return nil, nil, fmt.Errorf("%w: %s", domain.ErrUnauthorized, dec.Reason)
 	}
-	return matched, nil
+	return matched, sctx, nil
 }
 
 func (s *Service) activeSessionsLocked() []domain.DeviceSession {
@@ -864,7 +1030,81 @@ func (s *Service) persistConfig(cfg domain.Config) {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(s.dataDir, remoteConfigFileName), data, 0o600)
+	target := filepath.Join(s.dataDir, remoteConfigFileName)
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err == nil {
+		_ = os.Rename(tmp, target)
+	}
+}
+
+func (s *Service) loadPersistedSessions() {
+	if s.dataDir == "" {
+		return
+	}
+	raw, err := os.ReadFile(filepath.Join(s.dataDir, remoteSessionsFileName))
+	if err != nil {
+		return
+	}
+	var records []persistedSessionRecord
+	if json.Unmarshal(raw, &records) != nil {
+		return
+	}
+	now := s.now().UTC()
+	loaded := make([]storedSession, 0, len(records))
+	for _, rec := range records {
+		if rec.Session.Revoked || rec.TokenHash == "" {
+			continue
+		}
+		if rec.Session.ExpiresAt != nil && now.After(*rec.Session.ExpiresAt) {
+			continue
+		}
+		sCtx, sCancel := context.WithCancel(context.Background())
+		loaded = append(loaded, storedSession{
+			session:   rec.Session,
+			tokenHash: rec.TokenHash,
+			ctx:       sCtx,
+			cancel:    sCancel,
+		})
+	}
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.sessions = loaded
+		return nil
+	})
+}
+
+func (s *Service) persistSessions() {
+	if s.dataDir == "" {
+		return
+	}
+	now := s.now().UTC()
+	var records []persistedSessionRecord
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		for _, st := range s.sessions {
+			if st.session.Revoked || st.tokenHash == "" {
+				continue
+			}
+			if st.session.ExpiresAt != nil && now.After(*st.session.ExpiresAt) {
+				continue
+			}
+			records = append(records, persistedSessionRecord{
+				Session:   st.session,
+				TokenHash: st.tokenHash,
+			})
+		}
+		return nil
+	})
+	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
+		return
+	}
+	data, err := json.MarshalIndent(records, "", "  ")
+	if err != nil {
+		return
+	}
+	target := filepath.Join(s.dataDir, remoteSessionsFileName)
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err == nil {
+		_ = os.Rename(tmp, target)
+	}
 }
 
 func (s *Service) emit(kind string, payload any) {

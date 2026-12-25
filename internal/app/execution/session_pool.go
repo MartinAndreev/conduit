@@ -47,10 +47,11 @@ type PooledSession struct {
 	Assignment   provider.AssignmentRef
 	Capabilities provider.CapabilitySnapshot
 	MCPLease     *appmcp.LeaseHandle
-	ActiveTurnID provider.AdapterTurnID
-	Busy         bool
-	LastUsedAt   time.Time
-	CloseFunc    func()
+	ActiveTurnID   provider.AdapterTurnID
+	Busy           bool
+	CloseOnRelease bool
+	LastUsedAt     time.Time
+	CloseFunc      func()
 }
 
 // SessionPool maintains warm per-(conversation, bot) harness sessions for
@@ -150,7 +151,8 @@ func (p *SessionPool) CheckoutIdle(key SessionPoolKey) (*PooledSession, bool) {
 }
 
 // RegisterActive registers a freshly opened session into the pool as Busy. Any
-// prior idle/stale entry under the same key is replaced and closed outside the lock.
+// prior idle/stale entry under the same key is replaced and closed outside the
+// lock; a prior Busy entry is NEVER disrupted (its turn keeps running undisturbed).
 func (p *SessionPool) RegisterActive(entry *PooledSession) {
 	if p == nil || entry == nil {
 		return
@@ -159,6 +161,14 @@ func (p *SessionPool) RegisterActive(entry *PooledSession) {
 	var replacedClose func()
 	_ = lockscope.WithMutexLock(&p.mu, func() error {
 		if prev, exists := p.entries[entry.Key]; exists && prev != entry {
+			if prev.Busy {
+				// Never kill an active turn on the same pool key; this entry will
+				// close itself on Release once its own turn finishes.
+				entry.Busy = true
+				entry.CloseOnRelease = true
+				entry.LastUsedAt = now
+				return nil
+			}
 			replacedClose = prev.CloseFunc
 		}
 		entry.Busy = true
@@ -201,7 +211,7 @@ func (p *SessionPool) Release(entry *PooledSession, reusable bool) {
 	var closeFn func()
 	_ = lockscope.WithMutexLock(&p.mu, func() error {
 		cur, exists := p.entries[entry.Key]
-		if reusable && exists && cur == entry {
+		if reusable && !entry.CloseOnRelease && exists && cur == entry && !cur.CloseOnRelease {
 			cur.Busy = false
 			cur.ActiveTurnID = ""
 			cur.LastUsedAt = now
@@ -293,16 +303,24 @@ func (p *SessionPool) TrySteerActive(
 	return res, true, err
 }
 
-// EvictConversation removes and closes all warm sessions belonging to conversationID.
+// EvictConversation removes and closes idle warm sessions belonging to
+// conversationID, and marks any currently Busy session CloseOnRelease so active
+// turns are never killed mid-flight (e.g. by background auto-compaction).
 func (p *SessionPool) EvictConversation(conversationID string) int {
 	if p == nil {
 		return 0
 	}
 	cid := strings.TrimSpace(conversationID)
 	var toClose []func()
+	marked := 0
 	_ = lockscope.WithMutexLock(&p.mu, func() error {
 		for k, e := range p.entries {
 			if k.ConversationID == cid {
+				if e.Busy {
+					e.CloseOnRelease = true
+					marked++
+					continue
+				}
 				delete(p.entries, k)
 				if e.CloseFunc != nil {
 					toClose = append(toClose, e.CloseFunc)
@@ -314,11 +332,11 @@ func (p *SessionPool) EvictConversation(conversationID string) int {
 	for _, fn := range toClose {
 		fn()
 	}
-	return len(toClose)
+	return len(toClose) + marked
 }
 
-// EvictConversationBot removes and closes warm sessions belonging strictly to
-// (conversationID, botID) without disrupting sibling bots in the same group chat.
+// EvictConversationBot removes and closes idle warm sessions belonging strictly
+// to (conversationID, botID), marking Busy ones CloseOnRelease.
 func (p *SessionPool) EvictConversationBot(conversationID, botID string) int {
 	if p == nil {
 		return 0
@@ -329,9 +347,15 @@ func (p *SessionPool) EvictConversationBot(conversationID, botID string) int {
 		return 0
 	}
 	var toClose []func()
+	marked := 0
 	_ = lockscope.WithMutexLock(&p.mu, func() error {
 		for k, e := range p.entries {
 			if k.ConversationID == cid && k.BotID == bid {
+				if e.Busy {
+					e.CloseOnRelease = true
+					marked++
+					continue
+				}
 				delete(p.entries, k)
 				if e.CloseFunc != nil {
 					toClose = append(toClose, e.CloseFunc)
@@ -343,7 +367,7 @@ func (p *SessionPool) EvictConversationBot(conversationID, botID string) int {
 	for _, fn := range toClose {
 		fn()
 	}
-	return len(toClose)
+	return len(toClose) + marked
 }
 
 // HasConversationBot reports whether at least one warm session exists in the

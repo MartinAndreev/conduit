@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -57,6 +57,12 @@ export function FileDiffViewer({
   onCloseOtherTabs,
 }: FileDiffViewerProps) {
   const [diffLayout, setDiffLayout] = useState<'inline' | 'split'>('inline');
+  const [pendingClose, setPendingClose] = useState<
+    | { kind: 'single'; tabPath: string; dirtyPaths: string[] }
+    | { kind: 'others'; keepPath: string; dirtyPaths: string[] }
+    | null
+  >(null);
+  const [savingBeforeClose, setSavingBeforeClose] = useState(false);
   const {
     state,
     dispatch,
@@ -64,6 +70,7 @@ export function FileDiffViewer({
     errorCountByPath,
     isSaving,
     handleSave,
+    saveBuffersByPaths,
     handleComplete,
     handleDefinition,
     handleOpenLocation,
@@ -93,25 +100,82 @@ export function FileDiffViewer({
     searching,
     statusMessage,
   } = state;
-  const activePath = mode === 'diff' ? diff?.path ?? file?.path : file?.path ?? diff?.path;
+  const activePath = mode === 'diff' ? diff?.path : file?.path;
   const errorCount = diagnostics.filter((d) => d.severity === 1).length;
   const warnCount = diagnostics.filter((d) => d.severity === 2).length;
 
   const activeTabPath = activeFilePath ?? file?.path;
   const effectiveTabs =
     openFileTabs.length > 0 ? openFileTabs : activeTabPath ? [activeTabPath] : [];
+  const hasAnyDirtyBuffer = Object.values(dirtyByPath).some(Boolean);
+
+  useEffect(() => {
+    if (!hasAnyDirtyBuffer || typeof window === 'undefined') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasAnyDirtyBuffer]);
+
+  const commitClose = (target: NonNullable<typeof pendingClose>) => {
+    if (target.kind === 'single') {
+      dispatch({ type: 'evict_buffer', path: target.tabPath });
+      onCloseFileTab?.(target.tabPath);
+    } else {
+      for (const p of effectiveTabs) {
+        if (p !== target.keepPath) dispatch({ type: 'evict_buffer', path: p });
+      }
+      onCloseOtherTabs?.(target.keepPath);
+    }
+    setPendingClose(null);
+  };
 
   const handleCloseTab = (tabPath: string) => {
+    if (dirtyByPath[tabPath]) {
+      setPendingClose({ kind: 'single', tabPath, dirtyPaths: [tabPath] });
+      return;
+    }
     dispatch({ type: 'evict_buffer', path: tabPath });
     onCloseFileTab?.(tabPath);
   };
 
   const handleCloseOthers = (keepPath: string) => {
+    const dirtyOthers = effectiveTabs.filter((p) => p !== keepPath && dirtyByPath[p]);
+    if (dirtyOthers.length > 0) {
+      setPendingClose({ kind: 'others', keepPath, dirtyPaths: dirtyOthers });
+      return;
+    }
     for (const p of effectiveTabs) {
       if (p !== keepPath) dispatch({ type: 'evict_buffer', path: p });
     }
     onCloseOtherTabs?.(keepPath);
   };
+
+  const handleSaveAndClose = async () => {
+    if (!pendingClose || savingBeforeClose) return;
+    setSavingBeforeClose(true);
+    try {
+      const ok = await saveBuffersByPaths(pendingClose.dirtyPaths);
+      if (ok) {
+        commitClose(pendingClose);
+      }
+    } finally {
+      setSavingBeforeClose(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingBeforeClose) {
+        setPendingClose(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingClose, savingBeforeClose]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -128,6 +192,78 @@ export function FileDiffViewer({
         />
       )}
 
+      {/* Unsaved Changes Confirmation Dialog (works in Wails WKWebView & browsers) */}
+      {pendingClose && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Unsaved changes"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!savingBeforeClose) setPendingClose(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/35 bg-amber-500/12 text-amber-300">
+                <AlertTriangle className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-sm font-semibold text-foreground">
+                  {pendingClose.kind === 'single'
+                    ? 'Save changes before closing?'
+                    : `Save changes to ${pendingClose.dirtyPaths.length} files before closing?`}
+                </h3>
+                <p className="text-xs leading-relaxed text-muted-foreground break-all">
+                  {pendingClose.kind === 'single'
+                    ? `${pendingClose.tabPath} has unsaved edits. Your changes will be lost if you close without saving.`
+                    : `The following files have unsaved edits: ${pendingClose.dirtyPaths.join(', ')}`}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={savingBeforeClose}
+                onClick={() => setPendingClose(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={savingBeforeClose}
+                className="border-rose-500/40 text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
+                onClick={() => commitClose(pendingClose)}
+              >
+                Discard
+              </Button>
+              <Button
+                size="sm"
+                disabled={savingBeforeClose}
+                onClick={() => void handleSaveAndClose()}
+              >
+                {savingBeforeClose ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Saving…</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Save &amp; Close</span>
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* File / Diff Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-panel/50 px-3 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
@@ -139,7 +275,7 @@ export function FileDiffViewer({
           <span className="truncate font-mono text-[11.5px] text-foreground/95">
             {activePath || 'Select a file or change from Inspector'}
           </span>
-          {mode === 'file' && dirty && (
+          {mode === 'file' && Boolean(file) && dirty && (
             <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" title="Unsaved changes" />
           )}
 
@@ -147,6 +283,11 @@ export function FileDiffViewer({
             <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
               <Badge variant="success">+{diff.additions}</Badge>
               <Badge variant="destructive">-{diff.deletions}</Badge>
+              {diff.truncated && (
+                <Badge variant="warning" title="Diff output was truncated for display">
+                  Truncated
+                </Badge>
+              )}
             </div>
           )}
           {mode === 'file' && file && (

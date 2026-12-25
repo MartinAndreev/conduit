@@ -397,6 +397,20 @@ func (s *session) normalizeUsage(raw json.RawMessage) {
 		if message.TokenUsage.ModelContextWindow != nil && *message.TokenUsage.ModelContextWindow > 0 {
 			counters.ContextWindowTokens = provider.Some(*message.TokenUsage.ModelContextWindow)
 		}
+		// Record single-request context window occupancy from `last` rather than
+		// the cumulative multi-tool turn total, so tool-heavy Codex turns don't
+		// falsely report 100% occupancy and trigger premature auto-compaction.
+		lastCounters := message.TokenUsage.Last.counters()
+		var lastOccupancy uint64
+		if lastCounters.InputTokens.Present {
+			lastOccupancy += lastCounters.InputTokens.Value
+		}
+		if lastCounters.OutputTokens.Present {
+			lastOccupancy += lastCounters.OutputTokens.Value
+		}
+		if lastOccupancy > 0 {
+			counters.ContextOccupancyTokens = provider.Some(lastOccupancy)
+		}
 		event = provider.UsageEvent{
 			Scope: provider.UsagePrimaryTurn, ScopeID: message.TurnID,
 			Measurement: measurement, Model: model, Counters: counters,

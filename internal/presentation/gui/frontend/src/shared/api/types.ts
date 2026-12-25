@@ -941,6 +941,7 @@ export type SettingsSectionId =
   | 'integrations'
   | 'remote'
   | 'terminal'
+  | 'language_servers'
   | 'git_review'
   | 'appearance'
   | 'notifications'

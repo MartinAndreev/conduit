@@ -109,9 +109,24 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
       };
     }
     case 'evict_buffer': {
-      if (!(action.path in state.buffersByPath)) return state;
       const nextBuffers = { ...state.buffersByPath };
       delete nextBuffers[action.path];
+      if (state.filePath === action.path) {
+        return {
+          ...state,
+          filePath: '',
+          draft: '',
+          savedContent: '',
+          dirty: false,
+          diagnostics: [],
+          lspAvailable: false,
+          lspServerName: '',
+          lspReason: '',
+          statusMessage: null,
+          buffersByPath: nextBuffers,
+        };
+      }
+      if (!(action.path in state.buffersByPath)) return state;
       return { ...state, buffersByPath: nextBuffers };
     }
     case 'set_draft': {
@@ -328,6 +343,48 @@ export function useCodeEditor({
     saveMutation.mutate(state.draft);
   }, [api, projectId, saveMutation, state.draft, state.filePath]);
 
+  const saveBuffersByPaths = useCallback(
+    async (paths: string[]): Promise<boolean> => {
+      const targets = paths.filter((p) => {
+        const entry = state.buffersByPath[p];
+        return entry ? entry.dirty : p === state.filePath && state.dirty;
+      });
+      if (targets.length === 0) return true;
+      if (!api || !projectId) {
+        if (targets.includes(state.filePath)) {
+          dispatch({ type: 'mark_saved', content: state.draft });
+        }
+        return true;
+      }
+      try {
+        for (const p of targets) {
+          const content =
+            p === state.filePath
+              ? state.draft
+              : (state.buffersByPath[p]?.draft ?? '');
+          await api.commands.saveFile(projectId, {
+            worktree_id: worktreeId,
+            path: p,
+            content,
+          });
+          if (p === state.filePath) {
+            dispatch({ type: 'mark_saved', content });
+          }
+        }
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'file-diff'] });
+        return true;
+      } catch (err) {
+        dispatch({
+          type: 'set_status',
+          message: err instanceof Error ? `Save failed: ${err.message}` : 'Save failed',
+        });
+        return false;
+      }
+    },
+    [api, projectId, queryClient, state.buffersByPath, state.dirty, state.draft, state.filePath, worktreeId],
+  );
+
   const handleComplete = useCallback(
     async (line: number, character: number, content: string) => {
       if (!api || !projectId || !state.filePath) return [];
@@ -486,6 +543,7 @@ export function useCodeEditor({
     errorCountByPath,
     isSaving: saveMutation.isPending,
     handleSave,
+    saveBuffersByPaths,
     handleComplete,
     handleDefinition,
     handleOpenLocation,

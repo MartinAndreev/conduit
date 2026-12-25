@@ -280,6 +280,7 @@ func MergeExternalStories(localCards []BoardCard, external []ExternalStoryInput)
 			ExternalProvider: prov,
 			ExternalID:       extID,
 			ExternalURL:      strings.TrimSpace(ext.URL),
+			ReadOnly:         true,
 		})
 	}
 	return out

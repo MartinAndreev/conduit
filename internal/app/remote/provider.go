@@ -64,13 +64,11 @@ type TunnelSecretStore interface {
 	DeleteTunnelToken(ctx context.Context) error
 }
 
-func startHTTPServer(ln net.Listener, handler http.Handler, baseCtx context.Context) *http.Server {
+func startHTTPServer(ln net.Listener, handler http.Handler, _ context.Context) *http.Server {
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
-		BaseContext: func(net.Listener) context.Context {
-			return baseCtx
-		},
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		_ = srv.Serve(ln)

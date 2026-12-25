@@ -206,6 +206,9 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVisualRender,
 			CapPMRead,
 		},
+		ApprovalRequired: []Capability{
+			CapTerminalExec,
+		},
 	},
 	RoleReviewer: {
 		Allowed: []Capability{
@@ -253,6 +256,9 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserControl,
 			CapVisualRender,
 			CapPMRead,
+		},
+		ApprovalRequired: []Capability{
+			CapTerminalExec,
 		},
 	},
 	RoleAssistant: {

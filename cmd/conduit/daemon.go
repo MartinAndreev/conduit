@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -153,6 +154,10 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "resolve daemon paths: %v\n", err)
 		return 1
 	}
+	if logCloser := initDaemonLogger(paths.DataDir, stderr); logCloser != nil {
+		defer func() { _ = logCloser.Close() }()
+	}
+	slog.Info("starting conduit daemon", "data_dir", paths.DataDir, "listen", *listenAddr)
 	catalogPath, err := projectinfra.ResolveCatalogPath(sigCtx, homeFn)
 	if err != nil {
 		fmt.Fprintf(stderr, "resolve catalog path: %v\n", err)
@@ -252,6 +257,23 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}
 			var automationsSvc *appautomations.Service
 			var watchersSvc *appwatchers.Service
+			dispatchAutomationAsync := func(ev domainautomations.Event) {
+				if automationsSvc == nil {
+					return
+				}
+				go func(event domainautomations.Event) {
+					defer func() {
+						if r := recover(); r != nil {
+							slog.Error("automation dispatch panicked", "trigger", event.TriggerKind, "project_id", event.ProjectID, "panic", r)
+						}
+					}()
+					evCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+					defer cancel()
+					if _, derr := automationsSvc.DispatchEvent(evCtx, event); derr != nil {
+						slog.Warn("automation dispatch error", "trigger", event.TriggerKind, "project_id", event.ProjectID, "error", derr)
+					}
+				}(ev)
+			}
 			publishLive := func(kind string, payload any) {
 				_, _ = svc.Bus().Publish(kind, payload)
 				if automationsSvc == nil {
@@ -264,21 +286,17 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 						fromStatus, _ := m["from_status"].(domainkanban.Status)
 						targetStatus, _ := m["target_status"].(domainkanban.Status)
 						if hasCard && fromStatus != targetStatus {
-							go func(c domainkanban.Card, from, to string) {
-								evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-								defer cancel()
-								_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
-									TriggerKind:   domainautomations.TriggerBoardColumnChanged,
-									ProjectID:     c.ProjectID,
-									ThreadID:      c.LinkedThreadID,
-									CardID:        c.ID,
-									CardTitle:     c.Title,
-									FromColumn:    from,
-									ToColumn:      to,
-									AssignedBotID: c.Assignee,
-									Success:       true,
-								})
-							}(card, string(fromStatus), string(targetStatus))
+							dispatchAutomationAsync(domainautomations.Event{
+								TriggerKind:   domainautomations.TriggerBoardColumnChanged,
+								ProjectID:     card.ProjectID,
+								ThreadID:      card.LinkedThreadID,
+								CardID:        card.ID,
+								CardTitle:     card.Title,
+								FromColumn:    string(fromStatus),
+								ToColumn:      string(targetStatus),
+								AssignedBotID: card.Assignee,
+								Success:       true,
+							})
 						}
 					}
 				case "pr.ci_failed":
@@ -289,19 +307,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 						prNum, _ := m["pr_number"].(int)
 						ciSummary, _ := m["ci_summary"].(string)
 						if pid != "" {
-							go func() {
-								evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-								defer cancel()
-								_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
-									TriggerKind: domainautomations.TriggerCIFailed,
-									ProjectID:   pid,
-									ThreadID:    tid,
-									Branch:      branch,
-									PRNumber:    prNum,
-									CISummary:   ciSummary,
-									Success:     false,
-								})
-							}()
+							dispatchAutomationAsync(domainautomations.Event{
+								TriggerKind: domainautomations.TriggerCIFailed,
+								ProjectID:   pid,
+								ThreadID:    tid,
+								Branch:      branch,
+								PRNumber:    prNum,
+								CISummary:   ciSummary,
+								Success:     false,
+							})
 						}
 					}
 				case "pr.comment_received":
@@ -312,19 +326,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 						author, _ := m["comment_author"].(string)
 						body, _ := m["comment_body"].(string)
 						if pid != "" {
-							go func() {
-								evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-								defer cancel()
-								_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
-									TriggerKind:   domainautomations.TriggerPRComment,
-									ProjectID:     pid,
-									ThreadID:      tid,
-									PRNumber:      prNum,
-									CommentAuthor: author,
-									CommentBody:   body,
-									Success:       true,
-								})
-							}()
+							dispatchAutomationAsync(domainautomations.Event{
+								TriggerKind:   domainautomations.TriggerPRComment,
+								ProjectID:     pid,
+								ThreadID:      tid,
+								PRNumber:      prNum,
+								CommentAuthor: author,
+								CommentBody:   body,
+								Success:       true,
+							})
 						}
 					}
 				}
@@ -390,17 +400,14 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					ErrorText: errText,
 				})
 				if automationsSvc != nil {
-					go func(pid, tid, bid string, ok bool) {
-						evCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-						defer cancel()
-						_, _ = automationsSvc.DispatchEvent(evCtx, domainautomations.Event{
-							TriggerKind: domainautomations.TriggerTaskCompleted,
-							ProjectID:   pid,
-							ThreadID:    tid,
-							SourceBotID: bid,
-							Success:     ok,
-						})
-					}(projectID, threadID, string(botID), success)
+					dispatchAutomationAsync(domainautomations.Event{
+						TriggerKind: domainautomations.TriggerTaskCompleted,
+						ProjectID:   projectID,
+						ThreadID:    threadID,
+						SourceBotID: string(botID),
+						ChainDepth:  chatSvc.CurrentChainDepth(projectID, threadID),
+						Success:     success,
+					})
 				}
 				if watchersSvc != nil {
 					go watchersSvc.OnBotTurnCompleted(context.Background(), projectID, threadID, string(botID))
@@ -415,7 +422,6 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			chatSvc.OnGlobalResumed = func(hookCtx context.Context) {
 				_, _ = assistantSvc.OnGlobalResumed(hookCtx)
 			}
-			assistantSvc.StartTimerLoop(2 * time.Second)
 			// Reconcile cached worktrees across registered projects on startup
 			// (best-effort so manually deleted directories transition to missing).
 			if cat, cerr := projectsSvc.ReadCatalog(lockCtx); cerr == nil {
@@ -464,6 +470,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				WorktreeCache: store.WorktreeCache(),
 				PublishLive:   publishLive,
 			})
+			execReg.Register(domainmcp.ToolTerminalRun, terminalsSvc.TerminalRunApprovalExecutor())
 			svc.SetTerminals(terminalsSvc)
 			lspSvc := applsp.NewService(applsp.Config{
 				Roots: workspacequeries.WorktreeRootResolver{
@@ -649,7 +656,6 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					_, _ = automationsSvc.ScanRepoAutomations(lockCtx, string(entry.Project.ID), entry.Project.CanonicalPath)
 				}
 			}
-			schedulesSvc.StartLoop(15 * time.Second)
 			svc.SetSchedules(schedulesSvc)
 			svc.SetAutomations(automationsSvc)
 			remoteSvc := appremote.NewService(appremote.Config{
@@ -673,8 +679,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				Terminal:    watcherTerminalAdapter{terminals: terminalsSvc},
 				PublishLive: publishLive,
 			})
-			watchersSvc.StartLoop(5 * time.Second)
 			svc.SetWatchers(watchersSvc)
+			// Start background loops ONLY after all services (including watchersSvc)
+			// are wired so early callbacks never race on nil pointers (B4).
+			assistantSvc.StartTimerLoop(2 * time.Second)
+			schedulesSvc.StartLoop(15 * time.Second)
+			watchersSvc.StartLoop(5 * time.Second)
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc, watchersSvc)
 			return nil
 		},

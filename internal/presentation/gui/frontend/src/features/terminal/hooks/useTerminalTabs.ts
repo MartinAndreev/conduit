@@ -11,7 +11,7 @@ export interface TerminalTabsUIState {
   renamingTabId: string | null;
   renameDraft: string;
   presetMenuOpen: boolean;
-  connectionState: 'idle' | 'connecting' | 'live' | 'exited' | 'error';
+  connectionState: 'idle' | 'connecting' | 'live' | 'disconnected' | 'exited' | 'error';
   errorMessage: string | null;
   autoCreatedScopes: Record<string, boolean>;
 }
@@ -155,6 +155,7 @@ export function attachTerminalTransport(
   // Browser / --serve / Tailscale PWA direct bidirectional WebSocket transport.
   let ws: WebSocket | null = null;
   let closed = false;
+  let receivedExit = false;
   callbacks.onState('connecting', null);
 
   void transport
@@ -173,7 +174,10 @@ export function attachTerminalTransport(
         if (closed || typeof ev.data !== 'string') return;
         try {
           const frame = JSON.parse(ev.data) as TerminalFrameDTO;
-          if (frame.type === 'exit') callbacks.onState('exited', null);
+          if (frame.type === 'exit') {
+            receivedExit = true;
+            callbacks.onState('exited', null);
+          }
           callbacks.onFrame(frame);
         } catch {
           // ignore malformed frame
@@ -183,7 +187,9 @@ export function attachTerminalTransport(
         if (!closed) callbacks.onState('error', 'Terminal WebSocket connection error');
       };
       sock.onclose = () => {
-        if (!closed) callbacks.onState('exited', null);
+        if (!closed && !receivedExit) {
+          callbacks.onState('disconnected', 'Terminal stream disconnected (PTY may still be running)');
+        }
       };
     })
     .catch((err: unknown) => {

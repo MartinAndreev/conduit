@@ -276,7 +276,18 @@ func (s *Service) CreateThread(ctx context.Context, req CreateThreadRequest) (Th
 			RepoRootOverride: req.RepoRootOverride,
 		})
 		if werr != nil {
-			return ThreadDetail{Thread: created}, werr
+			// Roll back / archive the newly inserted thread row and release its slug
+			// and task link so a failed worktree provision never leaves an active ghost
+			// thread or blocks a retry with the same title/task (T4).
+			rollbackTime := s.now()
+			created.Status = domain.ThreadStatusArchived
+			created.Slug = created.Slug + "-failed-" + created.ID
+			created.LinkedTaskKind = ""
+			created.LinkedTaskID = ""
+			created.ArchivedAt = &rollbackTime
+			created.UpdatedAt = rollbackTime
+			_, _ = s.store.UpdateThread(context.WithoutCancel(ctx), created, created.Version)
+			return ThreadDetail{}, werr
 		}
 		if refreshed, gerr := s.store.GetThread(ctx, pid, created.ID); gerr == nil {
 			created = refreshed

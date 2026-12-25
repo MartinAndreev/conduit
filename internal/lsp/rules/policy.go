@@ -52,6 +52,16 @@ func DefaultProfiles() []lsp.Profile {
 			RootMarkers: []string{"Cargo.toml"},
 			Source:      "builtin",
 		},
+		{
+			ID:          "intelephense",
+			Name:        "PHP (Intelephense)",
+			LanguageIDs: []string{"php"},
+			Extensions:  []string{".php", ".phtml"},
+			Command:     "intelephense",
+			Args:        []string{"--stdio"},
+			RootMarkers: []string{"composer.json", ".git"},
+			Source:      "builtin",
+		},
 	}
 }
 
@@ -102,6 +112,53 @@ func DecideProfileForFile(relPath string, profiles []lsp.Profile) (lsp.Profile, 
 	return lsp.Profile{}, "", false
 }
 
+// DecideProfileForFileWithContent matches by extension first and falls back to
+// shebang/header inspection for extensionless executable scripts (e.g. PHP `console`).
+func DecideProfileForFileWithContent(relPath, content string, profiles []lsp.Profile) (lsp.Profile, string, bool) {
+	if p, lang, ok := DecideProfileForFile(relPath, profiles); ok {
+		return p, lang, true
+	}
+	inferred := inferLanguageIDFromContent(content)
+	if inferred == "" {
+		return lsp.Profile{}, "", false
+	}
+	for _, p := range profiles {
+		for _, lid := range p.LanguageIDs {
+			if strings.EqualFold(strings.TrimSpace(lid), inferred) {
+				return p, inferred, true
+			}
+		}
+	}
+	return lsp.Profile{}, "", false
+}
+
+func inferLanguageIDFromContent(content string) string {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return ""
+	}
+	lines := strings.SplitN(trimmed, "\n", 4)
+	first := strings.TrimSpace(lines[0])
+	if strings.HasPrefix(first, "#!") {
+		lower := strings.ToLower(first)
+		switch {
+		case strings.Contains(lower, "php"):
+			return "php"
+		case strings.Contains(lower, "python"):
+			return "python"
+		case strings.Contains(lower, "node"), strings.Contains(lower, "deno"), strings.Contains(lower, "bun"):
+			return "javascript"
+		}
+	}
+	for _, line := range lines {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "<?php") || l == "<?" {
+			return "php"
+		}
+	}
+	return ""
+}
+
 func languageIDForExt(ext string, p lsp.Profile) string {
 	switch ext {
 	case ".go":
@@ -118,6 +175,8 @@ func languageIDForExt(ext string, p lsp.Profile) string {
 		return "python"
 	case ".rs":
 		return "rust"
+	case ".php", ".phtml":
+		return "php"
 	default:
 		if len(p.LanguageIDs) > 0 {
 			return p.LanguageIDs[0]

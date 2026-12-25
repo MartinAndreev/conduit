@@ -5,6 +5,7 @@ import {
   Bot,
   CalendarClock,
   CheckCircle2,
+  Code2,
   Cpu,
   FolderGit2,
   GitBranch,
@@ -30,6 +31,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
+import { LanguageServersPanel } from './LanguageServersPanel';
 import {
   BRANCH_PREFIX_OPTIONS,
   SETTINGS_NAV_ITEMS,
@@ -89,6 +91,7 @@ const SECTION_ICON: Record<SettingsSectionId, typeof Home> = {
   integrations: Plug,
   remote: Globe,
   terminal: Terminal,
+  language_servers: Code2,
   git_review: GitBranch,
   appearance: Palette,
   notifications: Bell,
@@ -1024,6 +1027,11 @@ export function SettingsView({
               </div>
             )}
 
+            {/* ── LANGUAGE SERVERS ── */}
+            {activeSection === 'language_servers' && (
+              <LanguageServersPanel transport={daemonTransport} />
+            )}
+
             {/* ── NOTIFICATIONS ── */}
             {activeSection === 'notifications' && (
               <section className="space-y-4">
@@ -1061,7 +1069,19 @@ export function SettingsView({
                   >
                     <Select
                       value={prefs.notifyWhen}
-                      onValueChange={(v) => setPref({ notifyWhen: v as DesktopNotifyWhen })}
+                      onValueChange={(v) => {
+                        const next = v as DesktopNotifyWhen;
+                        setPref({ notifyWhen: next });
+                        if (
+                          next !== 'never' &&
+                          typeof window !== 'undefined' &&
+                          !window.go?.main?.App?.SendDesktopNotification &&
+                          typeof Notification !== 'undefined' &&
+                          Notification.permission === 'default'
+                        ) {
+                          void Notification.requestPermission().catch(() => {});
+                        }
+                      }}
                     >
                       <SelectTrigger className="w-52 h-8 text-xs" aria-label="When to notify">
                         <SelectValue />

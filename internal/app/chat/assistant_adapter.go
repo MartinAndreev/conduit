@@ -68,9 +68,14 @@ func (a assistantChatAdapter) DispatchTargetBot(ctx context.Context, req domaina
 	if handle != "" && !strings.Contains(strings.ToLower(text), strings.ToLower(handle)) {
 		text = fmt.Sprintf("%s %s", handle, text)
 	}
+	origin := OriginAssistant
+	if strings.EqualFold(strings.TrimSpace(req.AuthorID), "watcher") {
+		origin = OriginWatcher
+	}
 	res, err := a.chat.SendMessage(ctx, SendMessageRequest{
 		ConversationID:  conv.ID,
 		AuthorID:        req.AuthorID,
+		Origin:          origin,
 		Content:         text,
 		ExplicitTargets: []string{string(req.TargetBotID)},
 	})

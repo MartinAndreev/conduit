@@ -174,7 +174,17 @@ func (s automationsStore) RecordExecution(ctx context.Context, exec automations.
 	}
 	err := withImmediateWrite(ctx, s.db, "record automation execution", func(conn *sql.Conn) error {
 		t := table.AutomationExecutions
-		return execStatement(ctx, conn, "insert automation execution", t.INSERT(t.AllColumns).MODEL(row))
+		stmt := t.INSERT(t.AllColumns).MODEL(row).ON_CONFLICT(t.ID).DO_UPDATE(
+			jet.SET(
+				t.Status.SET(t.EXCLUDED.Status),
+				t.Reason.SET(t.EXCLUDED.Reason),
+				t.Summary.SET(t.EXCLUDED.Summary),
+				t.WorktreeID.SET(t.EXCLUDED.WorktreeID),
+				t.ThreadID.SET(t.EXCLUDED.ThreadID),
+				t.FinishedAt.SET(t.EXCLUDED.FinishedAt),
+			),
+		)
+		return execStatement(ctx, conn, "upsert automation execution", stmt)
 	})
 	if err != nil {
 		return automations.Execution{}, err
@@ -222,10 +232,12 @@ func (s automationsStore) RecentRuleEntityStats(ctx context.Context, ruleID, ent
 		if err := tx.QueryRowContext(
 			ctx,
 			`SELECT COUNT(*) FROM automation_executions
-			 WHERE rule_id = ? AND entity_key = ? AND status = ? AND started_at >= ?`,
+			 WHERE rule_id = ? AND entity_key = ? AND status IN (?, ?, ?) AND started_at >= ?`,
 			ruleID,
 			entityKey,
+			string(automations.ExecRunning),
 			string(automations.ExecExecuted),
+			string(automations.ExecFailed),
 			sinceRaw,
 		).Scan(&count); err != nil {
 			return fmt.Errorf("count recent automation executions: %w", err)
@@ -235,10 +247,12 @@ func (s automationsStore) RecentRuleEntityStats(ctx context.Context, ruleID, ent
 		if err := tx.QueryRowContext(
 			ctx,
 			`SELECT MAX(started_at) FROM automation_executions
-			 WHERE rule_id = ? AND entity_key = ? AND status = ?`,
+			 WHERE rule_id = ? AND entity_key = ? AND status IN (?, ?, ?)`,
 			ruleID,
 			entityKey,
+			string(automations.ExecRunning),
 			string(automations.ExecExecuted),
+			string(automations.ExecFailed),
 		).Scan(&latest); err != nil {
 			return fmt.Errorf("read latest automation execution: %w", err)
 		}

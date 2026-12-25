@@ -130,6 +130,14 @@ export function InspectorPanel({
   const { newTodoTitle, editingNoteId, noteTitle, noteContent, creatingNote } = draft;
 
   const changeCount = changes?.changes.length ?? 0;
+  const scopePrefix = `${projectId ?? ''}:${worktreeId ?? ''}`;
+  const [loadedDirs, setLoadedDirs] = useState<Record<string, TreeEntryDTO[]>>({});
+  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setLoadedDirs({});
+    setOpenDirs({});
+  }, [scopePrefix]);
 
   const loadDirectory = useCallback(
     async (relPath: string): Promise<TreeEntryDTO[]> => {
@@ -140,10 +148,16 @@ export function InspectorPanel({
         'GET',
         `/api/v1/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`,
       );
-      return res.entries ?? [];
+      const entries = res.entries ?? [];
+      setLoadedDirs((prev) => ({ ...prev, [relPath]: entries }));
+      return entries;
     },
     [transport, projectId, worktreeId],
   );
+
+  const toggleDirOpen = useCallback((relPath: string, nextOpen: boolean) => {
+    setOpenDirs((prev) => ({ ...prev, [relPath]: nextOpen }));
+  }, []);
 
   return (
     <aside
@@ -234,6 +248,11 @@ export function InspectorPanel({
       <div className="flex-1 overflow-y-auto px-2 py-2">
         {activeTab === 'files' && (
           <div className="space-y-0.5">
+            {fileTree?.truncated && (
+              <div className="mb-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[10.5px] text-amber-200">
+                Showing first {fileTree.entries.length} entries (tree truncated). Expand folders to load deeper files.
+              </div>
+            )}
             {!fileTree || fileTree.entries.length === 0 ? (
               <div className="px-2 py-4 text-center text-xs text-muted-foreground">No files loaded</div>
             ) : (
@@ -245,6 +264,9 @@ export function InspectorPanel({
                   selectedPath={selectedFilePath}
                   onSelectFile={onSelectFile}
                   onLoadDirectory={transport && projectId ? loadDirectory : undefined}
+                  loadedDirs={loadedDirs}
+                  openDirs={openDirs}
+                  onToggleDirOpen={toggleDirOpen}
                 />
               ))
             )}
@@ -253,7 +275,25 @@ export function InspectorPanel({
 
         {activeTab === 'changes' && (
           <div className="space-y-1">
-            {!changes || changes.changes.length === 0 ? (
+            {changes?.branch && (
+              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-border/60 bg-panel/60 px-2 py-1 font-mono text-[10.5px] text-muted-foreground">
+                <span className="truncate text-foreground/85">{changes.branch}</span>
+                {changes.is_git_repo && (
+                  <span className="shrink-0 text-[10px]">
+                    {changes.changes.length} {changes.changes.length === 1 ? 'change' : 'changes'}
+                  </span>
+                )}
+              </div>
+            )}
+            {!changes ? (
+              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+                Git status unavailable
+              </div>
+            ) : !changes.is_git_repo ? (
+              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+                Not a Git repository
+              </div>
+            ) : changes.changes.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-muted-foreground">
                 Working tree is clean
               </div>
@@ -659,25 +699,28 @@ function FileTreeNode({
   selectedPath,
   onSelectFile,
   onLoadDirectory,
+  loadedDirs,
+  openDirs,
+  onToggleDirOpen,
 }: {
   entry: TreeEntryDTO;
   depth: number;
   selectedPath?: string;
   onSelectFile: (path: string) => void;
   onLoadDirectory?: (relPath: string) => Promise<TreeEntryDTO[]>;
+  loadedDirs: Record<string, TreeEntryDTO[]>;
+  openDirs: Record<string, boolean>;
+  onToggleDirOpen: (relPath: string, nextOpen: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [loadedChildren, setLoadedChildren] = useState<TreeEntryDTO[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const isDir = entry.kind === 'dir';
   const isSelected = !isDir && selectedPath === entry.path;
+  const open = Boolean(openDirs[entry.path]);
+  const cachedChildren = loadedDirs[entry.path];
 
-  useEffect(() => {
-    setLoadedChildren(null);
-    setLoading(false);
-  }, [entry.path, entry.children]);
-
-  const effectiveChildren = entry.children && entry.children.length > 0 ? entry.children : loadedChildren ?? [];
+  const effectiveChildren =
+    entry.children && entry.children.length > 0 ? entry.children : cachedChildren ?? [];
 
   const handleClick = async () => {
     if (!isDir) {
@@ -685,14 +728,21 @@ function FileTreeNode({
       return;
     }
     const nextOpen = !open;
-    setOpen(nextOpen);
-    if (nextOpen && effectiveChildren.length === 0 && entry.has_children && onLoadDirectory && !loading && loadedChildren === null) {
+    onToggleDirOpen(entry.path, nextOpen);
+    if (
+      nextOpen &&
+      effectiveChildren.length === 0 &&
+      entry.has_children &&
+      onLoadDirectory &&
+      !loading &&
+      (cachedChildren === undefined || loadFailed)
+    ) {
       setLoading(true);
+      setLoadFailed(false);
       try {
-        const fetched = await onLoadDirectory(entry.path);
-        setLoadedChildren(fetched);
+        await onLoadDirectory(entry.path);
       } catch {
-        setLoadedChildren([]);
+        setLoadFailed(true);
       } finally {
         setLoading(false);
       }
@@ -746,6 +796,9 @@ function FileTreeNode({
               selectedPath={selectedPath}
               onSelectFile={onSelectFile}
               onLoadDirectory={onLoadDirectory}
+              loadedDirs={loadedDirs}
+              openDirs={openDirs}
+              onToggleDirOpen={onToggleDirOpen}
             />
           ))}
         </div>

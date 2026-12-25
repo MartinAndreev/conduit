@@ -142,8 +142,16 @@ func TestIsPrivateLANIPAndDecideRemoteBindLANAndCloudflare(t *testing.T) {
 		}
 	}
 
+	lanNoToken := DecideRemoteBind(BindFacts{
+		Config: Config{Enabled: true, Transport: TransportLAN, Port: DefaultRemotePort, RequireDeviceToken: false},
+		LAN:    LANInfo{Available: true, IPv4: "192.168.1.42", Addresses: []string{"192.168.1.42"}},
+	})
+	if lanNoToken.Kind != BindRejected {
+		t.Fatalf("expected LAN without RequireDeviceToken rejected, got %+v", lanNoToken)
+	}
+
 	lanAllowed := DecideRemoteBind(BindFacts{
-		Config: Config{Enabled: true, Transport: TransportLAN, Port: DefaultRemotePort},
+		Config: Config{Enabled: true, Transport: TransportLAN, Port: DefaultRemotePort, RequireDeviceToken: true},
 		LAN:    LANInfo{Available: true, IPv4: "192.168.1.42", Addresses: []string{"192.168.1.42"}},
 	})
 	if lanAllowed.Kind != BindAllowed || lanAllowed.BindHost != "192.168.1.42" {
@@ -167,7 +175,7 @@ func TestIsPrivateLANIPAndDecideRemoteBindLANAndCloudflare(t *testing.T) {
 	}
 
 	cfQuick := DecideRemoteBind(BindFacts{
-		Config:     Config{Enabled: true, Transport: TransportCloudflare, CloudflareMode: CloudflareModeQuick},
+		Config:     Config{Enabled: true, Transport: TransportCloudflare, CloudflareMode: CloudflareModeQuick, RequireDeviceToken: true},
 		Cloudflare: CloudflareInfo{Available: true, BinaryPath: "/opt/homebrew/bin/cloudflared"},
 	})
 	if cfQuick.Kind != BindAllowed || cfQuick.BindHost != "127.0.0.1" || cfQuick.Port != 0 {

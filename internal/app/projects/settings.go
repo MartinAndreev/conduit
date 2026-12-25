@@ -44,16 +44,17 @@ func (s *SettingsStore) ensureLoadedLocked() error {
 	if s.loaded {
 		return nil
 	}
-	s.loaded = true
 	if s.entries == nil {
 		s.entries = make(map[string]domain.ProjectSettings)
 	}
 	if s.path == "" {
+		s.loaded = true
 		return nil
 	}
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			s.loaded = true
 			return nil
 		}
 		return fmt.Errorf("read project settings: %w", err)
@@ -68,6 +69,7 @@ func (s *SettingsStore) ensureLoadedLocked() error {
 		}
 		s.entries[pid] = domain.NormalizeProjectSettings(cfg)
 	}
+	s.loaded = true
 	return nil
 }
 

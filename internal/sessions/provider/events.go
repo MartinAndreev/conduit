@@ -212,9 +212,10 @@ type UsageCounters struct {
 	OutputTokens        Optional[uint64]
 	ReasoningTokens     Optional[uint64]
 	CacheReadTokens     Optional[uint64]
-	CacheWriteTokens    Optional[uint64]
-	ContextWindowTokens Optional[uint64]
-	Cost                Optional[float64]
+	CacheWriteTokens       Optional[uint64]
+	ContextWindowTokens    Optional[uint64]
+	ContextOccupancyTokens Optional[uint64]
+	Cost                   Optional[float64]
 	Currency            string
 }
 

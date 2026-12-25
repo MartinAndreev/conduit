@@ -93,6 +93,7 @@ func (e *DaemonExecutor) ExecuteReadOnlyDigest(ctx context.Context, req RunExecu
 		ConversationID: conv.ID,
 		Content:        promptText,
 		AuthorID:       "scheduler",
+		Origin:         appchat.OriginSchedule,
 	})
 	if err != nil {
 		return RunExecutionResult{ThreadID: threadID}, fmt.Errorf("dispatch digest message: %w", err)
@@ -159,6 +160,7 @@ func (e *DaemonExecutor) ExecuteActionWorktree(ctx context.Context, req RunExecu
 		ConversationID: conv.ID,
 		Content:        promptText,
 		AuthorID:       "scheduler",
+		Origin:         appchat.OriginSchedule,
 	})
 	if err != nil {
 		return RunExecutionResult{ThreadID: threadID, WorktreeID: worktreeID}, fmt.Errorf("dispatch action schedule: %w", err)
