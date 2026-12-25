@@ -285,6 +285,7 @@ type Service struct {
 	locker          LockAcquirer
 	onLockAcquired  func(context.Context) error
 	projects        ProjectCatalog
+	projectSettings *projects.SettingsStore
 	bots            BotsService
 	chat            ChatService
 	approvals       ApprovalsService
@@ -455,6 +456,24 @@ func (s *Service) Chat() ChatService {
 func (s *Service) SetChat(c ChatService) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.chat = c
+		return nil
+	})
+}
+
+// ProjectSettings returns the per-project settings store (display name, git defaults, PM mappings).
+func (s *Service) ProjectSettings() *projects.SettingsStore {
+	var ps *projects.SettingsStore
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		ps = s.projectSettings
+		return nil
+	})
+	return ps
+}
+
+// SetProjectSettings attaches the per-project settings store during initialization.
+func (s *Service) SetProjectSettings(ps *projects.SettingsStore) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.projectSettings = ps
 		return nil
 	})
 }

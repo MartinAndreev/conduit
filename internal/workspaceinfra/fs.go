@@ -91,9 +91,7 @@ func (f FSAdapter) ListTree(ctx context.Context, rootDir, relPath string, maxDep
 		maxDepth = 8
 	}
 
-	count := 0
-	truncated := false
-	entries, err := f.walkDir(ctx, canonRoot, canonTarget, decision.Normalized, maxDepth, &count, &truncated)
+	entries, truncated, err := f.walkTreeBFS(ctx, canonRoot, canonTarget, decision.Normalized, maxDepth)
 	if err != nil {
 		return workspace.FileTreeResponse{}, err
 	}
@@ -105,97 +103,140 @@ func (f FSAdapter) ListTree(ctx context.Context, rootDir, relPath string, maxDep
 	}, nil
 }
 
-func (f FSAdapter) walkDir(ctx context.Context, canonRoot, absDir, relDir string, remainingDepth int, count *int, truncated *bool) ([]*workspace.TreeEntry, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	dirEntries, err := os.ReadDir(absDir)
-	if err != nil {
-		return nil, fmt.Errorf("read directory %q: %w", relDir, err)
-	}
-	sort.Slice(dirEntries, func(i, j int) bool {
-		di, dj := dirEntries[i].IsDir(), dirEntries[j].IsDir()
-		if di != dj {
-			return di
-		}
-		return strings.ToLower(dirEntries[i].Name()) < strings.ToLower(dirEntries[j].Name())
-	})
+type treeQueueItem struct {
+	absDir string
+	relDir string
+	depth  int
+	parent *workspace.TreeEntry
+}
 
+// walkTreeBFS traverses directories level-by-level (breadth-first) so large
+// subdirectories never starve sibling folders or root-level files of the entry
+// budget. Directories that are collapsed by default or hit the budget remain
+// marked HasChildren=true so the UI can lazy-load them on expand.
+func (f FSAdapter) walkTreeBFS(ctx context.Context, canonRoot, rootAbs, rootRel string, maxDepth int) ([]*workspace.TreeEntry, bool, error) {
 	maxEntries := f.maxTreeEntries()
-	result := make([]*workspace.TreeEntry, 0, len(dirEntries))
-	for _, de := range dirEntries {
+	var rootEntries []*workspace.TreeEntry
+	count := 0
+	truncated := false
+
+	queue := []treeQueueItem{{absDir: rootAbs, relDir: rootRel, depth: 0, parent: nil}}
+
+	for len(queue) > 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		name := de.Name()
-		if name == ".git" || name == ".DS_Store" {
-			continue
-		}
-		if *count >= maxEntries {
-			*truncated = true
-			break
-		}
+		item := queue[0]
+		queue = queue[1:]
 
-		childRel := name
-		if relDir != "" {
-			childRel = relDir + "/" + name
-		}
-		childAbs := filepath.Join(absDir, name)
-
-		// Skip symlinks pointing outside the canonical root.
-		if de.Type()&os.ModeSymlink != 0 {
-			resolved, rerr := canonicalizeAnyPath(childAbs)
-			if rerr != nil {
-				continue
+		if item.depth > 0 && count >= maxEntries {
+			truncated = true
+			if item.parent != nil {
+				item.parent.HasChildren = true
 			}
-			d := rules.DecidePathContainment(rules.PathContainmentFacts{
-				CanonicalRoot:     canonRoot,
-				RequestedRelative: childRel,
-				ResolvedTarget:    resolved,
-			})
-			if d.Kind != rules.PathAllowed {
-				continue
-			}
-		}
-
-		info, ierr := de.Info()
-		if ierr != nil {
 			continue
 		}
 
-		*count++
-		if de.IsDir() {
-			node := &workspace.TreeEntry{
-				Name:        name,
-				Path:        childRel,
-				Kind:        workspace.EntryDir,
-				ModTime:     info.ModTime().UTC(),
-				HasChildren: true,
+		dirEntries, err := os.ReadDir(item.absDir)
+		if err != nil {
+			if item.depth == 0 {
+				return nil, false, fmt.Errorf("read directory %q: %w", item.relDir, err)
 			}
-			if remainingDepth > 1 && !shouldCollapseByDefault(name) {
-				children, cerr := f.walkDir(ctx, canonRoot, childAbs, childRel, remainingDepth-1, count, truncated)
-				if cerr == nil {
-					node.Children = children
-					node.HasChildren = len(children) > 0
+			continue
+		}
+		sort.Slice(dirEntries, func(i, j int) bool {
+			di, dj := dirEntries[i].IsDir(), dirEntries[j].IsDir()
+			if di != dj {
+				return di
+			}
+			return strings.ToLower(dirEntries[i].Name()) < strings.ToLower(dirEntries[j].Name())
+		})
+
+		children := make([]*workspace.TreeEntry, 0, len(dirEntries))
+		for _, de := range dirEntries {
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
+			name := de.Name()
+			if name == ".git" || name == ".DS_Store" {
+				continue
+			}
+			if count >= maxEntries {
+				truncated = true
+				break
+			}
+
+			childRel := name
+			if item.relDir != "" {
+				childRel = item.relDir + "/" + name
+			}
+			childAbs := filepath.Join(item.absDir, name)
+
+			// Skip symlinks pointing outside the canonical root.
+			if de.Type()&os.ModeSymlink != 0 {
+				resolved, rerr := canonicalizeAnyPath(childAbs)
+				if rerr != nil {
+					continue
+				}
+				d := rules.DecidePathContainment(rules.PathContainmentFacts{
+					CanonicalRoot:     canonRoot,
+					RequestedRelative: childRel,
+					ResolvedTarget:    resolved,
+				})
+				if d.Kind != rules.PathAllowed {
+					continue
 				}
 			}
-			result = append(result, node)
+
+			info, ierr := de.Info()
+			if ierr != nil {
+				continue
+			}
+
+			count++
+			if de.IsDir() {
+				node := &workspace.TreeEntry{
+					Name:        name,
+					Path:        childRel,
+					Kind:        workspace.EntryDir,
+					ModTime:     info.ModTime().UTC(),
+					HasChildren: true,
+				}
+				children = append(children, node)
+				if item.depth+1 < maxDepth && !shouldCollapseByDefault(name) {
+					queue = append(queue, treeQueueItem{
+						absDir: childAbs,
+						relDir: childRel,
+						depth:  item.depth + 1,
+						parent: node,
+					})
+				}
+			} else {
+				children = append(children, &workspace.TreeEntry{
+					Name:      name,
+					Path:      childRel,
+					Kind:      workspace.EntryFile,
+					SizeBytes: info.Size(),
+					ModTime:   info.ModTime().UTC(),
+				})
+			}
+		}
+
+		if item.parent == nil {
+			rootEntries = children
 		} else {
-			result = append(result, &workspace.TreeEntry{
-				Name:      name,
-				Path:      childRel,
-				Kind:      workspace.EntryFile,
-				SizeBytes: info.Size(),
-				ModTime:   info.ModTime().UTC(),
-			})
+			item.parent.Children = children
+			item.parent.HasChildren = len(children) > 0
 		}
 	}
-	return result, nil
+
+	return rootEntries, truncated, nil
 }
 
 func shouldCollapseByDefault(dirName string) bool {
 	switch dirName {
-	case "node_modules", ".pnpm-store", "vendor", "dist", "build", ".next", "target", ".turbo", ".idea":
+	case "node_modules", ".pnpm-store", "vendor", "dist", "build", ".next", "target", ".turbo", ".idea",
+		".worktrees", "cache", ".cache", "coverage", "__pycache__", ".venv", "venv", ".nuxt", ".svelte-kit", ".output", "tmp":
 		return true
 	default:
 		return false

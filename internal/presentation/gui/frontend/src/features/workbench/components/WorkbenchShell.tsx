@@ -31,6 +31,7 @@ import { Sidebar } from './Sidebar';
 import { MobileFeedView } from './MobileFeedView';
 import { CreateChatModal, type CreateChatModalInput } from './CreateChatModal';
 import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjectModal';
+import { ProjectSettingsModal, type SaveProjectSettingsInput } from './ProjectSettingsModal';
 import { UsageStatusBar } from '@/features/usage';
 import { ChatPanel, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
@@ -83,6 +84,7 @@ import {
   NoteDTO,
   NotificationDTO,
   ProjectMemoryItemDTO,
+  ProjectSettingsDTO,
   PullRequestDTO,
   RailSection,
   RegistrySkillItem,
@@ -150,6 +152,8 @@ export interface WorkbenchShellProps {
   onDeleteOrResetBot?: (botId: string, isBuiltin: boolean) => void;
   onCreateBot?: (botId: string, payload: UpsertBotPayload) => void;
   onCreateProject?: (input: CreateProjectModalInput) => Promise<{ projectName?: string } | void> | void;
+  onLoadProjectSettings?: (projectId: string) => Promise<ProjectSettingsDTO>;
+  onSaveProjectSettings?: (input: SaveProjectSettingsInput) => Promise<void> | void;
   onCreateThread?: (projectId: string) => void;
   onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
   chatMode: 'group' | 'thread_dm';
@@ -293,6 +297,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection, activeNoteId } = layout;
   const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [settingsProjectId, setSettingsProjectId] = useState<string | null>(null);
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false,
   );
@@ -451,6 +456,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           onSelectThread={props.onSelectThread}
           onSelectBot={(botId) => props.onSelectBot(botId, 'home_chat')}
           onCreateProject={props.onCreateProject ? () => setCreateProjectOpen(true) : undefined}
+          onOpenProjectSettings={
+            props.onLoadProjectSettings && props.onSaveProjectSettings
+              ? (projectId) => setSettingsProjectId(projectId)
+              : undefined
+          }
           onCreateThread={(projectId) => {
             if (props.onCreateChatRoom) {
               setCreateModalProjectId(projectId);
@@ -1218,6 +1228,14 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       }
                     : undefined
                 }
+                onOpenProjectSettings={
+                  props.onLoadProjectSettings && props.onSaveProjectSettings
+                    ? (projectId) => {
+                        setMobileDrawer('none');
+                        setSettingsProjectId(projectId);
+                      }
+                    : undefined
+                }
                 onCreateThread={(projectId) => {
                   setMobileDrawer('none');
                   if (props.onCreateChatRoom) {
@@ -1521,6 +1539,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           bots={bots}
           onClose={() => setCreateProjectOpen(false)}
           onCreate={props.onCreateProject}
+        />
+      )}
+
+      {/* Existing Project Settings Modal (General, Bots, PM Mapping) */}
+      {props.onLoadProjectSettings && props.onSaveProjectSettings && (
+        <ProjectSettingsModal
+          open={Boolean(settingsProjectId)}
+          entry={projects.find((p) => p.project.id === settingsProjectId) ?? null}
+          bots={bots}
+          onClose={() => setSettingsProjectId(null)}
+          onLoadSettings={props.onLoadProjectSettings}
+          onSave={props.onSaveProjectSettings}
         />
       )}
 

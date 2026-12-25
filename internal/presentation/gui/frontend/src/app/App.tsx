@@ -411,6 +411,63 @@ export function App() {
 
           return { projectName };
         }}
+        onLoadProjectSettings={async (projectId) => {
+          if (!client) return { project_id: projectId };
+          const res = await client.queries.getProjectSettings(projectId);
+          return res.settings ?? { project_id: projectId };
+        }}
+        onSaveProjectSettings={async ({
+          projectId,
+          displayName,
+          defaultBaseBranch,
+          setupCommand,
+          pmMappings,
+          selectedBotIds,
+        }) => {
+          if (!client) return;
+          await mutations.updateProjectSettings.mutateAsync({
+            projectId,
+            payload: {
+              display_name: displayName || undefined,
+              default_base_branch: defaultBaseBranch || undefined,
+              setup_command: setupCommand || undefined,
+              pm_mappings: pmMappings,
+            },
+          });
+
+          const enabledBots = core.bots.filter((b) => b.enabled);
+          const membershipUpdates: Array<Promise<unknown>> = [];
+          for (const bot of enabledBots) {
+            const shouldInclude = selectedBotIds.includes(bot.id);
+            const currentExcluded = bot.excluded_projects ?? [];
+            const isCurrentlyExcluded = currentExcluded.includes(projectId);
+            if (!shouldInclude && !isCurrentlyExcluded) {
+              membershipUpdates.push(
+                mutations.upsertBot.mutateAsync({
+                  botId: bot.id,
+                  payload: { excluded_projects: Array.from(new Set([...currentExcluded, projectId])) },
+                }),
+              );
+            } else if (shouldInclude) {
+              const resetScope =
+                bot.project_scope && bot.project_scope !== 'all' && bot.project_scope !== projectId ? '' : undefined;
+              if (isCurrentlyExcluded || resetScope !== undefined) {
+                membershipUpdates.push(
+                  mutations.upsertBot.mutateAsync({
+                    botId: bot.id,
+                    payload: {
+                      excluded_projects: currentExcluded.filter((id) => id !== projectId),
+                      ...(resetScope !== undefined ? { project_scope: resetScope } : {}),
+                    },
+                  }),
+                );
+              }
+            }
+          }
+          if (membershipUpdates.length > 0) {
+            await Promise.all(membershipUpdates);
+          }
+        }}
         onCreateThread={(projectId) => {
           if (!client) return;
           const title = window.prompt('New thread title:');

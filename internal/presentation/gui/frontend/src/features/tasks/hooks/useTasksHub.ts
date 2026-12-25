@@ -86,14 +86,17 @@ export function groupCardsByProject(
   }
 
   for (const card of cards) {
-    let lane = byProject.get(card.project_id);
+    const laneKey = card.project_id || '__unmapped__';
+    let lane = byProject.get(laneKey);
     if (!lane) {
       lane = {
-        projectId: card.project_id,
-        projectName: card.project_name || card.project_id,
+        projectId: laneKey,
+        projectName: card.project_id
+          ? card.project_name || card.project_id
+          : 'Unmapped External Tasks',
         cards: [],
       };
-      byProject.set(card.project_id, lane);
+      byProject.set(laneKey, lane);
     }
     lane.cards.push(card);
   }

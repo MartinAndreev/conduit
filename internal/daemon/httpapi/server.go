@@ -229,6 +229,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/v1/projects", s.requireBearer(http.HandlerFunc(s.handleRegisterProject)))
 	mux.Handle("GET /api/v1/projects/last-opened", s.requireBearer(http.HandlerFunc(s.handleLastOpenedProject)))
 	mux.Handle("POST /api/v1/projects/open", s.requireBearer(http.HandlerFunc(s.handleOpenProject)))
+	registerProjectSettingsControllers(s, mux)
 	s.registerBotRoutes(mux)
 	s.registerChatRoutes(mux)
 	s.registerAssistantRoutes(mux)
@@ -319,10 +320,17 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "catalog_read_failed", err.Error())
 		return
 	}
+	settingsStore := s.service.ProjectSettings()
 	entries := make([]domain.CatalogEntryDTO, 0, len(catalog.Entries))
 	for _, entry := range catalog.Entries {
+		projDTO := toProjectDTO(entry.Project)
+		if settingsStore != nil {
+			if cfg := settingsStore.Get(string(entry.Project.ID)); strings.TrimSpace(cfg.DisplayName) != "" {
+				projDTO.Name = strings.TrimSpace(cfg.DisplayName)
+			}
+		}
 		entries = append(entries, domain.CatalogEntryDTO{
-			Project:   toProjectDTO(entry.Project),
+			Project:   projDTO,
 			Directory: toDirectoryDTO(entry.Directory),
 		})
 	}

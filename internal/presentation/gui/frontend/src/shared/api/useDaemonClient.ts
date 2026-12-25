@@ -164,6 +164,9 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (env.kind.startsWith('watcher.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'watchers'] });
+      } else if (env.kind.startsWith('project.settings.')) {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (
         env.kind.startsWith('projects.') ||
         env.kind.startsWith('thread.') ||

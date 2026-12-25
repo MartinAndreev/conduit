@@ -19,6 +19,7 @@ import (
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	domain "github.com/MartinAndreev/conduit/internal/kanban"
 	plugindomain "github.com/MartinAndreev/conduit/internal/plugins"
+	projectdomain "github.com/MartinAndreev/conduit/internal/projects"
 	"github.com/MartinAndreev/conduit/internal/projectstate"
 	threaddomain "github.com/MartinAndreev/conduit/internal/threads"
 )
@@ -33,6 +34,11 @@ const (
 // ProjectCatalogPort reads registered projects for Global Kanban & swimlanes.
 type ProjectCatalogPort interface {
 	ReadCatalog(ctx context.Context) (projects.Catalog, error)
+}
+
+// ProjectSettingsPort reads per-project PM mappings and display names.
+type ProjectSettingsPort interface {
+	GetAll() map[string]projectdomain.ProjectSettings
 }
 
 // ThreadsPort lists and creates 1:1 task-linked threads for Kanban cards.
@@ -54,28 +60,30 @@ type PluginPMRegistryPort interface {
 
 // Config injects all consumer-side ports into the Kanban application service.
 type Config struct {
-	Store       domain.Store
-	Projects    ProjectCatalogPort
-	Threads     ThreadsPort
-	Todos       projectstate.TodoStore
-	Handovers   projectstate.HandoverStore
-	PRs         PRStorePort
-	Plugins     PluginPMRegistryPort
-	PublishLive func(kind string, payload any)
-	Now         func() time.Time
+	Store           domain.Store
+	Projects        ProjectCatalogPort
+	ProjectSettings ProjectSettingsPort
+	Threads         ThreadsPort
+	Todos           projectstate.TodoStore
+	Handovers       projectstate.HandoverStore
+	PRs             PRStorePort
+	Plugins         PluginPMRegistryPort
+	PublishLive     func(kind string, payload any)
+	Now             func() time.Time
 }
 
 // Service orchestrates Global and Per-Project Kanban queries and commands.
 type Service struct {
-	store       domain.Store
-	projects    ProjectCatalogPort
-	threads     ThreadsPort
-	todos       projectstate.TodoStore
-	handovers   projectstate.HandoverStore
-	prs         PRStorePort
-	plugins     PluginPMRegistryPort
-	publishLive func(kind string, payload any)
-	now         func() time.Time
+	store           domain.Store
+	projects        ProjectCatalogPort
+	projectSettings ProjectSettingsPort
+	threads         ThreadsPort
+	todos           projectstate.TodoStore
+	handovers       projectstate.HandoverStore
+	prs             PRStorePort
+	plugins         PluginPMRegistryPort
+	publishLive     func(kind string, payload any)
+	now             func() time.Time
 }
 
 // NewService creates a Kanban Service backed by cfg ports.
@@ -85,15 +93,16 @@ func NewService(cfg Config) *Service {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
 	return &Service{
-		store:       cfg.Store,
-		projects:    cfg.Projects,
-		threads:     cfg.Threads,
-		todos:       cfg.Todos,
-		handovers:   cfg.Handovers,
-		prs:         cfg.PRs,
-		plugins:     cfg.Plugins,
-		publishLive: cfg.PublishLive,
-		now:         nowFn,
+		store:           cfg.Store,
+		projects:        cfg.Projects,
+		projectSettings: cfg.ProjectSettings,
+		threads:         cfg.Threads,
+		todos:           cfg.Todos,
+		handovers:       cfg.Handovers,
+		prs:             cfg.PRs,
+		plugins:         cfg.Plugins,
+		publishLive:     cfg.PublishLive,
+		now:             nowFn,
 	}
 }
 
@@ -170,6 +179,11 @@ func (s *Service) GetBoard(ctx context.Context, q BoardQuery) (domain.BoardView,
 		scope = "project"
 	}
 
+	allProjectSettings := map[string]projectdomain.ProjectSettings{}
+	if s.projectSettings != nil {
+		allProjectSettings = s.projectSettings.GetAll()
+	}
+
 	projectNames := make(map[string]string)
 	projectPaths := make(map[string]string)
 	var orderedProjectIDs []string
@@ -180,7 +194,11 @@ func (s *Service) GetBoard(ctx context.Context, q BoardQuery) (domain.BoardView,
 				if pidFilter != "" && pid != pidFilter {
 					continue
 				}
-				projectNames[pid] = entry.Project.Name
+				name := entry.Project.Name
+				if cfg, ok := allProjectSettings[pid]; ok && strings.TrimSpace(cfg.DisplayName) != "" {
+					name = strings.TrimSpace(cfg.DisplayName)
+				}
+				projectNames[pid] = name
 				projectPaths[pid] = entry.Project.CanonicalPath
 				orderedProjectIDs = append(orderedProjectIDs, pid)
 			}
@@ -286,11 +304,7 @@ func (s *Service) GetBoard(ctx context.Context, q BoardQuery) (domain.BoardView,
 
 	var providerStatuses []domain.BoardProviderStatus
 	if q.IncludeExternal && s.plugins != nil {
-		defaultPID := pidFilter
-		if defaultPID == "" && len(orderedProjectIDs) > 0 {
-			defaultPID = orderedProjectIDs[0]
-		}
-		extStories, statuses := s.collectExternalStories(ctx, orderedProjectIDs, projectNames, projectPaths, defaultPID)
+		extStories, statuses := s.collectExternalStories(ctx, orderedProjectIDs, projectNames, projectPaths, pidFilter, allProjectSettings)
 		providerStatuses = statuses
 		if len(extStories) > 0 {
 			boardCards = domain.MergeExternalStories(boardCards, extStories)
@@ -305,6 +319,18 @@ func (s *Service) GetBoard(ctx context.Context, q BoardQuery) (domain.BoardView,
 				}
 			}
 		}
+	}
+
+	// In single-project scope, keep local cards plus external stories that either
+	// matched this project's PM mapping or are linked to a thread in this project.
+	if pidFilter != "" {
+		scoped := make([]domain.BoardCard, 0, len(boardCards))
+		for _, c := range boardCards {
+			if c.ProjectID == pidFilter {
+				scoped = append(scoped, c)
+			}
+		}
+		boardCards = scoped
 	}
 
 	// Optional provider filter ("local", "linear", "jira", etc.).
@@ -680,13 +706,12 @@ func (s *Service) collectExternalStories(
 	orderedProjectIDs []string,
 	projectNames map[string]string,
 	projectPaths map[string]string,
-	defaultProjectID string,
+	scopeProjectID string,
+	allProjectSettings map[string]projectdomain.ProjectSettings,
 ) ([]domain.ExternalStoryInput, []domain.BoardProviderStatus) {
 	snaps := s.plugins.List()
 	var stories []domain.ExternalStoryInput
 	var statuses []domain.BoardProviderStatus
-
-	defaultProjectName := projectNameOrID(projectNames, defaultProjectID)
 
 	for _, snap := range snaps {
 		if !snap.Enabled || snap.Manifest.Backend == nil {
@@ -782,6 +807,29 @@ func (s *Service) collectExternalStories(
 			continue
 		}
 		for _, st := range listed {
+			storyProjectMeta := ""
+			if st.Metadata != nil {
+				storyProjectMeta = strings.TrimSpace(st.Metadata["project"])
+			}
+			mappedPID, matched := projectdomain.MatchProjectForExternalStory(
+				allProjectSettings,
+				providerName,
+				st.Team,
+				storyProjectMeta,
+				st.Key,
+			)
+			cardProjectID := ""
+			cardProjectName := storyProjectMeta
+			if cardProjectName == "" {
+				cardProjectName = strings.TrimSpace(st.Team)
+			}
+			if matched {
+				cardProjectID = mappedPID
+				cardProjectName = projectNameOrID(projectNames, mappedPID)
+			}
+			if scopeProjectID != "" && cardProjectID != scopeProjectID {
+				continue
+			}
 			stories = append(stories, domain.ExternalStoryInput{
 				Provider:    providerName,
 				ID:          st.ID,
@@ -794,8 +842,8 @@ func (s *Service) collectExternalStories(
 				Assignee:    st.Assignee,
 				URL:         st.URL,
 				Labels:      st.Labels,
-				ProjectID:   defaultProjectID,
-				ProjectName: defaultProjectName,
+				ProjectID:   cardProjectID,
+				ProjectName: cardProjectName,
 			})
 		}
 		statuses = append(statuses, domain.BoardProviderStatus{

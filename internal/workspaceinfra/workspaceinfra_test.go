@@ -3,6 +3,7 @@ package workspaceinfra
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,5 +125,60 @@ func TestGitDiffAdapterChangesAndDiff(t *testing.T) {
 	}
 	if untrackedDiff.Status != workspace.StatusUntracked || untrackedDiff.Additions != 2 || len(untrackedDiff.Hunks) != 1 {
 		t.Fatalf("unexpected untracked diff: %+v", untrackedDiff)
+	}
+}
+
+func TestFSAdapterBreadthFirstPreservesRootFiles(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	// Create an alphabetically-early huge directory that exceeds MaxTreeEntries,
+	// plus a late directory and root files. BFS must never drop root entries!
+	if err := os.MkdirAll(filepath.Join(dir, "aaa_huge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		name := filepath.Join(dir, "aaa_huge", fmt.Sprintf("f_%02d.txt", i))
+		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "zzz_src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "zzz_src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fsAdapter := FSAdapter{MaxTreeEntries: 15}
+	tree, err := fsAdapter.ListTree(ctx, dir, "", 4)
+	if err != nil {
+		t.Fatalf("ListTree: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, e := range tree.Entries {
+		seen[e.Name] = true
+	}
+	for _, want := range []string{"aaa_huge", "zzz_src", "package.json", "README.md"} {
+		if !seen[want] {
+			t.Fatalf("expected root entry %q to survive BFS budget, got %+v", want, seen)
+		}
+	}
+	if !tree.Truncated {
+		t.Fatalf("expected tree.Truncated=true when total nested files exceed MaxTreeEntries")
+	}
+
+	// Lazy-loading a subdirectory by relPath must return its direct files.
+	sub, err := fsAdapter.ListTree(ctx, dir, "zzz_src", 2)
+	if err != nil {
+		t.Fatalf("ListTree subdir: %v", err)
+	}
+	if len(sub.Entries) != 1 || sub.Entries[0].Path != "zzz_src/main.go" {
+		t.Fatalf("unexpected subdir listing: %+v", sub.Entries)
 	}
 }
