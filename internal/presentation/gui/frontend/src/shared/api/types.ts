@@ -1368,7 +1368,9 @@ export interface PluginsListResponseDTO {
   warnings?: string[];
 }
 
-export type CredentialSource = 'none' | 'os_keychain' | 'cli_session';
+export type CredentialSource = 'none' | 'os_keychain' | 'oauth' | 'cli_session';
+
+export type OAuthFlowKind = '' | 'mcp_dcr_pkce' | 'pkce' | 'device_flow';
 
 export interface CredentialDescriptorDTO {
   provider: string;
@@ -1382,6 +1384,14 @@ export interface CredentialDescriptorDTO {
   cli_tool?: string;
   cli_reusable: boolean;
   cli_account?: string;
+  oauth_supported?: boolean;
+  oauth_flow?: OAuthFlowKind;
+  oauth_requires_client_id?: boolean;
+  oauth_resource_url?: string;
+  oauth_expires_at?: string;
+  oauth_has_refresh?: boolean;
+  oauth_scope?: string;
+  site_url?: string;
   error?: string;
   updated_at?: string;
 }
@@ -1389,4 +1399,19 @@ export interface CredentialDescriptorDTO {
 export interface CredentialsListResponseDTO {
   backend: string;
   credentials: CredentialDescriptorDTO[];
+}
+
+export type OAuthFlowStatus = 'pending' | 'completed' | 'failed' | 'cancelled';
+
+export interface OAuthSessionViewDTO {
+  flow_id: string;
+  provider: string;
+  flow_kind: OAuthFlowKind;
+  status: OAuthFlowStatus;
+  authorization_url?: string;
+  verification_uri?: string;
+  user_code?: string;
+  expires_at?: string;
+  error?: string;
+  descriptor?: CredentialDescriptorDTO;
 }

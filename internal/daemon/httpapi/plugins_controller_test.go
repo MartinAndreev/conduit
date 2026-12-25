@@ -239,4 +239,10 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"configured":false`) {
 		t.Fatalf("DELETE /api/v1/credentials/linear failed: %d %s", resp.StatusCode, raw)
 	}
+
+	// 7. Unknown OAuth flow returns 404.
+	resp, _ = doReq(http.MethodGet, "/api/v1/credentials/oauth/oauth_missing", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET unknown oauth flow expected 404, got %d", resp.StatusCode)
+	}
 }

@@ -477,8 +477,13 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			})
 			svc.SetBrowser(browserSvc)
 			credsSvc := appcredentials.NewService(appcredentials.Config{
-				Store:    credentialsinfra.NewOSKeychainStore(),
-				CLIProbe: credentialsinfra.NewOSCLISessionProbe(),
+				Store:                 credentialsinfra.NewOSKeychainStore(),
+				CLIProbe:              credentialsinfra.NewOSCLISessionProbe(),
+				OAuthClient:           credentialsinfra.NewOAuthClient(),
+				OpenBrowser:           credentialsinfra.OpenBrowserURL,
+				PublishLive:           publishLive,
+				DefaultGitHubClientID: os.Getenv("CONDUIT_GITHUB_OAUTH_CLIENT_ID"),
+				DefaultGitLabClientID: os.Getenv("CONDUIT_GITLAB_OAUTH_CLIENT_ID"),
 			})
 			svc.SetCredentials(credsSvc)
 			pluginsSvc := appplugins.NewService(appplugins.Config{
@@ -503,6 +508,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					if rerr != nil {
 						return "", rerr
 					}
+					if resolved.AuthScheme == "bearer" {
+						return "Bearer " + resolved.Secret, nil
+					}
 					return resolved.Secret, nil
 				},
 			}))
@@ -511,6 +519,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					resolved, rerr := credsSvc.ResolveSecret(ctx, "linear")
 					if rerr != nil {
 						return "", rerr
+					}
+					if resolved.AuthScheme == "bearer" {
+						return "Bearer " + resolved.Secret, nil
 					}
 					return resolved.Secret, nil
 				},
@@ -522,7 +533,17 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					if rerr != nil {
 						return pminfra.JiraCredential{}, rerr
 					}
-					baseURL, email := pminfra.ParseJiraAccount(resolved.Account, "")
+					if resolved.AuthScheme == "bearer" {
+						baseURL, _ := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
+						if baseURL == "" {
+							baseURL = resolved.SiteURL
+						}
+						return pminfra.JiraCredential{
+							BaseURL: baseURL,
+							Token:   resolved.Secret,
+						}, nil
+					}
+					baseURL, email := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
 					return pminfra.JiraCredential{
 						BaseURL: baseURL,
 						Email:   email,

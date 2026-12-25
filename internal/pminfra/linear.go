@@ -439,15 +439,15 @@ func (p *LinearProvider) doGraphQL(ctx context.Context, query string, variables 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	if strings.HasPrefix(strings.ToLower(token), "bearer ") || strings.HasPrefix(token, "lin_oauth_") {
-		if strings.HasPrefix(strings.ToLower(token), "bearer ") {
-			req.Header.Set("Authorization", token)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-	} else {
+	trimmedToken := strings.TrimSpace(token)
+	if strings.HasPrefix(strings.ToLower(trimmedToken), "bearer ") {
+		req.Header.Set("Authorization", trimmedToken)
+	} else if strings.HasPrefix(trimmedToken, "lin_api_") {
 		// Linear personal API keys are sent directly in the Authorization header.
-		req.Header.Set("Authorization", token)
+		req.Header.Set("Authorization", trimmedToken)
+	} else {
+		// OAuth 2.1 access tokens (lin_oauth_... or JWT/opaque tokens) use Bearer auth.
+		req.Header.Set("Authorization", "Bearer "+trimmedToken)
 	}
 
 	resp, err := p.client.Do(req)

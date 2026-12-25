@@ -18,11 +18,12 @@ var (
 		regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{12,}\b`),
 		regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{12,}\b`),
 		regexp.MustCompile(`\blin_api_[A-Za-z0-9_-]{12,}\b`),
+		regexp.MustCompile(`\blin_oauth_[A-Za-z0-9_-]{12,}\b`),
 		regexp.MustCompile(`\bATATT3x[A-Za-z0-9_=+-]{12,}\b`),
 		regexp.MustCompile(`\bpk_[0-9]+_[A-Za-z0-9]{12,}\b`),
 		regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b`),
 		regexp.MustCompile(`(?i)(authorization\s*[:=]\s*(?:bearer|basic|token)\s+)([^\s"';,]+)`),
-		regexp.MustCompile(`(?i)((?:api[_-]?key|access[_-]?token|auth[_-]?token|password|secret|token)\s*[:=]\s*["']?)([^\s"'&;,]{6,})`),
+		regexp.MustCompile(`(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|password|secret|token)\s*[:=]\s*["']?)([^\s"'&;,]{6,})`),
 	}
 )
 
