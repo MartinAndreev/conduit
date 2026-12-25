@@ -44,6 +44,12 @@ declare global {
           OpenExternalURL?: (url: string) => Promise<void>;
           PickImageDataURL?: () => Promise<string>;
           PickDirectory?: () => Promise<string>;
+          SendDesktopNotification?: (
+            title: string,
+            subtitle: string,
+            body: string,
+            playSound: boolean,
+          ) => Promise<void>;
           ToggleMaximise?: () => Promise<void>;
         };
       };

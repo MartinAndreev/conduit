@@ -36,6 +36,10 @@ import {
   type ConduitLocalPrefs,
 } from '@/features/settings';
 import { cn, formatTokens } from '@/shared/lib/utils';
+import {
+  dispatchDesktopNotification,
+  type DesktopNotifyWhen,
+} from '@/shared/lib/desktopNotifications';
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CatalogEntryDTO,
@@ -1019,9 +1023,83 @@ export function SettingsView({
 
             {/* ── NOTIFICATIONS ── */}
             {activeSection === 'notifications' && (
-              <section className="space-y-2">
-                <h2 className="text-xs font-medium text-muted-foreground">Desktop Alerts</h2>
+              <section className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs font-medium text-muted-foreground">Desktop Notifications</h2>
+                    <p className="text-[11px] text-muted-foreground/80">
+                      Native OS banners when a bot replies, asks for approval, or finishes a run.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void dispatchDesktopNotification(
+                        {
+                          title: 'Conduit',
+                          subtitle: 'Test notification',
+                          body: 'Desktop notifications are working.',
+                          playSound: prefs.notifySound,
+                        },
+                        { requestBrowserPermission: true },
+                      );
+                    }}
+                  >
+                    <Bell className="h-3.5 w-3.5" />
+                    <span>Send Test</span>
+                  </Button>
+                </div>
+
                 <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+                  <SettingRow
+                    title="When to notify"
+                    description="Choose whether alerts appear always or only when Conduit is in the background"
+                  >
+                    <Select
+                      value={prefs.notifyWhen}
+                      onValueChange={(v) => setPref({ notifyWhen: v as DesktopNotifyWhen })}
+                    >
+                      <SelectTrigger className="w-52 h-8 text-xs" aria-label="When to notify">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="always">Always (default)</SelectItem>
+                        <SelectItem value="unfocused">Only when unfocused</SelectItem>
+                        <SelectItem value="never">Never (muted)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Notification sound"
+                    description="Play the system alert sound with desktop banners"
+                  >
+                    <Switch
+                      checked={prefs.notifySound}
+                      disabled={prefs.notifyWhen === 'never'}
+                      onCheckedChange={(v) => setPref({ notifySound: v })}
+                      aria-label="Notification sound"
+                    />
+                  </SettingRow>
+                </div>
+
+                <div
+                  className={cn(
+                    'rounded-xl border border-border bg-card divide-y divide-border/70 transition-opacity',
+                    prefs.notifyWhen === 'never' && 'opacity-50 pointer-events-none',
+                  )}
+                >
+                  <SettingRow
+                    title="Bot replies & messages"
+                    description="Notify when a bot finishes replying in a thread or direct chat"
+                  >
+                    <Switch
+                      checked={prefs.notifyBotReplies}
+                      onCheckedChange={(v) => setPref({ notifyBotReplies: v })}
+                      aria-label="Notify bot replies"
+                    />
+                  </SettingRow>
                   <SettingRow
                     title="Pending Approval cards"
                     description="Notify when a bot requests approval for a write or external action"
@@ -1033,8 +1111,8 @@ export function SettingsView({
                     />
                   </SettingRow>
                   <SettingRow
-                    title="Bot task completed"
-                    description="Notify when a delegated run or scheduled digest finishes"
+                    title="Bot task & automation completed"
+                    description="Notify when a delegated run, scheduled digest, or event trigger finishes"
                   >
                     <Switch
                       checked={prefs.notifyBotDone}

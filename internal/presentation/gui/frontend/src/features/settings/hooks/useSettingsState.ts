@@ -8,6 +8,11 @@ import {
   type UIFontPreset,
   type UIScalePreset,
 } from '@/shared/lib/appearance';
+import {
+  CONDUIT_PREFS_CHANGED_EVENT,
+  DEFAULT_DESKTOP_NOTIFICATION_PREFS,
+  type DesktopNotifyWhen,
+} from '@/shared/lib/desktopNotifications';
 
 export interface ConduitLocalPrefs {
   workspaceRoot: string;
@@ -33,6 +38,9 @@ export interface ConduitLocalPrefs {
   codeFontSize: number;
   uiFontFamily: UIFontPreset;
   codeFontFamily: CodeFontPreset;
+  notifyWhen: DesktopNotifyWhen;
+  notifySound: boolean;
+  notifyBotReplies: boolean;
   notifyApprovals: boolean;
   notifyBotDone: boolean;
   notifyCIFailed: boolean;
@@ -59,9 +67,7 @@ export const DEFAULT_LOCAL_PREFS: ConduitLocalPrefs = {
   gitAutoFetch: true,
   compactDensity: true,
   ...DEFAULT_APPEARANCE_PREFS,
-  notifyApprovals: true,
-  notifyBotDone: true,
-  notifyCIFailed: true,
+  ...DEFAULT_DESKTOP_NOTIFICATION_PREFS,
   usageRefreshSeconds: 60,
 };
 
@@ -154,6 +160,7 @@ export function useSettingsState(initialSection?: SettingsSectionId) {
     applyAppearancePrefs(state.prefs);
     try {
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(state.prefs));
+      window.dispatchEvent(new Event(CONDUIT_PREFS_CHANGED_EVENT));
     } catch {
       // Ignore storage errors in sandboxed/test contexts.
     }

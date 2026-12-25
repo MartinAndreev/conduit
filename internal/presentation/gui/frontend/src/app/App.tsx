@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import {
   createWorkbenchClient,
@@ -12,6 +12,16 @@ import {
 import { useBotTurnActivity } from '@/features/chat';
 import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
+import {
+  CONDUIT_PREFS_CHANGED_EVENT,
+  dispatchDesktopNotification,
+  isAppWindowFocused,
+  loadDesktopNotificationPrefs,
+  shouldDispatchDesktopNotification,
+  type DesktopNotificationCategory,
+  type DesktopNotificationPrefs,
+} from '@/shared/lib/desktopNotifications';
+import type { DaemonEnvelope } from '@/shared/api/types';
 
 export function App() {
   const [nav, dispatch] = useWorkbenchNavigation();
@@ -50,14 +60,123 @@ export function App() {
     [nav.railSection, nav.activeSelection],
   );
   const botActivity = useBotTurnActivity(activeChatView);
+  const notifyPrefsRef = useRef<DesktopNotificationPrefs>(loadDesktopNotificationPrefs());
+  const recentNotifyKeysRef = useRef<Map<string, number>>(new Map());
+  const botNamesRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    const syncPrefs = () => {
+      notifyPrefsRef.current = loadDesktopNotificationPrefs();
+    };
+    window.addEventListener(CONDUIT_PREFS_CHANGED_EVENT, syncPrefs);
+    window.addEventListener('storage', syncPrefs);
+    return () => {
+      window.removeEventListener(CONDUIT_PREFS_CHANGED_EVENT, syncPrefs);
+      window.removeEventListener('storage', syncPrefs);
+    };
+  }, []);
+
+  const maybeNotify = useCallback(
+    (
+      category: DesktopNotificationCategory,
+      dedupeKey: string,
+      title: string,
+      subtitle: string,
+      body: string,
+    ) => {
+      const prefs = notifyPrefsRef.current;
+      if (!shouldDispatchDesktopNotification(prefs, category, isAppWindowFocused())) {
+        return;
+      }
+      const now = Date.now();
+      const prev = recentNotifyKeysRef.current.get(dedupeKey);
+      if (prev && now - prev < 3000) {
+        return;
+      }
+      recentNotifyKeysRef.current.set(dedupeKey, now);
+      if (recentNotifyKeysRef.current.size > 64) {
+        for (const [k, ts] of recentNotifyKeysRef.current.entries()) {
+          if (now - ts > 15000) recentNotifyKeysRef.current.delete(k);
+        }
+      }
+      void dispatchDesktopNotification({
+        title,
+        subtitle,
+        body,
+        playSound: prefs.notifySound,
+      });
+    },
+    [],
+  );
+
+  const handleLiveDaemonEvent = useCallback(
+    (env: DaemonEnvelope) => {
+      botActivity.handleDaemonEvent(env);
+      const p = env.payload ?? {};
+      const str = (key: string) => (typeof p[key] === 'string' ? (p[key] as string).trim() : '');
+
+      if (env.kind === 'chat.bot_turn_completed') {
+        const botId = str('bot_id');
+        const botName = botNamesRef.current[botId] || botId || 'Conduit Bot';
+        const status = str('status');
+        const convId = str('conversation_id');
+        const mode = str('mode');
+        const sub = mode === 'global_home' ? 'Direct message' : 'Thread reply';
+        if (status === 'completed') {
+          const snippet = str('snippet') || 'Finished responding';
+          maybeNotify('bot_reply', `bot_reply:${convId}:${botId}`, botName, sub, snippet);
+        } else if (status === 'failed') {
+          const errMsg = str('error') || 'Bot turn failed';
+          maybeNotify('bot_done', `bot_fail:${convId}:${botId}`, `${botName} failed`, sub, errMsg);
+        }
+        return;
+      }
+
+      if (env.kind === 'approval.created') {
+        const id = str('id') || str('approval_id') || str('tool_name');
+        const botId = str('bot_id');
+        const botName = botNamesRef.current[botId] || botId || 'Bot';
+        const summary = str('summary') || str('tool_name') || 'Action waiting for your approval';
+        maybeNotify('approval', `approval:${id}`, 'Approval required', botName, summary);
+        return;
+      }
+
+      if (env.kind === 'automation.execution_recorded' || env.kind === 'schedule.run_recorded') {
+        const id = str('id') || str('rule_id') || str('schedule_id') || env.kind;
+        const name = str('rule_name') || str('schedule_name') || 'Automation';
+        const status = str('status') || 'completed';
+        const summary = str('summary') || str('error') || `Run ${status}`;
+        maybeNotify('bot_done', `auto:${id}`, `${name} (${status})`, 'Conduit Automation', summary);
+        return;
+      }
+
+      if (env.kind === 'notification.created') {
+        const kind = str('kind').toLowerCase();
+        if (kind.includes('approval')) {
+          return;
+        }
+        const id = str('id') || kind || 'notif';
+        const title = str('title') || 'Conduit';
+        const body = str('body') || str('summary') || title;
+        const category: DesktopNotificationCategory = kind.includes('ci') ? 'ci_failed' : 'bot_done';
+        maybeNotify(category, `notif:${id}`, title, '', body);
+      }
+    },
+    [botActivity, maybeNotify],
+  );
+
   const { reconnect } = useDaemonEventSync(
     transport,
     handleWSState,
     handleWSCursor,
-    botActivity.handleDaemonEvent,
+    handleLiveDaemonEvent,
   );
 
   const core = useCoreSnapshotQuery(client, nav.quotaWindow);
+  botNamesRef.current = useMemo(
+    () => Object.fromEntries(core.bots.map((b) => [b.id, b.name])),
+    [core.bots],
+  );
   const threadCtx = useThreadContextQuery(
     client,
     nav.activeSelection,
