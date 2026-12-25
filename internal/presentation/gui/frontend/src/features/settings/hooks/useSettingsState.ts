@@ -14,6 +14,25 @@ import {
   type DesktopNotifyWhen,
 } from '@/shared/lib/desktopNotifications';
 
+export const BRANCH_PREFIX_OPTIONS = [
+  'feature/',
+  'feat/',
+  'fix/',
+  'bugfix/',
+  'hotfix/',
+  'chore/',
+  'docs/',
+  'refactor/',
+  'test/',
+  'perf/',
+  'ci/',
+  'build/',
+  'style/',
+  'release/',
+] as const;
+
+export type BranchPrefix = (typeof BRANCH_PREFIX_OPTIONS)[number];
+
 export interface ConduitLocalPrefs {
   workspaceRoot: string;
   openInApp: 'vscode' | 'cursor' | 'zed' | 'goland' | 'terminal';
@@ -30,7 +49,7 @@ export interface ConduitLocalPrefs {
   terminalShell: 'zsh' | 'bash' | 'fish';
   terminalFontSize: number;
   sharedBotTerminal: boolean;
-  branchPrefix: 'feature/' | 'fix/' | 'chore/';
+  branchPrefix: BranchPrefix;
   gitAutoFetch: boolean;
   compactDensity: boolean;
   uiScale: UIScalePreset;

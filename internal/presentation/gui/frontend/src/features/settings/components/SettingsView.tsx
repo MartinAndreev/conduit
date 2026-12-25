@@ -31,6 +31,7 @@ import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
 import {
+  BRANCH_PREFIX_OPTIONS,
   SETTINGS_NAV_ITEMS,
   useSettingsState,
   type ConduitLocalPrefs,
@@ -809,13 +810,15 @@ export function SettingsView({
                       value={prefs.branchPrefix}
                       onValueChange={(v) => setPref({ branchPrefix: v as ConduitLocalPrefs['branchPrefix'] })}
                     >
-                      <SelectTrigger className="w-32 h-8 text-xs">
+                      <SelectTrigger className="w-36 h-8 text-xs font-mono">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="feature/">feature/</SelectItem>
-                        <SelectItem value="fix/">fix/</SelectItem>
-                        <SelectItem value="chore/">chore/</SelectItem>
+                        {BRANCH_PREFIX_OPTIONS.map((prefix) => (
+                          <SelectItem key={prefix} value={prefix} className="font-mono">
+                            {prefix}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </SettingRow>
