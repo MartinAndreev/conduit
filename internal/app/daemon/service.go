@@ -27,6 +27,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
 	appremote "github.com/MartinAndreev/conduit/internal/app/remote"
+	appresources "github.com/MartinAndreev/conduit/internal/app/resources"
 	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
@@ -38,6 +39,7 @@ import (
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domainchat "github.com/MartinAndreev/conduit/internal/chat"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
+	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
 	"github.com/MartinAndreev/conduit/internal/daemon/eventbus"
 	"github.com/MartinAndreev/conduit/internal/daemon/rules"
 	"github.com/MartinAndreev/conduit/internal/id"
@@ -271,6 +273,7 @@ type Config struct {
 	Schedules       *appschedules.Service
 	Automations     *appautomations.Service
 	Remote          *appremote.Service
+	Resources       *appresources.Service
 	Watchers        *appwatchers.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
@@ -305,6 +308,7 @@ type Service struct {
 	schedules       *appschedules.Service
 	automations     *appautomations.Service
 	remote          *appremote.Service
+	resources       *appresources.Service
 	watchers        *appwatchers.Service
 	mcp             MCPRuntime
 	listenAddr      string
@@ -391,6 +395,7 @@ func New(cfg Config) (*Service, error) {
 		schedules:       cfg.Schedules,
 		automations:     cfg.Automations,
 		remote:          cfg.Remote,
+		resources:       cfg.Resources,
 		watchers:        cfg.Watchers,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
@@ -565,6 +570,24 @@ func (s *Service) Terminals() *appterminal.Service {
 func (s *Service) SetTerminals(t *appterminal.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.terminals = t
+		return nil
+	})
+}
+
+// Resources returns the daemon's optional on-demand Resource Monitor service.
+func (s *Service) Resources() *appresources.Service {
+	var r *appresources.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		r = s.resources
+		return nil
+	})
+	return r
+}
+
+// SetResources attaches or replaces the Resource Monitor service during initialization.
+func (s *Service) SetResources(r *appresources.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.resources = r
 		return nil
 	})
 }
@@ -822,14 +845,23 @@ func (s *Service) Health() HealthStatus {
 			uptime = 0
 		}
 	}
+	activePTYs := 0
+	if termSvc := s.Terminals(); termSvc != nil {
+		for _, ts := range termSvc.ListTerminals(context.Background(), appterminal.ListFilter{}) {
+			if ts.Status == domainterminal.StatusRunning {
+				activePTYs++
+			}
+		}
+	}
 	return HealthStatus{
-		InstanceID: info.InstanceID,
-		PID:        info.PID,
-		State:      st,
-		Version:    daemonBuildVersion(),
-		HeadCursor: head,
-		StartedAt:  info.StartedAt,
-		UptimeMS:   uptime,
+		InstanceID:     info.InstanceID,
+		PID:            info.PID,
+		State:          st,
+		Version:        daemonBuildVersion(),
+		HeadCursor:     head,
+		ActivePTYCount: activePTYs,
+		StartedAt:      info.StartedAt,
+		UptimeMS:       uptime,
 	}
 }
 

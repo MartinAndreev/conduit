@@ -33,6 +33,7 @@ import { CreateChatModal, type CreateChatModalInput } from './CreateChatModal';
 import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjectModal';
 import { ProjectSettingsModal, type SaveProjectSettingsInput } from './ProjectSettingsModal';
 import { UsageStatusBar } from '@/features/usage';
+import { ResourceMonitorPopover } from '@/features/resources';
 import { ChatPanel, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
 import { InspectorPanel } from '@/features/inspector';
@@ -1668,7 +1669,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         />
       )}
 
-      {/* Global Orca-style Bottom Usage Bar + Two-Pane Popover (desktop) */}
+      {/* Global Orca-style Bottom Usage Bar + Resource Monitor & Active PTYs (desktop) */}
       {!isMobile && (
         <UsageStatusBar
           quota={props.quota}
@@ -1679,6 +1680,26 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           wsCursor={props.wsCursor}
           activeBranch={activeWorktree?.worktree.BranchName}
           onOpenSettings={handleOpenSettings}
+          rightSlot={
+            <ResourceMonitorPopover
+              transport={props.daemonTransport}
+              fallbackPTYCount={props.health?.active_pty_count ?? 0}
+              onJumpToTerminal={(pty) => {
+                if (pty.project_id) {
+                  const targetThreadId =
+                    pty.thread_id || threadsByProject[pty.project_id]?.[0]?.id;
+                  if (targetThreadId) {
+                    props.onSelectThread(pty.project_id, targetThreadId, pty.worktree_id);
+                  }
+                }
+                if (railSection !== 'workspace') {
+                  props.onSelectRailSection('workspace');
+                }
+                layoutDispatch({ type: 'set_center_tab', tab: 'terminal' });
+              }}
+              onOpenProjectWorktrees={(projectId) => setSettingsProjectId(projectId)}
+            />
+          }
         />
       )}
     </div>

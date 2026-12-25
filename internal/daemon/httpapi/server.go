@@ -222,6 +222,8 @@ func wsShutdownGrace(ctx context.Context) time.Duration {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/v1/health", s.requireBearer(http.HandlerFunc(s.handleHealth)))
+	mux.Handle("GET /api/v1/system/resources", s.requireBearer(http.HandlerFunc(s.handleGetSystemResources)))
+	mux.Handle("POST /api/v1/system/resources/evict-session", s.requireBearer(http.HandlerFunc(s.handleEvictResourceSession)))
 	mux.Handle("GET /api/v1/startup", s.requireBearer(http.HandlerFunc(s.handleGetStartup)))
 	mux.Handle("POST /api/v1/startup/initialize", s.requireBearer(http.HandlerFunc(s.handleStartStartup)))
 	mux.Handle("POST /api/v1/startup/cancel", s.requireBearer(http.HandlerFunc(s.handleCancelStartup)))

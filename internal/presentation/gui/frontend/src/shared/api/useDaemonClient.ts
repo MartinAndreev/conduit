@@ -135,12 +135,16 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: daemonKeys.notifications() });
       } else if (env.kind.startsWith('terminal.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'terminals'] });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.health() });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
       } else if (env.kind.startsWith('browser.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'browser-tabs'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'browser-logs'] });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
       } else if (env.kind.startsWith('plugin.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.plugins() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
       } else if (env.kind.startsWith('kanban.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (env.kind.startsWith('pm.')) {

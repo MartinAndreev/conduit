@@ -226,6 +226,45 @@ func (s *Service) CreateTab(ctx context.Context, req CreateTabRequest) (domain.T
 	return meta, nil
 }
 
+// InstanceSnapshot reports one live isolated Chromium process and its open tabs
+// for Resource Monitor inspection.
+type InstanceSnapshot struct {
+	ProfileKey string
+	PID        int
+	Tabs       []domain.Tab
+}
+
+// SnapshotInstances returns all live isolated Chromium instances and their tabs.
+func (s *Service) SnapshotInstances() []InstanceSnapshot {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tabsByProfile := make(map[string][]domain.Tab, len(s.instances))
+	for _, mt := range s.tabs {
+		if mt.meta.Status == domain.StatusClosed {
+			continue
+		}
+		tabsByProfile[mt.meta.ProfileKey] = append(tabsByProfile[mt.meta.ProfileKey], mt.meta)
+	}
+
+	out := make([]InstanceSnapshot, 0, len(s.instances))
+	for key, inst := range s.instances {
+		if inst == nil || !inst.Alive() {
+			continue
+		}
+		out = append(out, InstanceSnapshot{
+			ProfileKey: key,
+			PID:        inst.PID(),
+			Tabs:       tabsByProfile[key],
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ProfileKey < out[j].ProfileKey })
+	return out
+}
+
 // ListTabs returns active browser tabs matching filter ordered by creation time.
 func (s *Service) ListTabs(_ context.Context, filter ListTabsFilter) []domain.Tab {
 	s.mu.Lock()

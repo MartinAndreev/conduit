@@ -177,6 +177,14 @@ func LaunchChromium(ctx context.Context, opts LaunchOptions) (*ChromiumInstance,
 	}, nil
 }
 
+// PID returns the root OS PID of the managed Chromium instance, or 0 if unavailable.
+func (ci *ChromiumInstance) PID() int {
+	if ci == nil || ci.proc == nil {
+		return 0
+	}
+	return ci.proc.PID()
+}
+
 // Alive reports whether the Chromium CDP connection is still open.
 func (ci *ChromiumInstance) Alive() bool {
 	ci.mu.Lock()
