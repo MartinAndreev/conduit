@@ -6,4 +6,8 @@ role: assistant
 recommended_tier: fast
 skills:
   - plan
+  - to-tickets
+  - retro
+  - explain
+  - pr-prep
 workspace_writable: false

@@ -161,6 +161,7 @@ type BotsService interface {
 	GetBot(ctx context.Context, rawBotID string, ref appbots.ProjectRef) (domainbots.EffectiveBotProfile, error)
 	ListGroups(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.BotGroup, error)
 	ListSkills(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.Skill, error)
+	ListSkillsForBot(ctx context.Context, rawBotID string, ref appbots.ProjectRef) ([]domainbots.Skill, error)
 	UpdateBotSoul(ctx context.Context, req appbots.UpdateBotSoulRequest) (appbots.UpdateBotSoulResult, error)
 	UpsertUserBot(ctx context.Context, req appbots.UpsertUserBotRequest) (domainbots.EffectiveBotProfile, error)
 	SetBotEnabled(ctx context.Context, botID string, enabled bool, ref appbots.ProjectRef) (domainbots.EffectiveBotProfile, error)

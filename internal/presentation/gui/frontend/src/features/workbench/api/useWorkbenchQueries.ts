@@ -313,11 +313,12 @@ export function useBotHomeContextQuery(
     queryKey: daemonKeys.botHome(botId, botMemoryScope, scopedProjectId),
     enabled: Boolean(client) && isBot,
     queryFn: async () => {
-      const [convRes, memRes, histRes, slashRes] = await Promise.allSettled([
+      const [convRes, memRes, histRes, slashRes, botSkillsRes] = await Promise.allSettled([
         client!.commands.openGlobalHomeChat(botId),
         client!.queries.readBotMemory(botId, botMemoryScope, scopedProjectId),
         client!.queries.listBotMemoryHistory(botId, botMemoryScope, scopedProjectId),
         client!.queries.listSlashCommands('global_home'),
+        client!.queries.listSkills(undefined, botId),
       ]);
       const conversation = convRes.status === 'fulfilled' ? convRes.value : null;
       return {
@@ -325,6 +326,7 @@ export function useBotHomeContextQuery(
         memoryDoc: memRes.status === 'fulfilled' ? memRes.value : null,
         memoryRevisions: histRes.status === 'fulfilled' ? histRes.value.revisions ?? [] : [],
         slashCommands: slashRes.status === 'fulfilled' ? slashRes.value.commands ?? [] : [],
+        botSkills: botSkillsRes.status === 'fulfilled' ? botSkillsRes.value.skills ?? [] : [],
       };
     },
   });
@@ -355,5 +357,6 @@ export function useBotHomeContextQuery(
     botMemoryDoc: query.data?.memoryDoc ?? null,
     botMemoryRevisions: query.data?.memoryRevisions ?? [],
     botSlashCommands: query.data?.slashCommands ?? [],
+    botSkills: query.data?.botSkills ?? [],
   };
 }

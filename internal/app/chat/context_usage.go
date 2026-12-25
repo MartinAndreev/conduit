@@ -178,6 +178,12 @@ func (s *Service) resolveModelContextLimit(
 	providerReported int64,
 	learnedWindow int64,
 ) int64 {
+	if sel.ContextWindowTokens > 0 {
+		if providerReported > 0 && providerReported < sel.ContextWindowTokens {
+			return providerReported
+		}
+		return sel.ContextWindowTokens
+	}
 	if providerReported > 0 {
 		return providerReported
 	}
@@ -464,7 +470,7 @@ func (s *Service) recordBotTurnContextUsage(
 		if ctxWin <= 0 {
 			ctxWin = prev.ContextLimitTokens
 		}
-		if ctxWin > 0 && mwKey != "" {
+		if ctxWin > 0 && mwKey != "" && sel.ContextWindowTokens == 0 {
 			st.modelWindows[mwKey] = ctxWin
 		}
 		if mwKey != "" {

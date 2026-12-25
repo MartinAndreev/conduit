@@ -148,18 +148,19 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	}
 
 	poolKey := appexec.SessionPoolKey{
-		ConversationID: req.Conversation.ID,
-		ProjectID:      req.Conversation.ProjectID,
-		ThreadID:       baseThreadID(req.Conversation.ThreadID),
-		BotID:          string(req.Bot.ID),
-		WorkspaceDir:   workspaceDir,
-		HarnessID:      string(target.HarnessID),
-		ProviderID:     target.ProviderID,
-		ModelID:        target.ModelID,
-		Variant:        target.Variant,
-		SpeedMode:      target.SpeedMode,
-		ReadOnly:       readOnly,
-		ScopeKind:      string(req.ScopeKind),
+		ConversationID:      req.Conversation.ID,
+		ProjectID:           req.Conversation.ProjectID,
+		ThreadID:            baseThreadID(req.Conversation.ThreadID),
+		BotID:               string(req.Bot.ID),
+		WorkspaceDir:        workspaceDir,
+		HarnessID:           string(target.HarnessID),
+		ProviderID:          target.ProviderID,
+		ModelID:             target.ModelID,
+		Variant:             target.Variant,
+		SpeedMode:           target.SpeedMode,
+		ContextWindowTokens: target.ContextWindowTokens,
+		ReadOnly:            readOnly,
+		ScopeKind:           string(req.ScopeKind),
 	}
 	warmReady := e.Runner.SessionPool != nil && e.Runner.SessionPool.HasIdle(poolKey)
 
@@ -189,7 +190,13 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ProjectID:          req.Conversation.ProjectID,
 		WorkspaceDir:       workspaceDir,
 		ReadOnly:           readOnly,
-		Model:              provider.ModelSelection{ProviderID: target.ProviderID, ModelID: target.ModelID, Variant: target.Variant, SpeedMode: target.SpeedMode},
+		Model: provider.ModelSelection{
+			ProviderID:          target.ProviderID,
+			ModelID:             target.ModelID,
+			Variant:             target.Variant,
+			SpeedMode:           target.SpeedMode,
+			ContextWindowTokens: target.ContextWindowTokens,
+		},
 		PermissionMode:     e.PermissionMode,
 		Parts:              parts,
 		Memory:             appexec.MemoryOptions{Mode: memMode},

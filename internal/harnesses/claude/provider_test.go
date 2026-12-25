@@ -245,6 +245,24 @@ func TestOpenSessionInsideConduitWorktreeAllowsWorktreeReadWhileDenyingStateFile
 	}
 }
 
+func TestOpenSessionPassesAutocompactWhenContextWindowSet(t *testing.T) {
+	fake := newFakeClaude(t)
+	req := openRequest(t, noneContract)
+	req.Model.ContextWindowTokens = 400_000
+
+	opened, err := New(testConfig(fake)).OpenSession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("OpenSession failed: %v", err)
+	}
+	defer opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+
+	spec, _ := fake.launchSpec()
+	idx := slices.Index(spec.Args, "--autocompact")
+	if idx < 0 || idx+1 >= len(spec.Args) || spec.Args[idx+1] != "400000" {
+		t.Fatalf("expected --autocompact 400000 in args, got %q", spec.Args)
+	}
+}
+
 func TestInspectDoesNotLaunch(t *testing.T) {
 	fake := newFakeClaude(t)
 	descriptor, err := New(testConfig(fake)).Inspect(context.Background(), provider.InspectRequest{Model: testModel})

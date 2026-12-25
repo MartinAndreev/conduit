@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import {
   Check,
   ChevronDown,
+  Gauge,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -107,6 +108,32 @@ const FALLBACK_CATALOG: HarnessCatalogItemDTO[] = [
     ],
   },
 ];
+
+const CONTEXT_WINDOW_PRESETS: Array<{ tokens: number; label: string; hint: string }> = [
+  { tokens: 0, label: 'Auto', hint: 'Use provider default context window' },
+  { tokens: 200_000, label: '200k', hint: 'Cap context at 200k tokens (lower token usage)' },
+  { tokens: 400_000, label: '400k', hint: 'Cap context at 400k tokens (balanced)' },
+  { tokens: 1_000_000, label: '1M', hint: 'Full 1M token context window' },
+];
+
+function formatContextWindowTag(tokens?: number): string {
+  if (!tokens || tokens <= 0) return '';
+  if (tokens >= 1_000_000) {
+    return tokens % 1_000_000 === 0 ? `${tokens / 1_000_000}M` : `${(tokens / 1_000_000).toFixed(1)}M`;
+  }
+  return `${Math.round(tokens / 1_000)}k`;
+}
+
+function resolveContextPresetsForModel(model?: HarnessModelOptionDTO) {
+  const maxWin = model?.context_window_tokens ?? 1_000_000;
+  return CONTEXT_WINDOW_PRESETS.filter((p) => p.tokens === 0 || p.tokens <= maxWin);
+}
+
+function clampContextWindowForModel(tokens: number, model?: HarnessModelOptionDTO): number {
+  if (!tokens || tokens <= 0) return 0;
+  const maxWin = model?.context_window_tokens ?? 1_000_000;
+  return tokens <= maxWin ? tokens : 0;
+}
 
 function formatEffortLabel(variant?: string): string {
   const key = (variant ?? '').trim().toLowerCase();
@@ -217,9 +244,23 @@ export function ModelSwitcherPopover({
     'claude';
   const initialVariant = effectiveSelection?.variant || 'medium';
   const initialSpeed = effectiveSelection?.speed_mode || '';
+  const initialContextWindow = effectiveSelection?.context_window_tokens ?? 0;
 
-  const [state, dispatch] = useModelSwitcherState(initialHarnessId, initialVariant, initialSpeed);
-  const { open, search, selectedHarnessId, draftVariant, draftSpeedMode, refreshing } = state;
+  const [state, dispatch] = useModelSwitcherState(
+    initialHarnessId,
+    initialVariant,
+    initialSpeed,
+    initialContextWindow,
+  );
+  const {
+    open,
+    search,
+    selectedHarnessId,
+    draftVariant,
+    draftSpeedMode,
+    draftContextWindowTokens,
+    refreshing,
+  } = state;
 
   // Close on outside click or Escape key.
   useEffect(() => {
@@ -306,22 +347,30 @@ export function ModelSwitcherPopover({
   }, [focusedModelOption]);
 
   const activeSpeedValue = clampSpeedForModel(draftSpeedMode, availableSpeedModes);
+  const contextPresets = useMemo(
+    () => resolveContextPresetsForModel(focusedModelOption),
+    [focusedModelOption],
+  );
+  const activeContextWindow = clampContextWindowForModel(draftContextWindowTokens, focusedModelOption);
 
   const triggerLabel = resolveFriendlyModelLabel(effectiveSelection, orderedCatalog);
   const triggerEffort = formatEffortLabel(effectiveSelection?.variant);
   const triggerSpeed = formatSpeedLabel(effectiveSelection?.speed_mode);
+  const triggerContext = formatContextWindowTag(effectiveSelection?.context_window_tokens);
   const defaultLabel = resolveFriendlyModelLabel(defaultModel, orderedCatalog);
 
   const handleChooseModel = (harness: HarnessCatalogItemDTO, model: HarnessModelOptionDTO) => {
     const modelEfforts = resolveEffortLevelsForModel(model, harness);
     const nextVariant = clampEffortForLevels(draftVariant, modelEfforts, model.default_effort);
     const nextSpeed = clampSpeedForModel(draftSpeedMode, model.speed_modes);
+    const nextCtx = clampContextWindowForModel(draftContextWindowTokens, model);
     void onSelectModel({
       harness_id: harness.id,
       provider_id: model.provider_id,
       model_id: model.id,
       variant: nextVariant || undefined,
       speed_mode: nextSpeed || undefined,
+      context_window_tokens: nextCtx || undefined,
     });
     dispatch({ type: 'close' });
   };
@@ -340,6 +389,7 @@ export function ModelSwitcherPopover({
         model_id: effectiveSelection.model_id,
         variant: nextVariant,
         speed_mode: activeSpeedValue || undefined,
+        context_window_tokens: activeContextWindow || undefined,
       });
     }
   };
@@ -358,6 +408,26 @@ export function ModelSwitcherPopover({
         model_id: effectiveSelection.model_id,
         variant: supportsEffort ? sliderValue : effectiveSelection.variant,
         speed_mode: nextSpeedMode || undefined,
+        context_window_tokens: activeContextWindow || undefined,
+      });
+    }
+  };
+
+  const handleContextWindowChange = (nextTokens: number) => {
+    dispatch({ type: 'set_draft_context_window', tokens: nextTokens });
+    if (
+      effectiveSelection &&
+      effectiveSelection.model_id &&
+      effectiveSelection.harness_id === selectedHarnessId &&
+      (effectiveSelection.context_window_tokens ?? 0) !== nextTokens
+    ) {
+      void onSelectModel({
+        harness_id: effectiveSelection.harness_id,
+        provider_id: effectiveSelection.provider_id,
+        model_id: effectiveSelection.model_id,
+        variant: supportsEffort ? sliderValue : effectiveSelection.variant,
+        speed_mode: activeSpeedValue || undefined,
+        context_window_tokens: nextTokens > 0 ? nextTokens : undefined,
       });
     }
   };
@@ -400,6 +470,10 @@ export function ModelSwitcherPopover({
                 openModel?.default_effort,
               ),
               speedMode: clampSpeedForModel(effectiveSelection?.speed_mode || '', openModel?.speed_modes),
+              contextWindowTokens: clampContextWindowForModel(
+                effectiveSelection?.context_window_tokens ?? 0,
+                openModel,
+              ),
             });
           }}
           className={cn(
@@ -429,6 +503,14 @@ export function ModelSwitcherPopover({
             >
               <Zap className="h-2.5 w-2.5 fill-current" />
               <span>{triggerSpeed}</span>
+            </span>
+          )}
+          {triggerContext && (
+            <span
+              className="shrink-0 rounded bg-sky-500/15 px-1 py-0.2 font-mono text-[9.5px] font-medium text-sky-300"
+              title={`Context window capped at ${triggerContext}`}
+            >
+              {triggerContext}
             </span>
           )}
           {overridden && (
@@ -518,6 +600,10 @@ export function ModelSwitcherPopover({
                             firstModel?.default_effort,
                           ),
                           fallbackSpeedMode: clampSpeedForModel(draftSpeedMode, firstModel?.speed_modes),
+                          fallbackContextWindowTokens: clampContextWindowForModel(
+                            draftContextWindowTokens,
+                            firstModel,
+                          ),
                         });
                       }}
                       className={cn(
@@ -680,6 +766,44 @@ export function ModelSwitcherPopover({
                         >
                           <Zap className="h-2.5 w-2.5 fill-current" />
                           <span>{mode.label}</span>
+                        </button>
+                      </HintTooltip>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {contextPresets.length > 1 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                  <Gauge className="h-3 w-3 text-sky-400" />
+                  <span>Context</span>
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Context window"
+                  className="inline-flex items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[10.5px]"
+                >
+                  {contextPresets.map((preset) => {
+                    const checked = activeContextWindow === preset.tokens;
+                    return (
+                      <HintTooltip key={preset.label} label={preset.hint} side="top">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={checked}
+                          onClick={() => handleContextWindowChange(preset.tokens)}
+                          className={cn(
+                            'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
+                            checked
+                              ? preset.tokens > 0
+                                ? 'bg-sky-500/20 text-sky-200'
+                                : 'bg-accent text-foreground'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {preset.label}
                         </button>
                       </HintTooltip>
                     );

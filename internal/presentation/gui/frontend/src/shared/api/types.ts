@@ -206,12 +206,16 @@ export interface EffectiveBotProfile {
     harness?: string;
     model?: string;
     variant?: string;
+    speed_mode?: string;
+    context_window_tokens?: number;
     reason?: string;
     Target?: {
       HarnessID?: string;
       ProviderID?: string;
       ModelID?: string;
       Variant?: string;
+      SpeedMode?: string;
+      ContextWindowTokens?: number;
     };
   };
 }
@@ -239,6 +243,8 @@ export interface UpsertBotPayload {
   provider_id?: string;
   model_id?: string;
   variant?: string;
+  speed_mode?: string;
+  context_window_tokens?: number;
 }
 
 export interface BotGroupDTO {
@@ -257,6 +263,7 @@ export interface SkillDTO {
   tags?: string[];
   body?: string;
   source?: string;
+  owner_bot_id?: string;
 }
 
 export interface HarnessSpeedModeDTO {
@@ -326,6 +333,7 @@ export interface ModelSelectionDTO {
   model_id: string;
   variant?: string;
   speed_mode?: string;
+  context_window_tokens?: number;
 }
 
 export interface ConversationModelViewDTO {

@@ -30,15 +30,28 @@ func TestValidateModelSelection(t *testing.T) {
 		t.Fatalf("unexpected normalized selection: %+v", got)
 	}
 
-	// Extended Codex levels (ultra / persistent) and ultrafast speed mode validate cleanly.
+	// Extended Codex levels (ultra / persistent), ultrafast speed mode, and custom context window validate cleanly.
 	codexGot, err := ValidateModelSelection(ModelSelection{
-		HarnessID: configuration.Codex,
-		ModelID:   "gpt-6.3-astra",
-		Variant:   "persistent",
-		SpeedMode: "ultrafast",
+		HarnessID:           configuration.Codex,
+		ModelID:             "gpt-6.3-astra",
+		Variant:             "persistent",
+		SpeedMode:           "ultrafast",
+		ContextWindowTokens: 400_000,
 	}, supported)
-	if err != nil || codexGot.Variant != "persistent" || codexGot.SpeedMode != "ultrafast" {
-		t.Fatalf("expected persistent+ultrafast to validate, got (%+v, %v)", codexGot, err)
+	if err != nil || codexGot.Variant != "persistent" || codexGot.SpeedMode != "ultrafast" || codexGot.ContextWindowTokens != 400_000 {
+		t.Fatalf("expected persistent+ultrafast+400k to validate, got (%+v, %v)", codexGot, err)
+	}
+	if label := FormatModelSelection(codexGot); !strings.Contains(label, "400k") {
+		t.Fatalf("expected formatted model selection to include 400k, got %q", label)
+	}
+
+	// Reject out-of-range context window cap (<100k).
+	if _, err := ValidateModelSelection(ModelSelection{
+		HarnessID:           configuration.Claude,
+		ModelID:             "claude-opus-5-6",
+		ContextWindowTokens: 50_000,
+	}, supported); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected ErrInvalidRequest for context_window_tokens < 100k, got %v", err)
 	}
 
 	// OpenCode requires provider_id.

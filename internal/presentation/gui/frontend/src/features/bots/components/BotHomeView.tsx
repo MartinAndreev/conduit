@@ -130,6 +130,10 @@ export function BotHomeView({
 }: BotHomeViewProps) {
   const { state, dispatch } = useBotHomeState(bot, memoryDoc, initialSubTab);
   const { subTab, soulDraft, memoryDraft, inspectSkillId } = state;
+  const attachedSkillIds = new Set(bot.skills ?? []);
+  const attachedSkills = skills.filter(
+    (sk) => attachedSkillIds.has(sk.id) || sk.owner_bot_id === bot.id,
+  );
   const inspectedSkill = inspectSkillId ? skills.find((s) => s.id === inspectSkillId) ?? null : null;
   const soulFeedback = useActionFeedback();
   const memoryFeedback = useActionFeedback();
@@ -439,35 +443,71 @@ export function BotHomeView({
           </section>
 
           {/* Attached Skills — clickable to inspect SKILL.md */}
-          <section className="lg:col-span-2 rounded-lg border border-border bg-card p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
+          <section className="lg:col-span-2 rounded-lg border border-border bg-card p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
               <span className="flex items-center gap-1.5">
                 <Wand2 className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Skills &amp; Capabilities</span>
+                <span>Assigned Skills</span>
+                <Badge variant="outline" className="text-[10px] font-mono">
+                  {attachedSkills.length} / {skills.length}
+                </Badge>
               </span>
-              <span className="text-[10.5px] font-normal text-muted-foreground">Click a skill to inspect SKILL.md</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {skills.map((sk) => (
-                <button
-                  key={sk.id}
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline text-[10.5px] font-normal text-muted-foreground">
+                  Click a skill to inspect SKILL.md
+                </span>
+                <Button
                   type="button"
-                  onClick={() => dispatch({ type: 'inspect_skill', skillId: sk.id })}
-                  className="text-left rounded-md border border-border/70 bg-background/60 p-2.5 space-y-1 hover:border-primary/50 hover:bg-accent/35 transition-colors cursor-pointer group"
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => dispatch({ type: 'set_sub_tab', tab: 'settings' })}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-medium text-foreground group-hover:text-violet-200 transition-colors">
-                      {sk.name}
-                    </span>
-                    {sk.source && <Badge variant="secondary">{sk.source}</Badge>}
-                  </div>
-                  {sk.slash_command && (
-                    <div className="font-mono text-[10px] text-sky-300">{sk.slash_command}</div>
-                  )}
-                  <p className="text-[11px] text-muted-foreground line-clamp-2">{sk.description}</p>
-                </button>
-              ))}
+                  <Settings2 className="h-3 w-3" />
+                  <span>Manage</span>
+                </Button>
+              </div>
             </div>
+            {attachedSkills.length === 0 ? (
+              <div className="rounded-md border border-dashed border-border/70 bg-background/40 px-3 py-4 text-center text-xs text-muted-foreground">
+                No skills assigned to {bot.name} yet. Open Settings to attach skills.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {attachedSkills.map((sk) => {
+                  const isPrivate = sk.owner_bot_id === bot.id;
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      onClick={() => dispatch({ type: 'inspect_skill', skillId: sk.id })}
+                      className="text-left rounded-md border border-border/70 bg-background/60 p-2.5 space-y-1 hover:border-primary/50 hover:bg-accent/35 transition-colors cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-medium text-foreground group-hover:text-violet-200 transition-colors truncate">
+                          {sk.name}
+                        </span>
+                        {isPrivate ? (
+                          <Badge variant="default" className="text-[9.5px] shrink-0">
+                            bot-private
+                          </Badge>
+                        ) : (
+                          sk.source && (
+                            <Badge variant="secondary" className="text-[9.5px] shrink-0">
+                              {sk.source}
+                            </Badge>
+                          )
+                        )}
+                      </div>
+                      {sk.slash_command && (
+                        <div className="font-mono text-[10px] text-sky-300">{sk.slash_command}</div>
+                      )}
+                      <p className="text-[11px] text-muted-foreground line-clamp-2">{sk.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       )}
@@ -494,7 +534,11 @@ export function BotHomeView({
                     {inspectedSkill.slash_command}
                   </Badge>
                 )}
-                {inspectedSkill.source && <Badge variant="secondary">{inspectedSkill.source}</Badge>}
+                {inspectedSkill.owner_bot_id === bot.id ? (
+                  <Badge variant="default">bot-private</Badge>
+                ) : (
+                  inspectedSkill.source && <Badge variant="secondary">{inspectedSkill.source}</Badge>
+                )}
               </div>
               <Button
                 size="icon-sm"

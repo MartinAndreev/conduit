@@ -21,18 +21,19 @@ const DefaultWarmSessionIdleTTL = 10 * time.Minute
 // SessionPoolKey uniquely identifies a reusable warm harness session for one
 // bot in one conversation, workspace, and model/sandbox configuration.
 type SessionPoolKey struct {
-	ConversationID string
-	ProjectID      string
-	ThreadID       string
-	BotID          string
-	WorkspaceDir   string
-	HarnessID      string
-	ProviderID     string
-	ModelID        string
-	Variant        string
-	SpeedMode      string
-	ReadOnly       bool
-	ScopeKind      string
+	ConversationID      string
+	ProjectID           string
+	ThreadID            string
+	BotID               string
+	WorkspaceDir        string
+	HarnessID           string
+	ProviderID          string
+	ModelID             string
+	Variant             string
+	SpeedMode           string
+	ContextWindowTokens int64
+	ReadOnly            bool
+	ScopeKind           string
 }
 
 // PooledSession holds one warm provider.Session, its single live EventStream

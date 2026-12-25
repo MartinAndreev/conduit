@@ -6,7 +6,11 @@ role: coder
 recommended_tier: balanced
 skills:
   - plan
+  - tdd
+  - diagnose-bug
+  - deep-design
   - test-verification
+  - pr-prep
 groups:
   - dev-squad
 workspace_writable: true

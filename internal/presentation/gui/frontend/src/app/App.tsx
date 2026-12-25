@@ -249,7 +249,11 @@ export function App() {
         threadUnreadCounts={botActivity.threadUnreadCounts}
         threadWorkingKeys={botActivity.threadWorkingKeys}
         groups={core.groups}
-        skills={core.skills}
+        skills={
+          activeBotSelection && botHome.botSkills.length > 0
+            ? botHome.botSkills
+            : core.skills
+        }
         harnessesCatalog={core.harnessesCatalog}
         onRefreshHarnesses={() => void core.refetchHarnessesCatalog()}
         conversationModel={threadCtx.conversationModel}

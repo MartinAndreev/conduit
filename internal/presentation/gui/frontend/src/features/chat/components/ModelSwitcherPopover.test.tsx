@@ -71,6 +71,7 @@ describe('ModelSwitcherPopover', () => {
       model_id: 'gpt-5.3-codex',
       variant: 'high',
       speed_mode: undefined,
+      context_window_tokens: undefined,
     });
   });
 
@@ -125,6 +126,7 @@ describe('ModelSwitcherPopover', () => {
       model_id: 'claude-opus-4-6',
       variant: 'high',
       speed_mode: undefined,
+      context_window_tokens: undefined,
     });
   });
 
@@ -175,6 +177,7 @@ describe('ModelSwitcherPopover', () => {
       model_id: 'gpt-6.3-astra',
       variant: 'ultra',
       speed_mode: undefined,
+      context_window_tokens: undefined,
     });
 
     // Clicking Ultrafast speed radio dispatches speed_mode: 'ultrafast'.
@@ -185,6 +188,18 @@ describe('ModelSwitcherPopover', () => {
       model_id: 'gpt-6.3-astra',
       variant: 'ultra',
       speed_mode: 'ultrafast',
+      context_window_tokens: undefined,
+    });
+
+    // Clicking 400k context window preset dispatches context_window_tokens: 400_000.
+    fireEvent.click(screen.getByRole('radio', { name: '400k' }));
+    expect(onSelectModel).toHaveBeenLastCalledWith({
+      harness_id: 'codex',
+      provider_id: undefined,
+      model_id: 'gpt-6.3-astra',
+      variant: 'ultra',
+      speed_mode: 'ultrafast',
+      context_window_tokens: 400_000,
     });
   });
 });

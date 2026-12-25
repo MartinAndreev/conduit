@@ -49,12 +49,13 @@ type persistedModelOverrides struct {
 // SetConversationModelRequest sets a per-conversation harness/model/effort
 // override for a direct chat (Thread Private DM or Global Bot Home Chat).
 type SetConversationModelRequest struct {
-	ConversationID string                  `json:"conversation_id"`
-	HarnessID      configuration.HarnessID `json:"harness_id"`
-	ProviderID     string                  `json:"provider_id,omitempty"`
-	ModelID        string                  `json:"model_id"`
-	Variant        string                  `json:"variant,omitempty"`
-	SpeedMode      string                  `json:"speed_mode,omitempty"`
+	ConversationID      string                  `json:"conversation_id"`
+	HarnessID           configuration.HarnessID `json:"harness_id"`
+	ProviderID          string                  `json:"provider_id,omitempty"`
+	ModelID             string                  `json:"model_id"`
+	Variant             string                  `json:"variant,omitempty"`
+	SpeedMode           string                  `json:"speed_mode,omitempty"`
+	ContextWindowTokens int64                   `json:"context_window_tokens,omitempty"`
 }
 
 func (s *Service) overridesFilePath() string {
@@ -211,11 +212,12 @@ func (s *Service) SetConversationModel(ctx context.Context, req SetConversationM
 		return domain.ConversationModelView{}, fmt.Errorf("%w: inline model switching is only supported in direct chats (thread_dm or global_home)", domain.ErrInvalidRequest)
 	}
 	requested, err := domain.ValidateModelSelection(domain.ModelSelection{
-		HarnessID:  req.HarnessID,
-		ProviderID: req.ProviderID,
-		ModelID:    req.ModelID,
-		Variant:    req.Variant,
-		SpeedMode:  req.SpeedMode,
+		HarnessID:           req.HarnessID,
+		ProviderID:          req.ProviderID,
+		ModelID:             req.ModelID,
+		Variant:             req.Variant,
+		SpeedMode:           req.SpeedMode,
+		ContextWindowTokens: req.ContextWindowTokens,
 	}, configuration.Supported())
 	if err != nil {
 		return domain.ConversationModelView{}, err

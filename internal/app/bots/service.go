@@ -258,6 +258,13 @@ func (s Service) ListGroups(ctx context.Context, ref ProjectRef) ([]domain.BotGr
 
 // ListSkills merges Builtin < User < Repo SKILL.md skills.
 func (s Service) ListSkills(ctx context.Context, ref ProjectRef) ([]domain.Skill, error) {
+	return s.ListSkillsForBot(ctx, "", ref)
+}
+
+// ListSkillsForBot merges Builtin < User < Repo SKILL.md skills, and when
+// rawBotID is non-empty also overlays that bot's private skills from
+// ~/.conduit/bots/<bot-id>/skills/ (tagged with OwnerBotID).
+func (s Service) ListSkillsForBot(ctx context.Context, rawBotID string, ref ProjectRef) ([]domain.Skill, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -280,6 +287,16 @@ func (s Service) ListSkills(ctx context.Context, ref ProjectRef) ([]domain.Skill
 	for _, list := range [][]domain.Skill{builtin.Skills, userSkills, manifest.Skills} {
 		for _, sk := range list {
 			merged[sk.ID] = sk
+		}
+	}
+	if strings.TrimSpace(rawBotID) != "" && s.Local != nil {
+		if bid, ok := rules.NormalizeBotID(rawBotID); ok {
+			if botPrivate, berr := s.Local.LoadBotSkills(ctx, bid); berr == nil {
+				for _, sk := range botPrivate {
+					sk.OwnerBotID = bid
+					merged[sk.ID] = sk
+				}
+			}
 		}
 	}
 	out := make([]domain.Skill, 0, len(merged))

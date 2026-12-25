@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -74,14 +75,17 @@ func launchArguments(nativeSessionID, model string, schema json.RawMessage) []st
 // --allowedTools, and extends --settings denyRead/permissions.deny to hide the
 // shared MCP runtime root from sibling sessions.
 func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessage, mcpServers []provider.MCPServerConfig) []string {
-	return launchArgumentsForSession(nativeSessionID, model, "", "", schema, mcpServers, true, "")
+	return launchArgumentsForSession(nativeSessionID, model, "", "", 0, schema, mcpServers, true, "")
 }
 
-func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) []string {
+func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string, contextWindowTokens int64, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) []string {
 	args := launchProtocolArguments()
 	args = append(args, "--session-id", nativeSessionID, "--model", model)
 	if trimmedEffort := strings.TrimSpace(effort); trimmedEffort != "" && !strings.EqualFold(trimmedEffort, "default") {
 		args = append(args, "--effort", trimmedEffort)
+	}
+	if contextWindowTokens >= 100_000 {
+		args = append(args, "--autocompact", strconv.FormatInt(contextWindowTokens, 10))
 	}
 	if len(schema) != 0 {
 		args = append(args, "--json-schema", string(schema))

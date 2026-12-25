@@ -59,10 +59,11 @@ type ProviderDescriptor struct {
 }
 
 type ModelSelection struct {
-	ProviderID string
-	ModelID    string
-	Variant    string
-	SpeedMode  string
+	ProviderID          string
+	ModelID             string
+	Variant             string
+	SpeedMode           string
+	ContextWindowTokens int64
 }
 
 type WorkspaceBinding struct {

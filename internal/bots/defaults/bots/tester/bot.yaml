@@ -6,6 +6,8 @@ role: tester
 recommended_tier: balanced
 skills:
   - test-verification
+  - tdd
+  - diagnose-bug
 groups:
   - dev-squad
   - review-council

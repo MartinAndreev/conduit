@@ -28,10 +28,12 @@ type upsertBotBodyDTO struct {
 	Schedule          *domainbots.BotScheduleSettings     `json:"schedule"`
 	Notifications     *domainbots.BotNotificationSettings `json:"notifications"`
 	Soul              *string                             `json:"soul" validate:"omitempty,max=65536"`
-	HarnessID         *configuration.HarnessID            `json:"harness_id" validate:"omitempty,max=64"`
-	ProviderID        *string                             `json:"provider_id" validate:"omitempty,max=128"`
-	ModelID           *string                             `json:"model_id" validate:"omitempty,max=128"`
-	Variant           *string                             `json:"variant" validate:"omitempty,oneof=none minimal low medium high xhigh max"`
+	HarnessID           *configuration.HarnessID            `json:"harness_id" validate:"omitempty,max=64"`
+	ProviderID          *string                             `json:"provider_id" validate:"omitempty,max=128"`
+	ModelID             *string                             `json:"model_id" validate:"omitempty,max=128"`
+	Variant             *string                             `json:"variant" validate:"omitempty,oneof=none minimal low medium high xhigh max ultra persistent"`
+	SpeedMode           *string                             `json:"speed_mode" validate:"omitempty,oneof=standard fast ultrafast priority flex"`
+	ContextWindowTokens *int64                              `json:"context_window_tokens" validate:"omitempty,gte=0,lte=2000000"`
 }
 
 type setBotEnabledBodyDTO struct {
@@ -77,11 +79,13 @@ func (c botProfileCommandController) upsertBot(w http.ResponseWriter, r *http.Re
 		Schedule:          body.Schedule,
 		Notifications:     body.Notifications,
 		Soul:              body.Soul,
-		HarnessID:         body.HarnessID,
-		ProviderID:        body.ProviderID,
-		ModelID:           body.ModelID,
-		Variant:           body.Variant,
-		Project:           projectRefFromQuery(r),
+		HarnessID:           body.HarnessID,
+		ProviderID:          body.ProviderID,
+		ModelID:             body.ModelID,
+		Variant:             body.Variant,
+		SpeedMode:           body.SpeedMode,
+		ContextWindowTokens: body.ContextWindowTokens,
+		Project:             projectRefFromQuery(r),
 	}
 	if body.Skills != nil {
 		req.HasSkills = true

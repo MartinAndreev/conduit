@@ -218,7 +218,8 @@ func (s *Server) handleListSkills(w http.ResponseWriter, r *http.Request) {
 	if b == nil {
 		return
 	}
-	list, err := b.ListSkills(r.Context(), projectRefFromQuery(r))
+	botID := strings.TrimSpace(r.URL.Query().Get("bot_id"))
+	list, err := b.ListSkillsForBot(r.Context(), botID, projectRefFromQuery(r))
 	if err != nil {
 		writeBotsError(w, err)
 		return

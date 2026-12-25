@@ -24,6 +24,7 @@ import {
   Trash2,
   Users,
   Wrench,
+  Zap,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
@@ -54,6 +55,13 @@ export interface BotSettingsPanelProps {
   onOpenSoulMemory?: () => void;
   saving?: boolean;
 }
+
+const BOT_CONTEXT_WINDOW_PRESETS: Array<{ tokens: number; label: string }> = [
+  { tokens: 0, label: 'Auto' },
+  { tokens: 200_000, label: '200k' },
+  { tokens: 400_000, label: '400k' },
+  { tokens: 1_000_000, label: '1M' },
+];
 
 const HARNESS_DOT: Record<string, string> = {
   claude: 'bg-amber-400',
@@ -298,6 +306,120 @@ export function BotSettingsPanel({
                 onChange={(effort) => dispatch({ type: 'set_field', patch: { effort } })}
               />
             </div>
+
+            {/* Context Window Limit */}
+            {(() => {
+              const selectedModel = modelsForHarness.find((m) => m.id === state.model);
+              const maxWin = selectedModel?.context_window_tokens ?? 1_000_000;
+              const presets = BOT_CONTEXT_WINDOW_PRESETS.filter(
+                (p) => p.tokens === 0 || p.tokens <= maxWin,
+              );
+              const speedModes = selectedModel?.speed_modes ?? [];
+              return (
+                <>
+                  {presets.length > 1 && (
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
+                          <Brain className="h-4 w-4 text-muted-foreground" />
+                          <span>Context window</span>
+                        </div>
+                        <p className="pl-6.5 text-[10.5px] text-muted-foreground">
+                          Cap active context to save tokens (passes --autocompact to Claude)
+                        </p>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-label="Default context window"
+                        className="inline-flex shrink-0 items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[11px]"
+                      >
+                        {presets.map((preset) => {
+                          const checked = state.contextWindowTokens === preset.tokens;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              role="radio"
+                              aria-checked={checked}
+                              onClick={() =>
+                                dispatch({
+                                  type: 'set_field',
+                                  patch: { contextWindowTokens: preset.tokens },
+                                })
+                              }
+                              className={cn(
+                                'rounded px-2.5 py-1 font-medium transition-colors cursor-pointer',
+                                checked
+                                  ? preset.tokens > 0
+                                    ? 'bg-sky-500/20 text-sky-200'
+                                    : 'bg-accent text-foreground'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {speedModes.length > 0 && (
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
+                        <Zap className="h-4 w-4 text-amber-400" />
+                        <span>Speed mode</span>
+                      </div>
+                      <div
+                        role="radiogroup"
+                        aria-label="Default speed mode"
+                        className="inline-flex shrink-0 items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[11px]"
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={!state.speedMode}
+                          onClick={() =>
+                            dispatch({ type: 'set_field', patch: { speedMode: '' } })
+                          }
+                          className={cn(
+                            'rounded px-2.5 py-1 font-medium transition-colors cursor-pointer',
+                            !state.speedMode
+                              ? 'bg-accent text-foreground'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          Standard
+                        </button>
+                        {speedModes.map((mode) => {
+                          const checked = state.speedMode.toLowerCase() === mode.id.toLowerCase();
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={checked}
+                              onClick={() =>
+                                dispatch({ type: 'set_field', patch: { speedMode: mode.id } })
+                              }
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium transition-colors cursor-pointer',
+                                checked
+                                  ? 'bg-amber-500/20 text-amber-200'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              <Zap className="h-3 w-3 fill-current" />
+                              <span>{mode.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
@@ -620,20 +742,29 @@ export function BotSettingsPanel({
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {skills.map((sk) => {
-                  const active = state.selectedSkills.includes(sk.id);
+                  const isPrivate = sk.owner_bot_id === bot.id;
+                  const active = isPrivate || state.selectedSkills.includes(sk.id);
                   return (
                     <button
                       key={sk.id}
                       type="button"
-                      onClick={() => dispatch({ type: 'toggle_skill', skillId: sk.id })}
+                      title={sk.description || sk.name}
+                      disabled={isPrivate}
+                      onClick={() => !isPrivate && dispatch({ type: 'toggle_skill', skillId: sk.id })}
                       className={cn(
-                        'rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors',
+                        isPrivate ? 'cursor-default' : 'cursor-pointer',
                         active
                           ? 'border-primary/50 bg-primary/15 text-violet-200'
                           : 'border-border bg-background/60 text-muted-foreground hover:text-foreground',
                       )}
                     >
-                      {sk.name}
+                      <span>{sk.name}</span>
+                      {isPrivate && (
+                        <span className="rounded bg-primary/25 px-1 text-[9px] text-violet-100">
+                          private
+                        </span>
+                      )}
                     </button>
                   );
                 })}

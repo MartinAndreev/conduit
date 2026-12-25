@@ -466,7 +466,14 @@ export function ContextWindowPopover({
             <div className="space-y-3">
               {/* Direct chat header */}
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[13px] font-semibold text-foreground">Context</span>
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+                  <span>Context</span>
+                  {primaryBot?.model?.context_window_tokens ? (
+                    <Badge variant="outline" className="text-[9.5px] font-mono text-sky-300 border-sky-500/35">
+                      {formatContextTokens(primaryBot.model.context_window_tokens)} cap
+                    </Badge>
+                  ) : null}
+                </span>
                 <span className="font-mono text-xs tabular-nums text-muted-foreground">
                   {formatContextTokens(primaryBot?.used_tokens ?? 0)}/
                   {formatContextTokens(primaryBot?.context_limit_tokens ?? 200_000)} (

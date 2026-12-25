@@ -15,13 +15,15 @@ import (
 const MaxHandoffSummaryBytes = 8192
 
 // ModelSelection identifies a concrete harness, optional provider, model,
-// reasoning effort variant, and optional speed tier (e.g. fast / ultrafast).
+// reasoning effort variant, optional speed tier (e.g. fast / ultrafast), and
+// optional explicit context window cap in tokens (0 = provider auto).
 type ModelSelection struct {
-	HarnessID  configuration.HarnessID `json:"harness_id"`
-	ProviderID string                  `json:"provider_id,omitempty"`
-	ModelID    string                  `json:"model_id"`
-	Variant    string                  `json:"variant,omitempty"`
-	SpeedMode  string                  `json:"speed_mode,omitempty"`
+	HarnessID           configuration.HarnessID `json:"harness_id"`
+	ProviderID          string                  `json:"provider_id,omitempty"`
+	ModelID             string                  `json:"model_id"`
+	Variant             string                  `json:"variant,omitempty"`
+	SpeedMode           string                  `json:"speed_mode,omitempty"`
+	ContextWindowTokens int64                   `json:"context_window_tokens,omitempty"`
 }
 
 // Equal reports whether two normalized model selections are identical.
@@ -30,28 +32,31 @@ func (s ModelSelection) Equal(other ModelSelection) bool {
 		strings.TrimSpace(s.ProviderID) == strings.TrimSpace(other.ProviderID) &&
 		strings.TrimSpace(s.ModelID) == strings.TrimSpace(other.ModelID) &&
 		NormalizeEffortVariant(s.Variant) == NormalizeEffortVariant(other.Variant) &&
-		NormalizeSpeedMode(s.SpeedMode) == NormalizeSpeedMode(other.SpeedMode)
+		NormalizeSpeedMode(s.SpeedMode) == NormalizeSpeedMode(other.SpeedMode) &&
+		s.ContextWindowTokens == other.ContextWindowTokens
 }
 
 // ToHarnessTarget converts ModelSelection to bots.HarnessTarget.
 func (s ModelSelection) ToHarnessTarget() bots.HarnessTarget {
 	return bots.HarnessTarget{
-		HarnessID:  s.HarnessID,
-		ProviderID: strings.TrimSpace(s.ProviderID),
-		ModelID:    strings.TrimSpace(s.ModelID),
-		Variant:    NormalizeEffortVariant(s.Variant),
-		SpeedMode:  NormalizeSpeedMode(s.SpeedMode),
+		HarnessID:           s.HarnessID,
+		ProviderID:          strings.TrimSpace(s.ProviderID),
+		ModelID:             strings.TrimSpace(s.ModelID),
+		Variant:             NormalizeEffortVariant(s.Variant),
+		SpeedMode:           NormalizeSpeedMode(s.SpeedMode),
+		ContextWindowTokens: s.ContextWindowTokens,
 	}
 }
 
 // ModelSelectionFromTarget converts bots.HarnessTarget to ModelSelection.
 func ModelSelectionFromTarget(t bots.HarnessTarget) ModelSelection {
 	return ModelSelection{
-		HarnessID:  t.HarnessID,
-		ProviderID: strings.TrimSpace(t.ProviderID),
-		ModelID:    strings.TrimSpace(t.ModelID),
-		Variant:    NormalizeEffortVariant(t.Variant),
-		SpeedMode:  NormalizeSpeedMode(t.SpeedMode),
+		HarnessID:           t.HarnessID,
+		ProviderID:          strings.TrimSpace(t.ProviderID),
+		ModelID:             strings.TrimSpace(t.ModelID),
+		Variant:             NormalizeEffortVariant(t.Variant),
+		SpeedMode:           NormalizeSpeedMode(t.SpeedMode),
+		ContextWindowTokens: t.ContextWindowTokens,
 	}
 }
 
@@ -127,11 +132,12 @@ func NormalizeSpeedMode(raw string) string {
 // ValidateModelSelection validates and normalizes a requested model selection.
 func ValidateModelSelection(sel ModelSelection, supported []configuration.HarnessID) (ModelSelection, error) {
 	normalized := ModelSelection{
-		HarnessID:  configuration.HarnessID(strings.ToLower(strings.TrimSpace(string(sel.HarnessID)))),
-		ProviderID: strings.TrimSpace(sel.ProviderID),
-		ModelID:    strings.TrimSpace(sel.ModelID),
-		Variant:    NormalizeEffortVariant(sel.Variant),
-		SpeedMode:  NormalizeSpeedMode(sel.SpeedMode),
+		HarnessID:           configuration.HarnessID(strings.ToLower(strings.TrimSpace(string(sel.HarnessID)))),
+		ProviderID:          strings.TrimSpace(sel.ProviderID),
+		ModelID:             strings.TrimSpace(sel.ModelID),
+		Variant:             NormalizeEffortVariant(sel.Variant),
+		SpeedMode:           NormalizeSpeedMode(sel.SpeedMode),
+		ContextWindowTokens: sel.ContextWindowTokens,
 	}
 	if len(supported) == 0 {
 		supported = configuration.Supported()
@@ -157,7 +163,24 @@ func ValidateModelSelection(sel ModelSelection, supported []configuration.Harnes
 	if !allowedSpeedModes[normalized.SpeedMode] {
 		return ModelSelection{}, fmt.Errorf("%w: unsupported speed_mode %q", ErrInvalidRequest, normalized.SpeedMode)
 	}
+	if normalized.ContextWindowTokens < 0 || (normalized.ContextWindowTokens > 0 && (normalized.ContextWindowTokens < 100_000 || normalized.ContextWindowTokens > 2_000_000)) {
+		return ModelSelection{}, fmt.Errorf("%w: context_window_tokens must be 0 (auto) or between 100000 and 2000000", ErrInvalidRequest)
+	}
 	return normalized, nil
+}
+
+// FormatContextWindowLabel formats a token count such as 200000 -> "200k" or 1000000 -> "1M".
+func FormatContextWindowLabel(tokens int64) string {
+	if tokens <= 0 {
+		return "auto"
+	}
+	if tokens >= 1_000_000 {
+		if tokens%1_000_000 == 0 {
+			return fmt.Sprintf("%dM", tokens/1_000_000)
+		}
+		return fmt.Sprintf("%.1fM", float64(tokens)/1_000_000.0)
+	}
+	return fmt.Sprintf("%dk", tokens/1_000)
 }
 
 // FormatModelSelection returns a concise human-readable label such as
@@ -193,6 +216,9 @@ func FormatModelSelection(sel ModelSelection) string {
 	}
 	if speed != "" {
 		modifiers = append(modifiers, speed)
+	}
+	if sel.ContextWindowTokens > 0 {
+		modifiers = append(modifiers, FormatContextWindowLabel(sel.ContextWindowTokens))
 	}
 	if len(modifiers) > 0 {
 		return fmt.Sprintf("%s (%s)", base, strings.Join(modifiers, " · "))
