@@ -25,12 +25,95 @@ import type { BotGroupDTO, EffectiveBotProfile } from '@/shared/api/types';
 import type { KanbanBoardCardDTO, KanbanStatus } from '../api/types';
 import type { KanbanGroupingMode, ProjectSwimlane } from '../hooks/useTasksHub';
 
-export const KANBAN_COLUMNS: ReadonlyArray<{ id: KanbanStatus; title: string; dot: string }> = [
-  { id: 'backlog', title: 'Backlog', dot: 'bg-slate-400' },
-  { id: 'in_progress', title: 'In Progress', dot: 'bg-amber-400' },
-  { id: 'in_review', title: 'In Review', dot: 'bg-sky-400' },
-  { id: 'done', title: 'Done', dot: 'bg-violet-400' },
+export interface BoardColumnDef {
+  id: string;
+  title: string;
+  canonicalStatus: KanbanStatus;
+  dot: string;
+  native?: boolean;
+}
+
+export const KANBAN_COLUMNS: ReadonlyArray<BoardColumnDef> = [
+  { id: 'backlog', title: 'Backlog', canonicalStatus: 'backlog', dot: 'bg-slate-400' },
+  { id: 'in_progress', title: 'In Progress', canonicalStatus: 'in_progress', dot: 'bg-amber-400' },
+  { id: 'in_review', title: 'In Review', canonicalStatus: 'in_review', dot: 'bg-sky-400' },
+  { id: 'done', title: 'Done', canonicalStatus: 'done', dot: 'bg-violet-400' },
 ];
+
+const CANONICAL_ORDER: Record<KanbanStatus, number> = {
+  backlog: 0,
+  in_progress: 1,
+  in_review: 2,
+  done: 3,
+};
+
+const CANONICAL_DOT: Record<KanbanStatus, string> = {
+  backlog: 'bg-slate-400',
+  in_progress: 'bg-amber-400',
+  in_review: 'bg-sky-400',
+  done: 'bg-violet-400',
+};
+
+function nativeStatusSubRank(canonical: KanbanStatus, title: string): number {
+  const lower = title.toLowerCase();
+  if (canonical === 'backlog') {
+    if (lower.includes('triage')) return 0;
+    if (lower.includes('backlog')) return 1;
+    if (lower.includes('todo') || lower.includes('to do') || lower.includes('open') || lower.includes('selected')) return 2;
+    return 3;
+  }
+  if (canonical === 'in_progress') {
+    if (lower.includes('progress')) return 0;
+    return 1;
+  }
+  if (canonical === 'in_review') {
+    if (lower.includes('review')) return 0;
+    if (lower.includes('qa') || lower.includes('test')) return 1;
+    return 2;
+  }
+  if (lower.includes('done') || lower.includes('complete') || lower.includes('closed')) return 0;
+  if (lower.includes('cancel') || lower.includes('duplicate')) return 2;
+  return 1;
+}
+
+export function buildBoardColumns(cards: KanbanBoardCardDTO[], useNativeColumns: boolean): BoardColumnDef[] {
+  if (!useNativeColumns || cards.length === 0) {
+    return [...KANBAN_COLUMNS];
+  }
+  const byKey = new Map<string, BoardColumnDef>();
+  for (const card of cards) {
+    const label = (card.status_label || '').trim() || (KANBAN_COLUMNS.find((c) => c.canonicalStatus === card.status)?.title ?? 'Backlog');
+    const key = label.toLowerCase();
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        id: label,
+        title: label,
+        canonicalStatus: card.status,
+        dot: CANONICAL_DOT[card.status] ?? 'bg-slate-400',
+        native: true,
+      });
+    }
+  }
+  const cols = Array.from(byKey.values());
+  cols.sort((a, b) => {
+    const ca = CANONICAL_ORDER[a.canonicalStatus] ?? 0;
+    const cb = CANONICAL_ORDER[b.canonicalStatus] ?? 0;
+    if (ca !== cb) return ca - cb;
+    const sa = nativeStatusSubRank(a.canonicalStatus, a.title);
+    const sb = nativeStatusSubRank(b.canonicalStatus, b.title);
+    if (sa !== sb) return sa - sb;
+    return a.title.localeCompare(b.title);
+  });
+  return cols;
+}
+
+function cardMatchesColumn(card: KanbanBoardCardDTO, col: BoardColumnDef): boolean {
+  if (!col.native) {
+    return card.status === col.canonicalStatus;
+  }
+  const label = (card.status_label || '').trim() || (KANBAN_COLUMNS.find((c) => c.canonicalStatus === card.status)?.title ?? 'Backlog');
+  return label.toLowerCase() === col.title.toLowerCase();
+}
 
 function PriorityBars({ priority }: { priority: number }) {
   const clamped = Math.min(4, Math.max(1, priority || 3));
@@ -66,6 +149,7 @@ interface DragPayload {
   cardId: string;
   projectId: string;
   sourceStatus: KanbanStatus;
+  sourceLabel?: string;
 }
 
 export interface KanbanBoardCanvasProps {
@@ -75,11 +159,12 @@ export interface KanbanBoardCanvasProps {
   groups?: BotGroupDTO[];
   grouping: KanbanGroupingMode;
   isGlobalScope: boolean;
+  useNativeColumns?: boolean;
   collapsedLanes: Record<string, boolean>;
   canMutate: boolean;
   openingCardId?: string | null;
   onToggleLane: (projectId: string) => void;
-  onMoveCard: (card: KanbanBoardCardDTO, targetStatus: KanbanStatus) => void;
+  onMoveCard: (card: KanbanBoardCardDTO, targetStatus: KanbanStatus, targetNativeStatus?: string) => void;
   onEditCard?: (card: KanbanBoardCardDTO) => void;
   onViewStory?: (card: KanbanBoardCardDTO) => void;
   onOpenCardThread: (card: KanbanBoardCardDTO) => void;
@@ -93,6 +178,7 @@ export function KanbanBoardCanvas({
   groups = [],
   grouping,
   isGlobalScope,
+  useNativeColumns = false,
   collapsedLanes,
   canMutate,
   openingCardId,
@@ -105,6 +191,11 @@ export function KanbanBoardCanvas({
 }: KanbanBoardCanvasProps) {
   const [dragging, setDragging] = useState<DragPayload | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+
+  const boardColumns = useMemo(
+    () => buildBoardColumns(cards, useNativeColumns),
+    [cards, useNativeColumns],
+  );
 
   const botByHandle = useMemo(() => {
     const map = new Map<string, EffectiveBotProfile>();
@@ -130,6 +221,7 @@ export function KanbanBoardCanvas({
       cardId: card.id,
       projectId: card.project_id,
       sourceStatus: card.status,
+      sourceLabel: card.status_label,
     };
     setDragging(payload);
     e.dataTransfer.effectAllowed = 'move';
@@ -143,7 +235,7 @@ export function KanbanBoardCanvas({
 
   const handleDrop = (
     e: React.DragEvent,
-    targetStatus: KanbanStatus,
+    col: BoardColumnDef,
     laneProjectId?: string,
   ) => {
     e.preventDefault();
@@ -162,10 +254,14 @@ export function KanbanBoardCanvas({
       // Prevent accidental cross-project card drops in swimlane mode.
       return;
     }
-    if (payload.sourceStatus === targetStatus) return;
+    if (col.native) {
+      if ((payload.sourceLabel || '').toLowerCase() === col.title.toLowerCase()) return;
+    } else if (payload.sourceStatus === col.canonicalStatus) {
+      return;
+    }
     const found = cards.find((c) => c.id === payload.cardId && c.project_id === payload.projectId);
     if (found) {
-      onMoveCard(found, targetStatus);
+      onMoveCard(found, col.canonicalStatus, col.native ? col.title : undefined);
     }
   };
 
@@ -197,7 +293,7 @@ export function KanbanBoardCanvas({
                 {card.source}
               </Badge>
             )}
-            {showProjectPill && (
+            {showProjectPill && card.project_name && (
               <Badge
                 variant="secondary"
                 className="h-4 max-w-[110px] truncate px-1.5 text-[9.5px] font-medium"
@@ -206,6 +302,18 @@ export function KanbanBoardCanvas({
                 {card.project_name}
               </Badge>
             )}
+            {!useNativeColumns &&
+              card.status_label &&
+              card.status_label.toLowerCase() !==
+                (KANBAN_COLUMNS.find((c) => c.canonicalStatus === card.status)?.title.toLowerCase() ?? '') && (
+                <Badge
+                  variant="outline"
+                  className="h-4 max-w-[90px] truncate px-1 text-[9px] text-muted-foreground"
+                  title={`Provider status: ${card.status_label}`}
+                >
+                  {card.status_label}
+                </Badge>
+              )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <PriorityBars priority={card.priority} />
@@ -391,7 +499,7 @@ export function KanbanBoardCanvas({
   };
 
   const renderColumn = (
-    col: (typeof KANBAN_COLUMNS)[number],
+    col: BoardColumnDef,
     colCards: KanbanBoardCardDTO[],
     laneProjectId?: string,
     compact = false,
@@ -416,26 +524,27 @@ export function KanbanBoardCanvas({
             setDropTargetKey((prev) => (prev === dropKey ? null : prev));
           }
         }}
-        onDrop={(e) => handleDrop(e, col.id, laneProjectId)}
+        onDrop={(e) => handleDrop(e, col, laneProjectId)}
         className={cn(
           'flex flex-col rounded-xl border border-border/80 bg-panel/45 overflow-hidden transition-colors',
           compact ? 'min-h-[150px]' : 'h-full min-h-[340px]',
+          boardColumns.length > 4 && 'min-w-[270px] shrink-0 flex-1',
           isDropOver && 'border-primary/70 bg-primary/5 ring-1 ring-primary/40',
         )}
       >
         <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
-          <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-            <span className={cn('h-2 w-2 rounded-full', col.dot)} />
-            {col.title}
+          <span className="flex items-center gap-2 text-xs font-semibold text-foreground truncate">
+            <span className={cn('h-2 w-2 rounded-full shrink-0', col.dot)} />
+            <span className="truncate">{col.title}</span>
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <Badge variant="secondary" className="font-mono text-[10px]">
               {colCards.length}
             </Badge>
-            {canMutate && onQuickCreateCard && (
+            {canMutate && onQuickCreateCard && !col.native && (
               <button
                 type="button"
-                onClick={() => onQuickCreateCard(laneProjectId, col.id)}
+                onClick={() => onQuickCreateCard(laneProjectId, col.canonicalStatus)}
                 aria-label={`Add card to ${col.title}`}
                 className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
               >
@@ -508,11 +617,17 @@ export function KanbanBoardCanvas({
               </div>
 
               {!collapsed && (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 p-3">
-                  {KANBAN_COLUMNS.map((col) =>
+                <div
+                  className={cn(
+                    boardColumns.length > 4
+                      ? 'flex gap-3 p-3 overflow-x-auto'
+                      : 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 p-3',
+                  )}
+                >
+                  {boardColumns.map((col) =>
                     renderColumn(
                       col,
-                      lane.cards.filter((c) => c.status === col.id),
+                      lane.cards.filter((c) => cardMatchesColumn(c, col)),
                       lane.projectId,
                       true,
                     ),
@@ -529,13 +644,17 @@ export function KanbanBoardCanvas({
   // Unified Board View (all projects combined or single-project scope)
   return (
     <div
-      className="grid h-full grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 p-4"
+      className={cn(
+        boardColumns.length > 4
+          ? 'flex h-full gap-3 p-4 overflow-x-auto'
+          : 'grid h-full grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 p-4',
+      )}
       data-testid="kanban-unified"
     >
-      {KANBAN_COLUMNS.map((col) =>
+      {boardColumns.map((col) =>
         renderColumn(
           col,
-          cards.filter((c) => c.status === col.id),
+          cards.filter((c) => cardMatchesColumn(c, col)),
           undefined,
           false,
         ),

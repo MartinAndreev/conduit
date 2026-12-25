@@ -14,11 +14,21 @@ static void setConduitDockIcon(const void *bytes, int length) {
 	@autoreleasepool {
 		NSData *data = [NSData dataWithBytes:bytes length:(NSUInteger)length];
 		NSImage *img = [[NSImage alloc] initWithData:data];
-		if (img != nil) {
-			dispatch_async(dispatch_get_main_queue(), ^{
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (img != nil) {
 				[[NSApplication sharedApplication] setApplicationIconImage:img];
-			});
-		}
+			}
+			NSMenu *mainMenu = [[NSApplication sharedApplication] mainMenu];
+			if (mainMenu != nil && [mainMenu numberOfItems] > 0) {
+				NSMenuItem *appItem = [mainMenu itemAtIndex:0];
+				if (appItem != nil) {
+					[appItem setTitle:@"Conduit"];
+					if ([appItem submenu] != nil) {
+						[[appItem submenu] setTitle:@"Conduit"];
+					}
+				}
+			}
+		});
 	}
 }
 */

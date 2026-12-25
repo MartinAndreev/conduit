@@ -6,6 +6,7 @@ import type {
   NoteDTO,
   RegisterProjectPayload,
   TodoDTO,
+  UpdateProjectSettingsPayload,
   UpsertBotPayload,
 } from '@/shared/api/types';
 import { daemonKeys } from '@/shared/api/keys';
@@ -63,6 +64,15 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
       return outcome;
     },
     onSuccess: invalidateCore,
+  });
+
+  const updateProjectSettings = useMutation({
+    mutationFn: ({ projectId, payload }: { projectId: string; payload: UpdateProjectSettingsPayload }) =>
+      client!.commands.updateProjectSettings(projectId, payload),
+    onSuccess: () => {
+      invalidateCore();
+      void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+    },
   });
 
   const createThread = useMutation({
@@ -337,6 +347,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     upsertBot,
     deleteBot,
     registerProject,
+    updateProjectSettings,
     createThread,
     sendMessage,
     stopConversation,

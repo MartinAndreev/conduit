@@ -602,15 +602,18 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetVisuals(visualsSvc)
+			projectSettingsStore := projects.NewSettingsStore(filepath.Join(paths.DataDir, "project-settings.json"))
+			svc.SetProjectSettings(projectSettingsStore)
 			kanbanSvc := appkanban.NewService(appkanban.Config{
-				Store:       store.Kanban(),
-				Projects:    projectsSvc,
-				Threads:     threadsSvc,
-				Todos:       store.Todos(),
-				Handovers:   store.Handovers(),
-				PRs:         store.WorktreeCache(),
-				Plugins:     pluginsSvc,
-				PublishLive: publishLive,
+				Store:           store.Kanban(),
+				Projects:        projectsSvc,
+				ProjectSettings: projectSettingsStore,
+				Threads:         threadsSvc,
+				Todos:           store.Todos(),
+				Handovers:       store.Handovers(),
+				PRs:             store.WorktreeCache(),
+				Plugins:         pluginsSvc,
+				PublishLive:     publishLive,
 			})
 			svc.SetKanban(kanbanSvc)
 			schedulesSvc := appschedules.NewService(appschedules.Config{

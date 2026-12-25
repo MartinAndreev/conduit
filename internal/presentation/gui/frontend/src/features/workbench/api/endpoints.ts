@@ -2,10 +2,12 @@ import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CatalogEntryDTO,
   HealthStatus,
+  ProjectSettingsDTO,
   RegisterProjectPayload,
   RegistrationOutcomeDTO,
   StartupState,
   ThreadDTO,
+  UpdateProjectSettingsPayload,
   WorktreeViewDTO,
 } from '@/shared/api/types';
 
@@ -15,6 +17,11 @@ export function createWorkbenchEndpoints(transport: DaemonTransport) {
       health: () => transport.request<HealthStatus>('GET', '/api/v1/health'),
       startup: () => transport.request<StartupState>('GET', '/api/v1/startup'),
       listProjects: () => transport.request<{ entries: CatalogEntryDTO[]; warnings?: string }>('GET', '/api/v1/projects'),
+      getProjectSettings: (projectId: string) =>
+        transport.request<{ settings: ProjectSettingsDTO }>(
+          'GET',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/settings`,
+        ),
       listThreads: (projectId: string) =>
         transport.request<{ threads: ThreadDTO[] }>('GET', `/api/v1/projects/${encodeURIComponent(projectId)}/threads`),
       listProjectWorktrees: (projectId: string) =>
@@ -27,6 +34,12 @@ export function createWorkbenchEndpoints(transport: DaemonTransport) {
       issueWSTicket: () => transport.issueWSTicket(),
       registerProject: (payload: RegisterProjectPayload) =>
         transport.request<RegistrationOutcomeDTO>('POST', '/api/v1/projects', payload),
+      updateProjectSettings: (projectId: string, payload: UpdateProjectSettingsPayload) =>
+        transport.request<{ settings: ProjectSettingsDTO }>(
+          'PUT',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/settings`,
+          payload,
+        ),
       createThread: (projectId: string, payload: { title: string; kind: 'free' | 'task' }) =>
         transport.request<{ thread: ThreadDTO }>(
           'POST',

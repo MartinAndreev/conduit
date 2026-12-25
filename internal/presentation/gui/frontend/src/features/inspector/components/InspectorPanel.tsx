@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
   Brain,
@@ -12,6 +12,7 @@ import {
   FolderOpen,
   GitPullRequest,
   ListTodo,
+  Loader2,
   Maximize2,
   Pin,
   Plus,
@@ -130,6 +131,20 @@ export function InspectorPanel({
 
   const changeCount = changes?.changes.length ?? 0;
 
+  const loadDirectory = useCallback(
+    async (relPath: string): Promise<TreeEntryDTO[]> => {
+      if (!transport || !projectId) return [];
+      const params = new URLSearchParams({ path: relPath, depth: '2' });
+      if (worktreeId) params.set('worktree_id', worktreeId);
+      const res = await transport.request<FileTreeResponse>(
+        'GET',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`,
+      );
+      return res.entries ?? [];
+    },
+    [transport, projectId, worktreeId],
+  );
+
   return (
     <aside
       aria-label="Right Inspector"
@@ -224,11 +239,12 @@ export function InspectorPanel({
             ) : (
               fileTree.entries.map((entry) => (
                 <FileTreeNode
-                  key={entry.path}
+                  key={`${projectId ?? ''}:${worktreeId ?? ''}:${entry.path}`}
                   entry={entry}
                   depth={0}
                   selectedPath={selectedFilePath}
                   onSelectFile={onSelectFile}
+                  onLoadDirectory={transport && projectId ? loadDirectory : undefined}
                 />
               ))
             )}
@@ -642,27 +658,52 @@ function FileTreeNode({
   depth,
   selectedPath,
   onSelectFile,
+  onLoadDirectory,
 }: {
   entry: TreeEntryDTO;
   depth: number;
   selectedPath?: string;
   onSelectFile: (path: string) => void;
+  onLoadDirectory?: (relPath: string) => Promise<TreeEntryDTO[]>;
 }) {
-  const [open, setOpen] = useState(depth < 2);
+  const [open, setOpen] = useState(false);
+  const [loadedChildren, setLoadedChildren] = useState<TreeEntryDTO[] | null>(null);
+  const [loading, setLoading] = useState(false);
   const isDir = entry.kind === 'dir';
   const isSelected = !isDir && selectedPath === entry.path;
+
+  useEffect(() => {
+    setLoadedChildren(null);
+    setLoading(false);
+  }, [entry.path, entry.children]);
+
+  const effectiveChildren = entry.children && entry.children.length > 0 ? entry.children : loadedChildren ?? [];
+
+  const handleClick = async () => {
+    if (!isDir) {
+      onSelectFile(entry.path);
+      return;
+    }
+    const nextOpen = !open;
+    setOpen(nextOpen);
+    if (nextOpen && effectiveChildren.length === 0 && entry.has_children && onLoadDirectory && !loading && loadedChildren === null) {
+      setLoading(true);
+      try {
+        const fetched = await onLoadDirectory(entry.path);
+        setLoadedChildren(fetched);
+      } catch {
+        setLoadedChildren([]);
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
 
   return (
     <div>
       <button
         type="button"
-        onClick={() => {
-          if (isDir) {
-            setOpen((v) => !v);
-          } else {
-            onSelectFile(entry.path);
-          }
-        }}
+        onClick={() => void handleClick()}
         style={{ paddingLeft: `${depth * 12 + 6}px` }}
         className={cn(
           'w-full flex items-center gap-1.5 rounded py-1 pr-2 text-left text-[11.5px] transition-colors cursor-pointer',
@@ -673,7 +714,9 @@ function FileTreeNode({
       >
         {isDir ? (
           <>
-            {open ? (
+            {loading ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />
+            ) : open ? (
               <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
             ) : (
               <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -693,15 +736,16 @@ function FileTreeNode({
         <span className="truncate font-mono text-[11px]">{entry.name}</span>
       </button>
 
-      {isDir && open && entry.children && entry.children.length > 0 && (
+      {isDir && open && effectiveChildren.length > 0 && (
         <div>
-          {entry.children.map((child) => (
+          {effectiveChildren.map((child) => (
             <FileTreeNode
               key={child.path}
               entry={child}
               depth={depth + 1}
               selectedPath={selectedPath}
               onSelectFile={onSelectFile}
+              onLoadDirectory={onLoadDirectory}
             />
           ))}
         </div>

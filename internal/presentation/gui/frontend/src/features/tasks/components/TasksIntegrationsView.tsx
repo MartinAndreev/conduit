@@ -327,9 +327,33 @@ export function TasksIntegrationsView({
     }
   };
 
-  const handleMoveCard = (card: KanbanBoardCardDTO, targetStatus: KanbanStatus) => {
+  const handleMoveCard = (
+    card: KanbanBoardCardDTO,
+    targetStatus: KanbanStatus,
+    targetNativeStatus?: string,
+  ) => {
     if (!isLive) return;
     setActionError(null);
+    const isExternal = card.source !== 'local' || Boolean(card.external_provider);
+    if (isExternal && transport) {
+      const targetProvider = card.external_provider || card.source;
+      const storyId = card.external_id || card.key;
+      const nextStatus = targetNativeStatus || targetStatus;
+      void transport
+        .request('POST', '/api/v1/pm/story/transition', {
+          project_id: card.project_id || undefined,
+          provider: targetProvider,
+          story_id: storyId,
+          status: nextStatus,
+        })
+        .then(() => {
+          void boardQuery.refetch();
+        })
+        .catch((err) => {
+          setActionError(err instanceof Error ? err.message : String(err));
+        });
+      return;
+    }
     mutations.moveCard.mutate(
       {
         projectId: card.project_id,
@@ -352,22 +376,29 @@ export function TasksIntegrationsView({
       if (legacy) onOpenTaskWorkspace?.(legacy);
       return;
     }
+    const targetProjectId =
+      card.project_id ||
+      (scopeProjectId !== 'all' ? scopeProjectId : boardProjects[0]?.id || catalogProjects[0]?.project.id || '');
     if (card.linked_thread) {
-      onNavigateToThread?.(card.project_id, card.linked_thread.id);
+      onNavigateToThread?.(targetProjectId, card.linked_thread.id);
+      return;
+    }
+    if (!targetProjectId) {
+      setActionError('Add a local project or configure Project Settings -> PM Mapping before opening a thread.');
       return;
     }
     setActionError(null);
     setOpeningCardId(card.id);
     try {
       const res = await mutations.openThread.mutateAsync({
-        projectId: card.project_id,
+        projectId: targetProjectId,
         cardId: card.id,
         title: card.title,
         external_provider: card.external_provider || (card.source !== 'local' ? card.source : undefined),
         external_id: card.external_id || (card.source !== 'local' ? card.key : undefined),
       });
       if (res.thread?.id) {
-        onNavigateToThread?.(card.project_id, res.thread.id);
+        onNavigateToThread?.(targetProjectId, res.thread.id);
       }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -828,6 +859,7 @@ export function TasksIntegrationsView({
             groups={groups}
             grouping={scopeProjectId === 'all' ? grouping : 'unified'}
             isGlobalScope={scopeProjectId === 'all'}
+            useNativeColumns={provider === 'linear' || provider === 'jira' || provider === 'clickup'}
             collapsedLanes={collapsedLanes}
             canMutate={isLive}
             openingCardId={openingCardId}

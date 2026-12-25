@@ -82,6 +82,28 @@ export interface ProjectDTO {
   canonical_path: string;
 }
 
+export interface ProjectPMMappingDTO {
+  provider: string;
+  team?: string;
+  project_key?: string;
+}
+
+export interface ProjectSettingsDTO {
+  project_id: string;
+  display_name?: string;
+  default_base_branch?: string;
+  setup_command?: string;
+  pm_mappings?: ProjectPMMappingDTO[];
+  updated_at?: string;
+}
+
+export interface UpdateProjectSettingsPayload {
+  display_name?: string;
+  default_base_branch?: string;
+  setup_command?: string;
+  pm_mappings?: ProjectPMMappingDTO[];
+}
+
 export interface CatalogEntryDTO {
   project: ProjectDTO;
   directory: {

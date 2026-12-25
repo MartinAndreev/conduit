@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Plus,
   Search,
+  Settings,
   Users,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
@@ -49,6 +50,7 @@ export interface SidebarProps {
   onSelectThread: (projectId: string, threadId: string, worktreeId?: string) => void;
   onSelectBot: (botId: string) => void;
   onCreateProject?: () => void;
+  onOpenProjectSettings?: (projectId: string) => void;
   onCreateThread?: (projectId: string) => void;
   onCreateGroupChat?: () => void;
   onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
@@ -82,6 +84,7 @@ export function Sidebar({
   onSelectThread,
   onSelectBot,
   onCreateProject,
+  onOpenProjectSettings,
   onCreateThread,
   onCreateGroupChat,
   onToggleBotInProject,
@@ -395,6 +398,17 @@ export function Sidebar({
                         local
                       </Badge>
                     </button>
+                    {onOpenProjectSettings && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenProjectSettings(pid)}
+                        title={`Project settings for ${entry.project.name}`}
+                        className="ml-1 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer transition-opacity"
+                        aria-label={`Project settings ${entry.project.name}`}
+                      >
+                        <Settings className="h-3 w-3" />
+                      </button>
+                    )}
                     {onCreateThread && (
                       <button
                         type="button"

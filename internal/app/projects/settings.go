@@ -1,0 +1,151 @@
+package projects
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/MartinAndreev/conduit/internal/lockscope"
+	domain "github.com/MartinAndreev/conduit/internal/projects"
+)
+
+// SettingsStore persists per-project settings (display name, Git defaults, and
+// external PM provider mappings) atomically in a local JSON file under DataDir.
+type SettingsStore struct {
+	path string
+	now  func() time.Time
+
+	mu      sync.Mutex
+	loaded  bool
+	entries map[string]domain.ProjectSettings
+}
+
+// NewSettingsStore creates a SettingsStore backed by path.
+func NewSettingsStore(path string) *SettingsStore {
+	return &SettingsStore{
+		path:    strings.TrimSpace(path),
+		now:     time.Now,
+		entries: make(map[string]domain.ProjectSettings),
+	}
+}
+
+type settingsFileEnvelope struct {
+	Version  int                               `json:"version"`
+	Projects map[string]domain.ProjectSettings `json:"projects"`
+}
+
+func (s *SettingsStore) ensureLoadedLocked() error {
+	if s.loaded {
+		return nil
+	}
+	s.loaded = true
+	if s.entries == nil {
+		s.entries = make(map[string]domain.ProjectSettings)
+	}
+	if s.path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(s.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read project settings: %w", err)
+	}
+	var env settingsFileEnvelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return fmt.Errorf("decode project settings: %w", err)
+	}
+	for pid, cfg := range env.Projects {
+		if strings.TrimSpace(cfg.ProjectID) == "" {
+			cfg.ProjectID = pid
+		}
+		s.entries[pid] = domain.NormalizeProjectSettings(cfg)
+	}
+	return nil
+}
+
+// Get returns the persisted settings for projectID (or a default zero settings
+// struct with ProjectID populated if none have been saved yet).
+func (s *SettingsStore) Get(projectID string) domain.ProjectSettings {
+	pid := strings.TrimSpace(projectID)
+	if s == nil || pid == "" {
+		return domain.ProjectSettings{ProjectID: pid}
+	}
+	var out domain.ProjectSettings
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		_ = s.ensureLoadedLocked()
+		if cfg, ok := s.entries[pid]; ok {
+			out = cfg
+		} else {
+			out = domain.ProjectSettings{ProjectID: pid}
+		}
+		return nil
+	})
+	return out
+}
+
+// GetAll returns a snapshot copy of all saved project settings keyed by project ID.
+func (s *SettingsStore) GetAll() map[string]domain.ProjectSettings {
+	if s == nil {
+		return map[string]domain.ProjectSettings{}
+	}
+	var snapshot map[string]domain.ProjectSettings
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		_ = s.ensureLoadedLocked()
+		snapshot = make(map[string]domain.ProjectSettings, len(s.entries))
+		maps.Copy(snapshot, s.entries)
+		return nil
+	})
+	return snapshot
+}
+
+// Upsert normalizes and atomically persists settings for a single project.
+func (s *SettingsStore) Upsert(cfg domain.ProjectSettings) (domain.ProjectSettings, error) {
+	if s == nil {
+		return domain.ProjectSettings{}, errors.New("project settings store is nil")
+	}
+	norm := domain.NormalizeProjectSettings(cfg)
+	if norm.ProjectID == "" {
+		return domain.ProjectSettings{}, errors.New("project_id is required")
+	}
+	now := s.now().UTC()
+	norm.UpdatedAt = &now
+
+	var saved domain.ProjectSettings
+	err := lockscope.WithMutexLock(&s.mu, func() error {
+		if err := s.ensureLoadedLocked(); err != nil {
+			return err
+		}
+		s.entries[norm.ProjectID] = norm
+		saved = norm
+		if s.path == "" {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+			return fmt.Errorf("create project settings directory: %w", err)
+		}
+		encoded, err := json.MarshalIndent(settingsFileEnvelope{
+			Version:  1,
+			Projects: s.entries,
+		}, "", "  ")
+		if err != nil {
+			return fmt.Errorf("encode project settings: %w", err)
+		}
+		tmpPath := s.path + ".tmp"
+		if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
+			return fmt.Errorf("write temp project settings: %w", err)
+		}
+		if err := os.Rename(tmpPath, s.path); err != nil {
+			return fmt.Errorf("commit project settings: %w", err)
+		}
+		return nil
+	})
+	return saved, err
+}
