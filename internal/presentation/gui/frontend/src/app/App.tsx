@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
+import { pushToast } from '@/shared/ui/toast';
+import { daemonKeys } from '@/shared/api/keys';
 import {
   createWorkbenchClient,
   useBotHomeContextQuery,
@@ -25,6 +28,7 @@ import {
 import type { DaemonEnvelope } from '@/shared/api/types';
 
 export function App() {
+  const queryClient = useQueryClient();
   const [nav, dispatch] = useWorkbenchNavigation();
   const { bootstrap, transport, bootError, refetchBootstrap } = useDaemonBootstrap();
   const client = useMemo(() => (transport ? createWorkbenchClient(transport) : null), [transport]);
@@ -467,6 +471,25 @@ export function App() {
           if (membershipUpdates.length > 0) {
             await Promise.all(membershipUpdates);
           }
+        }}
+        onUnregisterProject={async (projectId) => {
+          if (!client) return;
+          await client.commands.unregisterProject(projectId);
+          await queryClient.invalidateQueries({ queryKey: daemonKeys.all });
+          pushToast({ title: 'Project removed from Conduit', variant: 'success' });
+        }}
+        onArchiveThread={async (projectId, threadId) => {
+          if (!client) return;
+          await client.commands.archiveThread(projectId, threadId);
+          await queryClient.invalidateQueries({ queryKey: daemonKeys.all });
+          if (
+            nav.activeSelection.kind === 'thread' &&
+            nav.activeSelection.projectId === projectId &&
+            nav.activeSelection.threadId === threadId
+          ) {
+            dispatch({ type: 'open_bots_directory' });
+          }
+          pushToast({ title: 'Thread archived', variant: 'success' });
         }}
         onCreateThread={(projectId) => {
           if (!client) return;

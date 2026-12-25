@@ -102,6 +102,24 @@ func (s Service) RegisterLocalProjectWithName(ctx context.Context, input, base, 
 	return outcome, nil
 }
 
+// UnregisterProject removes a project registration from the local Conduit
+// catalog without touching any files on disk.
+func (s Service) UnregisterProject(ctx context.Context, projectID domain.ID) (bool, error) {
+	idClean := domain.ID(strings.TrimSpace(string(projectID)))
+	if idClean == "" {
+		return false, ErrUnknownProject
+	}
+	deleter, ok := s.Repository.(ProjectDeleter)
+	if !ok {
+		return false, errors.New("project catalog does not support unregistering projects")
+	}
+	deleted, err := deleter.Delete(ctx, idClean)
+	if err != nil {
+		return false, fmt.Errorf("unregister project %s: %w", idClean, err)
+	}
+	return deleted, nil
+}
+
 func (s Service) RestoreLastProject(ctx context.Context, application domain.ApplicationID) (RestoreOutcome, error) {
 	if !domain.ValidApplication(application) {
 		return RestoreOutcome{}, ErrInvalidApplication

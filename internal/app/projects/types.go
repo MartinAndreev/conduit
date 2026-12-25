@@ -22,6 +22,12 @@ type Repository interface {
 	Insert(context.Context, domain.Project) (InsertResult, error)
 	SetLastOpened(context.Context, domain.ApplicationID, domain.ID) (WriteResult, error)
 }
+
+// ProjectDeleter is an optional extension implemented by catalog stores that
+// support unregistering a project from the local catalog without deleting files.
+type ProjectDeleter interface {
+	Delete(context.Context, domain.ID) (bool, error)
+}
 type Snapshot struct {
 	Projects   []domain.Project
 	LastOpened map[domain.ApplicationID]domain.ID

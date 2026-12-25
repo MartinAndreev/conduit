@@ -50,6 +50,7 @@ type Config struct {
 	Projects          bots.ProjectPathResolver
 	Git               domain.GitWorktreePort
 	Notifier          ThreadNotifier
+	CancelThreadTurns func(ctx context.Context, projectID, threadID string)
 	DataDir           string
 	ProjectPolicies   map[string]domain.ProjectWorktreePolicy
 	Now               func() time.Time
@@ -66,8 +67,9 @@ type Service struct {
 	crossLinks    projectstate.CrossLinkStore
 	projects      bots.ProjectPathResolver
 	git           domain.GitWorktreePort
-	notifier      ThreadNotifier
-	dataDir       string
+	notifier          ThreadNotifier
+	cancelThreadTurns func(ctx context.Context, projectID, threadID string)
+	dataDir           string
 	nowFn         func() time.Time
 	newIDFn       func(prefix string) (string, error)
 	publishLive   func(kind string, payload any)
@@ -98,6 +100,7 @@ func NewService(cfg Config) *Service {
 		projects:                cfg.Projects,
 		git:                     gitPort,
 		notifier:                cfg.Notifier,
+		cancelThreadTurns:       cfg.CancelThreadTurns,
 		dataDir:                 cfg.DataDir,
 		nowFn:                   cfg.Now,
 		newIDFn:                 cfg.NewID,
@@ -112,6 +115,13 @@ func NewService(cfg Config) *Service {
 func (s *Service) SetNotifier(n ThreadNotifier) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.notifier = n
+		return nil
+	})
+}
+
+func (s *Service) SetTurnCanceller(fn func(ctx context.Context, projectID, threadID string)) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.cancelThreadTurns = fn
 		return nil
 	})
 }
@@ -438,6 +448,14 @@ func (s *Service) ArchiveThread(ctx context.Context, projectID, threadID string)
 	}
 	if th.Status == domain.ThreadStatusArchived {
 		return th, nil
+	}
+	var cancelFn func(context.Context, string, string)
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		cancelFn = s.cancelThreadTurns
+		return nil
+	})
+	if cancelFn != nil {
+		cancelFn(ctx, th.ProjectID, th.ID)
 	}
 	now := s.now()
 	th.Status = domain.ThreadStatusArchived

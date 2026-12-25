@@ -30,7 +30,10 @@ type GitDiffAdapter struct {
 	MaxDiffBytes int64
 }
 
-var _ workspace.GitDiffPort = GitDiffAdapter{}
+var (
+	_ workspace.GitDiffPort  = GitDiffAdapter{}
+	_ workspace.GitWritePort = GitDiffAdapter{}
+)
 
 func (g GitDiffAdapter) gitBin() string {
 	if strings.TrimSpace(g.GitBinary) != "" {
@@ -426,6 +429,172 @@ func (g GitDiffAdapter) runGit(ctx context.Context, dir string, args ...string) 
 		return "", "", fmt.Errorf("git binary not found: %w", err)
 	}
 	return stdout.String(), stderr.String(), err
+}
+
+func (g GitDiffAdapter) ensureGitRepo(ctx context.Context, rootDir string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	canonRoot, err := worktreeinfra.CanonicalizeExistingPath(ctx, rootDir)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", workspace.ErrNotFound, err)
+	}
+	insideOut, _, err := g.runGit(ctx, canonRoot, "rev-parse", "--is-inside-work-tree")
+	if err != nil || strings.TrimSpace(insideOut) != "true" {
+		return "", workspace.ErrNotGitRepo
+	}
+	return canonRoot, nil
+}
+
+func (g GitDiffAdapter) validateContainedPaths(canonRoot string, paths []string) ([]string, error) {
+	clean := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		dec := rules.DecidePathContainment(rules.PathContainmentFacts{
+			CanonicalRoot:     canonRoot,
+			RequestedRelative: raw,
+		})
+		if dec.Kind != rules.PathAllowed || dec.Normalized == "" {
+			return nil, fmt.Errorf("%w: %s", workspace.ErrPathDenied, dec.Reason)
+		}
+		clean = append(clean, dec.Normalized)
+	}
+	return clean, nil
+}
+
+// Stage adds selected paths (or all changes when all=true) to the Git index.
+func (g GitDiffAdapter) Stage(ctx context.Context, rootDir string, paths []string, all bool) error {
+	canonRoot, err := g.ensureGitRepo(ctx, rootDir)
+	if err != nil {
+		return err
+	}
+	var args []string
+	if all {
+		args = []string{"add", "-A"}
+	} else {
+		clean, verr := g.validateContainedPaths(canonRoot, paths)
+		if verr != nil {
+			return verr
+		}
+		if len(clean) == 0 {
+			return fmt.Errorf("%w: paths or all=true required", workspace.ErrInvalidRequest)
+		}
+		args = append([]string{"add", "--"}, clean...)
+	}
+	_, stderr, err := g.runGit(ctx, canonRoot, args...)
+	if err != nil {
+		return fmt.Errorf("git add: %s", strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
+	}
+	return nil
+}
+
+// Unstage removes selected paths (or all staged changes when all=true) from the Git index.
+func (g GitDiffAdapter) Unstage(ctx context.Context, rootDir string, paths []string, all bool) error {
+	canonRoot, err := g.ensureGitRepo(ctx, rootDir)
+	if err != nil {
+		return err
+	}
+	hasHead := true
+	if _, _, herr := g.runGit(ctx, canonRoot, "rev-parse", "--verify", "HEAD"); herr != nil {
+		hasHead = false
+	}
+	var args []string
+	if all {
+		if hasHead {
+			args = []string{"reset", "HEAD"}
+		} else {
+			args = []string{"rm", "-r", "--cached", "--quiet", "."}
+		}
+	} else {
+		clean, verr := g.validateContainedPaths(canonRoot, paths)
+		if verr != nil {
+			return verr
+		}
+		if len(clean) == 0 {
+			return fmt.Errorf("%w: paths or all=true required", workspace.ErrInvalidRequest)
+		}
+		if hasHead {
+			args = append([]string{"reset", "HEAD", "--"}, clean...)
+		} else {
+			args = append([]string{"rm", "--cached", "--quiet", "--"}, clean...)
+		}
+	}
+	_, stderr, err := g.runGit(ctx, canonRoot, args...)
+	if err != nil {
+		return fmt.Errorf("git unstage: %s", strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
+	}
+	return nil
+}
+
+// Commit creates a Git commit with the given message from currently staged changes.
+func (g GitDiffAdapter) Commit(ctx context.Context, rootDir, message string) (workspace.GitCommitResult, error) {
+	canonRoot, err := g.ensureGitRepo(ctx, rootDir)
+	if err != nil {
+		return workspace.GitCommitResult{}, err
+	}
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return workspace.GitCommitResult{}, fmt.Errorf("%w: commit message is required", workspace.ErrInvalidRequest)
+	}
+	stdout, stderr, err := g.runGit(ctx, canonRoot, "commit", "-m", msg)
+	if err != nil {
+		return workspace.GitCommitResult{}, fmt.Errorf("git commit: %s", strings.TrimSpace(firstNonEmptyStr(stderr, stdout, err.Error())))
+	}
+	shaOut, _, _ := g.runGit(ctx, canonRoot, "rev-parse", "HEAD")
+	branchOut, _, _ := g.runGit(ctx, canonRoot, "symbolic-ref", "--short", "HEAD")
+	summary := strings.TrimSpace(stdout)
+	if idx := strings.IndexByte(summary, '\n'); idx >= 0 {
+		summary = strings.TrimSpace(summary[:idx])
+	}
+	return workspace.GitCommitResult{
+		CommitSHA: strings.TrimSpace(shaOut),
+		Branch:    strings.TrimSpace(branchOut),
+		Summary:   summary,
+	}, nil
+}
+
+// Push pushes the current branch to the configured remote (defaulting to origin).
+func (g GitDiffAdapter) Push(ctx context.Context, rootDir, remote string, setUpstream bool) (workspace.GitPushResult, error) {
+	canonRoot, err := g.ensureGitRepo(ctx, rootDir)
+	if err != nil {
+		return workspace.GitPushResult{}, err
+	}
+	branchOut, _, berr := g.runGit(ctx, canonRoot, "symbolic-ref", "--short", "HEAD")
+	if berr != nil || strings.TrimSpace(branchOut) == "" {
+		return workspace.GitPushResult{}, fmt.Errorf("%w: detached HEAD cannot be pushed without a branch", workspace.ErrInvalidRequest)
+	}
+	branch := strings.TrimSpace(branchOut)
+	rem := strings.TrimSpace(remote)
+	if rem == "" {
+		rem = "origin"
+	}
+	if strings.HasPrefix(rem, "-") || strings.ContainsAny(rem, " \t\r\n") {
+		return workspace.GitPushResult{}, fmt.Errorf("%w: invalid git remote name", workspace.ErrInvalidRequest)
+	}
+	args := []string{"push"}
+	if setUpstream {
+		args = append(args, "-u")
+	}
+	args = append(args, rem, branch)
+	pushCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	stdout, stderr, err := g.runGit(pushCtx, canonRoot, args...)
+	if err != nil {
+		return workspace.GitPushResult{}, fmt.Errorf("git push: %s", strings.TrimSpace(firstNonEmptyStr(stderr, stdout, err.Error())))
+	}
+	return workspace.GitPushResult{
+		Remote: rem,
+		Branch: branch,
+		Output: strings.TrimSpace(firstNonEmptyStr(stderr, stdout)),
+	}, nil
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func cleanGitEnv() []string {

@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import {
+  Archive,
   Bot,
   Check,
   ChevronDown,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { useSidebarState } from '@/features/workbench';
 import { cn } from '@/shared/lib/utils';
@@ -52,6 +55,7 @@ export interface SidebarProps {
   onCreateProject?: () => void;
   onOpenProjectSettings?: (projectId: string) => void;
   onCreateThread?: (projectId: string) => void;
+  onArchiveThread?: (projectId: string, threadId: string) => void | Promise<unknown>;
   onCreateGroupChat?: () => void;
   onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
   onManageBots?: () => void;
@@ -86,11 +90,18 @@ export function Sidebar({
   onCreateProject,
   onOpenProjectSettings,
   onCreateThread,
+  onArchiveThread,
   onCreateGroupChat,
   onToggleBotInProject,
   onManageBots,
   locale,
 }: SidebarProps) {
+  const [pendingArchive, setPendingArchive] = useState<{
+    projectId: string;
+    threadId: string;
+    title: string;
+  } | null>(null);
+  const [archiving, setArchiving] = useState(false);
   const { state, dispatch, query: q, filteredBots, filteredGroupChats, filteredProjects } = useSidebarState(
     bots,
     projects,
@@ -449,7 +460,7 @@ export function Sidebar({
                                 type="button"
                                 onClick={() => onSelectThread(pid, th.id, integrationWt?.worktree.ID)}
                                 className={cn(
-                                  'w-full flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
+                                  'group w-full flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
                                   isThreadActive
                                     ? 'bg-accent text-foreground ring-1 ring-primary/35'
                                     : threadUnread > 0
@@ -471,6 +482,28 @@ export function Sidebar({
                                   >
                                     {th.title}
                                   </span>
+                                  {onArchiveThread && (
+                                    <span
+                                      role="button"
+                                      tabIndex={0}
+                                      aria-label={`Archive ${th.title}`}
+                                      title="Archive thread"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPendingArchive({ projectId: pid, threadId: th.id, title: th.title });
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          setPendingArchive({ projectId: pid, threadId: th.id, title: th.title });
+                                        }
+                                      }}
+                                      className="hidden group-hover:inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-amber-300"
+                                    >
+                                      <Archive className="h-3 w-3" />
+                                    </span>
+                                  )}
                                   {threadWorking && (
                                     <span
                                       className="h-2 w-2 shrink-0 rounded-full bg-violet-400 animate-pulse"
@@ -663,6 +696,50 @@ export function Sidebar({
           </div>
         </section>
       </div>
+
+      {pendingArchive && onArchiveThread && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Archive thread"
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!archiving) setPendingArchive(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-sm font-semibold text-foreground">Archive thread?</div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              <span className="font-medium text-foreground">{pendingArchive.title}</span> will be hidden from the
+              sidebar and any active bot turns in this thread will be stopped.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button size="sm" variant="ghost" disabled={archiving} onClick={() => setPendingArchive(null)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={archiving}
+                onClick={async () => {
+                  setArchiving(true);
+                  try {
+                    await onArchiveThread(pendingArchive.projectId, pendingArchive.threadId);
+                    setPendingArchive(null);
+                  } finally {
+                    setArchiving(false);
+                  }
+                }}
+              >
+                {archiving ? 'Archiving…' : 'Archive'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

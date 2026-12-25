@@ -83,6 +83,7 @@ func (c automationsCommandController) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/automations/rules/{ruleId}/trust", c.server.requireBearer(http.HandlerFunc(c.trustRule)))
 	mux.Handle("DELETE /api/v1/automations/rules/{ruleId}", c.server.requireBearer(http.HandlerFunc(c.deleteRule)))
 	mux.Handle("POST /api/v1/automations/events", c.server.requireBearer(http.HandlerFunc(c.dispatchEvent)))
+	mux.Handle("POST /api/v1/automations/dry-run", c.server.requireBearer(http.HandlerFunc(c.dryRunEvent)))
 	mux.Handle("POST /api/v1/automations/scan", c.server.requireBearer(http.HandlerFunc(c.scanRepo)))
 	mux.Handle("POST /api/v1/automations/pause-all", c.server.requireBearer(http.HandlerFunc(c.pauseAll)))
 }
@@ -258,20 +259,11 @@ type dispatchAutomationEventCommand struct {
 	Success       bool   `json:"success"`
 	EntityKey     string `json:"entity_key" validate:"omitempty,max=512"`
 	ChainDepth    int    `json:"chain_depth" validate:"omitempty,min=0"`
+	DryRun        bool   `json:"dry_run"`
 }
 
-func (c automationsCommandController) dispatchEvent(w http.ResponseWriter, r *http.Request) {
-	svc := c.server.service.Automations()
-	if svc == nil {
-		writeError(w, http.StatusServiceUnavailable, "automations_unavailable", appdaemon.ErrAutomationsUnavailable.Error())
-		return
-	}
-	var cmd dispatchAutomationEventCommand
-	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-	execs, err := svc.DispatchEvent(r.Context(), automations.Event{
+func (cmd dispatchAutomationEventCommand) toDomainEvent() automations.Event {
+	return automations.Event{
 		TriggerKind:   automations.TriggerKind(cmd.TriggerKind),
 		ProjectID:     cmd.ProjectID,
 		ThreadID:      cmd.ThreadID,
@@ -289,7 +281,30 @@ func (c automationsCommandController) dispatchEvent(w http.ResponseWriter, r *ht
 		Success:       cmd.Success,
 		EntityKey:     cmd.EntityKey,
 		ChainDepth:    cmd.ChainDepth,
-	})
+	}
+}
+
+func (c automationsCommandController) dispatchEvent(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Automations()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "automations_unavailable", appdaemon.ErrAutomationsUnavailable.Error())
+		return
+	}
+	var cmd dispatchAutomationEventCommand
+	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if cmd.DryRun {
+		results, err := svc.DryRunEvent(r.Context(), cmd.toDomainEvent())
+		if err != nil {
+			writeAutomationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "results": results})
+		return
+	}
+	execs, err := svc.DispatchEvent(r.Context(), cmd.toDomainEvent())
 	if err != nil {
 		writeAutomationError(w, err)
 		return
@@ -298,6 +313,25 @@ func (c automationsCommandController) dispatchEvent(w http.ResponseWriter, r *ht
 		execs = []automations.Execution{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"executions": execs})
+}
+
+func (c automationsCommandController) dryRunEvent(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Automations()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "automations_unavailable", appdaemon.ErrAutomationsUnavailable.Error())
+		return
+	}
+	var cmd dispatchAutomationEventCommand
+	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	results, err := svc.DryRunEvent(r.Context(), cmd.toDomainEvent())
+	if err != nil {
+		writeAutomationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "results": results})
 }
 
 type scanRepoAutomationsCommand struct {

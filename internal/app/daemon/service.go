@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -825,10 +826,40 @@ func (s *Service) Health() HealthStatus {
 		InstanceID: info.InstanceID,
 		PID:        info.PID,
 		State:      st,
+		Version:    daemonBuildVersion(),
 		HeadCursor: head,
 		StartedAt:  info.StartedAt,
 		UptimeMS:   uptime,
 	}
+}
+
+func daemonBuildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info == nil {
+		return "0.1.0-dev"
+	}
+	var rev, dirty string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			if len(s.Value) >= 7 {
+				rev = s.Value[:7]
+			} else {
+				rev = s.Value
+			}
+		case "vcs.modified":
+			if s.Value == "true" {
+				dirty = "-dirty"
+			}
+		}
+	}
+	if rev != "" {
+		return "0.1.0+" + rev + dirty
+	}
+	if info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "0.1.0-dev"
 }
 
 // RegisterCloser records an owned resource (such as a storage handle) to close
@@ -928,6 +959,32 @@ func (s *Service) ReadCatalog(ctx context.Context) (projects.Catalog, error) {
 
 type namedProjectRegistrar interface {
 	RegisterLocalProjectWithName(context.Context, string, string, string) (projects.RegistrationOutcome, error)
+}
+
+type projectUnregistrar interface {
+	UnregisterProject(context.Context, projectdomain.ID) (bool, error)
+}
+
+// UnregisterProject removes a project from the local catalog and emits projects.updated.
+func (s *Service) UnregisterProject(ctx context.Context, projectID projectdomain.ID) (bool, error) {
+	if s.State() != domain.StateRunning {
+		return false, domain.ErrDraining
+	}
+	if s.projects == nil {
+		return false, ErrProjectsUnavailable
+	}
+	unreg, ok := s.projects.(projectUnregistrar)
+	if !ok {
+		return false, errors.New("project catalog does not support unregistering projects")
+	}
+	deleted, err := unreg.UnregisterProject(ctx, projectID)
+	if err == nil && deleted {
+		_, _ = s.bus.Publish(domain.KindProjectsUpdated, map[string]any{
+			"action":     "unregistered",
+			"project_id": projectID,
+		})
+	}
+	return deleted, err
 }
 
 // RegisterLocalProject registers a project and emits projects.updated on persistence.

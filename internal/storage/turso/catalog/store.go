@@ -171,6 +171,47 @@ func (s Store) SetLastOpened(ctx context.Context, application domain.Application
 	return result, ctx.Err()
 }
 
+// Delete removes a project registration and any last_opened pointers referencing
+// it from the local catalog without modifying files on disk.
+func (s Store) Delete(ctx context.Context, project domain.ID) (deleted bool, err error) {
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
+	missing, err := inspectCatalogFile(ctx, s.Path)
+	if err != nil || missing {
+		return false, err
+	}
+	db, conn, err := connectCatalog(ctx, s.Path, s.Options)
+	if err != nil {
+		return false, connectionFailure(err)
+	}
+	defer func() { err = errors.Join(err, conn.Close(), db.Close()) }()
+	if err = beginWrite(ctx, conn); err != nil {
+		return false, err
+	}
+	completed := false
+	defer func() {
+		if !completed {
+			err = errors.Join(err, rollback(conn))
+		}
+	}()
+	if err = validateSchema(ctx, conn); err != nil {
+		return false, err
+	}
+	deleted, err = deleteProject(ctx, conn, project)
+	if err != nil {
+		return false, err
+	}
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
+	if err = s.commitTransaction(ctx, conn); err != nil {
+		return false, fmt.Errorf("commit catalog deletion: %w", err)
+	}
+	completed = true
+	return deleted, ctx.Err()
+}
+
 func emptySnapshot() app.Snapshot {
 	return app.Snapshot{Projects: []domain.Project{}, LastOpened: map[domain.ApplicationID]domain.ID{}}
 }

@@ -339,7 +339,7 @@ export function SettingsView({
                   <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
                     <SettingRow
                       title="Local Go Daemon"
-                      description={`Instance ${health?.instance_id || 'local'} · PID ${health?.pid ?? '—'} · Event cursor #${wsCursor}`}
+                      description={`${health?.version ? `v${health.version} · ` : ''}Instance ${health?.instance_id || 'local'} · PID ${health?.pid ?? '—'} · Event cursor #${wsCursor}`}
                     >
                       <div className="flex items-center gap-2">
                         <Badge variant={wsState === 'connected' ? 'success' : 'warning'}>{wsState}</Badge>

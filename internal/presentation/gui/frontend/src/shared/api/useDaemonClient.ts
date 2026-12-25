@@ -157,6 +157,8 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
       } else if (env.kind.startsWith('workbench.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'file-diff'] });
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'file-content'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'note-links'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-records'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-proposals'] });

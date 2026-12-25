@@ -1,15 +1,17 @@
-import { useMemo } from 'react';
+import { useMemo, useReducer } from 'react';
 import {
   Bot,
   CalendarClock,
   CheckCircle2,
   Clock,
   ExternalLink,
+  FlaskConical,
   FolderGit2,
   GitBranch,
   Globe,
   Loader2,
   PauseCircle,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -25,9 +27,10 @@ import {
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { DataTable, createDataTableColumnHelper } from '@/shared/ui/data-table';
-import { Input } from '@/shared/ui/input';
+import { Input, Textarea } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { Switch } from '@/shared/ui/switch';
+import { pushToast } from '@/shared/ui/toast';
 import { cn, formatTokens } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
@@ -44,9 +47,11 @@ import {
 } from '../api/queries';
 import { useAutomationRuleMutations, useScheduleMutations } from '../api/commands';
 import type {
+  AutomationDryRunResultDTO,
   AutomationExecutionDTO,
   AutomationRuleDTO,
   CreateAutomationRuleInput,
+  DispatchAutomationEventInput,
   EventTriggerKind,
   ScheduleExecutionMode,
   ScheduleKind,
@@ -237,6 +242,65 @@ const runColumns = runColHelper.columns([
   }),
 ]);
 
+interface AutomationsOverlayState {
+  dryRun: {
+    rule: AutomationRuleDTO;
+    event: DispatchAutomationEventInput;
+    results: AutomationDryRunResultDTO[];
+  } | null;
+  pendingDelete: { kind: 'schedule' | 'rule'; id: string; name: string } | null;
+  editSchedule: {
+    id: string;
+    version?: number;
+    name: string;
+    prompt: string;
+    targetBotId: string;
+  } | null;
+  editRule: {
+    id: string;
+    name: string;
+    promptTemplate: string;
+    targetBotId: string;
+    cooldownSeconds: number;
+    maxTriggersPerHour: number;
+    maxChainDepth: number;
+  } | null;
+}
+
+type AutomationsOverlayAction =
+  | { type: 'set_dry_run'; payload: AutomationsOverlayState['dryRun'] }
+  | { type: 'set_delete'; payload: AutomationsOverlayState['pendingDelete'] }
+  | { type: 'set_edit_schedule'; payload: AutomationsOverlayState['editSchedule'] }
+  | { type: 'patch_edit_schedule'; patch: Partial<NonNullable<AutomationsOverlayState['editSchedule']>> }
+  | { type: 'set_edit_rule'; payload: AutomationsOverlayState['editRule'] }
+  | { type: 'patch_edit_rule'; patch: Partial<NonNullable<AutomationsOverlayState['editRule']>> };
+
+const INITIAL_OVERLAY_STATE: AutomationsOverlayState = {
+  dryRun: null,
+  pendingDelete: null,
+  editSchedule: null,
+  editRule: null,
+};
+
+function overlayReducer(state: AutomationsOverlayState, action: AutomationsOverlayAction): AutomationsOverlayState {
+  switch (action.type) {
+    case 'set_dry_run':
+      return { ...state, dryRun: action.payload };
+    case 'set_delete':
+      return { ...state, pendingDelete: action.payload };
+    case 'set_edit_schedule':
+      return { ...state, editSchedule: action.payload };
+    case 'patch_edit_schedule':
+      return state.editSchedule ? { ...state, editSchedule: { ...state.editSchedule, ...action.patch } } : state;
+    case 'set_edit_rule':
+      return { ...state, editRule: action.payload };
+    case 'patch_edit_rule':
+      return state.editRule ? { ...state, editRule: { ...state.editRule, ...action.patch } } : state;
+    default:
+      return state;
+  }
+}
+
 export function AutomationsView({
   transport = null,
   projects = [],
@@ -258,6 +322,7 @@ export function AutomationsView({
   const rulesQuery = useAutomationRules(transport);
   const execsQuery = useAutomationExecutions(transport);
   const ruleMutations = useAutomationRuleMutations(transport);
+  const [overlay, dispatchOverlay] = useReducer(overlayReducer, INITIAL_OVERLAY_STATE);
 
   const projectNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -463,10 +528,9 @@ export function AutomationsView({
     }
   };
 
-  const handleDelete = (id: string) => {
-    if (isLive) {
-      mutations.remove.mutate(id);
-    }
+  const handleDelete = (row: UnifiedScheduleRow) => {
+    if (!isLive) return;
+    dispatchOverlay({ type: 'set_delete', payload: { kind: 'schedule', id: row.id, name: row.name } });
   };
 
   const handleCreateRuleSubmit = async () => {
@@ -491,24 +555,31 @@ export function AutomationsView({
     dispatch({ type: 'set_show_create_rule', open: false });
   };
 
-  const handleTestRule = (rule: AutomationRuleDTO) => {
+  const buildSyntheticTestEvent = (rule: AutomationRuleDTO): DispatchAutomationEventInput => ({
+    trigger_kind: rule.trigger_kind,
+    project_id: rule.project_id || defaultProjectId,
+    thread_id: 'test-thread',
+    source_bot_id: rule.filter.source_bot_id || 'coder',
+    branch: rule.filter.branch_prefix ? `${rule.filter.branch_prefix}test` : 'main',
+    pr_number: rule.trigger_kind === 'on_ci_failed' || rule.trigger_kind === 'on_pr_comment' ? 1 : 0,
+    card_id: rule.trigger_kind === 'on_board_column_changed' ? 'test-card' : undefined,
+    card_title: rule.trigger_kind === 'on_board_column_changed' ? 'Test Board Card' : undefined,
+    from_column: rule.trigger_kind === 'on_board_column_changed' ? 'backlog' : undefined,
+    to_column: rule.filter.target_column || 'in_progress',
+    assigned_bot_id: rule.target_bot_id || 'coder',
+    ci_summary: rule.trigger_kind === 'on_ci_failed' ? 'Synthetic CI test failure' : undefined,
+    comment_author: rule.trigger_kind === 'on_pr_comment' ? 'reviewer' : undefined,
+    comment_body: rule.trigger_kind === 'on_pr_comment' ? 'Synthetic PR review comment' : undefined,
+    success: rule.trigger_kind !== 'on_ci_failed',
+  });
+
+  const handleDryRunRule = async (rule: AutomationRuleDTO) => {
     if (!isLive) return;
-    ruleMutations.dispatchEvent.mutate({
-      trigger_kind: rule.trigger_kind,
-      project_id: rule.project_id || defaultProjectId,
-      thread_id: 'test-thread',
-      source_bot_id: rule.filter.source_bot_id || 'coder',
-      branch: rule.filter.branch_prefix ? `${rule.filter.branch_prefix}test` : 'main',
-      pr_number: rule.trigger_kind === 'on_ci_failed' || rule.trigger_kind === 'on_pr_comment' ? 1 : 0,
-      card_id: rule.trigger_kind === 'on_board_column_changed' ? 'test-card' : undefined,
-      card_title: rule.trigger_kind === 'on_board_column_changed' ? 'Test Board Card' : undefined,
-      from_column: rule.trigger_kind === 'on_board_column_changed' ? 'backlog' : undefined,
-      to_column: rule.filter.target_column || 'in_progress',
-      assigned_bot_id: rule.target_bot_id || 'coder',
-      ci_summary: rule.trigger_kind === 'on_ci_failed' ? 'Synthetic CI test failure' : undefined,
-      comment_author: rule.trigger_kind === 'on_pr_comment' ? 'reviewer' : undefined,
-      comment_body: rule.trigger_kind === 'on_pr_comment' ? 'Synthetic PR review comment' : undefined,
-      success: rule.trigger_kind !== 'on_ci_failed',
+    const syntheticEvent = buildSyntheticTestEvent(rule);
+    const res = await ruleMutations.dryRunEvent.mutateAsync(syntheticEvent);
+    dispatchOverlay({
+      type: 'set_dry_run',
+      payload: { rule, event: syntheticEvent, results: res.results ?? [] },
     });
   };
 
@@ -717,8 +788,30 @@ export function AutomationsView({
                     <Button
                       size="icon-sm"
                       variant="ghost"
+                      aria-label={`Edit ${row.name}`}
+                      onClick={() =>
+                        dispatchOverlay({
+                          type: 'set_edit_schedule',
+                          payload: {
+                            id: row.id,
+                            version: row.version,
+                            name: row.name,
+                            prompt: row.prompt,
+                            targetBotId: row.targetBotId,
+                          },
+                        })
+                      }
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                  {isLive && (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
                       aria-label={`Delete ${row.name}`}
-                      onClick={() => handleDelete(row.id)}
+                      onClick={() => handleDelete(row)}
                       className="text-muted-foreground hover:text-destructive"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -864,11 +957,11 @@ export function AutomationsView({
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={ruleMutations.dispatchEvent.isPending}
-                            onClick={() => handleTestRule(rule)}
+                            disabled={ruleMutations.dryRunEvent.isPending}
+                            onClick={() => void handleDryRunRule(rule)}
                           >
-                            <Play className="h-3 w-3" />
-                            <span>Test</span>
+                            <FlaskConical className="h-3 w-3" />
+                            <span>Dry-Run</span>
                           </Button>
                         )}
                         <Switch
@@ -886,8 +979,37 @@ export function AutomationsView({
                       <Button
                         size="icon-sm"
                         variant="ghost"
+                        aria-label={`Edit ${rule.name}`}
+                        onClick={() =>
+                          dispatchOverlay({
+                            type: 'set_edit_rule',
+                            payload: {
+                              id: rule.id,
+                              name: rule.name,
+                              promptTemplate: rule.prompt_template ?? '',
+                              targetBotId: rule.target_bot_id ?? '',
+                              cooldownSeconds: rule.cooldown_seconds,
+                              maxTriggersPerHour: rule.max_triggers_per_hour,
+                              maxChainDepth: rule.max_chain_depth,
+                            },
+                          })
+                        }
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    {isLive && (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
                         aria-label={`Delete ${rule.name}`}
-                        onClick={() => ruleMutations.deleteRule.mutate(rule.id)}
+                        onClick={() =>
+                          dispatchOverlay({
+                            type: 'set_delete',
+                            payload: { kind: 'rule', id: rule.id, name: rule.name },
+                          })
+                        }
                         className="text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1236,6 +1358,330 @@ export function AutomationsView({
           isPending={ruleMutations.createRule.isPending}
           onSubmit={() => void handleCreateRuleSubmit()}
         />
+      )}
+
+      {/* Dry-Run Evaluation Preview Modal */}
+      {overlay.dryRun && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Automation dry-run preview"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => dispatchOverlay({ type: 'set_dry_run', payload: null })}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FlaskConical className="h-4 w-4 text-sky-400" />
+                <h3 className="text-sm font-semibold text-foreground">
+                  Dry-Run Preview — {overlay.dryRun.rule.name}
+                </h3>
+              </div>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => dispatchOverlay({ type: 'set_dry_run', payload: null })}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <p className="text-[11.5px] text-muted-foreground">
+              Simulated with zero side effects — no bot turn was started and no tokens were spent.
+            </p>
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {overlay.dryRun.results.length === 0 ? (
+                <div className="rounded-lg border border-border/70 bg-background/60 p-3 text-xs text-muted-foreground">
+                  No rules matched this synthetic event.
+                </div>
+              ) : (
+                overlay.dryRun.results.map((r) => (
+                  <div key={r.rule_id} className="space-y-1.5 rounded-lg border border-border/70 bg-background/60 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-foreground">{r.rule_name}</span>
+                      <Badge variant={r.would_execute ? 'success' : 'warning'} className="text-[10px]">
+                        {r.would_execute ? 'Would Execute' : r.guard_status}
+                      </Badge>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Target: <span className="font-mono text-foreground">@{r.target_bot_id || 'assistant'}</span> ·{' '}
+                      {r.guard_reason}
+                    </div>
+                    {r.rendered_prompt && (
+                      <pre className="whitespace-pre-wrap rounded border border-border/60 bg-card/80 p-2 font-mono text-[10.5px] text-foreground/90">
+                        {r.rendered_prompt}
+                      </pre>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={ruleMutations.dispatchEvent.isPending}
+                onClick={async () => {
+                  if (!overlay.dryRun) return;
+                  await ruleMutations.dispatchEvent.mutateAsync(overlay.dryRun.event);
+                  dispatchOverlay({ type: 'set_dry_run', payload: null });
+                  pushToast({ title: 'Triggered live automation event', variant: 'info' });
+                }}
+              >
+                <Play className="h-3 w-3" />
+                <span>Run Live</span>
+              </Button>
+              <Button size="sm" onClick={() => dispatchOverlay({ type: 'set_dry_run', payload: null })}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Schedule Modal */}
+      {overlay.editSchedule && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit schedule"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => dispatchOverlay({ type: 'set_edit_schedule', payload: null })}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-semibold text-foreground">Edit Scheduled Task</h3>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-muted-foreground">Name</span>
+              <Input
+                value={overlay.editSchedule.name}
+                onChange={(e) => dispatchOverlay({ type: 'patch_edit_schedule', patch: { name: e.target.value } })}
+                className="h-8 text-xs"
+              />
+            </label>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-muted-foreground">Target Bot ID</span>
+              <Input
+                value={overlay.editSchedule.targetBotId}
+                onChange={(e) =>
+                  dispatchOverlay({ type: 'patch_edit_schedule', patch: { targetBotId: e.target.value } })
+                }
+                className="h-8 font-mono text-xs"
+              />
+            </label>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-muted-foreground">Prompt</span>
+              <Textarea
+                rows={4}
+                value={overlay.editSchedule.prompt}
+                onChange={(e) => dispatchOverlay({ type: 'patch_edit_schedule', patch: { prompt: e.target.value } })}
+                className="text-xs"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => dispatchOverlay({ type: 'set_edit_schedule', payload: null })}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={mutations.update.isPending || !overlay.editSchedule.name.trim()}
+                onClick={async () => {
+                  if (!overlay.editSchedule) return;
+                  await mutations.update.mutateAsync({
+                    id: overlay.editSchedule.id,
+                    name: overlay.editSchedule.name.trim(),
+                    prompt: overlay.editSchedule.prompt.trim(),
+                    target_bot_id: overlay.editSchedule.targetBotId.trim(),
+                    expected_version: overlay.editSchedule.version,
+                  });
+                  dispatchOverlay({ type: 'set_edit_schedule', payload: null });
+                  pushToast({ title: 'Schedule updated', variant: 'success' });
+                }}
+              >
+                Save Changes
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Event Rule Modal */}
+      {overlay.editRule && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit event trigger"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => dispatchOverlay({ type: 'set_edit_rule', payload: null })}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-semibold text-foreground">Edit Event Trigger</h3>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-muted-foreground">Rule Name</span>
+              <Input
+                value={overlay.editRule.name}
+                onChange={(e) => dispatchOverlay({ type: 'patch_edit_rule', patch: { name: e.target.value } })}
+                className="h-8 text-xs"
+              />
+            </label>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-muted-foreground">Target Bot ID</span>
+              <Input
+                value={overlay.editRule.targetBotId}
+                onChange={(e) => dispatchOverlay({ type: 'patch_edit_rule', patch: { targetBotId: e.target.value } })}
+                className="h-8 font-mono text-xs"
+              />
+            </label>
+            <label className="block space-y-1 text-[11px]">
+              <span className="text-muted-foreground">Prompt Template</span>
+              <Textarea
+                rows={4}
+                value={overlay.editRule.promptTemplate}
+                onChange={(e) =>
+                  dispatchOverlay({ type: 'patch_edit_rule', patch: { promptTemplate: e.target.value } })
+                }
+                className="text-xs"
+              />
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block space-y-1 text-[11px]">
+                <span className="text-muted-foreground">Cooldown (s)</span>
+                <Input
+                  type="number"
+                  min={0}
+                  value={overlay.editRule.cooldownSeconds}
+                  onChange={(e) =>
+                    dispatchOverlay({
+                      type: 'patch_edit_rule',
+                      patch: { cooldownSeconds: Math.max(0, Number(e.target.value) || 0) },
+                    })
+                  }
+                  className="h-8 font-mono text-xs"
+                />
+              </label>
+              <label className="block space-y-1 text-[11px]">
+                <span className="text-muted-foreground">Cap / hr</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={overlay.editRule.maxTriggersPerHour}
+                  onChange={(e) =>
+                    dispatchOverlay({
+                      type: 'patch_edit_rule',
+                      patch: { maxTriggersPerHour: Math.max(1, Number(e.target.value) || 1) },
+                    })
+                  }
+                  className="h-8 font-mono text-xs"
+                />
+              </label>
+              <label className="block space-y-1 text-[11px]">
+                <span className="text-muted-foreground">Max chain</span>
+                <Input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={overlay.editRule.maxChainDepth}
+                  onChange={(e) =>
+                    dispatchOverlay({
+                      type: 'patch_edit_rule',
+                      patch: { maxChainDepth: Math.max(1, Number(e.target.value) || 1) },
+                    })
+                  }
+                  className="h-8 font-mono text-xs"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => dispatchOverlay({ type: 'set_edit_rule', payload: null })}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={ruleMutations.updateRule.isPending || !overlay.editRule.name.trim()}
+                onClick={async () => {
+                  if (!overlay.editRule) return;
+                  await ruleMutations.updateRule.mutateAsync({
+                    id: overlay.editRule.id,
+                    name: overlay.editRule.name.trim(),
+                    target_bot_id: overlay.editRule.targetBotId.trim(),
+                    prompt_template: overlay.editRule.promptTemplate.trim(),
+                    cooldown_seconds: overlay.editRule.cooldownSeconds,
+                    max_triggers_per_hour: overlay.editRule.maxTriggersPerHour,
+                    max_chain_depth: overlay.editRule.maxChainDepth,
+                  });
+                  dispatchOverlay({ type: 'set_edit_rule', payload: null });
+                  pushToast({ title: 'Event trigger updated', variant: 'success' });
+                }}
+              >
+                Save Changes
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Modal */}
+      {overlay.pendingDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm delete"
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => dispatchOverlay({ type: 'set_delete', payload: null })}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-semibold text-foreground">
+              Delete {overlay.pendingDelete.kind === 'schedule' ? 'scheduled task' : 'event trigger'}?
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Are you sure you want to delete <span className="font-medium text-foreground">{overlay.pendingDelete.name}</span>?
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => dispatchOverlay({ type: 'set_delete', payload: null })}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={async () => {
+                  if (!overlay.pendingDelete) return;
+                  if (overlay.pendingDelete.kind === 'schedule') {
+                    await mutations.remove.mutateAsync(overlay.pendingDelete.id);
+                  } else {
+                    await ruleMutations.deleteRule.mutateAsync(overlay.pendingDelete.id);
+                  }
+                  dispatchOverlay({ type: 'set_delete', payload: null });
+                  pushToast({ title: 'Deleted successfully', variant: 'success' });
+                }}
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

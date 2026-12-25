@@ -143,6 +143,20 @@ type FileDiff struct {
 	Hunks     []DiffHunk   `json:"hunks"`
 }
 
+// GitCommitResult captures the resulting commit SHA and summary after `git commit`.
+type GitCommitResult struct {
+	CommitSHA string `json:"commit_sha"`
+	Branch    string `json:"branch,omitempty"`
+	Summary   string `json:"summary"`
+}
+
+// GitPushResult captures the remote and branch pushed after `git push`.
+type GitPushResult struct {
+	Remote string `json:"remote"`
+	Branch string `json:"branch"`
+	Output string `json:"output,omitempty"`
+}
+
 // SearchMatch represents one line match inside a worktree text search.
 type SearchMatch struct {
 	Path    string `json:"path"`

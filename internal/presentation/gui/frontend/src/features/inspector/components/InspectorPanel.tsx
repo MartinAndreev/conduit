@@ -10,19 +10,23 @@ import {
   FileDiff,
   Folder,
   FolderOpen,
+  GitCommitHorizontal,
   GitPullRequest,
   ListTodo,
   Loader2,
   Maximize2,
+  Minus,
   Pin,
   Plus,
   RefreshCw,
   StickyNote,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Input, Textarea } from '@/shared/ui/input';
+import { pushErrorToast, pushToast } from '@/shared/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { useInspectorState } from '@/features/inspector';
 import { usePRMonitor } from '../hooks/usePRMonitor';
@@ -130,9 +134,40 @@ export function InspectorPanel({
   const { newTodoTitle, editingNoteId, noteTitle, noteContent, creatingNote } = draft;
 
   const changeCount = changes?.changes.length ?? 0;
+  const stagedCount = changes?.changes.filter((c) => c.staged).length ?? 0;
   const scopePrefix = `${projectId ?? ''}:${worktreeId ?? ''}`;
   const [loadedDirs, setLoadedDirs] = useState<Record<string, TreeEntryDTO[]>>({});
   const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({});
+  const [commitMessage, setCommitMessage] = useState('');
+  const [gitBusy, setGitBusy] = useState(false);
+
+  const runGitAction = useCallback(
+    async (
+      endpoint: 'stage' | 'unstage' | 'commit' | 'push',
+      body: Record<string, unknown>,
+      successTitle: string,
+    ) => {
+      if (!transport || !projectId || gitBusy) return;
+      setGitBusy(true);
+      try {
+        await transport.request(
+          'POST',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/git/${endpoint}`,
+          { worktree_id: worktreeId, ...body },
+        );
+        if (endpoint === 'commit') {
+          setCommitMessage('');
+        }
+        pushToast({ title: successTitle, variant: 'success', durationMs: 3000 });
+        onRefreshFiles?.();
+      } catch (err) {
+        pushErrorToast(err, `Git ${endpoint} failed`);
+      } finally {
+        setGitBusy(false);
+      }
+    },
+    [transport, projectId, worktreeId, gitBusy, onRefreshFiles],
+  );
 
   useEffect(() => {
     setLoadedDirs({});
@@ -274,17 +309,86 @@ export function InspectorPanel({
         )}
 
         {activeTab === 'changes' && (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {changes?.branch && (
-              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-md border border-border/60 bg-panel/60 px-2 py-1 font-mono text-[10.5px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-panel/60 px-2 py-1 font-mono text-[10.5px] text-muted-foreground">
                 <span className="truncate text-foreground/85">{changes.branch}</span>
                 {changes.is_git_repo && (
                   <span className="shrink-0 text-[10px]">
+                    {stagedCount > 0 ? `${stagedCount} staged · ` : ''}
                     {changes.changes.length} {changes.changes.length === 1 ? 'change' : 'changes'}
                   </span>
                 )}
               </div>
             )}
+
+            {transport && projectId && changes?.is_git_repo && (
+              <div className="space-y-1.5 rounded-md border border-border/60 bg-card/50 p-2">
+                <Input
+                  value={commitMessage}
+                  onChange={(e) => setCommitMessage(e.target.value)}
+                  placeholder="Commit message…"
+                  aria-label="Commit message"
+                  className="h-7 text-[11px] bg-background/80"
+                  disabled={gitBusy}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && commitMessage.trim() && stagedCount > 0) {
+                      e.preventDefault();
+                      void runGitAction('commit', { message: commitMessage.trim() }, 'Changes committed');
+                    }
+                  }}
+                />
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={gitBusy || stagedCount === 0 || !commitMessage.trim()}
+                    className="h-6 flex-1 text-[10.5px]"
+                    onClick={() =>
+                      void runGitAction('commit', { message: commitMessage.trim() }, 'Changes committed')
+                    }
+                  >
+                    <GitCommitHorizontal className="h-3 w-3" />
+                    <span>Commit ({stagedCount})</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={gitBusy}
+                    className="h-6 px-2 text-[10.5px]"
+                    title="Push current branch to origin"
+                    onClick={() => void runGitAction('push', { set_upstream: true }, 'Branch pushed')}
+                  >
+                    <Upload className="h-3 w-3" />
+                    <span>Push</span>
+                  </Button>
+                </div>
+                {changes.changes.length > 0 && (
+                  <div className="flex items-center justify-between pt-0.5 text-[10px] text-muted-foreground">
+                    <button
+                      type="button"
+                      disabled={gitBusy}
+                      onClick={() => void runGitAction('stage', { all: true }, 'Staged all changes')}
+                      className="hover:text-foreground cursor-pointer disabled:opacity-40"
+                    >
+                      + Stage all
+                    </button>
+                    {stagedCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={gitBusy}
+                        onClick={() => void runGitAction('unstage', { all: true }, 'Unstaged all changes')}
+                        className="hover:text-foreground cursor-pointer disabled:opacity-40"
+                      >
+                        − Unstage all
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {!changes ? (
               <div className="px-2 py-6 text-center text-xs text-muted-foreground">
                 Git status unavailable
@@ -307,32 +411,78 @@ export function InspectorPanel({
                       ? 'text-rose-400 bg-rose-500/12 border-rose-500/30'
                       : 'text-amber-300 bg-amber-500/12 border-amber-500/30';
                 return (
-                  <button
+                  <div
                     key={chg.path}
-                    type="button"
-                    onClick={() => onSelectDiffFile(chg.path)}
                     className={cn(
-                      'w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
+                      'group flex items-center gap-1 rounded-md px-2 py-1.5 transition-colors',
                       selected ? 'bg-accent text-foreground ring-1 ring-primary/35' : 'hover:bg-accent/50 text-foreground/85',
                     )}
                   >
-                    <span
-                      className={cn(
-                        'flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-semibold',
-                        statusColor,
-                      )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectDiffFile(chg.path)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                     >
-                      {chg.status}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[11px]">{chg.path.split('/').pop()}</div>
-                      <div className="truncate font-mono text-[9.5px] text-muted-foreground/75">{chg.path}</div>
-                    </div>
-                    <span className="shrink-0 font-mono text-[10px] space-x-1">
-                      <span className="text-emerald-400">+{chg.additions}</span>
-                      <span className="text-rose-400">-{chg.deletions}</span>
-                    </span>
-                  </button>
+                      <span
+                        className={cn(
+                          'flex h-4 w-4 shrink-0 items-center justify-center rounded border font-mono text-[10px] font-semibold',
+                          statusColor,
+                        )}
+                      >
+                        {chg.status}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1">
+                          <span className="truncate font-mono text-[11px]">{chg.path.split('/').pop()}</span>
+                          {chg.staged && (
+                            <span
+                              className="rounded bg-emerald-500/15 px-1 font-mono text-[9px] text-emerald-300"
+                              title="Staged"
+                            >
+                              S
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate font-mono text-[9.5px] text-muted-foreground/75">{chg.path}</div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] space-x-1">
+                        <span className="text-emerald-400">+{chg.additions}</span>
+                        <span className="text-rose-400">-{chg.deletions}</span>
+                      </span>
+                    </button>
+                    {transport && projectId && (
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        {chg.staged && (
+                          <button
+                            type="button"
+                            disabled={gitBusy}
+                            aria-label={`Unstage ${chg.path}`}
+                            title="Unstage file"
+                            onClick={() =>
+                              void runGitAction('unstage', { paths: [chg.path] }, `Unstaged ${chg.path.split('/').pop()}`)
+                            }
+                            className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-amber-300 cursor-pointer"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                        )}
+                        {(chg.unstaged || chg.status === '?') && (
+                          <button
+                            type="button"
+                            disabled={gitBusy}
+                            aria-label={`Stage ${chg.path}`}
+                            title="Stage file"
+                            onClick={() =>
+                              void runGitAction('stage', { paths: [chg.path] }, `Staged ${chg.path.split('/').pop()}`)
+                            }
+                            className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-emerald-300 cursor-pointer"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })
             )}

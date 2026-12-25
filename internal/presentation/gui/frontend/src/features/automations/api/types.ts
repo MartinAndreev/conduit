@@ -156,6 +156,17 @@ export interface AutomationExecutionDTO {
   finished_at?: string;
 }
 
+export interface AutomationDryRunResultDTO {
+  rule_id: string;
+  rule_name: string;
+  target_bot_id: string;
+  execution_mode: ScheduleExecutionMode;
+  guard_status: AutomationExecutionStatus;
+  guard_reason: string;
+  would_execute: boolean;
+  rendered_prompt: string;
+}
+
 export interface AutomationRulesListResponse {
   rules: AutomationRuleDTO[];
   global_paused: boolean;
@@ -181,6 +192,8 @@ export interface UpdateAutomationRuleInput {
   id: string;
   name?: string;
   description?: string;
+  target_bot_id?: string;
+  prompt_template?: string;
   enabled?: boolean;
   cooldown_seconds?: number;
   max_triggers_per_hour?: number;

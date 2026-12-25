@@ -154,7 +154,9 @@ export interface WorkbenchShellProps {
   onCreateProject?: (input: CreateProjectModalInput) => Promise<{ projectName?: string } | void> | void;
   onLoadProjectSettings?: (projectId: string) => Promise<ProjectSettingsDTO>;
   onSaveProjectSettings?: (input: SaveProjectSettingsInput) => Promise<void> | void;
+  onUnregisterProject?: (projectId: string) => Promise<void> | void;
   onCreateThread?: (projectId: string) => void;
+  onArchiveThread?: (projectId: string, threadId: string) => Promise<void> | void;
   onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
   chatMode: 'group' | 'thread_dm';
   activeDMBotId?: string;
@@ -468,6 +470,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               props.onCreateThread?.(projectId);
             }
           }}
+          onArchiveThread={props.onArchiveThread}
           onCreateGroupChat={
             props.onCreateChatRoom ? () => setCreateModalProjectId(GLOBAL_GROUP_PROJECT_ID) : undefined
           }
@@ -1244,6 +1247,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     props.onCreateThread?.(projectId);
                   }
                 }}
+                onArchiveThread={props.onArchiveThread}
                 onManageBots={() => {
                   setMobileDrawer('none');
                   props.onOpenBotsDirectory?.();
@@ -1548,9 +1552,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           open={Boolean(settingsProjectId)}
           entry={projects.find((p) => p.project.id === settingsProjectId) ?? null}
           bots={bots}
+          transport={props.daemonTransport}
           onClose={() => setSettingsProjectId(null)}
           onLoadSettings={props.onLoadProjectSettings}
           onSave={props.onSaveProjectSettings}
+          onUnregisterProject={props.onUnregisterProject}
         />
       )}
 
