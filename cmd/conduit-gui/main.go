@@ -195,6 +195,17 @@ func (a *App) OpenExternalURL(rawURL string) error {
 	return fmt.Errorf("desktop runtime unavailable")
 }
 
+// OpenLocalPath opens a local file or directory with the operating system's
+// default application (Finder/macOS `open`, Linux `xdg-open`, Windows handler).
+func (a *App) OpenLocalPath(rawPath string) error {
+	return openLocalPathOS(rawPath)
+}
+
+// RevealInFileManager highlights a local file in Finder / Explorer / file manager.
+func (a *App) RevealInFileManager(rawPath string) error {
+	return revealInFileManagerOS(rawPath)
+}
+
 // PickImageDataURL opens a native OS file picker for selecting an avatar image
 // and returns it encoded as a compact base64 data URL (empty string if cancelled).
 func (a *App) PickImageDataURL() (string, error) {

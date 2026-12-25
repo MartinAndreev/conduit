@@ -41,6 +41,7 @@ import type {
 import {
   useBrowserWorkspace,
   VIEWPORT_PRESETS,
+  type BrowserNavigationRequest,
   type BrowserViewportPreset,
 } from '../hooks/useBrowserWorkspace';
 import { AnnotationComposerModal } from './AnnotationComposerModal';
@@ -54,6 +55,8 @@ export interface BrowserPanelProps {
   onSendBrowserContext?: (payload: BrowserContextChatPayload) => void | Promise<void>;
   mockTabs?: BrowserTabDTO[];
   mockLogs?: BrowserLogsSnapshotDTO;
+  pendingNavigationRequest?: BrowserNavigationRequest | null;
+  onNavigationRequestHandled?: () => void;
 }
 
 const QUICK_URLS = [
@@ -87,6 +90,8 @@ export function BrowserPanel({
   onSendBrowserContext,
   mockTabs,
   mockLogs,
+  pendingNavigationRequest,
+  onNavigationRequestHandled,
 }: BrowserPanelProps) {
   const viewportContainerRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -139,6 +144,8 @@ export function BrowserPanel({
     threadId,
     mockTabs,
     mockLogs,
+    pendingNavigationRequest,
+    onNavigationRequestHandled,
     onFramePixelData: (src, w, h) => {
       latestSrcRef.current = src;
       frameSizeRef.current = { w, h };

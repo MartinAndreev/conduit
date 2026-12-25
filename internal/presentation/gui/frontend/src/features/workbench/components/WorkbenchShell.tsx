@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Bot,
@@ -52,6 +52,8 @@ import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
+import { LinkActionsProvider } from '@/shared/lib/linkActions';
+import { openExternalURL } from '@/shared/lib/openExternal';
 import {
   GLOBAL_GROUP_PROJECT_ID,
   type ApprovalCardDTO,
@@ -300,6 +302,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [settingsProjectId, setSettingsProjectId] = useState<string | null>(null);
+  const [editorJumpRequest, setEditorJumpRequest] = useState<{
+    path: string;
+    line: number;
+    col?: number;
+    nonce: number;
+  } | null>(null);
+  const [browserNavRequest, setBrowserNavRequest] = useState<{
+    url: string;
+    newTab: boolean;
+    nonce: number;
+  } | null>(null);
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false,
   );
@@ -367,11 +380,83 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const activeBot =
     activeSelection.kind === 'bot' ? bots.find((b) => b.id === activeSelection.botId) : undefined;
 
-  const handleOpenFile = (path: string) => {
-    props.onSelectFile(path);
-    props.onChangeEditorViewMode('file');
-    layoutDispatch({ type: 'open_editor_if_single' });
-  };
+  const handleOpenFile = useCallback(
+    (path: string, line?: number, col?: number) => {
+      props.onSelectFile(path);
+      props.onChangeEditorViewMode('file');
+      if (railSection !== 'workspace') {
+        props.onSelectRailSection('workspace');
+      }
+      layoutDispatch({ type: 'open_editor_if_single' });
+      if (typeof line === 'number' && line > 0) {
+        setEditorJumpRequest({ path, line, col, nonce: Date.now() + Math.random() });
+      }
+    },
+    [layoutDispatch, props.onChangeEditorViewMode, props.onSelectFile, props.onSelectRailSection, railSection],
+  );
+
+  const handleOpenInConduitBrowser = useCallback(
+    (url: string, options?: { newTab?: boolean }) => {
+      const inProjectThread = activeSelection.kind === 'thread' && !isGlobalGroupChat;
+      if (!inProjectThread) {
+        const fallbackProject = projects.find(
+          (p) => (threadsByProject[p.project.id]?.length ?? 0) > 0,
+        );
+        const fallbackThread = fallbackProject
+          ? threadsByProject[fallbackProject.project.id]?.[0]
+          : undefined;
+        if (fallbackProject && fallbackThread) {
+          props.onSelectThread(fallbackProject.project.id, fallbackThread.id);
+        } else {
+          openExternalURL(url);
+          return;
+        }
+      }
+      if (railSection !== 'workspace') {
+        props.onSelectRailSection('workspace');
+      }
+      layoutDispatch({ type: 'set_center_tab', tab: 'browser' });
+      setBrowserNavRequest({
+        url,
+        newTab: Boolean(options?.newTab),
+        nonce: Date.now() + Math.random(),
+      });
+    },
+    [
+      activeSelection.kind,
+      isGlobalGroupChat,
+      layoutDispatch,
+      projects,
+      props.onSelectRailSection,
+      props.onSelectThread,
+      railSection,
+      threadsByProject,
+    ],
+  );
+
+  const handleOpenLinkSettings = useCallback(() => {
+    layoutDispatch({ type: 'set_settings_section', section: 'general' });
+    props.onSelectRailSection('settings');
+  }, [layoutDispatch, props.onSelectRailSection]);
+
+  const workspaceRoots = useMemo(() => {
+    const roots: string[] = [];
+    if (activeWorktree?.worktree.CanonicalPath) roots.push(activeWorktree.worktree.CanonicalPath);
+    if (activeProject?.canonical_path && !roots.includes(activeProject.canonical_path)) {
+      roots.push(activeProject.canonical_path);
+    }
+    return roots;
+  }, [activeProject?.canonical_path, activeWorktree?.worktree.CanonicalPath]);
+
+  const linkActionsValue = useMemo(
+    () => ({
+      workspaceRoots,
+      onOpenFileInEditor: handleOpenFile,
+      onOpenInConduitBrowser: handleOpenInConduitBrowser,
+      onOpenLinkSettings: handleOpenLinkSettings,
+    }),
+    [handleOpenFile, handleOpenInConduitBrowser, handleOpenLinkSettings, workspaceRoots],
+  );
 
   const handleOpenDiff = (path: string) => {
     props.onSelectDiffFile(path);
@@ -385,6 +470,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     /Mac/i.test(navigator.platform || navigator.userAgent);
 
   return (
+    <LinkActionsProvider value={linkActionsValue}>
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       {isMacDesktop && (
         <div
@@ -945,6 +1031,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           bots={bots}
                           groups={props.groups}
                           onSendBrowserContext={props.onSendBrowserContext}
+                          pendingNavigationRequest={browserNavRequest}
+                          onNavigationRequestHandled={() => setBrowserNavRequest(null)}
                         />
                       ) : centerTab === 'notes' ? (
                         <NotesEditorView
@@ -984,6 +1072,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           }
                           openFileTabs={props.openFileTabs}
                           activeFilePath={props.selectedFilePath}
+                          jumpRequest={editorJumpRequest}
                           onSelectFile={handleOpenFile}
                           onCloseFileTab={props.onCloseFileTab}
                           onCloseOtherTabs={props.onCloseOtherTabs}
@@ -1061,6 +1150,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         }
                         openFileTabs={props.openFileTabs}
                         activeFilePath={props.selectedFilePath}
+                        jumpRequest={editorJumpRequest}
                         onSelectFile={handleOpenFile}
                         onCloseFileTab={props.onCloseFileTab}
                         onCloseOtherTabs={props.onCloseOtherTabs}
@@ -1099,6 +1189,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         bots={bots}
                         groups={props.groups}
                         onSendBrowserContext={props.onSendBrowserContext}
+                        pendingNavigationRequest={browserNavRequest}
+                        onNavigationRequestHandled={() => setBrowserNavRequest(null)}
                       />
                     )}
                     {centerTab === 'terminal' && (
@@ -1590,5 +1682,6 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         />
       )}
     </div>
+    </LinkActionsProvider>
   );
 }

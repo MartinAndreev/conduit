@@ -450,6 +450,51 @@ export function SettingsView({
                     </SettingRow>
                   </div>
                 </section>
+
+                <section className="space-y-2">
+                  <h2 className="text-xs font-medium text-muted-foreground">Chat & Note Links</h2>
+                  <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+                    <SettingRow
+                      title="Default file link click"
+                      description="Action for clicking file:// links in chat and notes (⌘ Click always opens Editor, ⇧⌘ Click opens default app)"
+                    >
+                      <Select
+                        value={prefs.defaultFileLinkAction}
+                        onValueChange={(v) =>
+                          setPref({ defaultFileLinkAction: v as ConduitLocalPrefs['defaultFileLinkAction'] })
+                        }
+                      >
+                        <SelectTrigger className="w-48 h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="editor">Conduit Editor</SelectItem>
+                          <SelectItem value="default_app">System default app</SelectItem>
+                          <SelectItem value="reveal">Reveal in Finder</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </SettingRow>
+                    <SettingRow
+                      title="Default web link click"
+                      description="Action for clicking http(s):// links in chat and notes (⌘ Click opens System Browser, ⇧⌘ Click opens Conduit Browser)"
+                    >
+                      <Select
+                        value={prefs.defaultWebLinkAction}
+                        onValueChange={(v) =>
+                          setPref({ defaultWebLinkAction: v as ConduitLocalPrefs['defaultWebLinkAction'] })
+                        }
+                      >
+                        <SelectTrigger className="w-48 h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="system_browser">System Browser</SelectItem>
+                          <SelectItem value="conduit_browser">Conduit Browser</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </SettingRow>
+                  </div>
+                </section>
               </>
             )}
 

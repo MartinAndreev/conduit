@@ -112,4 +112,16 @@ describe('ChatMarkdown', () => {
 
     expect(screen.queryByText('@example')).not.toBeInTheDocument();
   });
+
+  it('preserves file:// and https:// links via SmartLink', () => {
+    renderWithProviders(
+      <ChatMarkdown
+        content={'Inspect [server.go](file:///Users/dev/app/server.go#L12-L20) and [Docs](https://example.com/docs).'}
+      />,
+    );
+    const fileLink = screen.getByRole('link', { name: 'server.go' });
+    expect(fileLink).toHaveAttribute('href', 'file:///Users/dev/app/server.go#L12-L20');
+    const webLink = screen.getByRole('link', { name: 'Docs' });
+    expect(webLink).toHaveAttribute('href', 'https://example.com/docs');
+  });
 });

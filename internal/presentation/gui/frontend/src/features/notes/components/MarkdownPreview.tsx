@@ -1,6 +1,6 @@
 import React from 'react';
 import { highlightFileLines } from '@/shared/lib/highlight';
-import { openExternalURL } from '@/shared/lib/openExternal';
+import { SmartLink } from '@/shared/ui/link-hover-popover';
 import { cn } from '@/shared/lib/utils';
 
 export interface MarkdownPreviewProps {
@@ -125,7 +125,7 @@ function parseMarkdown(raw: string): MDBlock[] {
 
 function renderInline(text: string, onOpenFile?: (path: string) => void): React.ReactNode[] {
   const tokenRe =
-    /\[\[file:([^\]]+)\]\]|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+    /\[\[file:([^\]]+)\]\]|\[([^\]]+)\]\(((?:https?|file):\/\/[^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
   const out: React.ReactNode[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -150,18 +150,16 @@ function renderInline(text: string, onOpenFile?: (path: string) => void): React.
     } else if (match[2] !== undefined && match[3] !== undefined) {
       const label = match[2];
       const href = match[3];
+      const isWebHref = /^https?:\/\//i.test(href);
       out.push(
-        <a
+        <SmartLink
           key={key++}
           href={href}
-          onClick={(e) => {
-            e.preventDefault();
-            openExternalURL(href);
-          }}
+          onOpenFileFallback={onOpenFile}
           className="text-sky-400 hover:underline font-medium"
         >
-          {label} ↗
-        </a>,
+          {isWebHref ? `${label} ↗` : label}
+        </SmartLink>,
       );
     } else if (match[4] !== undefined) {
       out.push(

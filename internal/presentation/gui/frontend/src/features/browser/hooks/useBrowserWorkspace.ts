@@ -337,6 +337,12 @@ function normalizeClientURL(raw: string): string {
   return `https://${trimmed}`;
 }
 
+export interface BrowserNavigationRequest {
+  url: string;
+  newTab: boolean;
+  nonce: number;
+}
+
 export interface UseBrowserWorkspaceOptions {
   transport?: DaemonTransport | null;
   projectId?: string;
@@ -345,6 +351,8 @@ export interface UseBrowserWorkspaceOptions {
   mockLogs?: BrowserLogsSnapshotDTO;
   /** High-frequency direct DOM frame callback (avoids React re-renders at 30fps in CDP mode). */
   onFramePixelData?: (dataURL: string, width: number, height: number) => void;
+  pendingNavigationRequest?: BrowserNavigationRequest | null;
+  onNavigationRequestHandled?: () => void;
 }
 
 const DRAWER_HEIGHT_STORAGE_KEY = 'conduit.browser.drawerHeight';
@@ -369,6 +377,8 @@ export function useBrowserWorkspace({
   mockTabs,
   mockLogs,
   onFramePixelData,
+  pendingNavigationRequest,
+  onNavigationRequestHandled,
 }: UseBrowserWorkspaceOptions) {
   const [state, dispatch] = useReducer(browserWorkspaceReducer, {
     ...initialBrowserWorkspaceUIState,
@@ -1080,9 +1090,38 @@ export function useBrowserWorkspace({
     dispatch({ type: 'select_network_seq', seq: null });
   }, [activeTab, queryClient]);
 
+  const handledNavNonceRef = useRef<number | null>(null);
+  const canInteract = nativeMode || Boolean(transport);
+
+  useEffect(() => {
+    if (!pendingNavigationRequest) return;
+    if (handledNavNonceRef.current === pendingNavigationRequest.nonce) return;
+    if (!nativeAvailQuery.isFetched) return;
+    if (!nativeMode && cdpTabsQuery.isLoading) return;
+    if (!canInteract) return;
+
+    handledNavNonceRef.current = pendingNavigationRequest.nonce;
+    if (pendingNavigationRequest.newTab || !activeTab) {
+      handleOpenTab(pendingNavigationRequest.url);
+    } else {
+      handleNavigate(pendingNavigationRequest.url);
+    }
+    onNavigationRequestHandled?.();
+  }, [
+    activeTab,
+    canInteract,
+    cdpTabsQuery.isLoading,
+    handleNavigate,
+    handleOpenTab,
+    nativeAvailQuery.isFetched,
+    nativeMode,
+    onNavigationRequestHandled,
+    pendingNavigationRequest,
+  ]);
+
   return {
     nativeMode,
-    canInteract: nativeMode || Boolean(transport),
+    canInteract,
     state,
     dispatch,
     tabs,

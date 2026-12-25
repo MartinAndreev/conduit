@@ -3,7 +3,7 @@ import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
 import type { DaemonTransport } from '@/shared/api/http';
-import { openExternalURL } from '@/shared/lib/openExternal';
+import { SmartLink } from '@/shared/ui/link-hover-popover';
 import { MAX_VISUALS_PER_MESSAGE, parseVisualDirectiveLine } from '../lib/visualShell';
 import { InlineVisualCard } from './InlineVisualCard';
 
@@ -66,7 +66,7 @@ function highlightMentions(nodes: ReactNode): ReactNode {
 
 function safeUrlTransform(url: string): string {
   const trimmed = url.trim();
-  if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
+  if (/^https?:\/\//i.test(trimmed) || /^file:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
     return trimmed;
   }
   return '';
@@ -142,18 +142,7 @@ const markdownComponents: Components = {
   a: ({ href, children }) => {
     const target = href ?? '';
     if (!target) return <span>{children}</span>;
-    return (
-      <a
-        href={target}
-        onClick={(e) => {
-          e.preventDefault();
-          void openExternalURL(target);
-        }}
-        className="text-violet-300 underline decoration-violet-400/50 underline-offset-2 hover:text-violet-200 break-words"
-      >
-        {children}
-      </a>
-    );
+    return <SmartLink href={target}>{children}</SmartLink>;
   },
   pre: ({ children }) => {
     if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
