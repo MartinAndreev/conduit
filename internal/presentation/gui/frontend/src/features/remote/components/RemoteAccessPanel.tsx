@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Copy,
   Globe,
   HelpCircle,
@@ -17,6 +18,7 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  Wifi,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
@@ -27,7 +29,12 @@ import type { DaemonTransport } from '@/shared/api/http';
 import { openExternalURL } from '@/shared/lib/openExternal';
 import { useRemoteStatus } from '../api/queries';
 import { useRemoteMutations } from '../api/commands';
-import type { IssuedRemoteTokenDTO, RemoteStatusDTO, RemoteTransportMode } from '../api/types';
+import type {
+  IssuedRemoteTokenDTO,
+  RemoteProviderID,
+  RemoteStatusDTO,
+  RemoteTransportMode,
+} from '../api/types';
 import { PairingQRCode } from './PairingQRCode';
 
 export interface RemoteAccessPanelProps {
@@ -40,8 +47,11 @@ export interface RemoteAccessPanelProps {
 interface RemoteUIState {
   deviceLabel: string;
   portDraft: string;
+  lanIPDraft: string;
+  cfHostnameDraft: string;
+  cfTokenDraft: string;
   issued: IssuedRemoteTokenDTO | null;
-  copiedField: 'token' | 'url' | 'brew' | 'serve_url' | null;
+  copiedField: 'token' | 'url' | 'brew' | 'cf_brew' | 'serve_url' | null;
   showAccessQR: boolean;
   qrHostMode: 'auto' | 'ip' | 'dns';
   setupGuideOverride: boolean | null;
@@ -76,6 +86,9 @@ export function RemoteAccessPanel({
   const [ui, dispatch] = useReducer(remoteUIReducer, {
     deviceLabel: 'My Phone (PWA)',
     portDraft: '47821',
+    lanIPDraft: '',
+    cfHostnameDraft: '',
+    cfTokenDraft: '',
     issued: initialIssuedToken,
     copiedField: null,
     showAccessQR: false,
@@ -99,6 +112,18 @@ export function RemoteAccessPanel({
       machines: [],
     };
 
+  const activeProvider: RemoteProviderID =
+    status.active_provider ??
+    (status.config.transport === 'lan'
+      ? 'lan'
+      : status.config.transport === 'cloudflare'
+        ? 'cloudflare'
+        : 'tailscale');
+
+  const lanInfo = status.lan ?? { available: false };
+  const cfInfo = status.cloudflare ?? { available: false };
+  const cfMode = status.config.cloudflare_mode ?? cfInfo.tunnel_mode ?? 'quick';
+
   const handleToggleEnabled = async (enabled: boolean) => {
     dispatch({ type: 'patch', patch: { error: null } });
     if (!isLive) return;
@@ -109,10 +134,73 @@ export function RemoteAccessPanel({
         transport: status.config.transport,
         port,
         enable_https: status.config.enable_https,
+        lan_bind_ip: ui.lanIPDraft || status.config.lan_bind_ip || undefined,
+        cloudflare_mode: cfMode,
+        cloudflare_hostname: ui.cfHostnameDraft || status.config.cloudflare_hostname || undefined,
       });
       if (!enabled) {
         dispatch({ type: 'set_issued', issued: null });
       }
+    } catch (err) {
+      dispatch({
+        type: 'patch',
+        patch: { error: err instanceof Error ? err.message : String(err) },
+      });
+    }
+  };
+
+  const handleSelectProvider = async (providerId: RemoteProviderID) => {
+    dispatch({ type: 'patch', patch: { error: null } });
+    if (!isLive) return;
+    const nextTransport: RemoteTransportMode =
+      providerId === 'lan'
+        ? 'lan'
+        : providerId === 'cloudflare'
+          ? 'cloudflare'
+          : 'tailscale0';
+    try {
+      await mutations.updateConfig.mutateAsync({
+        enabled: status.config.enabled,
+        transport: nextTransport,
+      });
+    } catch (err) {
+      dispatch({
+        type: 'patch',
+        patch: { error: err instanceof Error ? err.message : String(err) },
+      });
+    }
+  };
+
+  const handleChangeCloudflareMode = async (mode: 'quick' | 'named') => {
+    dispatch({ type: 'patch', patch: { error: null } });
+    if (!isLive) return;
+    try {
+      await mutations.updateConfig.mutateAsync({
+        enabled: status.config.enabled && mode === 'quick',
+        transport: 'cloudflare',
+        cloudflare_mode: mode,
+        cloudflare_hostname: ui.cfHostnameDraft || status.config.cloudflare_hostname || undefined,
+      });
+    } catch (err) {
+      dispatch({
+        type: 'patch',
+        patch: { error: err instanceof Error ? err.message : String(err) },
+      });
+    }
+  };
+
+  const handleSaveNamedTunnel = async () => {
+    dispatch({ type: 'patch', patch: { error: null } });
+    if (!isLive) return;
+    try {
+      await mutations.updateConfig.mutateAsync({
+        enabled: status.config.enabled,
+        transport: 'cloudflare',
+        cloudflare_mode: 'named',
+        cloudflare_hostname: ui.cfHostnameDraft || status.config.cloudflare_hostname || undefined,
+        cloudflare_tunnel_token: ui.cfTokenDraft.trim() || undefined,
+      });
+      dispatch({ type: 'patch', patch: { cfTokenDraft: '' } });
     } catch (err) {
       dispatch({
         type: 'patch',
@@ -170,7 +258,7 @@ export function RemoteAccessPanel({
     }
   };
 
-  const handleCopy = async (text: string, field: 'token' | 'url' | 'brew' | 'serve_url') => {
+  const handleCopy = async (text: string, field: 'token' | 'url' | 'brew' | 'cf_brew' | 'serve_url') => {
     try {
       await navigator.clipboard.writeText(text);
       dispatch({ type: 'patch', patch: { copiedField: field } });
@@ -180,24 +268,39 @@ export function RemoteAccessPanel({
     }
   };
 
-  const setupGuideOpen = ui.setupGuideOverride ?? (!status.tailscale.available || !status.running);
+  const activeProviderReady =
+    activeProvider === 'lan'
+      ? lanInfo.available
+      : activeProvider === 'cloudflare'
+        ? cfInfo.available
+        : status.tailscale.available;
+
+  const setupGuideOpen = ui.setupGuideOverride ?? (!activeProviderReady || !status.running);
   const completedSteps =
-    (status.tailscale.available ? 1 : 0) +
+    (activeProviderReady ? 1 : 0) +
     (status.running ? 1 : 0) +
     (status.active_sessions.length > 0 ? 1 : 0);
 
   // Build both direct Tailscale IP URL (immune to Android Chrome Secure DNS NXDOMAIN)
   // and MagicDNS / Tailscale Serve HTTPS URL (required for full-screen PWA "Install app").
+  // For LAN and Cloudflare, status.access_url is already the exact target endpoint.
   const portMatch = status.access_url?.match(/:(\d+)(?:\/|$)/);
   const activePort = portMatch ? portMatch[1] : String(status.config.port || 47821);
-  const ipBaseUrl = status.tailscale.ipv4 ? `http://${status.tailscale.ipv4}:${activePort}` : null;
+  const ipBaseUrl =
+    activeProvider === 'tailscale' && status.tailscale.ipv4
+      ? `http://${status.tailscale.ipv4}:${activePort}`
+      : null;
   const dnsBaseUrl =
-    status.https_url ||
-    (status.tailscale.dns_name ? `http://${status.tailscale.dns_name}:${activePort}` : null);
+    activeProvider === 'tailscale'
+      ? status.https_url ||
+        (status.tailscale.dns_name ? `http://${status.tailscale.dns_name}:${activePort}` : null)
+      : null;
   const effectiveHostMode: 'ip' | 'dns' =
     ui.qrHostMode === 'auto' ? (status.https_url ? 'dns' : 'ip') : ui.qrHostMode;
   const preferredAccessUrl =
-    (effectiveHostMode === 'ip' ? ipBaseUrl : dnsBaseUrl) || status.access_url || ipBaseUrl || '';
+    activeProvider === 'tailscale'
+      ? (effectiveHostMode === 'ip' ? ipBaseUrl : dnsBaseUrl) || status.access_url || ipBaseUrl || ''
+      : status.access_url || '';
   const hasBothHostModes = Boolean(ipBaseUrl && dnsBaseUrl);
   const issuedQrValue = ui.issued
     ? ui.issued.pairing_url
@@ -432,105 +535,389 @@ export function RemoteAccessPanel({
           )}
         </div>
 
+        {/* Provider Strategy Selector (Tailscale / Local Wi-Fi LAN / Cloudflare Tunnel) */}
+        <div
+          role="radiogroup"
+          aria-label="Remote access provider"
+          className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+        >
+          {(
+            [
+              {
+                id: 'tailscale' as const,
+                label: 'Tailscale',
+                subtitle: 'Private mesh VPN · anywhere',
+                ready: status.tailscale.available,
+                detail: status.tailscale.dns_name || status.tailscale.ipv4 || 'Not detected',
+                icon: ShieldCheck,
+                accent: 'text-emerald-400',
+              },
+              {
+                id: 'lan' as const,
+                label: 'Local Wi-Fi (LAN)',
+                subtitle: 'Same network · zero setup',
+                ready: lanInfo.available,
+                detail: lanInfo.ipv4
+                  ? `${lanInfo.ipv4}${lanInfo.interface_name ? ` (${lanInfo.interface_name})` : ''}`
+                  : 'No LAN IP',
+                icon: Wifi,
+                accent: 'text-sky-400',
+              },
+              {
+                id: 'cloudflare' as const,
+                label: 'Cloudflare Tunnel',
+                subtitle: '$0 HTTPS · 4G/5G & Install App',
+                ready: cfInfo.available,
+                detail: cfInfo.available
+                  ? cfInfo.version
+                    ? `cloudflared ${cfInfo.version}`
+                    : 'cloudflared ready'
+                  : 'Install cloudflared',
+                icon: Cloud,
+                accent: 'text-amber-400',
+              },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const selected = activeProvider === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={mutations.updateConfig.isPending}
+                onClick={() => void handleSelectProvider(item.id)}
+                className={
+                  selected
+                    ? 'flex flex-col items-start gap-1 rounded-xl border border-primary/60 bg-primary/10 p-3 text-left transition-colors cursor-pointer'
+                    : 'flex flex-col items-start gap-1 rounded-xl border border-border bg-card p-3 text-left hover:border-border/80 hover:bg-accent/40 transition-colors cursor-pointer'
+                }
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Icon className={`h-3.5 w-3.5 ${item.accent}`} />
+                    {item.label}
+                  </span>
+                  <span
+                    className={
+                      item.ready
+                        ? 'h-2 w-2 rounded-full bg-emerald-400'
+                        : 'h-2 w-2 rounded-full bg-muted-foreground/40'
+                    }
+                    title={item.ready ? 'Ready' : 'Not detected'}
+                  />
+                </div>
+                <span className="text-[10.5px] text-muted-foreground">{item.subtitle}</span>
+                <span className="font-mono text-[10px] text-muted-foreground/85 truncate w-full">
+                  {item.detail}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Status & Enable Card */}
         <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-foreground">Enable Tailscale Remote Listener</span>
+                <span className="text-xs font-semibold text-foreground">
+                  {activeProvider === 'lan'
+                    ? 'Enable Local Wi-Fi (LAN) Listener'
+                    : activeProvider === 'cloudflare'
+                      ? 'Enable Cloudflare Tunnel'
+                      : 'Enable Tailscale Remote Listener'}
+                </span>
                 <Badge variant={status.running ? 'success' : 'secondary'} className="text-[10px]">
                   {status.running ? 'Listening' : 'Disabled'}
                 </Badge>
+                {status.running && (status.is_https || status.https_url) && (
+                  <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-300">
+                    HTTPS
+                  </Badge>
+                )}
               </div>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Off by default. Turning off immediately disconnects all remote sessions and closes the listener.
+                Off by default. Turning off immediately disconnects all remote sessions, closes the listener, and stops any tunnel process.
               </p>
             </div>
             <Switch
               checked={status.config.enabled}
               disabled={mutations.updateConfig.isPending}
               onCheckedChange={(v) => void handleToggleEnabled(v)}
-              aria-label="Enable Tailscale listener"
+              aria-label={
+                activeProvider === 'lan'
+                  ? 'Enable LAN listener'
+                  : activeProvider === 'cloudflare'
+                    ? 'Enable Cloudflare Tunnel'
+                    : 'Enable Tailscale listener'
+              }
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-foreground">Tailscale Host Interface</div>
-              <div className="mt-0.5 text-[11px] font-mono text-muted-foreground">
-                {status.tailscale.available
-                  ? `${status.tailscale.dns_name || status.tailscale.ipv4}${status.tailscale.ipv4 ? ` (${status.tailscale.ipv4})` : ''}`
-                  : 'Tailscale interface not detected (start Tailscale on this machine)'}
+          {activeProvider === 'tailscale' && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Tailscale Host Interface</div>
+                  <div className="mt-0.5 text-[11px] font-mono text-muted-foreground">
+                    {status.tailscale.available
+                      ? `${status.tailscale.dns_name || status.tailscale.ipv4}${status.tailscale.ipv4 ? ` (${status.tailscale.ipv4})` : ''}`
+                      : 'Tailscale interface not detected (start Tailscale on this machine)'}
+                  </div>
+                </div>
+                <Badge variant={status.tailscale.available ? 'outline' : 'secondary'} className="text-[10px]">
+                  {status.tailscale.available ? (
+                    <>
+                      <ShieldCheck className="h-3 w-3 text-emerald-400" /> Tailnet Ready
+                    </>
+                  ) : (
+                    'Not Detected'
+                  )}
+                </Badge>
               </div>
-            </div>
-            <Badge variant={status.tailscale.available ? 'outline' : 'secondary'} className="text-[10px]">
-              {status.tailscale.available ? (
-                <>
-                  <ShieldCheck className="h-3 w-3 text-emerald-400" /> Tailnet Ready
-                </>
-              ) : (
-                'Not Detected'
+
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Transport & Port</div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Binds strictly to Tailscale CGNAT (100.64.0.0/10) — never 0.0.0.0.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={status.config.transport === 'loopback_test' ? 'tailscale0' : status.config.transport}
+                    onValueChange={(v) => void handleChangeTransport(v as RemoteTransportMode)}
+                  >
+                    <SelectTrigger className="w-36 h-8 text-xs" aria-label="Tailscale transport">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="tailscale0">tailscale0 bind</SelectItem>
+                      <SelectItem value="tsnet">tsnet (MagicDNS)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={ui.portDraft}
+                    onChange={(e) => dispatch({ type: 'patch', patch: { portDraft: e.target.value } })}
+                    aria-label="Remote port"
+                    className="w-24 h-8 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <Lock className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-medium text-foreground">
+                      HTTPS via Tailscale Serve (Install as Mobile App)
+                    </span>
+                    {status.https_url && (
+                      <Badge variant="success" className="text-[10px]">
+                        HTTPS Active
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Terminates valid Tailscale TLS on port 443 so Android Chrome & iOS Safari can install
+                    Conduit as a full-screen standalone app (requires HTTPS Certificates enabled in Tailscale DNS).
+                  </p>
+                </div>
+                <Switch
+                  checked={Boolean(status.config.enable_https)}
+                  disabled={mutations.updateConfig.isPending || !status.tailscale.available}
+                  onCheckedChange={(v) => void handleToggleHTTPS(v)}
+                  aria-label="Enable HTTPS via Tailscale Serve"
+                />
+              </div>
+            </>
+          )}
+
+          {activeProvider === 'lan' && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Private LAN Interface & Port</div>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Binds strictly to RFC 1918 / ULA private LAN addresses (192.168/16, 10/8, 172.16/12) — refuses 0.0.0.0 and public IPs.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {(lanInfo.addresses?.length ?? 0) > 1 ? (
+                    <Select
+                      value={ui.lanIPDraft || status.config.lan_bind_ip || lanInfo.ipv4 || ''}
+                      onValueChange={(v) => dispatch({ type: 'patch', patch: { lanIPDraft: v } })}
+                    >
+                      <SelectTrigger className="w-40 h-8 text-xs font-mono" aria-label="LAN bind IP">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(lanInfo.addresses ?? []).map((ip) => (
+                          <SelectItem key={ip} value={ip}>
+                            {ip}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Badge variant="outline" className="font-mono text-[10.5px]">
+                      {lanInfo.ipv4 || lanInfo.ipv6 || 'No private LAN IP'}
+                    </Badge>
+                  )}
+                  <Input
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={ui.portDraft}
+                    onChange={(e) => dispatch({ type: 'patch', patch: { portDraft: e.target.value } })}
+                    aria-label="LAN port"
+                    className="w-24 h-8 text-xs font-mono"
+                  />
+                </div>
+              </div>
+              <div className="px-4 py-2.5 text-[11px] text-muted-foreground bg-sky-500/5">
+                Same home/office Wi-Fi only · Zero third-party accounts · Protected by Conduit pairing tokens &amp; rate limiting.
+              </div>
+            </>
+          )}
+
+          {activeProvider === 'cloudflare' && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-foreground">cloudflared CLI</span>
+                    <Badge variant={cfInfo.available ? 'outline' : 'secondary'} className="text-[10px]">
+                      {cfInfo.available ? cfInfo.version || 'Installed' : 'Not Installed'}
+                    </Badge>
+                  </div>
+                  {!cfInfo.available ? (
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <code className="rounded bg-background/80 border border-border/60 px-2 py-1 font-mono text-[10.5px] text-foreground">
+                        brew install cloudflared
+                      </code>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => void handleCopy('brew install cloudflared', 'cf_brew')}
+                      >
+                        {ui.copiedField === 'cf_brew' ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{ui.copiedField === 'cf_brew' ? 'Copied' : 'Copy'}</span>
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      Upstream binds strictly to loopback <span className="font-mono">127.0.0.1</span>; child process terminates immediately when disabled.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Tunnel Mode</div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Quick Tunnel gives instant $0 HTTPS (<span className="font-mono">*.trycloudflare.com</span>); Named Tunnel uses your own domain.
+                  </p>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Cloudflare tunnel mode"
+                  className="inline-flex rounded-md border border-border bg-background/70 p-0.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={cfMode === 'quick'}
+                    onClick={() => void handleChangeCloudflareMode('quick')}
+                    className={
+                      cfMode === 'quick'
+                        ? 'rounded px-2.5 py-1 bg-accent text-foreground font-medium cursor-pointer'
+                        : 'rounded px-2.5 py-1 text-muted-foreground hover:text-foreground cursor-pointer'
+                    }
+                  >
+                    Quick Tunnel ($0)
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={cfMode === 'named'}
+                    onClick={() => void handleChangeCloudflareMode('named')}
+                    className={
+                      cfMode === 'named'
+                        ? 'rounded px-2.5 py-1 bg-accent text-foreground font-medium cursor-pointer'
+                        : 'rounded px-2.5 py-1 text-muted-foreground hover:text-foreground cursor-pointer'
+                    }
+                  >
+                    Named Tunnel
+                  </button>
+                </div>
+              </div>
+
+              {cfMode === 'named' && (
+                <div className="px-4 py-3 space-y-2 bg-background/40">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">Named Tunnel Domain &amp; Keychain Token</span>
+                    {cfInfo.named_configured && (
+                      <Badge variant="success" className="text-[10px]">
+                        <Lock className="h-2.5 w-2.5" /> Token in Keychain
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <Input
+                      value={ui.cfHostnameDraft || status.config.cloudflare_hostname || ''}
+                      onChange={(e) => dispatch({ type: 'patch', patch: { cfHostnameDraft: e.target.value } })}
+                      placeholder="conduit.yourdomain.com"
+                      aria-label="Cloudflare tunnel hostname"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <Input
+                      type="password"
+                      autoComplete="off"
+                      value={ui.cfTokenDraft}
+                      onChange={(e) => dispatch({ type: 'patch', patch: { cfTokenDraft: e.target.value } })}
+                      placeholder={
+                        cfInfo.named_configured
+                          ? 'Replace tunnel token (stored in OS Keychain)'
+                          : 'Paste Cloudflare tunnel token (OS Keychain)'
+                      }
+                      aria-label="Cloudflare tunnel token"
+                      className="h-8 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+                    <span>Passed via TUNNEL_TOKEN env only — never saved to JSON/Turso or CLI args.</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={mutations.updateConfig.isPending || (!ui.cfHostnameDraft && !ui.cfTokenDraft)}
+                      onClick={() => void handleSaveNamedTunnel()}
+                    >
+                      Save Named Tunnel
+                    </Button>
+                  </div>
+                </div>
               )}
-            </Badge>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-foreground">Transport & Port</div>
-              <p className="text-[11px] text-muted-foreground">
-                Binds strictly to Tailscale CGNAT (100.64.0.0/10) — never 0.0.0.0.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Select
-                value={status.config.transport === 'loopback_test' ? 'tailscale0' : status.config.transport}
-                onValueChange={(v) => void handleChangeTransport(v as RemoteTransportMode)}
-              >
-                <SelectTrigger className="w-36 h-8 text-xs" aria-label="Tailscale transport">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="tailscale0">tailscale0 bind</SelectItem>
-                  <SelectItem value="tsnet">tsnet (MagicDNS)</SelectItem>
-                </SelectContent>
-              </Select>
-              <Input
-                type="number"
-                min={1024}
-                max={65535}
-                value={ui.portDraft}
-                onChange={(e) => dispatch({ type: 'patch', patch: { portDraft: e.target.value } })}
-                aria-label="Remote port"
-                className="w-24 h-8 text-xs font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <Lock className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                <span className="text-xs font-medium text-foreground">
-                  HTTPS via Tailscale Serve (Install as Mobile App)
+              <div className="px-4 py-2.5 text-[11px] text-amber-200/90 bg-amber-500/10 flex items-center gap-2">
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                <span>
+                  Public HTTPS endpoint protected by SHA-256 device pairing tokens, HttpOnly Secure cookies, and brute-force rate limiting (5 attempts / 5 min).
                 </span>
-                {status.https_url && (
-                  <Badge variant="success" className="text-[10px]">
-                    HTTPS Active
-                  </Badge>
-                )}
               </div>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Terminates valid Tailscale TLS on port 443 so Android Chrome & iOS Safari can install
-                Conduit as a full-screen standalone app (requires HTTPS Certificates enabled in Tailscale DNS).
-              </p>
-            </div>
-            <Switch
-              checked={Boolean(status.config.enable_https)}
-              disabled={mutations.updateConfig.isPending || !status.tailscale.available}
-              onCheckedChange={(v) => void handleToggleHTTPS(v)}
-              aria-label="Enable HTTPS via Tailscale Serve"
-            />
-          </div>
+            </>
+          )}
 
           {status.running && status.access_url && (
             <div className="px-4 py-3 bg-emerald-500/5 space-y-3">

@@ -65,12 +65,16 @@ func (c remoteCommandController) register(mux *http.ServeMux) {
 
 type updateRemoteConfigCommand struct {
 	Enabled               *bool    `json:"enabled"`
-	Transport             *string  `json:"transport" validate:"omitempty,oneof=tailscale0 tsnet loopback_test"`
+	Transport             *string  `json:"transport" validate:"omitempty,oneof=tailscale0 tsnet lan cloudflare loopback_test"`
 	Port                  *int     `json:"port" validate:"omitempty,min=0,max=65535"`
 	Hostname              *string  `json:"hostname" validate:"omitempty,max=128"`
 	EnableHTTPS           *bool    `json:"enable_https"`
 	RequireDeviceToken    *bool    `json:"require_device_token"`
 	AllowedTailscaleUsers []string `json:"allowed_tailscale_users"`
+	LANBindIP             *string  `json:"lan_bind_ip" validate:"omitempty,max=64"`
+	CloudflareMode        *string  `json:"cloudflare_mode" validate:"omitempty,oneof=quick named"`
+	CloudflareHostname    *string  `json:"cloudflare_hostname" validate:"omitempty,max=255"`
+	CloudflareTunnelToken *string  `json:"cloudflare_tunnel_token" validate:"omitempty,max=4096"`
 }
 
 func (c remoteCommandController) updateConfig(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +102,10 @@ func (c remoteCommandController) updateConfig(w http.ResponseWriter, r *http.Req
 		RequireDeviceToken:    cmd.RequireDeviceToken,
 		AllowedTailscaleUsers: cmd.AllowedTailscaleUsers,
 		HasAllowedUsers:       cmd.AllowedTailscaleUsers != nil,
+		LANBindIP:             cmd.LANBindIP,
+		CloudflareMode:        cmd.CloudflareMode,
+		CloudflareHostname:    cmd.CloudflareHostname,
+		CloudflareTunnelToken: cmd.CloudflareTunnelToken,
 	})
 	if err != nil {
 		writeRemoteAPIError(w, err)
@@ -164,6 +172,8 @@ func writeRemoteAPIError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, remote.ErrTailscaleDown):
 		writeError(w, http.StatusPreconditionFailed, "tailscale_unavailable", err.Error())
+	case errors.Is(err, remote.ErrProviderUnavailable):
+		writeError(w, http.StatusPreconditionFailed, "provider_unavailable", err.Error())
 	case errors.Is(err, remote.ErrInvalidConfig):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:

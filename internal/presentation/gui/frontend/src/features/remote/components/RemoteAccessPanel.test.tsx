@@ -200,4 +200,66 @@ describe('RemoteAccessPanel & RemotePairingGate (CON-22)', () => {
     });
     fetchSpy.mockRestore();
   });
+
+  it('renders Local Wi-Fi (LAN) and Cloudflare Tunnel provider controls (CON-32)', () => {
+    const { unmount } = renderWithProviders(
+      <RemoteAccessPanel
+        mockStatus={{
+          config: {
+            enabled: true,
+            transport: 'lan',
+            port: 47821,
+            require_device_token: true,
+          },
+          active_provider: 'lan',
+          running: true,
+          listen_addr: '192.168.1.42:47821',
+          access_url: 'http://192.168.1.42:47821',
+          tailscale: { available: false },
+          lan: {
+            available: true,
+            ipv4: '192.168.1.42',
+            interface_name: 'en0',
+            addresses: ['192.168.1.42'],
+          },
+          cloudflare: { available: false },
+          active_sessions: [],
+          machines: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Enable Local Wi-Fi (LAN) Listener')).toBeInTheDocument();
+    expect(screen.getAllByText(/192\.168\.1\.42/).length).toBeGreaterThanOrEqual(1);
+    unmount();
+
+    renderWithProviders(
+      <RemoteAccessPanel
+        mockStatus={{
+          config: {
+            enabled: true,
+            transport: 'cloudflare',
+            port: 0,
+            cloudflare_mode: 'quick',
+            require_device_token: true,
+          },
+          active_provider: 'cloudflare',
+          running: true,
+          is_https: true,
+          listen_addr: '127.0.0.1:54321',
+          access_url: 'https://swift-falcon.trycloudflare.com',
+          https_url: 'https://swift-falcon.trycloudflare.com',
+          tailscale: { available: false },
+          lan: { available: true, ipv4: '192.168.1.42' },
+          cloudflare: { available: true, version: '2026.1.0', tunnel_mode: 'quick' },
+          active_sessions: [],
+          machines: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByText('Enable Cloudflare Tunnel')).toBeInTheDocument();
+    expect(screen.getByText('https://swift-falcon.trycloudflare.com')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Quick Tunnel/i })).toHaveAttribute('aria-checked', 'true');
+  });
 });

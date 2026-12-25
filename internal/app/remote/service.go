@@ -37,20 +37,27 @@ type storedSession struct {
 
 // Config injects all consumer-side ports into the optional Remote Access service.
 type Config struct {
-	DataDir         string
-	InstanceID      string
-	MachineName     string
-	LocalAuthToken  func() string
-	APIHandler      http.Handler
-	SPAHandler      http.Handler
-	Probe           TailscaleProbe
-	Serve           TailscaleServeController
-	PublishLive     func(kind string, payload any)
-	Now             func() time.Time
+	DataDir           string
+	InstanceID        string
+	MachineName       string
+	LocalAuthToken    func() string
+	APIHandler        http.Handler
+	SPAHandler        http.Handler
+	Probe             TailscaleProbe
+	Serve             TailscaleServeController
+	LANProbe          LANProbe
+	CloudflareProbe   CloudflareProbe
+	CloudflaredRunner CloudflaredRunner
+	TunnelSecrets     TunnelSecretStore
+	PairMaxFailures   int
+	PairWindow        time.Duration
+	PublishLive       func(kind string, payload any)
+	Now               func() time.Time
 }
 
-// Service manages the optional Tailscale remote listener, device pairing
-// tokens, instant remote session revocation, and Stage-2 machine descriptors.
+// Service manages pluggable remote access strategies (Tailscale, Local Wi-Fi LAN,
+// Cloudflare Tunnel), revocable device pairing tokens, brute-force pair rate
+// limiting, instant session revocation, and Stage-2 machine descriptors.
 type Service struct {
 	dataDir        string
 	instanceID     string
@@ -60,29 +67,34 @@ type Service struct {
 	spaHandler     http.Handler
 	probe          TailscaleProbe
 	serve          TailscaleServeController
+	lanProbe       LANProbe
+	cfProbe        CloudflareProbe
+	cfRunner       CloudflaredRunner
+	tunnelSecrets  TunnelSecretStore
+	providers      []RemoteTransportProvider
+	pairLimiter    *domain.PairRateLimiter
 	publishLive    func(kind string, payload any)
 	now            func() time.Time
 
-	mu            sync.Mutex
-	cfg           domain.Config
-	running       bool
-	listenAddr    string
-	accessHost    string
-	accessURL     string
-	httpsURL      string
-	httpsWarning  string
-	warning       string
-	listener      net.Listener
-	server        *http.Server
-	loopbackLn    net.Listener
-	loopbackSrv   *http.Server
-	sessionCtx    context.Context
-	sessionCancel context.CancelFunc
-	sessions      []storedSession
+	mu             sync.Mutex
+	cfg            domain.Config
+	running        bool
+	activeProvider domain.ProviderID
+	isHTTPS        bool
+	listenAddr     string
+	accessHost     string
+	accessURL      string
+	httpsURL       string
+	httpsWarning   string
+	warning        string
+	activeStop     func(ctx context.Context) error
+	sessionCtx     context.Context
+	sessionCancel  context.CancelFunc
+	sessions       []storedSession
 }
 
 // NewService constructs a Remote Access service. Remote access starts strictly
-// disabled by default unless explicitly enabled via persisted config + Enable.
+// disabled by default unless explicitly enabled via UpdateConfig.
 func NewService(cfg Config) *Service {
 	nowFn := cfg.Now
 	if nowFn == nil {
@@ -95,6 +107,18 @@ func NewService(cfg Config) *Service {
 	serve := cfg.Serve
 	if serve == nil {
 		serve = OSTailscaleServeController{}
+	}
+	lanProbe := cfg.LANProbe
+	if lanProbe == nil {
+		lanProbe = OSLANProbe{}
+	}
+	cfProbe := cfg.CloudflareProbe
+	if cfProbe == nil {
+		cfProbe = OSCloudflareProbe{Secrets: cfg.TunnelSecrets}
+	}
+	cfRunner := cfg.CloudflaredRunner
+	if cfRunner == nil {
+		cfRunner = OSCloudflaredRunner{}
 	}
 	name := strings.TrimSpace(cfg.MachineName)
 	if name == "" {
@@ -113,13 +137,22 @@ func NewService(cfg Config) *Service {
 		spaHandler:     cfg.SPAHandler,
 		probe:          probe,
 		serve:          serve,
-		publishLive:    cfg.PublishLive,
-		now:            nowFn,
-		cfg:            domain.DefaultConfig(),
+		lanProbe:       lanProbe,
+		cfProbe:        cfProbe,
+		cfRunner:       cfRunner,
+		tunnelSecrets:  cfg.TunnelSecrets,
+		providers: []RemoteTransportProvider{
+			&tailscaleProvider{probe: probe, serve: serve},
+			&lanProvider{probe: lanProbe},
+			&cloudflareProvider{probe: cfProbe, runner: cfRunner, secrets: cfg.TunnelSecrets},
+			&loopbackTestProvider{},
+		},
+		pairLimiter: domain.NewPairRateLimiter(cfg.PairMaxFailures, cfg.PairWindow, nowFn),
+		publishLive: cfg.PublishLive,
+		now:         nowFn,
+		cfg:         domain.DefaultConfig(),
 	}
 	s.loadPersistedConfig()
-	// Safety invariant: never auto-start a remote listener on daemon boot without
-	// explicit user enablement (persisted Enabled stays false by default).
 	return s
 }
 
@@ -131,20 +164,48 @@ func (s *Service) SetAPIHandler(h http.Handler) {
 	})
 }
 
-// Status returns the full remote access read model, Tailscale probe info,
-// active remote sessions, and Stage-2 machine descriptors.
+// Status returns the full remote access read model, availability across all
+// pluggable providers (Tailscale, LAN, Cloudflare), active sessions, and machines.
 func (s *Service) Status(ctx context.Context) domain.Status {
 	tsInfo := s.probe.Probe(ctx)
+	lanInfo := s.lanProbe.ProbeLAN(ctx)
+	cfInfo := s.cfProbe.ProbeCloudflare(ctx)
+	if s.tunnelSecrets != nil {
+		if tok, err := s.tunnelSecrets.GetTunnelToken(ctx); err == nil && strings.TrimSpace(tok) != "" {
+			cfInfo.NamedConfigured = true
+		}
+	}
+	avail := make([]domain.ProviderAvailability, 0, 3)
+	for _, p := range s.providers {
+		if p.ID() == domain.ProviderLoopback {
+			continue
+		}
+		avail = append(avail, p.Probe(ctx))
+	}
+
 	var st domain.Status
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		st.Config = s.cfg
+		st.ActiveProvider = domain.ProviderIDForTransport(s.cfg.Transport)
+		if s.running && s.activeProvider != "" {
+			st.ActiveProvider = s.activeProvider
+		}
 		st.Running = s.running
+		st.IsHTTPS = s.isHTTPS
 		st.ListenAddr = s.listenAddr
 		st.AccessURL = s.accessURL
 		st.HTTPSURL = s.httpsURL
 		st.HTTPSWarning = s.httpsWarning
 		st.Warning = s.warning
 		st.Tailscale = tsInfo
+		st.LAN = lanInfo
+		cfInfo.TunnelMode = s.cfg.NormalizedCloudflareMode()
+		cfInfo.Hostname = s.cfg.CloudflareHostname
+		if s.running && st.ActiveProvider == domain.ProviderCloudflare {
+			cfInfo.TunnelURL = s.accessURL
+		}
+		st.Cloudflare = cfInfo
+		st.Providers = avail
 		st.ActiveSessions = s.activeSessionsLocked()
 		st.Machines = s.machinesLocked(tsInfo)
 		return nil
@@ -164,7 +225,7 @@ func (s *Service) ListMachines(ctx context.Context) []domain.MachineDescriptor {
 }
 
 // UpdateConfigRequest updates remote access configuration and starts/stops the
-// remote listener atomically.
+// active transport strategy atomically.
 type UpdateConfigRequest struct {
 	Enabled               *bool                 `json:"enabled,omitempty"`
 	Transport             *domain.TransportMode `json:"transport,omitempty"`
@@ -174,11 +235,27 @@ type UpdateConfigRequest struct {
 	RequireDeviceToken    *bool                 `json:"require_device_token,omitempty"`
 	AllowedTailscaleUsers []string              `json:"allowed_tailscale_users,omitempty"`
 	HasAllowedUsers       bool                  `json:"-"`
+	LANBindIP             *string               `json:"lan_bind_ip,omitempty"`
+	CloudflareMode        *string               `json:"cloudflare_mode,omitempty"`
+	CloudflareHostname    *string               `json:"cloudflare_hostname,omitempty"`
+	CloudflareTunnelToken *string               `json:"cloudflare_tunnel_token,omitempty"` // Stored exclusively in OS Keychain.
 }
 
 // UpdateConfig applies new remote listener settings. Disabling immediately
-// terminates all active remote HTTP/WS sessions and closes the listener.
+// terminates all active remote HTTP/WS sessions and stops the active provider.
 func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (domain.Status, error) {
+	if req.CloudflareTunnelToken != nil {
+		if s.tunnelSecrets == nil {
+			return s.Status(ctx), fmt.Errorf("%w: OS Keychain unavailable for Cloudflare tunnel token", domain.ErrInvalidConfig)
+		}
+		tok := strings.TrimSpace(*req.CloudflareTunnelToken)
+		if tok == "" {
+			_ = s.tunnelSecrets.DeleteTunnelToken(ctx)
+		} else if err := s.tunnelSecrets.SetTunnelToken(ctx, tok); err != nil {
+			return s.Status(ctx), err
+		}
+	}
+
 	var next domain.Config
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		next = s.cfg
@@ -203,6 +280,15 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 		if req.HasAllowedUsers {
 			next.AllowedTailscaleUsers = req.AllowedTailscaleUsers
 		}
+		if req.LANBindIP != nil {
+			next.LANBindIP = strings.TrimSpace(*req.LANBindIP)
+		}
+		if req.CloudflareMode != nil && strings.TrimSpace(*req.CloudflareMode) != "" {
+			next.CloudflareMode = strings.ToLower(strings.TrimSpace(*req.CloudflareMode))
+		}
+		if req.CloudflareHostname != nil {
+			next.CloudflareHostname = strings.TrimSpace(*req.CloudflareHostname)
+		}
 		return nil
 	})
 
@@ -222,17 +308,36 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 	}
 
 	tsInfo := s.probe.Probe(ctx)
+	lanInfo := s.lanProbe.ProbeLAN(ctx)
+	cfInfo := s.cfProbe.ProbeCloudflare(ctx)
+	hasCFToken := cfInfo.NamedConfigured
+	if !hasCFToken && s.tunnelSecrets != nil {
+		if tok, err := s.tunnelSecrets.GetTunnelToken(ctx); err == nil && strings.TrimSpace(tok) != "" {
+			hasCFToken = true
+		}
+	}
 	dec := domain.DecideRemoteBind(domain.BindFacts{
-		Config:    next,
-		Tailscale: tsInfo,
+		Config:             next,
+		Tailscale:          tsInfo,
+		LAN:                lanInfo,
+		Cloudflare:         cfInfo,
+		HasCloudflareToken: hasCFToken,
 	})
 	if dec.Kind != domain.BindAllowed {
-		return s.Status(ctx), fmt.Errorf("%w: %s", domain.ErrTailscaleDown, dec.Reason)
+		if dec.Provider == domain.ProviderTailscale {
+			return s.Status(ctx), fmt.Errorf("%w: %s", domain.ErrTailscaleDown, dec.Reason)
+		}
+		return s.Status(ctx), fmt.Errorf("%w: %s", domain.ErrProviderUnavailable, dec.Reason)
 	}
 
-	// Restart listener cleanly with the validated Tailscale/test bind address.
+	strategy := s.strategyForTransport(next.Transport)
+	if strategy == nil {
+		return s.Status(ctx), fmt.Errorf("%w: unsupported remote transport %q", domain.ErrInvalidConfig, next.Transport)
+	}
+
+	// Restart listener cleanly with the selected strategy provider.
 	_ = s.stopListener(ctx, false)
-	if err := s.startListener(ctx, next, dec, tsInfo); err != nil {
+	if err := s.startWithStrategy(ctx, next, dec, strategy); err != nil {
 		return s.Status(ctx), err
 	}
 	s.persistConfig(next)
@@ -345,114 +450,63 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	return s.stopListener(ctx, true)
 }
 
-func (s *Service) startListener(ctx context.Context, cfg domain.Config, dec domain.BindDecision, tsInfo domain.TailscaleInfo) error {
-	bindAddr := net.JoinHostPort(dec.BindHost, strconv.Itoa(dec.Port))
-	ln, err := net.Listen("tcp", bindAddr)
-	if err != nil {
-		return fmt.Errorf("bind remote listener %s: %w", bindAddr, err)
+func (s *Service) strategyForTransport(mode domain.TransportMode) RemoteTransportProvider {
+	for _, p := range s.providers {
+		if p.MatchesTransport(mode) {
+			return p
+		}
 	}
-	actualAddr := ln.Addr().String()
-	_, actualPort, _ := net.SplitHostPort(actualAddr)
-	accessURL := fmt.Sprintf("http://%s", net.JoinHostPort(dec.AccessHost, actualPort))
+	return nil
+}
 
+func (s *Service) startWithStrategy(
+	ctx context.Context,
+	cfg domain.Config,
+	dec domain.BindDecision,
+	strategy RemoteTransportProvider,
+) error {
 	sessCtx, sessCancel := context.WithCancel(context.Background())
 	handler := s.remoteHandler()
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		BaseContext: func(net.Listener) context.Context {
-			return sessCtx
-		},
-	}
-
-	var (
-		lbLn         net.Listener
-		lbSrv        *http.Server
-		httpsURL     string
-		httpsWarning string
-	)
-	if cfg.EnableHTTPS && cfg.Transport != domain.TransportLoopbackTest {
-		if tsInfo.DNSName == "" {
-			httpsWarning = "Tailscale MagicDNS hostname is unavailable; enable MagicDNS & HTTPS Certificates in Tailscale Admin Console."
-		} else {
-			var lbErr error
-			lbLn, lbErr = net.Listen("tcp", "127.0.0.1:0")
-			if lbErr != nil {
-				httpsWarning = fmt.Sprintf("failed to bind local Tailscale Serve upstream: %v", lbErr)
-			} else {
-				lbSrv = &http.Server{
-					Handler:           handler,
-					ReadHeaderTimeout: 5 * time.Second,
-					BaseContext: func(net.Listener) context.Context {
-						return sessCtx
-					},
-				}
-				go func() {
-					_ = lbSrv.Serve(lbLn)
-				}()
-				upstream := "http://" + lbLn.Addr().String()
-				if serveErr := s.serve.EnableHTTPS(ctx, upstream); serveErr != nil {
-					_ = lbSrv.Close()
-					_ = lbLn.Close()
-					lbSrv = nil
-					lbLn = nil
-					httpsWarning = serveErr.Error()
-				} else {
-					httpsURL = "https://" + strings.TrimSuffix(tsInfo.DNSName, ".")
-					accessURL = httpsURL
-				}
-			}
-		}
+	ep, err := strategy.Start(ctx, cfg, dec, handler, sessCtx)
+	if err != nil {
+		sessCancel()
+		return err
 	}
 
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.cfg = cfg
 		s.running = true
-		s.listenAddr = actualAddr
-		s.accessHost = dec.AccessHost
-		s.accessURL = accessURL
-		s.httpsURL = httpsURL
-		s.httpsWarning = httpsWarning
-		s.warning = ""
-		s.listener = ln
-		s.server = srv
-		s.loopbackLn = lbLn
-		s.loopbackSrv = lbSrv
+		s.activeProvider = ep.Provider
+		s.isHTTPS = ep.IsHTTPS
+		s.listenAddr = ep.ListenAddr
+		s.accessHost = ep.AccessHost
+		s.accessURL = ep.AccessURL
+		s.httpsURL = ep.HTTPSURL
+		s.httpsWarning = ep.HTTPSWarning
+		s.warning = ep.Warning
+		s.activeStop = ep.Stop
 		s.sessionCtx = sessCtx
 		s.sessionCancel = sessCancel
 		return nil
 	})
-
-	go func() {
-		_ = srv.Serve(ln)
-	}()
 	return nil
 }
 
 func (s *Service) stopListener(ctx context.Context, revokeSessions bool) error {
 	var (
-		srv        *http.Server
-		ln         net.Listener
-		lbSrv      *http.Server
-		lbLn       net.Listener
-		hadHTTPS   bool
+		stopFn     func(context.Context) error
 		cancelSess context.CancelFunc
 	)
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
-		srv = s.server
-		ln = s.listener
-		lbSrv = s.loopbackSrv
-		lbLn = s.loopbackLn
-		hadHTTPS = s.httpsURL != ""
+		stopFn = s.activeStop
 		cancelSess = s.sessionCancel
-		s.server = nil
-		s.listener = nil
-		s.loopbackSrv = nil
-		s.loopbackLn = nil
+		s.activeStop = nil
 		s.sessionCancel = nil
 		s.sessionCtx = nil
 		s.running = false
+		s.isHTTPS = false
 		s.listenAddr = ""
+		s.accessHost = ""
 		s.accessURL = ""
 		s.httpsURL = ""
 		s.httpsWarning = ""
@@ -467,24 +521,8 @@ func (s *Service) stopListener(ctx context.Context, revokeSessions bool) error {
 	if cancelSess != nil {
 		cancelSess()
 	}
-	if hadHTTPS && s.serve != nil {
-		_ = s.serve.DisableHTTPS(ctx)
-	}
-	shCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if lbSrv != nil {
-		_ = lbSrv.Shutdown(shCtx)
-		_ = lbSrv.Close()
-	}
-	if lbLn != nil {
-		_ = lbLn.Close()
-	}
-	if srv != nil {
-		_ = srv.Shutdown(shCtx)
-		_ = srv.Close()
-	}
-	if ln != nil {
-		_ = ln.Close()
+	if stopFn != nil {
+		return stopFn(ctx)
 	}
 	return nil
 }
@@ -618,6 +656,16 @@ func (s *Service) handleRemotePair(w http.ResponseWriter, r *http.Request) {
 		writeRemoteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
 		return
 	}
+	clientIP := remoteClientIP(r)
+	if allowed, retryAfter := s.pairLimiter.Check(clientIP); !allowed {
+		secs := int(retryAfter.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		writeRemoteError(w, http.StatusTooManyRequests, "rate_limited", domain.ErrRateLimited.Error())
+		return
+	}
 	var body struct {
 		Token string `json:"token"`
 	}
@@ -627,9 +675,11 @@ func (s *Service) handleRemotePair(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := s.authenticateToken(strings.TrimSpace(body.Token), r.Header.Get("Tailscale-User-Login"), r.RemoteAddr)
 	if err != nil {
+		s.pairLimiter.RecordFailure(clientIP)
 		writeRemoteError(w, http.StatusUnauthorized, "remote_unauthorized", err.Error())
 		return
 	}
+	s.pairLimiter.Reset(clientIP)
 	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
 		Name:     remoteSessionCookieName,
@@ -647,6 +697,22 @@ func (s *Service) handleRemotePair(w http.ResponseWriter, r *http.Request) {
 		"session":       sess,
 		"machine_name":  s.machineName,
 	})
+}
+
+func remoteClientIP(r *http.Request) string {
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+		return cf
+	}
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		parts := strings.Split(xff, ",")
+		if first := strings.TrimSpace(parts[0]); first != "" {
+			return first
+		}
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
 }
 
 func (s *Service) handleRemoteLogout(w http.ResponseWriter, r *http.Request) {
