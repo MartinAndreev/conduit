@@ -207,7 +207,7 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 	}
 
 	profiles := lspinfra.LoadProfiles(s.home(), root)
-	profile, langID, matched := rules.DecideProfileForFile(req.RelPath, profiles)
+	profile, langID, matched := rules.DecideProfileForFileWithContent(req.RelPath, req.Content, profiles)
 	if !matched {
 		return domain.SyncResult{
 			Available:   false,
@@ -268,7 +268,7 @@ func (s *Service) clientForPosition(ctx context.Context, req PositionRequest) (*
 		return nil, "", domain.ErrInvalidPath
 	}
 	profiles := lspinfra.LoadProfiles(s.home(), root)
-	profile, langID, matched := rules.DecideProfileForFile(req.RelPath, profiles)
+	profile, langID, matched := rules.DecideProfileForFileWithContent(req.RelPath, req.Content, profiles)
 	if !matched {
 		return nil, "", domain.ErrNoProfileForFile
 	}

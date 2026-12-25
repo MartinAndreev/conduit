@@ -48,6 +48,10 @@ const BUILTIN_INSTALL_HINTS: Record<string, InstallHint> = {
     command: 'rustup component add rust-analyzer',
     alt: 'brew install rust-analyzer',
   },
+  intelephense: {
+    command: 'npm install -g intelephense',
+    alt: 'pnpm add -g intelephense',
+  },
 };
 
 interface CustomLSPPreset {
@@ -91,14 +95,6 @@ const CUSTOM_LSP_PRESETS: CustomLSPPreset[] = [
     command: 'yaml-language-server',
     args: '--stdio',
     installCmd: 'npm install -g yaml-language-server',
-  },
-  {
-    id: 'intelephense',
-    name: 'PHP (Intelephense)',
-    extensions: '.php',
-    command: 'intelephense',
-    args: '--stdio',
-    installCmd: 'npm install -g intelephense',
   },
 ];
 
