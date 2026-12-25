@@ -90,6 +90,198 @@ export interface DesktopNotificationMessage {
   playSound?: boolean;
 }
 
+export interface ClassifiedDesktopNotification {
+  category: DesktopNotificationCategory;
+  dedupeKey: string;
+  title: string;
+  subtitle: string;
+  body: string;
+}
+
+const NEEDS_USER_RE =
+  /(\?\s*$|need(?:s)? your|waiting for (?:you|your)|please confirm|blocked|cannot proceed|искаш ли|може ли|потвърди|трябва ми|чакам|блокиран|кажи (?:ми|как))/i;
+
+function payloadString(payload: Record<string, unknown>, key: string): string {
+  const val = payload[key];
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+/**
+ * Pure deterministic classifier that turns live Conduit daemon WebSocket events
+ * into human-friendly desktop notifications (needs-you prompts, completed tasks,
+ * approvals, merge conflicts, rate limits, PR/CI status, and bot replies).
+ */
+export function classifyDaemonNotification(
+  kind: string,
+  payload: Record<string, unknown> | undefined,
+  botNames: Record<string, string> = {},
+): ClassifiedDesktopNotification | null {
+  const p = payload ?? {};
+  const str = (key: string) => payloadString(p, key);
+
+  if (kind === 'chat.bot_turn_completed') {
+    const botId = str('bot_id');
+    const botName = botNames[botId] || botId || 'Conduit Bot';
+    const status = str('status');
+    const convId = str('conversation_id');
+    const mode = str('mode');
+    const sub = mode === 'global_home' ? 'Direct message' : 'Thread';
+    if (status === 'completed') {
+      const snippet = str('snippet') || 'Finished responding';
+      const needsInput = NEEDS_USER_RE.test(snippet);
+      return {
+        category: needsInput ? 'approval' : 'bot_reply',
+        dedupeKey: `bot_reply:${convId}:${botId}`,
+        title: needsInput ? `${botName} needs your input` : botName,
+        subtitle: sub,
+        body: snippet,
+      };
+    }
+    if (status === 'failed') {
+      const errMsg = str('error') || 'Bot turn failed';
+      return {
+        category: 'bot_done',
+        dedupeKey: `bot_fail:${convId}:${botId}`,
+        title: `${botName} failed`,
+        subtitle: sub,
+        body: errMsg,
+      };
+    }
+    return null;
+  }
+
+  if (kind === 'approval.created') {
+    const id = str('id') || str('approval_id') || str('tool_name');
+    const botId = str('bot_id');
+    const botName = botNames[botId] || botId || 'Bot';
+    const summary = str('summary') || str('tool_name') || 'Action waiting for your approval';
+    return {
+      category: 'approval',
+      dedupeKey: `approval:${id}`,
+      title: 'Needs your approval',
+      subtitle: botName,
+      body: summary,
+    };
+  }
+
+  if (kind === 'worktree.conflict') {
+    const id = str('worktree_id') || str('id') || str('branch');
+    const branch = str('branch') || str('branch_name') || 'worktree';
+    return {
+      category: 'approval',
+      dedupeKey: `wt_conflict:${id}`,
+      title: 'Merge conflict — needs your attention',
+      subtitle: branch,
+      body: str('summary') || str('error') || 'A worktree merge hit conflicts and needs resolution.',
+    };
+  }
+
+  if (kind === 'chat.bot_rate_limited') {
+    const botId = str('bot_id');
+    const botName = botNames[botId] || botId || 'Bot';
+    return {
+      category: 'approval',
+      dedupeKey: `rate_limit:${botId}`,
+      title: `${botName} hit a rate limit`,
+      subtitle: 'Needs attention',
+      body: str('reason') || str('error') || 'Bot paused due to provider quota or rate limit.',
+    };
+  }
+
+  if (kind === 'kanban.card_moved') {
+    const col = (str('column') || str('to_column') || str('status')).toLowerCase();
+    if (col === 'done' || col === 'completed' || col === 'review' || col === 'in_review') {
+      const id = str('card_id') || str('id') || str('title');
+      const title = str('title') || 'Task';
+      const isDone = col === 'done' || col === 'completed';
+      return {
+        category: 'bot_done',
+        dedupeKey: `kanban:${id}:${col}`,
+        title: isDone ? 'Task completed' : 'Task ready for review',
+        subtitle: 'Kanban Board',
+        body: title,
+      };
+    }
+    return null;
+  }
+
+  if (kind === 'pm.story_updated') {
+    const status = str('status').toLowerCase();
+    if (status === 'done' || status === 'completed' || status === 'in_review' || status === 'review') {
+      const id = str('story_id') || str('id') || str('key');
+      const title = str('title') || str('key') || 'Story';
+      const isDone = status === 'done' || status === 'completed';
+      return {
+        category: 'bot_done',
+        dedupeKey: `story:${id}:${status}`,
+        title: isDone ? 'Story completed' : 'Story ready for review',
+        subtitle: str('key') || 'Tasks',
+        body: title,
+      };
+    }
+    return null;
+  }
+
+  if (kind === 'pr.updated') {
+    const ci = (str('ci_status') || str('ci_state') || str('overall_ci')).toLowerCase();
+    const prNum = str('number') || str('pr_number') || str('id');
+    const prTitle = str('title') || (prNum ? `PR #${prNum}` : 'Pull Request');
+    if (ci === 'failing' || ci === 'failed' || ci === 'failure') {
+      return {
+        category: 'ci_failed',
+        dedupeKey: `pr_ci:${prNum}:fail`,
+        title: prNum ? `CI failed on PR #${prNum}` : 'CI pipeline failed',
+        subtitle: 'Pull Request',
+        body: prTitle,
+      };
+    }
+    if (ci === 'passing' || ci === 'success') {
+      return {
+        category: 'ci_failed',
+        dedupeKey: `pr_ci:${prNum}:pass`,
+        title: prNum ? `PR #${prNum} checks passed` : 'PR checks passed',
+        subtitle: 'Ready for review',
+        body: prTitle,
+      };
+    }
+    return null;
+  }
+
+  if (kind === 'automation.execution_recorded' || kind === 'schedule.run_recorded') {
+    const id = str('id') || str('rule_id') || str('schedule_id') || kind;
+    const name = str('rule_name') || str('schedule_name') || 'Automation';
+    const status = str('status') || 'completed';
+    const summary = str('summary') || str('error') || `Run ${status}`;
+    return {
+      category: 'bot_done',
+      dedupeKey: `auto:${id}`,
+      title: `${name} (${status})`,
+      subtitle: 'Conduit Automation',
+      body: summary,
+    };
+  }
+
+  if (kind === 'notification.created') {
+    const notifKind = str('kind').toLowerCase();
+    if (notifKind.includes('approval')) {
+      return null;
+    }
+    const id = str('id') || notifKind || 'notif';
+    const title = str('title') || 'Conduit';
+    const body = str('body') || str('summary') || title;
+    const category: DesktopNotificationCategory = notifKind.includes('ci') ? 'ci_failed' : 'bot_done';
+    return {
+      category,
+      dedupeKey: `notif:${id}`,
+      title,
+      subtitle: '',
+      body,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Sends a native OS notification through Wails when running in Conduit Desktop,
  * falling back to the standard Browser Notification API when running in a browser/PWA.

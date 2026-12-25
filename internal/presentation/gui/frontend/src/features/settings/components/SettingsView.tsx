@@ -1101,8 +1101,8 @@ export function SettingsView({
                     />
                   </SettingRow>
                   <SettingRow
-                    title="Pending Approval cards"
-                    description="Notify when a bot requests approval for a write or external action"
+                    title="Needs you & Approvals"
+                    description="Notify when a bot asks you a question, needs approval, hits a rate limit, or runs into a merge conflict"
                   >
                     <Switch
                       checked={prefs.notifyApprovals}
@@ -1111,8 +1111,8 @@ export function SettingsView({
                     />
                   </SettingRow>
                   <SettingRow
-                    title="Bot task & automation completed"
-                    description="Notify when a delegated run, scheduled digest, or event trigger finishes"
+                    title="Tasks & Automations completed"
+                    description="Notify when a task/story moves to Review or Done, or when an automation/schedule finishes"
                   >
                     <Switch
                       checked={prefs.notifyBotDone}
@@ -1121,8 +1121,8 @@ export function SettingsView({
                     />
                   </SettingRow>
                   <SettingRow
-                    title="CI pipeline failed"
-                    description="Notify when a monitored PR check fails on an active thread"
+                    title="PR & CI status updates"
+                    description="Notify when a monitored PR's CI checks fail or pass and are ready for review"
                   >
                     <Switch
                       checked={prefs.notifyCIFailed}
