@@ -10,7 +10,7 @@ function renderWithQuery(ui: React.ReactElement) {
 }
 
 describe('LanguageServersPanel', () => {
-  it('renders built-in and custom user language servers and saves a new custom server', async () => {
+  it('renders install instructions for missing built-in servers and saves a custom server', async () => {
     const request = vi.fn().mockImplementation(async (method: string) => {
       if (method === 'GET') {
         return {
@@ -24,6 +24,15 @@ describe('LanguageServersPanel', () => {
               source: 'builtin',
               installed: true,
               executable_path: '/usr/local/bin/gopls',
+            },
+            {
+              id: 'typescript',
+              name: 'TypeScript / JavaScript',
+              language_ids: ['typescript'],
+              extensions: ['.ts', '.tsx'],
+              command: 'typescript-language-server',
+              source: 'builtin',
+              installed: false,
             },
           ],
         };
@@ -41,9 +50,9 @@ describe('LanguageServersPanel', () => {
           },
           {
             id: 'zls',
-            name: 'Zig Language Server',
+            name: 'Zig (zls)',
             language_ids: ['zls'],
-            extensions: ['.zig'],
+            extensions: ['.zig', '.zon'],
             command: 'zls',
             source: 'user',
             installed: true,
@@ -56,17 +65,11 @@ describe('LanguageServersPanel', () => {
     renderWithQuery(<LanguageServersPanel transport={transport} />);
 
     expect(await screen.findByText('Go (gopls)')).toBeTruthy();
+    expect(screen.getByText('npm install -g typescript-language-server typescript')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Add Custom Server/i }));
-    const zlsInputs = screen.getAllByPlaceholderText('zls');
-    fireEvent.change(zlsInputs[0], { target: { value: 'zls' } });
-    fireEvent.change(screen.getByPlaceholderText('Zig Language Server'), {
-      target: { value: 'Zig Language Server' },
-    });
-    fireEvent.change(zlsInputs[1], { target: { value: 'zls' } });
-    fireEvent.change(screen.getByPlaceholderText('.zig, .zon'), {
-      target: { value: '.zig' },
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Zig (zls)' }));
+    expect(screen.getByText('brew install zls')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Save Language Server/i }));
 
@@ -76,7 +79,7 @@ describe('LanguageServersPanel', () => {
         '/api/v1/lsp/profiles',
         expect.objectContaining({
           profiles: expect.arrayContaining([
-            expect.objectContaining({ id: 'zls', command: 'zls', extensions: ['.zig'] }),
+            expect.objectContaining({ id: 'zls', command: 'zls', extensions: ['.zig', '.zon'] }),
           ]),
         }),
       );

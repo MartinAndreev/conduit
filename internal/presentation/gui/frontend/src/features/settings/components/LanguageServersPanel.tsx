@@ -1,6 +1,19 @@
-import { useReducer } from 'react';
+import { useReducer, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Code2, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Code2,
+  Copy,
+  HelpCircle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Terminal,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
@@ -13,6 +26,82 @@ export interface LanguageServersPanelProps {
   mockProfiles?: LSPProfileDTO[];
 }
 
+interface InstallHint {
+  command: string;
+  alt?: string;
+}
+
+const BUILTIN_INSTALL_HINTS: Record<string, InstallHint> = {
+  gopls: {
+    command: 'go install golang.org/x/tools/gopls@latest',
+    alt: 'brew install gopls',
+  },
+  typescript: {
+    command: 'npm install -g typescript-language-server typescript',
+    alt: 'brew install typescript-language-server',
+  },
+  pyright: {
+    command: 'npm install -g pyright',
+    alt: 'brew install pyright',
+  },
+  'rust-analyzer': {
+    command: 'rustup component add rust-analyzer',
+    alt: 'brew install rust-analyzer',
+  },
+};
+
+interface CustomLSPPreset {
+  id: string;
+  name: string;
+  extensions: string;
+  command: string;
+  args: string;
+  installCmd: string;
+}
+
+const CUSTOM_LSP_PRESETS: CustomLSPPreset[] = [
+  {
+    id: 'clangd',
+    name: 'C / C++ (clangd)',
+    extensions: '.c, .h, .cpp, .hpp, .cc',
+    command: 'clangd',
+    args: '',
+    installCmd: 'brew install llvm',
+  },
+  {
+    id: 'zls',
+    name: 'Zig (zls)',
+    extensions: '.zig, .zon',
+    command: 'zls',
+    args: '',
+    installCmd: 'brew install zls',
+  },
+  {
+    id: 'bashls',
+    name: 'Bash / Shell',
+    extensions: '.sh, .bash, .zsh',
+    command: 'bash-language-server',
+    args: 'start',
+    installCmd: 'npm install -g bash-language-server',
+  },
+  {
+    id: 'yamlls',
+    name: 'YAML',
+    extensions: '.yaml, .yml',
+    command: 'yaml-language-server',
+    args: '--stdio',
+    installCmd: 'npm install -g yaml-language-server',
+  },
+  {
+    id: 'intelephense',
+    name: 'PHP (Intelephense)',
+    extensions: '.php',
+    command: 'intelephense',
+    args: '--stdio',
+    installCmd: 'npm install -g intelephense',
+  },
+];
+
 interface EditorDraftState {
   open: boolean;
   editingId: string | null;
@@ -21,11 +110,13 @@ interface EditorDraftState {
   extensions: string;
   command: string;
   args: string;
+  installHint: string | null;
   error: string | null;
 }
 
 type EditorDraftAction =
   | { type: 'start_add' }
+  | { type: 'apply_preset'; preset: CustomLSPPreset }
   | { type: 'start_edit'; profile: LSPProfileDTO }
   | { type: 'close' }
   | { type: 'field'; field: 'id' | 'name' | 'extensions' | 'command' | 'args'; value: string }
@@ -39,6 +130,7 @@ const INITIAL_DRAFT: EditorDraftState = {
   extensions: '',
   command: '',
   args: '',
+  installHint: null,
   error: null,
 };
 
@@ -46,6 +138,18 @@ function draftReducer(state: EditorDraftState, action: EditorDraftAction): Edito
   switch (action.type) {
     case 'start_add':
       return { ...INITIAL_DRAFT, open: true };
+    case 'apply_preset':
+      return {
+        open: true,
+        editingId: null,
+        id: action.preset.id,
+        name: action.preset.name,
+        extensions: action.preset.extensions,
+        command: action.preset.command,
+        args: action.preset.args,
+        installHint: action.preset.installCmd,
+        error: null,
+      };
     case 'start_edit':
       return {
         open: true,
@@ -55,6 +159,7 @@ function draftReducer(state: EditorDraftState, action: EditorDraftAction): Edito
         extensions: (action.profile.extensions ?? []).join(', '),
         command: action.profile.command,
         args: (action.profile.args ?? []).join(' '),
+        installHint: null,
         error: null,
       };
     case 'close':
@@ -66,6 +171,40 @@ function draftReducer(state: EditorDraftState, action: EditorDraftAction): Edito
     default:
       return state;
   }
+}
+
+function CopyCommandPill({ command, label }: { command: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard?.writeText(command);
+      setCopied(true);
+      pushToast({ title: 'Install command copied', description: command, variant: 'info', durationMs: 2500 });
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      pushToast({ title: 'Copy failed', description: 'Select and copy the command manually.', variant: 'error' });
+    }
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/80 px-2.5 py-1.5 font-mono text-[10.5px] text-foreground/90">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <Terminal className="h-3 w-3 shrink-0 text-muted-foreground" />
+        {label && <span className="shrink-0 text-muted-foreground">{label}:</span>}
+        <code className="truncate select-all">{command}</code>
+      </div>
+      <button
+        type="button"
+        onClick={() => void handleCopy()}
+        aria-label={`Copy command ${command}`}
+        className="inline-flex shrink-0 items-center gap-1 rounded border border-border/60 bg-card/80 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+      >
+        {copied ? <Check className="h-2.5 w-2.5 text-emerald-400" /> : <Copy className="h-2.5 w-2.5" />}
+        <span>{copied ? 'Copied' : 'Copy'}</span>
+      </button>
+    </div>
+  );
 }
 
 export function LanguageServersPanel({ transport, mockProfiles }: LanguageServersPanelProps) {
@@ -182,13 +321,38 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
         </div>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-[11px] text-emerald-200/90">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-        <div>
-          <span className="font-medium text-emerald-100">User-owned configuration only:</span>{' '}
-          Repository <code className="font-mono">.conduit/lsp-profiles.json</code> files are ignored so untrusted
-          repositories can never execute arbitrary commands. Custom servers added here are saved to{' '}
-          <code className="font-mono">~/.conduit/lsp-profiles.json</code>.
+      {/* Setup & Security Guide */}
+      <div className="space-y-2 rounded-xl border border-border/80 bg-card/60 px-3.5 py-3 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1.5 font-medium text-foreground">
+          <HelpCircle className="h-3.5 w-3.5 text-sky-400" />
+          <span>How to install &amp; connect a Language Server</span>
+        </div>
+        <ol className="list-decimal space-y-1 pl-4 leading-relaxed">
+          <li>
+            Install the LSP binary in your terminal (see the copyable command under any{' '}
+            <span className="text-foreground/90">Missing</span> server below). Conduit automatically scans{' '}
+            <code className="font-mono text-foreground/85">PATH</code>,{' '}
+            <code className="font-mono text-foreground/85">~/go/bin</code>,{' '}
+            <code className="font-mono text-foreground/85">~/.local/bin</code>, and{' '}
+            <code className="font-mono text-foreground/85">~/.cargo/bin</code>.
+          </li>
+          <li>
+            Click <span className="font-medium text-foreground/90">Rescan</span> above — built-in servers turn green
+            immediately once found.
+          </li>
+          <li>
+            For other languages (C/C++, Zig, PHP, YAML, Bash, etc.), click{' '}
+            <span className="font-medium text-foreground/90">Add Custom Server</span> or pick a quick preset to register
+            it in <code className="font-mono text-foreground/85">~/.conduit/lsp-profiles.json</code>.
+          </li>
+        </ol>
+        <div className="flex items-start gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/8 px-2.5 py-1.5 text-[10.5px] text-emerald-200/90">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          <span>
+            <strong className="text-emerald-100">Security note:</strong> Repository{' '}
+            <code className="font-mono">.conduit/lsp-profiles.json</code> files are ignored so untrusted repos can never
+            execute arbitrary binaries.
+          </span>
         </div>
       </div>
 
@@ -205,6 +369,29 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
               Cancel
             </Button>
           </div>
+
+          {!draft.editingId && (
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] text-muted-foreground">Quick templates (prefills command &amp; extensions):</div>
+              <div className="flex flex-wrap gap-1.5">
+                {CUSTOM_LSP_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => dispatch({ type: 'apply_preset', preset })}
+                    className="rounded-md border border-border/80 bg-background/70 px-2 py-1 text-[10.5px] text-foreground/85 transition-colors hover:border-primary/50 hover:bg-accent cursor-pointer"
+                  >
+                    {preset.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {draft.installHint && (
+            <CopyCommandPill label="Install first" command={draft.installHint} />
+          )}
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-[11px]">
               <span className="text-muted-foreground">Profile ID</span>
@@ -269,7 +456,8 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
         </h3>
         {userProfiles.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border/80 bg-card/40 px-4 py-5 text-center text-xs text-muted-foreground">
-            No custom language servers configured yet. Click &ldquo;Add Custom Server&rdquo; to register additional LSP binaries or override a built-in server.
+            No custom language servers configured yet. Click &ldquo;Add Custom Server&rdquo; above to add a template or
+            register your own binary.
           </div>
         ) : (
           <div className="divide-y divide-border/70 rounded-xl border border-border bg-card">
@@ -290,7 +478,7 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
                     ) : (
                       <Badge variant="warning" className="text-[10px]">
                         <XCircle className="mr-1 h-2.5 w-2.5" />
-                        Not found
+                        Not found in PATH
                       </Badge>
                     )}
                   </div>
@@ -334,39 +522,56 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
           Built-in Language Servers ({builtinProfiles.length})
         </h3>
         <div className="divide-y divide-border/70 rounded-xl border border-border bg-card">
-          {builtinProfiles.map((p) => (
-            <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2">
-                  <Code2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                  <span className="text-xs font-medium text-foreground">{p.name}</span>
-                  <span className="font-mono text-[10.5px] text-muted-foreground">
-                    {(p.extensions ?? []).join(', ')}
-                  </span>
+          {builtinProfiles.map((p) => {
+            const hint = BUILTIN_INSTALL_HINTS[p.id];
+            return (
+              <div key={p.id} className="space-y-2 px-4 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Code2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                      <span className="text-xs font-medium text-foreground">{p.name}</span>
+                      <span className="font-mono text-[10.5px] text-muted-foreground">
+                        {(p.extensions ?? []).join(', ')}
+                      </span>
+                    </div>
+                    <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+                      {p.executable_path || p.command}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {p.running && (
+                      <Badge variant="outline" className="border-sky-500/40 text-sky-300 text-[10px]">
+                        Running
+                      </Badge>
+                    )}
+                    {p.installed ? (
+                      <Badge variant="success" className="text-[10px]">
+                        <CheckCircle2 className="mr-1 h-2.5 w-2.5" />
+                        Installed
+                      </Badge>
+                    ) : (
+                      <Badge variant="secondary" className="text-[10px]">
+                        Missing ({p.command})
+                      </Badge>
+                    )}
+                  </div>
                 </div>
-                <div className="truncate font-mono text-[10.5px] text-muted-foreground">
-                  {p.executable_path || p.command}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {p.running && (
-                  <Badge variant="outline" className="border-sky-500/40 text-sky-300 text-[10px]">
-                    Running
-                  </Badge>
-                )}
-                {p.installed ? (
-                  <Badge variant="success" className="text-[10px]">
-                    <CheckCircle2 className="mr-1 h-2.5 w-2.5" />
-                    Installed
-                  </Badge>
-                ) : (
-                  <Badge variant="secondary" className="text-[10px]">
-                    Missing ({p.command})
-                  </Badge>
+
+                {!p.installed && hint && (
+                  <div className="space-y-1 pl-5">
+                    <CopyCommandPill label="Install" command={hint.command} />
+                    {hint.alt && (
+                      <div className="text-[10px] text-muted-foreground/80">
+                        Alternative: <code className="font-mono text-foreground/80">{hint.alt}</code> · then click{' '}
+                        <span className="text-foreground/90">Rescan</span>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     </div>
