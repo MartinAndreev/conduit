@@ -3,7 +3,9 @@ package pminfra
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,19 +13,28 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/plugins"
 )
 
-// JiraCredential holds the resolved Jira site URL, optional account email, and token.
+// JiraCredential holds the resolved Jira site URL, optional account email,
+// optional Atlassian Remote MCP endpoint, and token.
 type JiraCredential struct {
-	BaseURL string
-	Email   string
-	Token   string
+	BaseURL     string
+	Email       string
+	Token       string
+	MCPEndpoint string
 }
 
-// JiraOptions configures the official Atlassian Jira REST v3 PMProvider adapter.
+type jiraMCPSite struct {
+	CloudID string
+	SiteURL string
+}
+
+// JiraOptions configures the official Atlassian Jira REST v3 / Remote MCP PMProvider adapter.
 type JiraOptions struct {
 	BaseURL           string
 	HTTPClient        *http.Client
@@ -33,13 +44,18 @@ type JiraOptions struct {
 	Now               func() time.Time
 }
 
-// JiraProvider implements plugins.PMProvider over Atlassian Jira REST API v3.
+// JiraProvider implements plugins.PMProvider over Atlassian Jira REST API v3
+// and Atlassian Remote MCP (for MCP-scoped OAuth tokens).
 type JiraProvider struct {
 	defaultBaseURL string
 	client         *http.Client
+	mcp            *StreamableMCPClient
 	resolveCred    func(ctx context.Context) (JiraCredential, error)
 	limiter        *RateLimiter
 	listCache      *ttlCache[[]plugins.Story]
+
+	siteMu   sync.Mutex
+	mcpSites map[string]jiraMCPSite
 }
 
 var (
@@ -89,9 +105,11 @@ func NewJiraProvider(opts JiraOptions) *JiraProvider {
 	return &JiraProvider{
 		defaultBaseURL: strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/"),
 		client:         client,
+		mcp:            NewStreamableMCPClient(client),
 		resolveCred:    opts.ResolveCredential,
 		limiter:        limiter,
 		listCache:      newTTLCache[[]plugins.Story](opts.CacheTTL, opts.Now),
+		mcpSites:       make(map[string]jiraMCPSite),
 	}
 }
 
@@ -101,7 +119,7 @@ func (p *JiraProvider) RateLimitStatus() RateLimitSnapshot {
 
 func (p *JiraProvider) ProviderInfo(ctx context.Context) (plugins.ProviderInfo, error) {
 	healthy := false
-	if cred, err := p.loadCredential(ctx); err == nil && cred.Token != "" && cred.BaseURL != "" {
+	if cred, err := p.loadCredential(ctx); err == nil && cred.Token != "" && (cred.BaseURL != "" || cred.MCPEndpoint != "") {
 		healthy = true
 	}
 	return plugins.ProviderInfo{
@@ -140,14 +158,17 @@ func (p *JiraProvider) ListStories(ctx context.Context, filter plugins.StoryFilt
 	if q := sanitizeJQLTerm(filter.Query); q != "" {
 		clauses = append(clauses, fmt.Sprintf(`text ~ "%s"`, q))
 	}
-	jql := "ORDER BY updated DESC"
+	jql := "updated >= -365d ORDER BY updated DESC"
 	if len(clauses) > 0 {
-		jql = strings.Join(clauses, " AND ") + " " + jql
+		jql = strings.Join(clauses, " AND ") + " ORDER BY updated DESC"
 	}
 
 	cred, err := p.loadCredential(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if cred.MCPEndpoint != "" {
+		return p.listStoriesMCP(ctx, cred, jql, limit, cacheKey)
 	}
 	var resp struct {
 		Issues []jiraIssue `json:"issues"`
@@ -177,6 +198,9 @@ func (p *JiraProvider) GetStory(ctx context.Context, storyID string) (plugins.St
 	if err != nil {
 		return plugins.Story{}, err
 	}
+	if cred.MCPEndpoint != "" {
+		return p.getStoryMCP(ctx, cred, id)
+	}
 	var iss jiraIssue
 	if err := p.doJSON(ctx, cred, http.MethodGet, "/rest/api/3/issue/"+url.PathEscape(id), nil, &iss); err != nil {
 		return plugins.Story{}, err
@@ -192,6 +216,9 @@ func (p *JiraProvider) ListComments(ctx context.Context, storyID string) ([]plug
 	cred, err := p.loadCredential(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if cred.MCPEndpoint != "" {
+		return p.listCommentsMCP(ctx, cred, id)
 	}
 	var resp struct {
 		Comments []jiraComment `json:"comments"`
@@ -216,6 +243,9 @@ func (p *JiraProvider) AddComment(ctx context.Context, storyID string, body stri
 	cred, err := p.loadCredential(ctx)
 	if err != nil {
 		return plugins.StoryComment{}, err
+	}
+	if cred.MCPEndpoint != "" {
+		return p.addCommentMCP(ctx, cred, id, text)
 	}
 	adf := map[string]any{
 		"body": map[string]any{
@@ -252,6 +282,9 @@ func (p *JiraProvider) TransitionStory(ctx context.Context, storyID string, stat
 	cred, err := p.loadCredential(ctx)
 	if err != nil {
 		return plugins.Story{}, err
+	}
+	if cred.MCPEndpoint != "" {
+		return p.transitionStoryMCP(ctx, cred, id, target)
 	}
 	var trResp struct {
 		Transitions []struct {
@@ -306,16 +339,29 @@ func (p *JiraProvider) loadCredential(ctx context.Context) (JiraCredential, erro
 	if err != nil {
 		return JiraCredential{}, fmt.Errorf("resolve jira credential: %w", err)
 	}
+	cred.Token = strings.TrimSpace(cred.Token)
+	if cred.Token == "" {
+		return JiraCredential{}, errors.New("jira API token is empty")
+	}
+	cred.MCPEndpoint = strings.TrimSpace(cred.MCPEndpoint)
+	if cred.MCPEndpoint != "" {
+		cred.MCPEndpoint, err = validateHTTPSOrLoopback(cred.MCPEndpoint)
+		if err != nil {
+			return JiraCredential{}, fmt.Errorf("invalid jira MCP endpoint: %w", err)
+		}
+		if strings.TrimSpace(cred.BaseURL) != "" {
+			if validated, verr := validateHTTPSOrLoopback(cred.BaseURL); verr == nil {
+				cred.BaseURL = validated
+			}
+		}
+		return cred, nil
+	}
 	if strings.TrimSpace(cred.BaseURL) == "" {
 		cred.BaseURL = p.defaultBaseURL
 	}
 	cred.BaseURL, err = validateHTTPSOrLoopback(cred.BaseURL)
 	if err != nil {
 		return JiraCredential{}, fmt.Errorf("jira site URL required (store `https://your-site.atlassian.net|email@domain` as Jira account): %w", err)
-	}
-	cred.Token = strings.TrimSpace(cred.Token)
-	if cred.Token == "" {
-		return JiraCredential{}, errors.New("jira API token is empty")
 	}
 	return cred, nil
 }
@@ -595,4 +641,264 @@ func extractADFText(node any) string {
 	default:
 		return ""
 	}
+}
+
+func (p *JiraProvider) resolveMCPSite(ctx context.Context, cred JiraCredential) (jiraMCPSite, error) {
+	sum := sha256.Sum256([]byte(cred.MCPEndpoint + "\x00" + cred.Token))
+	cacheKey := hex.EncodeToString(sum[:8])
+	var cached jiraMCPSite
+	var found bool
+	_ = lockscope.WithMutexLock(&p.siteMu, func() error {
+		cached, found = p.mcpSites[cacheKey]
+		return nil
+	})
+	if found && cached.CloudID != "" {
+		return cached, nil
+	}
+
+	res, err := p.mcp.CallTool(ctx, cred.MCPEndpoint, cred.Token, "getAccessibleAtlassianResources", map[string]any{})
+	if err != nil {
+		return jiraMCPSite{}, fmt.Errorf("discover Atlassian cloud site via MCP: %w", err)
+	}
+	raw := []byte(strings.TrimSpace(res.Text))
+	if len(raw) == 0 {
+		raw = res.StructuredContent
+	}
+	var resources []struct {
+		ID     string   `json:"id"`
+		URL    string   `json:"url"`
+		Name   string   `json:"name"`
+		Scopes []string `json:"scopes"`
+	}
+	if err := json.Unmarshal(raw, &resources); err != nil {
+		return jiraMCPSite{}, fmt.Errorf("decode Atlassian accessible resources: %w", err)
+	}
+	if len(resources) == 0 {
+		return jiraMCPSite{}, errors.New("no accessible Atlassian Jira sites returned for this account")
+	}
+	chosen := resources[0]
+	for _, r := range resources {
+		for _, sc := range r.Scopes {
+			if strings.Contains(strings.ToLower(sc), "jira") {
+				chosen = r
+				break
+			}
+		}
+	}
+	site := jiraMCPSite{
+		CloudID: strings.TrimSpace(chosen.ID),
+		SiteURL: strings.TrimRight(strings.TrimSpace(chosen.URL), "/"),
+	}
+	if site.CloudID == "" {
+		return jiraMCPSite{}, errors.New("atlassian MCP returned empty cloudId")
+	}
+	_ = lockscope.WithMutexLock(&p.siteMu, func() error {
+		if p.mcpSites == nil {
+			p.mcpSites = make(map[string]jiraMCPSite)
+		}
+		p.mcpSites[cacheKey] = site
+		return nil
+	})
+	return site, nil
+}
+
+func decodeJiraMCPPayload(res MCPToolCallResult, out any) error {
+	raw := bytes.TrimSpace([]byte(res.Text))
+	if len(raw) == 0 {
+		raw = bytes.TrimSpace(res.StructuredContent)
+	}
+	if len(raw) == 0 {
+		return errors.New("empty jira MCP tool response")
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func (p *JiraProvider) listStoriesMCP(
+	ctx context.Context,
+	cred JiraCredential,
+	jql string,
+	limit int,
+	cacheKey string,
+) ([]plugins.Story, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return nil, err
+	}
+	site, err := p.resolveMCPSite(ctx, cred)
+	if err != nil {
+		return nil, err
+	}
+	res, err := p.mcp.CallTool(ctx, cred.MCPEndpoint, cred.Token, "searchJiraIssuesUsingJql", map[string]any{
+		"cloudId":    site.CloudID,
+		"jql":        jql,
+		"maxResults": limit,
+		"fields":     []string{"summary", "description", "status", "priority", "assignee", "labels", "project", "updated"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Issues []jiraIssue `json:"issues"`
+	}
+	if err := decodeJiraMCPPayload(res, &payload); err != nil {
+		return nil, fmt.Errorf("decode jira MCP issues: %w", err)
+	}
+	baseURL := site.SiteURL
+	if baseURL == "" {
+		baseURL = cred.BaseURL
+	}
+	stories := make([]plugins.Story, 0, len(payload.Issues))
+	for _, iss := range payload.Issues {
+		stories = append(stories, iss.toStory(baseURL))
+	}
+	p.listCache.Set(cacheKey, stories)
+	return stories, nil
+}
+
+func (p *JiraProvider) getStoryMCP(ctx context.Context, cred JiraCredential, id string) (plugins.Story, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return plugins.Story{}, err
+	}
+	site, err := p.resolveMCPSite(ctx, cred)
+	if err != nil {
+		return plugins.Story{}, err
+	}
+	res, err := p.mcp.CallTool(ctx, cred.MCPEndpoint, cred.Token, "getJiraIssue", map[string]any{
+		"cloudId":      site.CloudID,
+		"issueIdOrKey": id,
+	})
+	if err != nil {
+		return plugins.Story{}, err
+	}
+	var iss jiraIssue
+	if err := decodeJiraMCPPayload(res, &iss); err != nil {
+		return plugins.Story{}, fmt.Errorf("decode jira MCP issue: %w", err)
+	}
+	baseURL := site.SiteURL
+	if baseURL == "" {
+		baseURL = cred.BaseURL
+	}
+	return iss.toStory(baseURL), nil
+}
+
+func (p *JiraProvider) listCommentsMCP(ctx context.Context, cred JiraCredential, id string) ([]plugins.StoryComment, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return nil, err
+	}
+	site, err := p.resolveMCPSite(ctx, cred)
+	if err != nil {
+		return nil, err
+	}
+	res, err := p.mcp.CallTool(ctx, cred.MCPEndpoint, cred.Token, "getJiraIssue", map[string]any{
+		"cloudId":      site.CloudID,
+		"issueIdOrKey": id,
+		"fields":       []string{"comment"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Fields struct {
+			Comment struct {
+				Comments []jiraComment `json:"comments"`
+			} `json:"comment"`
+		} `json:"fields"`
+	}
+	if err := decodeJiraMCPPayload(res, &payload); err != nil {
+		return nil, fmt.Errorf("decode jira MCP comments: %w", err)
+	}
+	out := make([]plugins.StoryComment, 0, len(payload.Fields.Comment.Comments))
+	for _, c := range payload.Fields.Comment.Comments {
+		out = append(out, c.toStoryComment(id))
+	}
+	return out, nil
+}
+
+func (p *JiraProvider) addCommentMCP(ctx context.Context, cred JiraCredential, id, text string) (plugins.StoryComment, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return plugins.StoryComment{}, err
+	}
+	site, err := p.resolveMCPSite(ctx, cred)
+	if err != nil {
+		return plugins.StoryComment{}, err
+	}
+	res, err := p.mcp.CallTool(ctx, cred.MCPEndpoint, cred.Token, "addCommentToJiraIssue", map[string]any{
+		"cloudId":      site.CloudID,
+		"issueIdOrKey": id,
+		"commentBody":  text,
+	})
+	if err != nil {
+		return plugins.StoryComment{}, err
+	}
+	p.listCache.InvalidateAll()
+	var created jiraComment
+	if decodeJiraMCPPayload(res, &created) == nil && (created.ID != "" || created.Body != nil) {
+		return created.toStoryComment(id), nil
+	}
+	return plugins.StoryComment{
+		StoryID:   id,
+		Author:    "Jira User",
+		Body:      text,
+		CreatedAt: time.Now().UTC(),
+	}, nil
+}
+
+func (p *JiraProvider) transitionStoryMCP(ctx context.Context, cred JiraCredential, id, target string) (plugins.Story, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return plugins.Story{}, err
+	}
+	site, err := p.resolveMCPSite(ctx, cred)
+	if err != nil {
+		return plugins.Story{}, err
+	}
+	res, err := p.mcp.CallTool(ctx, cred.MCPEndpoint, cred.Token, "getTransitionsForJiraIssue", map[string]any{
+		"cloudId":      site.CloudID,
+		"issueIdOrKey": id,
+	})
+	if err != nil {
+		return plugins.Story{}, err
+	}
+	var trResp struct {
+		Transitions []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			To   struct {
+				Name           string `json:"name"`
+				StatusCategory struct {
+					Key string `json:"key"`
+				} `json:"statusCategory"`
+			} `json:"to"`
+		} `json:"transitions"`
+	}
+	if err := decodeJiraMCPPayload(res, &trResp); err != nil {
+		return plugins.Story{}, fmt.Errorf("decode jira MCP transitions: %w", err)
+	}
+	want := strings.ToLower(target)
+	wantKind := canonicalTargetKind(target)
+	matchedID := ""
+	for _, tr := range trResp.Transitions {
+		if strings.EqualFold(tr.Name, want) || strings.EqualFold(tr.To.Name, want) {
+			matchedID = tr.ID
+			break
+		}
+	}
+	if matchedID == "" {
+		for _, tr := range trResp.Transitions {
+			if normalizeJiraStatusKind(tr.To.Name, tr.To.StatusCategory.Key) == wantKind {
+				matchedID = tr.ID
+				break
+			}
+		}
+	}
+	if matchedID == "" {
+		return plugins.Story{}, fmt.Errorf("no Jira transition matches status %q", target)
+	}
+	if _, err := p.mcp.CallTool(ctx, cred.MCPEndpoint, cred.Token, "transitionJiraIssue", map[string]any{
+		"cloudId":      site.CloudID,
+		"issueIdOrKey": id,
+		"transition":   map[string]any{"id": matchedID},
+	}); err != nil {
+		return plugins.Story{}, err
+	}
+	p.listCache.InvalidateAll()
+	return p.getStoryMCP(ctx, cred, id)
 }

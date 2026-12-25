@@ -1,9 +1,17 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CredentialDescriptorDTO,
+  OAuthSessionViewDTO,
   PluginRuntimeSnapshotDTO,
   PluginsListResponseDTO,
 } from '@/shared/api/types';
+
+export interface StartOAuthOptions {
+  resource_url?: string;
+  client_id?: string;
+  scope?: string;
+  open_browser?: boolean;
+}
 
 export function createPluginsCommands(transport: DaemonTransport) {
   return {
@@ -36,5 +44,16 @@ export function createPluginsCommands(transport: DaemonTransport) {
       ),
     deleteCredential: (provider: string) =>
       transport.request<CredentialDescriptorDTO>('DELETE', `/api/v1/credentials/${encodeURIComponent(provider)}`),
+    startOAuth: (provider: string, opts?: StartOAuthOptions) =>
+      transport.request<OAuthSessionViewDTO>(
+        'POST',
+        `/api/v1/credentials/${encodeURIComponent(provider)}/oauth/start`,
+        opts ?? {},
+      ),
+    cancelOAuth: (flowId: string) =>
+      transport.request<OAuthSessionViewDTO>(
+        'POST',
+        `/api/v1/credentials/oauth/${encodeURIComponent(flowId)}/cancel`,
+      ),
   };
 }

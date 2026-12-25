@@ -489,7 +489,11 @@ func (g *GitLabProvider) doRawWithHeaders(ctx context.Context, method, path stri
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("PRIVATE-TOKEN", token)
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(token)), "bearer ") {
+		req.Header.Set("Authorization", strings.TrimSpace(token))
+	} else {
+		req.Header.Set("PRIVATE-TOKEN", token)
+	}
 	req.Header.Set("User-Agent", "conduit-githost/1.0")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

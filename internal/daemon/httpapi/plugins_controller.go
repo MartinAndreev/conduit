@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
 	creddomain "github.com/MartinAndreev/conduit/internal/credentials"
@@ -205,6 +206,26 @@ type credentialsQueryController struct{ server *Server }
 
 func (c credentialsQueryController) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/credentials", c.server.requireBearer(http.HandlerFunc(c.list)))
+	mux.Handle("GET /api/v1/credentials/oauth/{flowId}", c.server.requireBearer(http.HandlerFunc(c.oauthStatus)))
+}
+
+func (c credentialsQueryController) oauthStatus(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Credentials()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "credentials_unavailable", appdaemon.ErrCredentialsUnavailable.Error())
+		return
+	}
+	flowID := strings.TrimSpace(r.PathValue("flowId"))
+	view, err := svc.GetOAuthStatus(flowID)
+	if err != nil {
+		if errors.Is(err, appcredentials.ErrOAuthFlowNotFound) {
+			writeError(w, http.StatusNotFound, "oauth_flow_not_found", err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, "oauth_status_error", credrules.RedactSecrets(err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (c credentialsQueryController) list(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +250,66 @@ type credentialsCommandController struct{ server *Server }
 func (c credentialsCommandController) register(mux *http.ServeMux) {
 	mux.Handle("PUT /api/v1/credentials/{provider}", c.server.requireBearer(http.HandlerFunc(c.save)))
 	mux.Handle("DELETE /api/v1/credentials/{provider}", c.server.requireBearer(http.HandlerFunc(c.remove)))
+	mux.Handle("POST /api/v1/credentials/{provider}/oauth/start", c.server.requireBearer(http.HandlerFunc(c.startOAuth)))
+	mux.Handle("POST /api/v1/credentials/oauth/{flowId}/cancel", c.server.requireBearer(http.HandlerFunc(c.cancelOAuth)))
+}
+
+type startOAuthCommand struct {
+	ResourceURL string `json:"resource_url" validate:"omitempty,max=512"`
+	ClientID    string `json:"client_id" validate:"omitempty,max=256"`
+	Scope       string `json:"scope" validate:"omitempty,max=512"`
+	OpenBrowser *bool  `json:"open_browser"`
+}
+
+func (c credentialsCommandController) startOAuth(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Credentials()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "credentials_unavailable", appdaemon.ErrCredentialsUnavailable.Error())
+		return
+	}
+	provider := strings.TrimSpace(r.PathValue("provider"))
+	var cmd startOAuthCommand
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", credrules.RedactSecrets(err.Error()))
+			return
+		}
+	}
+	view, err := svc.StartOAuth(r.Context(), appcredentials.StartOAuthRequest{
+		Provider:    provider,
+		ResourceURL: cmd.ResourceURL,
+		ClientID:    cmd.ClientID,
+		Scope:       cmd.Scope,
+		OpenBrowser: cmd.OpenBrowser,
+	})
+	if err != nil {
+		if errors.Is(err, appcredentials.ErrOAuthUnavailable) || errors.Is(err, creddomain.ErrUnsupportedPlatform) {
+			writeError(w, http.StatusServiceUnavailable, "oauth_unavailable", credrules.RedactSecrets(err.Error()))
+			return
+		}
+		writeError(w, http.StatusBadRequest, "oauth_start_failed", credrules.RedactSecrets(err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (c credentialsCommandController) cancelOAuth(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Credentials()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "credentials_unavailable", appdaemon.ErrCredentialsUnavailable.Error())
+		return
+	}
+	flowID := strings.TrimSpace(r.PathValue("flowId"))
+	view, err := svc.CancelOAuth(flowID)
+	if err != nil {
+		if errors.Is(err, appcredentials.ErrOAuthFlowNotFound) {
+			writeError(w, http.StatusNotFound, "oauth_flow_not_found", err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, "oauth_cancel_failed", credrules.RedactSecrets(err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 type saveCredentialCommand struct {

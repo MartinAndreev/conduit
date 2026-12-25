@@ -15,22 +15,33 @@ import (
 
 const defaultLinearEndpoint = "https://api.linear.app/graphql"
 
-// LinearOptions configures the official Linear GraphQL PMProvider adapter.
+// LinearAuth carries the resolved Linear token and an optional Streamable HTTP
+// MCP endpoint when using MCP-scoped OAuth tokens (e.g. https://mcp.linear.app/mcp).
+type LinearAuth struct {
+	Token       string
+	MCPEndpoint string
+}
+
+// LinearOptions configures the official Linear GraphQL / Remote MCP PMProvider adapter.
 type LinearOptions struct {
 	Endpoint     string
 	HTTPClient   *http.Client
 	ResolveToken func(ctx context.Context) (string, error)
+	ResolveAuth  func(ctx context.Context) (LinearAuth, error)
 	RateLimiter  *RateLimiter
 	CacheTTL     time.Duration
 	Now          func() time.Time
 }
 
 // LinearProvider implements plugins.PMProvider against the official Linear
-// GraphQL API using tokens resolved exclusively from OS Keychain.
+// GraphQL API (for API keys / standard OAuth) and Linear Remote MCP (for
+// MCP-scoped OAuth tokens) using credentials resolved exclusively from OS Keychain.
 type LinearProvider struct {
 	endpoint     string
 	client       *http.Client
+	mcp          *StreamableMCPClient
 	resolveToken func(ctx context.Context) (string, error)
+	resolveAuth  func(ctx context.Context) (LinearAuth, error)
 	limiter      *RateLimiter
 	listCache    *ttlCache[[]plugins.Story]
 }
@@ -62,10 +73,39 @@ func NewLinearProvider(opts LinearOptions) *LinearProvider {
 	return &LinearProvider{
 		endpoint:     endpoint,
 		client:       client,
+		mcp:          NewStreamableMCPClient(client),
 		resolveToken: opts.ResolveToken,
+		resolveAuth:  opts.ResolveAuth,
 		limiter:      limiter,
 		listCache:    newTTLCache[[]plugins.Story](opts.CacheTTL, opts.Now),
 	}
+}
+
+func (p *LinearProvider) loadAuth(ctx context.Context) (LinearAuth, error) {
+	if p.resolveAuth != nil {
+		auth, err := p.resolveAuth(ctx)
+		if err != nil {
+			return LinearAuth{}, fmt.Errorf("resolve linear credential: %w", err)
+		}
+		auth.Token = strings.TrimSpace(auth.Token)
+		auth.MCPEndpoint = strings.TrimSpace(auth.MCPEndpoint)
+		if auth.Token == "" {
+			return LinearAuth{}, errors.New("linear API key is empty; configure Linear in Settings -> Plugins & Credentials")
+		}
+		return auth, nil
+	}
+	if p.resolveToken == nil {
+		return LinearAuth{}, errors.New("linear credential resolver is not configured")
+	}
+	tok, err := p.resolveToken(ctx)
+	if err != nil {
+		return LinearAuth{}, fmt.Errorf("resolve linear token: %w", err)
+	}
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return LinearAuth{}, errors.New("linear API key is empty; configure Linear in Settings -> Plugins & Credentials")
+	}
+	return LinearAuth{Token: tok}, nil
 }
 
 // RateLimitStatus reports current Linear quota and cooldown state.
@@ -75,10 +115,8 @@ func (p *LinearProvider) RateLimitStatus() RateLimitSnapshot {
 
 func (p *LinearProvider) ProviderInfo(ctx context.Context) (plugins.ProviderInfo, error) {
 	healthy := false
-	if p.resolveToken != nil {
-		if tok, err := p.resolveToken(ctx); err == nil && strings.TrimSpace(tok) != "" {
-			healthy = true
-		}
+	if auth, err := p.loadAuth(ctx); err == nil && auth.Token != "" {
+		healthy = true
 	}
 	return plugins.ProviderInfo{
 		PluginID:     "conduit.linear",
@@ -102,6 +140,10 @@ func (p *LinearProvider) ListStories(ctx context.Context, filter plugins.StoryFi
 		out := make([]plugins.Story, len(cached))
 		copy(out, cached)
 		return out, nil
+	}
+
+	if auth, err := p.loadAuth(ctx); err == nil && auth.MCPEndpoint != "" {
+		return p.listStoriesMCP(ctx, auth, filter, limit, cacheKey)
 	}
 
 	gqlFilter := map[string]any{}
@@ -163,6 +205,9 @@ func (p *LinearProvider) GetStory(ctx context.Context, storyID string) (plugins.
 	if id == "" {
 		return plugins.Story{}, errors.New("linear story_id is required")
 	}
+	if auth, err := p.loadAuth(ctx); err == nil && auth.MCPEndpoint != "" {
+		return p.getStoryMCP(ctx, auth, id)
+	}
 	const query = `
 query ConduitGetIssue($id: String!) {
   issue(id: $id) {
@@ -195,6 +240,9 @@ func (p *LinearProvider) ListComments(ctx context.Context, storyID string) ([]pl
 	id := strings.TrimSpace(storyID)
 	if id == "" {
 		return nil, errors.New("linear story_id is required")
+	}
+	if auth, err := p.loadAuth(ctx); err == nil && auth.MCPEndpoint != "" {
+		return p.listCommentsMCP(ctx, auth, id)
 	}
 	const query = `
 query ConduitListIssueComments($id: String!) {
@@ -261,6 +309,9 @@ func (p *LinearProvider) AddComment(ctx context.Context, storyID string, body st
 	text := strings.TrimSpace(body)
 	if id == "" || text == "" {
 		return plugins.StoryComment{}, errors.New("linear story_id and comment body are required")
+	}
+	if auth, err := p.loadAuth(ctx); err == nil && auth.MCPEndpoint != "" {
+		return p.addCommentMCP(ctx, auth, id, text)
 	}
 
 	// Resolve identifier (e.g. CON-18) to UUID when needed because commentCreate expects issueId UUID.
@@ -334,6 +385,9 @@ func (p *LinearProvider) TransitionStory(ctx context.Context, storyID string, st
 	if id == "" || target == "" {
 		return plugins.Story{}, errors.New("linear story_id and target status are required")
 	}
+	if auth, err := p.loadAuth(ctx); err == nil && auth.MCPEndpoint != "" {
+		return p.transitionStoryMCP(ctx, auth, id, target)
+	}
 
 	const stateLookup = `
 query ConduitIssueStates($id: String!) {
@@ -406,17 +460,11 @@ mutation ConduitTransitionIssue($id: String!, $stateId: String!) {
 }
 
 func (p *LinearProvider) doGraphQL(ctx context.Context, query string, variables map[string]any, out any) error {
-	if p.resolveToken == nil {
-		return errors.New("linear credential resolver is not configured")
-	}
-	token, err := p.resolveToken(ctx)
+	auth, err := p.loadAuth(ctx)
 	if err != nil {
-		return fmt.Errorf("resolve linear token: %w", err)
+		return err
 	}
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return errors.New("linear API key is empty; configure Linear in Settings -> Plugins & Credentials")
-	}
+	token := auth.Token
 	if err := p.limiter.Acquire(); err != nil {
 		return err
 	}
@@ -439,15 +487,15 @@ func (p *LinearProvider) doGraphQL(ctx context.Context, query string, variables 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	if strings.HasPrefix(strings.ToLower(token), "bearer ") || strings.HasPrefix(token, "lin_oauth_") {
-		if strings.HasPrefix(strings.ToLower(token), "bearer ") {
-			req.Header.Set("Authorization", token)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-	} else {
+	trimmedToken := strings.TrimSpace(token)
+	if strings.HasPrefix(strings.ToLower(trimmedToken), "bearer ") {
+		req.Header.Set("Authorization", trimmedToken)
+	} else if strings.HasPrefix(trimmedToken, "lin_api_") {
 		// Linear personal API keys are sent directly in the Authorization header.
-		req.Header.Set("Authorization", token)
+		req.Header.Set("Authorization", trimmedToken)
+	} else {
+		// OAuth 2.1 access tokens (lin_oauth_... or JWT/opaque tokens) use Bearer auth.
+		req.Header.Set("Authorization", "Bearer "+trimmedToken)
 	}
 
 	resp, err := p.client.Do(req)
@@ -593,6 +641,12 @@ func normalizeLinearStateKind(name, stateType string) string {
 	case "started":
 		return "in_progress"
 	default:
+		if strings.Contains(lowerName, "done") || strings.Contains(lowerName, "completed") || strings.Contains(lowerName, "cancel") || strings.Contains(lowerName, "closed") || strings.Contains(lowerName, "duplicate") {
+			return "done"
+		}
+		if strings.Contains(lowerName, "progress") || strings.Contains(lowerName, "started") || strings.Contains(lowerName, "active") || strings.Contains(lowerName, "doing") {
+			return "in_progress"
+		}
 		return "backlog"
 	}
 }
@@ -639,4 +693,391 @@ func looksLikeUUID(s string) bool {
 		return false
 	}
 	return s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-'
+}
+
+type mcpLinearIssue struct {
+	ID          string          `json:"id"`
+	Identifier  string          `json:"identifier"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	Status      json.RawMessage `json:"status"`
+	Priority    json.RawMessage `json:"priority"`
+	URL         string          `json:"url"`
+	UpdatedAt   *time.Time      `json:"updatedAt"`
+	Trashed     bool            `json:"trashed"`
+	Team        *struct {
+		ID   string `json:"id"`
+		Key  string `json:"key"`
+		Name string `json:"name"`
+	} `json:"team"`
+	Project *struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		Identifier string `json:"identifier"`
+	} `json:"project"`
+	Assignee *struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Email string `json:"email"`
+	} `json:"assignee"`
+	Labels []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"labels"`
+}
+
+func (n mcpLinearIssue) toStory() plugins.Story {
+	statusName, statusType := parseMCPLinearStatus(n.Status)
+	if statusName == "" {
+		statusName = "Backlog"
+	}
+	statusKind := normalizeLinearStateKind(statusName, statusType)
+	assignee := ""
+	if n.Assignee != nil {
+		if strings.TrimSpace(n.Assignee.Name) != "" {
+			assignee = n.Assignee.Name
+		} else {
+			assignee = n.Assignee.Email
+		}
+	}
+	team := ""
+	if n.Team != nil {
+		if strings.TrimSpace(n.Team.Key) != "" {
+			team = n.Team.Key
+		} else {
+			team = n.Team.Name
+		}
+	}
+	labels := make([]string, 0, len(n.Labels))
+	for _, l := range n.Labels {
+		if name := strings.TrimSpace(l.Name); name != "" {
+			labels = append(labels, name)
+		}
+	}
+	key := strings.TrimSpace(n.Identifier)
+	if key == "" {
+		key = n.ID
+	}
+	issueURL := strings.TrimSpace(n.URL)
+	if issueURL == "" && key != "" {
+		issueURL = "https://linear.app/issue/" + key
+	}
+	meta := map[string]string{
+		"provider":  "linear",
+		"transport": "mcp",
+	}
+	if n.Project != nil && strings.TrimSpace(n.Project.Name) != "" {
+		meta["project"] = strings.TrimSpace(n.Project.Name)
+	}
+	return plugins.Story{
+		ID:          n.ID,
+		Key:         key,
+		Title:       n.Title,
+		Description: n.Description,
+		Status:      statusName,
+		StatusKind:  statusKind,
+		Priority:    parseMCPLinearPriority(n.Priority),
+		Assignee:    assignee,
+		Team:        team,
+		URL:         issueURL,
+		Labels:      labels,
+		Metadata:    meta,
+		UpdatedAt:   n.UpdatedAt,
+	}
+}
+
+func parseMCPLinearStatus(raw json.RawMessage) (name, stateType string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", ""
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return strings.TrimSpace(s), ""
+	}
+	var obj struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(trimmed, &obj) == nil {
+		return strings.TrimSpace(obj.Name), strings.TrimSpace(obj.Type)
+	}
+	return "", ""
+}
+
+func parseMCPLinearPriority(raw json.RawMessage) int {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 3
+	}
+	var num int
+	if json.Unmarshal(trimmed, &num) == nil {
+		if num >= 1 && num <= 4 {
+			return num
+		}
+		return 3
+	}
+	var label string
+	if json.Unmarshal(trimmed, &label) == nil {
+		switch strings.ToLower(strings.TrimSpace(label)) {
+		case "urgent":
+			return 1
+		case "high":
+			return 2
+		case "medium":
+			return 3
+		case "low":
+			return 4
+		}
+	}
+	return 3
+}
+
+func (p *LinearProvider) listStoriesMCP(
+	ctx context.Context,
+	auth LinearAuth,
+	filter plugins.StoryFilter,
+	limit int,
+	cacheKey string,
+) ([]plugins.Story, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return nil, err
+	}
+	endpoint, err := validateHTTPSOrLoopback(auth.MCPEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	mcpLimit := limit
+	if mcpLimit <= 0 || mcpLimit > 50 {
+		mcpLimit = 50
+	}
+	args := map[string]any{
+		"view":  map[string]any{"type": "All"},
+		"limit": mcpLimit,
+	}
+	res, err := p.mcp.CallTool(ctx, endpoint, auth.Token, "ListIssues", args)
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Issues []mcpLinearIssue `json:"issues"`
+	}
+	raw := res.StructuredContent
+	if len(raw) == 0 {
+		raw = []byte(res.Text)
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("decode linear MCP ListIssues response: %w", err)
+	}
+
+	wantTeam := strings.ToLower(strings.TrimSpace(filter.Team))
+	wantProj := strings.ToLower(strings.TrimSpace(filter.ProjectKey))
+	wantStatus := strings.ToLower(strings.TrimSpace(filter.Status))
+	wantQuery := strings.ToLower(strings.TrimSpace(filter.Query))
+
+	stories := make([]plugins.Story, 0, len(payload.Issues))
+	for _, iss := range payload.Issues {
+		if iss.Trashed {
+			continue
+		}
+		st := iss.toStory()
+		if wantTeam != "" && !strings.EqualFold(st.Team, wantTeam) {
+			continue
+		}
+		if wantProj != "" && !strings.Contains(strings.ToLower(st.Metadata["project"]), wantProj) && !strings.EqualFold(st.Team, wantProj) {
+			continue
+		}
+		if wantStatus != "" && !strings.Contains(strings.ToLower(st.Status), wantStatus) && !strings.EqualFold(st.StatusKind, wantStatus) {
+			continue
+		}
+		if wantQuery != "" && !strings.Contains(strings.ToLower(st.Title), wantQuery) && !strings.Contains(strings.ToLower(st.Key), wantQuery) {
+			continue
+		}
+		stories = append(stories, st)
+	}
+	p.listCache.Set(cacheKey, stories)
+	return stories, nil
+}
+
+func (p *LinearProvider) getStoryMCP(ctx context.Context, auth LinearAuth, id string) (plugins.Story, error) {
+	stories, err := p.listStoriesMCP(ctx, auth, plugins.StoryFilter{Limit: 50}, 50, "list|||||50")
+	if err != nil {
+		return plugins.Story{}, err
+	}
+	for _, st := range stories {
+		if strings.EqualFold(st.ID, id) || strings.EqualFold(st.Key, id) {
+			return st, nil
+		}
+	}
+	return plugins.Story{}, fmt.Errorf("linear story %q not found", id)
+}
+
+func (p *LinearProvider) listCommentsMCP(ctx context.Context, auth LinearAuth, id string) ([]plugins.StoryComment, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return nil, err
+	}
+	endpoint, err := validateHTTPSOrLoopback(auth.MCPEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	res, err := p.mcp.CallTool(ctx, endpoint, auth.Token, "QueryIssueActivity", map[string]any{
+		"issues":  []map[string]any{{"id": id}},
+		"include": []string{"comments"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	raw := res.StructuredContent
+	if len(raw) == 0 {
+		raw = []byte(res.Text)
+	}
+	type mcpComment struct {
+		ID        string    `json:"id"`
+		Body      string    `json:"body"`
+		CreatedAt time.Time `json:"createdAt"`
+		URL       string    `json:"url"`
+		User      *struct {
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		} `json:"user"`
+		Author *struct {
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		} `json:"author"`
+	}
+	var payload struct {
+		Issues []struct {
+			ID       string       `json:"id"`
+			Comments []mcpComment `json:"comments"`
+		} `json:"issues"`
+		Comments []mcpComment `json:"comments"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("decode linear MCP comments: %w", err)
+	}
+	var items []mcpComment
+	storyID := id
+	if len(payload.Issues) > 0 {
+		if payload.Issues[0].ID != "" {
+			storyID = payload.Issues[0].ID
+		}
+		items = payload.Issues[0].Comments
+	} else {
+		items = payload.Comments
+	}
+	out := make([]plugins.StoryComment, 0, len(items))
+	for _, c := range items {
+		author := "Linear User"
+		if c.User != nil && strings.TrimSpace(c.User.Name) != "" {
+			author = c.User.Name
+		} else if c.Author != nil && strings.TrimSpace(c.Author.Name) != "" {
+			author = c.Author.Name
+		}
+		out = append(out, plugins.StoryComment{
+			ID:        c.ID,
+			StoryID:   storyID,
+			Author:    author,
+			Body:      c.Body,
+			CreatedAt: c.CreatedAt,
+			URL:       c.URL,
+		})
+	}
+	return out, nil
+}
+
+func (p *LinearProvider) addCommentMCP(ctx context.Context, auth LinearAuth, id, text string) (plugins.StoryComment, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return plugins.StoryComment{}, err
+	}
+	endpoint, err := validateHTTPSOrLoopback(auth.MCPEndpoint)
+	if err != nil {
+		return plugins.StoryComment{}, err
+	}
+	res, err := p.mcp.CallTool(ctx, endpoint, auth.Token, "PostComment", map[string]any{
+		"target": map[string]any{
+			"type": "issue",
+			"id":   id,
+		},
+		"body": text,
+	})
+	if err != nil {
+		return plugins.StoryComment{}, err
+	}
+	p.listCache.InvalidateAll()
+	var payload struct {
+		Comment *struct {
+			ID        string    `json:"id"`
+			Body      string    `json:"body"`
+			CreatedAt time.Time `json:"createdAt"`
+			URL       string    `json:"url"`
+		} `json:"comment"`
+		ID  string `json:"id"`
+		URL string `json:"url"`
+	}
+	raw := res.StructuredContent
+	if len(raw) == 0 {
+		raw = []byte(res.Text)
+	}
+	_ = json.Unmarshal(raw, &payload)
+	cmt := plugins.StoryComment{
+		ID:        payload.ID,
+		StoryID:   id,
+		Author:    "Linear User",
+		Body:      text,
+		CreatedAt: time.Now().UTC(),
+		URL:       payload.URL,
+	}
+	if payload.Comment != nil {
+		if payload.Comment.ID != "" {
+			cmt.ID = payload.Comment.ID
+		}
+		if payload.Comment.Body != "" {
+			cmt.Body = payload.Comment.Body
+		}
+		if !payload.Comment.CreatedAt.IsZero() {
+			cmt.CreatedAt = payload.Comment.CreatedAt
+		}
+		if payload.Comment.URL != "" {
+			cmt.URL = payload.Comment.URL
+		}
+	}
+	return cmt, nil
+}
+
+func (p *LinearProvider) transitionStoryMCP(ctx context.Context, auth LinearAuth, id, target string) (plugins.Story, error) {
+	if err := p.limiter.Acquire(); err != nil {
+		return plugins.Story{}, err
+	}
+	endpoint, err := validateHTTPSOrLoopback(auth.MCPEndpoint)
+	if err != nil {
+		return plugins.Story{}, err
+	}
+	stateName := target
+	switch canonicalTargetKind(target) {
+	case "backlog":
+		if strings.EqualFold(target, "backlog") {
+			stateName = "Backlog"
+		}
+	case "in_progress":
+		if strings.EqualFold(target, "in_progress") {
+			stateName = "In Progress"
+		}
+	case "in_review":
+		if strings.EqualFold(target, "in_review") {
+			stateName = "In Review"
+		}
+	case "done":
+		if strings.EqualFold(target, "done") {
+			stateName = "Done"
+		}
+	}
+	_, err = p.mcp.CallTool(ctx, endpoint, auth.Token, "UpdateIssue", map[string]any{
+		"id":    id,
+		"state": stateName,
+	})
+	if err != nil {
+		return plugins.Story{}, err
+	}
+	p.listCache.InvalidateAll()
+	return p.getStoryMCP(ctx, auth, id)
 }

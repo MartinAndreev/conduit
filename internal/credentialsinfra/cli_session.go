@@ -3,7 +3,9 @@ package credentialsinfra
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -14,8 +16,12 @@ import (
 )
 
 var (
-	ghAccountRe   = regexp.MustCompile(`(?i)logged in to\s+([^\s]+)\s+account\s+([^\s(]+)`)
-	glabAccountRe = regexp.MustCompile(`(?i)logged in to\s+([^\s]+)\s+as\s+([^\s(]+)`)
+	ghAccountRe     = regexp.MustCompile(`(?i)logged in to\s+([^\s]+)\s+account\s+([^\s(]+)`)
+	glabAccountRe   = regexp.MustCompile(`(?i)logged in to\s+([^\s]+)\s+as\s+([^\s(]+)`)
+	acliSiteRe      = regexp.MustCompile(`(?i)(?:site|url|server)\s*[:=]\s*(https?://[^\s,]+)`)
+	acliEmailRe     = regexp.MustCompile(`(?i)(?:email|user|account)\s*[:=]\s*([^\s,]+@[^\s,]+)`)
+	jiraConfigSrvRe = regexp.MustCompile(`(?m)^\s*server\s*:\s*["']?(https?://[^\s"']+)["']?`)
+	jiraConfigUsrRe = regexp.MustCompile(`(?m)^\s*login\s*:\s*["']?([^\s"']+)["']?`)
 )
 
 type cachedCLIProbe struct {
@@ -43,7 +49,7 @@ func NewOSCLISessionProbe() *OSCLISessionProbe {
 
 func (p *OSCLISessionProbe) Probe(ctx context.Context, provider string) (credentials.CLISessionInfo, error) {
 	key := strings.ToLower(strings.TrimSpace(provider))
-	if key != "github" && key != "gitlab" {
+	if key != "github" && key != "gitlab" && key != "jira" {
 		return credentials.CLISessionInfo{}, nil
 	}
 	if p.CacheTTL > 0 {
@@ -64,10 +70,13 @@ func (p *OSCLISessionProbe) Probe(ctx context.Context, provider string) (credent
 
 	var info credentials.CLISessionInfo
 	var err error
-	if key == "github" {
+	switch key {
+	case "github":
 		info, err = p.probeGH(ctx)
-	} else {
+	case "gitlab":
 		info, err = p.probeGLab(ctx)
+	case "jira":
+		info, err = p.probeAtlassian(ctx)
 	}
 	if err == nil && p.CacheTTL > 0 {
 		_ = lockscope.WithMutexLock(&p.mu, func() error {
@@ -174,4 +183,93 @@ func (p *OSCLISessionProbe) probeGLab(ctx context.Context) (credentials.CLISessi
 	// Only claim a reusable session when a usable token is actually present.
 	info.Authenticated = info.Token != ""
 	return info, nil
+}
+
+// probeAtlassian checks for an authenticated Atlassian CLI (`acli`) or `jira`
+// CLI session and optional API token so Conduit can reuse it seamlessly.
+func (p *OSCLISessionProbe) probeAtlassian(ctx context.Context) (credentials.CLISessionInfo, error) {
+	// 1. Official Atlassian CLI (`acli`).
+	if bin, err := exec.LookPath("acli"); err == nil {
+		pctx, cancel := context.WithTimeout(ctx, p.timeout())
+		defer cancel()
+		statusCmd := exec.CommandContext(pctx, bin, "jira", "auth", "status")
+		var statusBuf bytes.Buffer
+		statusCmd.Stdout = &statusBuf
+		statusCmd.Stderr = &statusBuf
+		if runErr := statusCmd.Run(); runErr == nil {
+			out := statusBuf.String()
+			site, email := parseAtlassianCLIStatus(out)
+			token := firstNonEmptyEnv("ATLASSIAN_API_TOKEN", "JIRA_API_TOKEN")
+			if site != "" || email != "" || strings.Contains(strings.ToLower(out), "authenticated") || strings.Contains(strings.ToLower(out), "logged in") {
+				account := formatJiraAccount(site, email)
+				return credentials.CLISessionInfo{
+					Tool:          "acli",
+					Authenticated: token != "",
+					Host:          site,
+					Account:       account,
+					Token:         token,
+				}, nil
+			}
+		}
+	}
+
+	// 2. jira-cli (`~/.config/.jira/.config.yml` + JIRA_API_TOKEN).
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cfgPath := filepath.Join(home, ".config", ".jira", ".config.yml")
+		if raw, rerr := os.ReadFile(cfgPath); rerr == nil {
+			site, email := parseJiraCLIConfig(string(raw))
+			token := firstNonEmptyEnv("JIRA_API_TOKEN", "ATLASSIAN_API_TOKEN")
+			if site != "" && token != "" {
+				return credentials.CLISessionInfo{
+					Tool:          "jira",
+					Authenticated: true,
+					Host:          site,
+					Account:       formatJiraAccount(site, email),
+					Token:         token,
+				}, nil
+			}
+		}
+	}
+
+	return credentials.CLISessionInfo{Tool: "acli"}, nil
+}
+
+func parseAtlassianCLIStatus(output string) (site, email string) {
+	if m := acliSiteRe.FindStringSubmatch(output); len(m) == 2 {
+		site = strings.TrimRight(strings.TrimSpace(m[1]), "/")
+	}
+	if m := acliEmailRe.FindStringSubmatch(output); len(m) == 2 {
+		email = strings.TrimSpace(m[1])
+	}
+	return site, email
+}
+
+func parseJiraCLIConfig(yamlText string) (site, email string) {
+	if m := jiraConfigSrvRe.FindStringSubmatch(yamlText); len(m) == 2 {
+		site = strings.TrimRight(strings.TrimSpace(m[1]), "/")
+	}
+	if m := jiraConfigUsrRe.FindStringSubmatch(yamlText); len(m) == 2 {
+		email = strings.TrimSpace(m[1])
+	}
+	return site, email
+}
+
+func formatJiraAccount(site, email string) string {
+	switch {
+	case site != "" && email != "":
+		return site + "|" + email
+	case site != "":
+		return site
+	default:
+		return email
+	}
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }

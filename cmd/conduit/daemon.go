@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainautomations "github.com/MartinAndreev/conduit/internal/automations"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
+	domaincredentials "github.com/MartinAndreev/conduit/internal/credentials"
 	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
@@ -477,8 +479,13 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			})
 			svc.SetBrowser(browserSvc)
 			credsSvc := appcredentials.NewService(appcredentials.Config{
-				Store:    credentialsinfra.NewOSKeychainStore(),
-				CLIProbe: credentialsinfra.NewOSCLISessionProbe(),
+				Store:                 credentialsinfra.NewOSKeychainStore(),
+				CLIProbe:              credentialsinfra.NewOSCLISessionProbe(),
+				OAuthClient:           credentialsinfra.NewOAuthClient(),
+				OpenBrowser:           credentialsinfra.OpenBrowserURL,
+				PublishLive:           publishLive,
+				DefaultGitHubClientID: os.Getenv("CONDUIT_GITHUB_OAUTH_CLIENT_ID"),
+				DefaultGitLabClientID: os.Getenv("CONDUIT_GITLAB_OAUTH_CLIENT_ID"),
 			})
 			svc.SetCredentials(credsSvc)
 			pluginsSvc := appplugins.NewService(appplugins.Config{
@@ -503,16 +510,29 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					if rerr != nil {
 						return "", rerr
 					}
+					if resolved.AuthScheme == "bearer" {
+						return "Bearer " + resolved.Secret, nil
+					}
 					return resolved.Secret, nil
 				},
 			}))
 			pluginsSvc.RegisterBuiltinPM("conduit.linear", pminfra.NewLinearProvider(pminfra.LinearOptions{
-				ResolveToken: func(ctx context.Context) (string, error) {
+				ResolveAuth: func(ctx context.Context) (pminfra.LinearAuth, error) {
 					resolved, rerr := credsSvc.ResolveSecret(ctx, "linear")
 					if rerr != nil {
-						return "", rerr
+						return pminfra.LinearAuth{}, rerr
 					}
-					return resolved.Secret, nil
+					if resolved.Source == domaincredentials.SourceOAuth && strings.Contains(strings.ToLower(resolved.ResourceURL), "mcp.linear.app") {
+						return pminfra.LinearAuth{
+							Token:       resolved.Secret,
+							MCPEndpoint: "https://mcp.linear.app/mcp",
+						}, nil
+					}
+					tok := resolved.Secret
+					if resolved.AuthScheme == "bearer" {
+						tok = "Bearer " + resolved.Secret
+					}
+					return pminfra.LinearAuth{Token: tok}, nil
 				},
 			}))
 			pluginsSvc.RegisterBuiltinPM("conduit.speckit", pminfra.NewSpecKitProvider(pminfra.SpecKitOptions{}))
@@ -522,7 +542,28 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					if rerr != nil {
 						return pminfra.JiraCredential{}, rerr
 					}
-					baseURL, email := pminfra.ParseJiraAccount(resolved.Account, "")
+					if resolved.Source == domaincredentials.SourceOAuth && strings.Contains(strings.ToLower(resolved.ResourceURL), "mcp.atlassian.com") {
+						baseURL, _ := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
+						if baseURL == "" {
+							baseURL = resolved.SiteURL
+						}
+						return pminfra.JiraCredential{
+							BaseURL:     baseURL,
+							Token:       resolved.Secret,
+							MCPEndpoint: "https://mcp.atlassian.com/v1/mcp",
+						}, nil
+					}
+					if resolved.AuthScheme == "bearer" {
+						baseURL, _ := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
+						if baseURL == "" {
+							baseURL = resolved.SiteURL
+						}
+						return pminfra.JiraCredential{
+							BaseURL: baseURL,
+							Token:   resolved.Secret,
+						}, nil
+					}
+					baseURL, email := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
 					return pminfra.JiraCredential{
 						BaseURL: baseURL,
 						Email:   email,
