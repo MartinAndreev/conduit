@@ -162,13 +162,25 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ReadOnly:            readOnly,
 		ScopeKind:           string(req.ScopeKind),
 	}
-	warmReady := e.Runner.SessionPool != nil && e.Runner.SessionPool.HasIdle(poolKey)
+	var poolKeyPtr *appexec.SessionPoolKey
+	warmReady := false
+	if !req.DisablePooling {
+		poolKeyPtr = &poolKey
+		warmReady = e.Runner.SessionPool != nil && e.Runner.SessionPool.HasIdle(poolKey)
+	}
 
 	parts := make([]provider.InputPart, 0, len(req.Parts)+1)
 	if (!warmReady || req.ForceHistoryContext) && strings.TrimSpace(req.HistoryContext) != "" {
 		parts = append(parts, provider.InputPart{
 			Kind: provider.InputInstruction,
 			Text: req.HistoryContext,
+		})
+	} else if warmReady && strings.TrimSpace(req.DeltaHistoryContext) != "" {
+		// Even on a warm session, inject any messages posted by other participants
+		// since this bot's previous turn so it never misses peer context (B3).
+		parts = append(parts, provider.InputPart{
+			Kind: provider.InputInstruction,
+			Text: req.DeltaHistoryContext,
 		})
 	}
 	parts = append(parts, req.Parts...)
@@ -210,7 +222,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		BotSkills:          req.ActiveSkills,
 		DeniedCapabilities: deniedCaps,
 		EnableMCP:          e.EnableMCP,
-		PoolKey:            &poolKey,
+		PoolKey:            poolKeyPtr,
 		OnEvent:            observe,
 	})
 	collapsible := collector.Entries()
@@ -258,6 +270,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		OutputTokens:        runRes.Usage.OutputTokens,
 		CacheReadTokens:     runRes.Usage.CacheReadTokens,
 		CacheWriteTokens:    runRes.Usage.CacheWriteTokens,
+		ContextTokens:       runRes.Usage.ContextOccupancyTokens,
 		ContextWindowTokens: runRes.Usage.ContextWindowTokens,
 	}
 	turnUsage.ContextTokens = domain.ComputeContextOccupancyTokens(target.HarnessID, turnUsage)

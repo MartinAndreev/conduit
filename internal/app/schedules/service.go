@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +88,8 @@ type Service struct {
 	running      bool
 	stopCh       chan struct{}
 	doneCh       chan struct{}
+	activeRuns   map[string]bool
+	wg           sync.WaitGroup
 }
 
 // NewService constructs a Schedules application service.
@@ -102,6 +105,7 @@ func NewService(cfg Config) *Service {
 		telemetry:     cfg.Telemetry,
 		publishLive:   cfg.PublishLive,
 		now:           nowFn,
+		activeRuns:    make(map[string]bool),
 	}
 }
 
@@ -360,8 +364,10 @@ func (s *Service) StartLoop(interval time.Duration) {
 	}
 	go func() {
 		defer close(doneCh)
+		// Recover any runs left in "running" state from a prior daemon crash.
+		s.sweepOrphanedRuns(context.Background())
 		// Run an initial wake check immediately on daemon startup.
-		_, _ = s.Tick(context.Background())
+		_, _ = s.tick(context.Background(), true)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -369,10 +375,35 @@ func (s *Service) StartLoop(interval time.Duration) {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				_, _ = s.Tick(context.Background())
+				_, _ = s.tick(context.Background(), true)
 			}
 		}
 	}()
+}
+
+func (s *Service) sweepOrphanedRuns(ctx context.Context) {
+	if s.store == nil {
+		return
+	}
+	sweepCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	runs, err := s.store.ListRuns(sweepCtx, domain.RunFilter{Limit: 100})
+	if err != nil {
+		slog.Warn("schedules startup sweep failed", "error", err)
+		return
+	}
+	now := s.now().UTC()
+	for _, r := range runs {
+		if r.Status != domain.RunRunning {
+			continue
+		}
+		r.Status = domain.RunFailed
+		r.ErrorReason = "interrupted by daemon restart"
+		r.FinishedAt = &now
+		if _, ferr := s.store.FinishRun(sweepCtx, r); ferr == nil {
+			slog.Info("marked orphaned schedule run failed", "run_id", r.ID, "schedule_id", r.ScheduleID)
+		}
+	}
 }
 
 // Shutdown stops the background scheduler loop cleanly within ctx.
@@ -388,12 +419,21 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		doneCh = s.doneCh
 		return nil
 	})
-	if stopCh == nil {
-		return nil
+	if stopCh != nil {
+		close(stopCh)
+		select {
+		case <-doneCh:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	close(stopCh)
+	waitDone := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(waitDone)
+	}()
 	select {
-	case <-doneCh:
+	case <-waitDone:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -401,7 +441,8 @@ func (s *Service) Shutdown(ctx context.Context) error {
 }
 
 // RunNow triggers an immediate manual execution of schedID without altering its
-// recurring next_run_at schedule.
+// recurring next_run_at schedule. Execution is detached from the caller's HTTP
+// context so a client disconnect never leaves the run stuck in "running" state.
 func (s *Service) RunNow(ctx context.Context, schedID string) (domain.ScheduleRun, error) {
 	if s.store == nil {
 		return domain.ScheduleRun{}, errors.New("schedules store is not configured")
@@ -411,19 +452,52 @@ func (s *Service) RunNow(ctx context.Context, schedID string) (domain.ScheduleRu
 		return domain.ScheduleRun{}, err
 	}
 	now := s.now().UTC()
-	run := s.executeTask(ctx, task, domain.TriggerManual, &now)
+	execCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Minute)
+	defer cancel()
+	run := s.executeTask(execCtx, task, domain.TriggerManual, &now)
 	return run, nil
 }
 
 // Tick evaluates all enabled schedules deterministically at s.now().
 // A failure or panic in one task is isolated and never blocks other schedules.
 func (s *Service) Tick(ctx context.Context) ([]domain.ScheduleRun, error) {
+	return s.tick(ctx, false)
+}
+
+func (s *Service) tryMarkActive(schedID string) bool {
+	acquired := false
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		if s.activeRuns == nil {
+			s.activeRuns = make(map[string]bool)
+		}
+		if s.activeRuns[schedID] {
+			return nil
+		}
+		s.activeRuns[schedID] = true
+		acquired = true
+		return nil
+	})
+	return acquired
+}
+
+func (s *Service) releaseActive(schedID string) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		delete(s.activeRuns, schedID)
+		return nil
+	})
+}
+
+func (s *Service) tick(ctx context.Context, async bool) ([]domain.ScheduleRun, error) {
 	if s.store == nil {
 		return nil, errors.New("schedules store is not configured")
 	}
 	now := s.now().UTC()
 	lastHB, _, _ := s.store.ReadLastHeartbeat(ctx)
 	globalPaused := s.IsGlobalPaused()
+
+	// Write heartbeat up-front so slow scheduled tasks never delay heartbeat
+	// updates and cause subsequent tasks to be falsely classified as missed.
+	_ = s.store.WriteLastHeartbeat(ctx, now)
 
 	tasks, err := s.store.ListSchedules(ctx, domain.ScheduleFilter{EnabledOnly: true})
 	if err != nil {
@@ -480,6 +554,10 @@ func (s *Service) Tick(ctx context.Context) ([]domain.ScheduleRun, error) {
 			recorded = append(recorded, skipRun)
 
 		case domain.DueRunNow, domain.DueMissedRunOnWake:
+			if !s.tryMarkActive(task.ID) {
+				// Previous run for this schedule is still active; avoid overlap.
+				continue
+			}
 			// Atomically claim the slot by advancing next_run_at BEFORE execution so
 			// overlapping ticks or restarts can never double-fire the same slot.
 			task.NextRunAt = dec.NextRunAt
@@ -491,14 +569,26 @@ func (s *Service) Tick(ctx context.Context) ([]domain.ScheduleRun, error) {
 			task.UpdatedAt = now
 			claimed, uerr := s.store.UpdateSchedule(ctx, task, task.Version)
 			if uerr != nil {
+				s.releaseActive(task.ID)
 				continue
 			}
-			run := s.executeTask(ctx, claimed, dec.TriggerKind, dec.ScheduledFor)
-			recorded = append(recorded, run)
+			if async {
+				s.wg.Add(1)
+				go func(t domain.ScheduledTask, trig domain.TriggerKind, schedFor *time.Time) {
+					defer s.wg.Done()
+					defer s.releaseActive(t.ID)
+					execCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+					defer cancel()
+					_ = s.executeTask(execCtx, t, trig, schedFor)
+				}(claimed, dec.TriggerKind, dec.ScheduledFor)
+			} else {
+				run := s.executeTask(ctx, claimed, dec.TriggerKind, dec.ScheduledFor)
+				s.releaseActive(claimed.ID)
+				recorded = append(recorded, run)
+			}
 		}
 	}
 
-	_ = s.store.WriteLastHeartbeat(ctx, now)
 	return recorded, nil
 }
 
@@ -586,27 +676,33 @@ func (s *Service) executeTask(ctx context.Context, task domain.ScheduledTask, tr
 	if execErr != nil {
 		run.Status = domain.RunFailed
 		run.ErrorReason = truncateString(redaction.Policy{}.Redact(execErr.Error()).Text, domain.MaxReasonBytes)
+		slog.Warn("scheduled task execution failed", "schedule_id", task.ID, "run_id", run.ID, "error", run.ErrorReason)
 	} else {
 		run.Status = domain.RunCompleted
 		run.Summary = truncateString(redaction.Policy{}.Redact(execRes.Summary).Text, domain.MaxSummaryBytes)
 	}
 
-	if finished, err := s.store.FinishRun(ctx, run); err == nil {
+	// Persist completion state using a fresh detached context so timeouts/cancellations
+	// during execution never leave the run stuck in "running" state.
+	persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelPersist()
+
+	if finished, err := s.store.FinishRun(persistCtx, run); err == nil {
 		run = finished
 	}
 
 	// Update schedule last_run_status in Turso (best-effort refresh).
-	if latest, gerr := s.store.GetSchedule(ctx, task.ID); gerr == nil {
+	if latest, gerr := s.store.GetSchedule(persistCtx, task.ID); gerr == nil {
 		latest.LastRunAt = &finishedAt
 		latest.LastRunStatus = run.Status
 		latest.UpdatedAt = finishedAt
-		_, _ = s.store.UpdateSchedule(ctx, latest, latest.Version)
+		_, _ = s.store.UpdateSchedule(persistCtx, latest, latest.Version)
 	}
 
 	// Record token usage in Turso telemetry when project-scoped.
 	if s.telemetry != nil && task.ProjectID != "" && (run.InputTokens > 0 || run.OutputTokens > 0 || run.CostMicroUSD > 0) {
 		evID, _ := id.New("tel")
-		_, _ = s.telemetry.Record(ctx, projectstate.TelemetryEvent{
+		_, _ = s.telemetry.Record(persistCtx, projectstate.TelemetryEvent{
 			ID:                     evID,
 			ProjectID:              task.ProjectID,
 			ThreadID:               run.ThreadID,

@@ -304,10 +304,54 @@ export function botTurnActivityReducer(
   }
 }
 
+const UNREAD_STORAGE_KEY = 'conduit.unread.v1';
+
+interface PersistedUnreadState {
+  botUnreadCounts?: Record<string, number>;
+  botLastSnippet?: Record<string, string>;
+  threadUnreadCounts?: Record<string, number>;
+}
+
+function loadInitialBotTurnActivityState(): BotTurnActivityState {
+  if (typeof window === 'undefined') return INITIAL_BOT_TURN_ACTIVITY_STATE;
+  try {
+    const raw = window.localStorage.getItem(UNREAD_STORAGE_KEY);
+    if (!raw) return INITIAL_BOT_TURN_ACTIVITY_STATE;
+    const parsed = JSON.parse(raw) as PersistedUnreadState;
+    return {
+      ...INITIAL_BOT_TURN_ACTIVITY_STATE,
+      botUnreadCounts: parsed.botUnreadCounts && typeof parsed.botUnreadCounts === 'object' ? parsed.botUnreadCounts : {},
+      botLastSnippet: parsed.botLastSnippet && typeof parsed.botLastSnippet === 'object' ? parsed.botLastSnippet : {},
+      threadUnreadCounts:
+        parsed.threadUnreadCounts && typeof parsed.threadUnreadCounts === 'object' ? parsed.threadUnreadCounts : {},
+    };
+  } catch {
+    return INITIAL_BOT_TURN_ACTIVITY_STATE;
+  }
+}
+
 export function useBotTurnActivity(activeView?: ActiveChatViewTarget) {
-  const [state, dispatch] = useReducer(botTurnActivityReducer, INITIAL_BOT_TURN_ACTIVITY_STATE);
+  const [state, dispatch] = useReducer(
+    botTurnActivityReducer,
+    undefined,
+    loadInitialBotTurnActivityState,
+  );
   const activeViewRef = useRef<ActiveChatViewTarget>(activeView ?? { kind: 'other' });
   activeViewRef.current = activeView ?? { kind: 'other' };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: PersistedUnreadState = {
+        botUnreadCounts: state.botUnreadCounts,
+        botLastSnippet: state.botLastSnippet,
+        threadUnreadCounts: state.threadUnreadCounts,
+      };
+      window.localStorage.setItem(UNREAD_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [state.botUnreadCounts, state.botLastSnippet, state.threadUnreadCounts]);
 
   // Auto-clear unread indicator whenever the user navigates to a bot or thread.
   useEffect(() => {

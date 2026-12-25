@@ -127,8 +127,19 @@ func (s *Service) persistOverridesSnapshot(snapshot persistedModelOverrides) err
 	if err != nil {
 		return err
 	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), ".model-overrides-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	if _, err := tmpFile.Write(encoded); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	_ = tmpFile.Chmod(0o600)
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
 		return err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {

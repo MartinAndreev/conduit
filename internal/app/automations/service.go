@@ -441,6 +441,21 @@ func (s *Service) DispatchEvent(ctx context.Context, ev domain.Event) ([]domain.
 			continue
 		}
 
+		// Persist a running row BEFORE execution so concurrent events see active
+		// executions in cooldown/hourly-cap checks even if the turn is slow or fails.
+		runningRec := domain.Execution{
+			ID:          execID,
+			RuleID:      rule.ID,
+			ProjectID:   firstNonEmpty(ev.ProjectID, rule.ProjectID),
+			TriggerKind: ev.TriggerKind,
+			EntityKey:   entityKey,
+			ChainDepth:  ev.ChainDepth,
+			Status:      domain.ExecRunning,
+			ThreadID:    ev.ThreadID,
+			StartedAt:   now,
+		}
+		_, _ = s.store.RecordExecution(ctx, runningRec)
+
 		prompt := domain.RenderPromptTemplate(rule.PromptTemplate, ev)
 		execRes, execErr := s.executeSafely(ctx, ExecuteRuleRequest{
 			ExecutionID: execID,
@@ -459,7 +474,10 @@ func (s *Service) DispatchEvent(ctx context.Context, ev domain.Event) ([]domain.
 			status = domain.ExecFailed
 			reason = sanitizeText(execErr.Error(), 2048)
 		}
-		rec, recErr := s.store.RecordExecution(ctx, domain.Execution{
+		// Persist execution outcome with a fresh detached context so timeouts/cancellations
+		// during the bot turn never lose the audit row or corrupt cooldown accounting.
+		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		rec, recErr := s.store.RecordExecution(persistCtx, domain.Execution{
 			ID:          execID,
 			RuleID:      rule.ID,
 			ProjectID:   firstNonEmpty(ev.ProjectID, rule.ProjectID),
@@ -475,19 +493,25 @@ func (s *Service) DispatchEvent(ctx context.Context, ev domain.Event) ([]domain.
 			FinishedAt:  &fin,
 		})
 		if recErr != nil {
+			cancelPersist()
 			return results, recErr
 		}
 		results = append(results, rec)
 
 		if status == domain.ExecExecuted {
-			rule.LastTriggeredAt = &now
-			rule.UpdatedAt = fin
-			if updatedRule, uerr := s.store.UpsertRule(ctx, rule); uerr == nil {
-				s.publish(EventRuleUpdated, map[string]any{"rule": updatedRule})
+			// Re-read the latest rule row before updating LastTriggeredAt so a
+			// mid-run disable or delete by the user is never overwritten.
+			if latestRule, found, gerr := s.store.GetRule(persistCtx, rule.ID); gerr == nil && found {
+				latestRule.LastTriggeredAt = &now
+				latestRule.UpdatedAt = fin
+				if updatedRule, uerr := s.store.UpsertRule(persistCtx, latestRule); uerr == nil {
+					s.publish(EventRuleUpdated, map[string]any{"rule": updatedRule})
+				}
 			}
 		}
 
-		s.recordTelemetry(ctx, rule, rec)
+		s.recordTelemetry(persistCtx, rule, rec)
+		cancelPersist()
 		s.publish(EventExecutionRecorded, map[string]any{"execution": rec, "rule_name": rule.Name})
 	}
 	return results, nil

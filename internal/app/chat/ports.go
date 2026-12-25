@@ -46,7 +46,9 @@ type BotTurnRequest struct {
 	BaseCommit     string
 	ScopeKind           domainmcp.ScopeKind
 	HistoryContext      string
+	DeltaHistoryContext string
 	ForceHistoryContext bool
+	DisablePooling      bool
 	Prompt              string
 	Parts          []provider.InputPart
 	ActiveSkills   []bots.SkillID

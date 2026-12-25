@@ -122,6 +122,7 @@ export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
   { id: 'integrations', label: 'Integrations', group: 'Connections', keywords: 'github gitlab linear jira clickup spec kit' },
   { id: 'remote', label: 'Remote Access', group: 'Connections', keywords: 'tailscale lan wifi cloudflare tunnel tsnet mobile pwa remote access' },
   { id: 'terminal', label: 'Terminal', group: 'Workspace', keywords: 'pty xterm shell zsh font shared bot' },
+  { id: 'language_servers', label: 'Language Servers', group: 'Workspace', keywords: 'lsp gopls typescript pyright rust-analyzer clangd editor diagnostics' },
   { id: 'git_review', label: 'Git & Review', group: 'Workspace', keywords: 'worktree branch prefix merge pr fetch' },
   { id: 'appearance', label: 'Appearance', group: 'App', keywords: 'theme dark density font' },
   { id: 'notifications', label: 'Notifications', group: 'App', keywords: 'alerts approvals ci desktop sound' },

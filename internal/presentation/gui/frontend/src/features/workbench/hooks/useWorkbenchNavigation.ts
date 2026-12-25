@@ -85,6 +85,7 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
         chatMode: 'group',
         activeDMBotId: undefined,
         activeSubChatId: undefined,
+        pendingAttachments: [],
         selectedFilePath: undefined,
         openFileTabs: [],
         selectedDiffPath: undefined,
@@ -104,6 +105,7 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
       }
       return {
         ...state,
+        pendingAttachments: [],
         activeSelection: {
           kind: 'thread',
           projectId: action.projectId,
@@ -116,6 +118,7 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
       return {
         ...state,
         railSection: 'workspace',
+        pendingAttachments: [],
         botSubTab: action.initialTab ?? 'home_chat',
         activeSelection: { kind: 'bot', botId: action.botId },
       };
@@ -123,11 +126,13 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
       return {
         ...state,
         railSection: 'workspace',
+        pendingAttachments: [],
         activeSelection: { kind: 'bots_directory' },
       };
     case 'select_chat_mode':
       return {
         ...state,
+        pendingAttachments: [],
         chatMode: action.mode,
         activeDMBotId: action.mode === 'thread_dm' ? action.botId : undefined,
         activeSubChatId: action.mode === 'group' ? action.subChatId : undefined,

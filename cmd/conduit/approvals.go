@@ -195,6 +195,18 @@ func (c cliDeps) approvalsApproveCommand(ctx context.Context, args []string) int
 	}
 	defer store.Close()
 
+	// Fail closed for tools whose live connectors only exist inside the running
+	// daemon so offline CLI approval never burns an approval into connector_unavailable (B1).
+	card, err := svc.GetApproval(ctx, *id)
+	if err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return 1
+	}
+	if card.ToolName != domainmcp.ToolWorktreeDelete {
+		fmt.Fprintf(c.stderr, "approval %s (%s) requires the running Conduit daemon; approve via the Conduit UI or daemon API\n", card.ID, card.ToolName)
+		return 1
+	}
+
 	res, err := svc.Approve(ctx, appapprovals.ApproveRequest{
 		ApprovalID:          *id,
 		ActorID:             *actor,

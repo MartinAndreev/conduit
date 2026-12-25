@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,7 @@ type Service struct {
 	lastPRCheck map[string]time.Time
 	loopCancel  context.CancelFunc
 	loopDone    chan struct{}
+	wg          sync.WaitGroup
 }
 
 func NewService(cfg Config) *Service {
@@ -121,7 +123,7 @@ func (s *Service) StartLoop(interval time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.Tick(ctx)
+				s.tick(ctx, true)
 			}
 		}
 	}()
@@ -283,7 +285,7 @@ func (s *Service) OnBotTurnCompleted(ctx context.Context, projectID, threadID, c
 		}
 		paused := s.isPaused(ctx, w.ProjectID, w.ThreadID)
 		dec := domain.DecideBotTurnEval(w, completedBotID, now, paused)
-		s.applyEval(ctx, w, dec, now, "")
+		s.applyEval(ctx, w, dec, now, "", false)
 	}
 }
 
@@ -295,13 +297,17 @@ func (s *Service) OnThreadResumed(ctx context.Context, projectID, threadID strin
 		if w.Status != domain.StatusWaitingResume {
 			continue
 		}
-		s.fireWatcher(ctx, w, now, w.StatusDetail)
+		s.fireWatcher(ctx, w, now, w.StatusDetail, false)
 	}
 }
 
 // Tick evaluates timers, active PR CI watchers (bounded poll interval),
 // terminal idle watchers, and TTL expirations.
 func (s *Service) Tick(ctx context.Context) {
+	s.tick(ctx, false)
+}
+
+func (s *Service) tick(ctx context.Context, async bool) {
 	now := s.now().UTC()
 	open := s.List("", "", false)
 	for _, w := range open {
@@ -313,7 +319,7 @@ func (s *Service) Tick(ctx context.Context) {
 		switch w.Kind {
 		case domain.KindTimer:
 			dec := domain.DecideTimerEval(w, now, paused)
-			s.applyEval(ctx, w, dec, now, "")
+			s.applyEval(ctx, w, dec, now, "", async)
 		case domain.KindPRCI:
 			if s.prCI == nil {
 				continue
@@ -326,7 +332,7 @@ func (s *Service) Tick(ctx context.Context) {
 				continue
 			}
 			dec := domain.DecidePRCIEval(w, overall, now, paused)
-			s.applyEval(ctx, w, dec, now, summary)
+			s.applyEval(ctx, w, dec, now, summary, async)
 		case domain.KindTerminalIdle:
 			if s.terminal == nil {
 				continue
@@ -338,7 +344,7 @@ func (s *Service) Tick(ctx context.Context) {
 			if paused {
 				s.holdWatcher(w, now, detail)
 			} else {
-				s.fireWatcher(ctx, w, now, detail)
+				s.fireWatcher(ctx, w, now, detail, async)
 			}
 		}
 	}
@@ -364,7 +370,7 @@ func (s *Service) isPaused(ctx context.Context, projectID, threadID string) bool
 	return s.chat.IsThreadPaused(ctx, projectID, threadID)
 }
 
-func (s *Service) applyEval(ctx context.Context, w domain.Watcher, dec domain.EvalDecision, now time.Time, extra string) {
+func (s *Service) applyEval(ctx context.Context, w domain.Watcher, dec domain.EvalDecision, now time.Time, extra string, async bool) {
 	switch dec.Action {
 	case domain.EvalExpire:
 		s.expireWatcher(w, now, dec.Detail)
@@ -375,7 +381,7 @@ func (s *Service) applyEval(ctx context.Context, w domain.Watcher, dec domain.Ev
 		if extra != "" {
 			detail = detail + " — " + extra
 		}
-		s.fireWatcher(ctx, w, now, detail)
+		s.fireWatcher(ctx, w, now, detail, async)
 	}
 }
 
@@ -424,7 +430,7 @@ func (s *Service) expireWatcher(w domain.Watcher, now time.Time, detail string) 
 	}
 }
 
-func (s *Service) fireWatcher(ctx context.Context, w domain.Watcher, now time.Time, detail string) {
+func (s *Service) fireWatcher(ctx context.Context, w domain.Watcher, now time.Time, detail string, async bool) {
 	var triggered domain.Watcher
 	claimed := false
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
@@ -451,7 +457,27 @@ func (s *Service) fireWatcher(ctx context.Context, w domain.Watcher, now time.Ti
 
 	if s.chat != nil {
 		wakePrompt := fmt.Sprintf("[Watcher %s triggered: %s]\n%s", triggered.Kind, detail, triggered.Prompt)
-		_ = s.chat.WakeBot(ctx, triggered.ProjectID, triggered.ThreadID, triggered.TargetBotID, wakePrompt)
+		runWake := func(wakeCtx context.Context) {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("watcher wake panicked", "watcher_id", triggered.ID, "panic", r)
+				}
+			}()
+			if err := s.chat.WakeBot(wakeCtx, triggered.ProjectID, triggered.ThreadID, triggered.TargetBotID, wakePrompt); err != nil {
+				slog.Warn("watcher wake bot failed", "watcher_id", triggered.ID, "bot_id", triggered.TargetBotID, "error", err)
+			}
+		}
+		if async {
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				wakeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+				defer cancel()
+				runWake(wakeCtx)
+			}()
+		} else {
+			runWake(ctx)
+		}
 	}
 }
 
@@ -497,13 +523,34 @@ func (s *Service) persist() {
 		return nil
 	})
 	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
+		slog.Warn("create watchers data dir failed", "error", err)
 		return
 	}
 	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
+		slog.Warn("marshal watchers state failed", "error", err)
 		return
 	}
-	_ = os.WriteFile(filepath.Join(s.dataDir, watchersFileName), raw, 0o600)
+	tmp, err := os.CreateTemp(s.dataDir, ".watchers-*.tmp")
+	if err != nil {
+		slog.Warn("create watchers temp file failed", "error", err)
+		return
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	_ = tmp.Chmod(0o600)
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := os.Rename(tmpPath, filepath.Join(s.dataDir, watchersFileName)); err != nil {
+		_ = os.Remove(tmpPath)
+		slog.Warn("rename watchers state file failed", "error", err)
+	}
 }
 
 func (s *Service) emit(kind string, w domain.Watcher) {

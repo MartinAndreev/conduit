@@ -141,8 +141,19 @@ func (s *Service) persistContextUsageSnapshot(snap persistedContextUsage) {
 	if err != nil {
 		return
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), ".context-usage-*.tmp")
+	if err != nil {
+		return
+	}
+	tmp := tmpFile.Name()
+	if _, err := tmpFile.Write(encoded); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return
+	}
+	_ = tmpFile.Chmod(0o600)
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return
 	}
 	if err := os.Rename(tmp, path); err != nil {

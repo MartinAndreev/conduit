@@ -517,9 +517,12 @@ func (s *Service) MoveCard(ctx context.Context, req MoveCardRequest) (domain.Car
 
 	if existing.ExternalProvider != "" && existing.ExternalID != "" && s.plugins != nil {
 		if pm, perr := s.findPMProviderByName(existing.ExternalProvider); perr == nil && pm != nil {
-			tCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = pm.TransitionStory(tCtx, existing.ExternalID, domain.StatusLabel(req.TargetStatus))
+			tCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			_, terr := pm.TransitionStory(tCtx, existing.ExternalID, domain.StatusLabel(req.TargetStatus))
 			cancel()
+			if terr != nil {
+				return domain.Card{}, fmt.Errorf("transition remote %s story %s: %w", existing.ExternalProvider, existing.ExternalID, terr)
+			}
 		}
 	}
 
@@ -631,9 +634,21 @@ func (s *Service) OpenOrCreateThread(ctx context.Context, req OpenCardThreadRequ
 		LinkedTaskID:   linkID,
 	})
 	if err != nil {
-		// If the 1:1 task thread row was persisted but worktree provisioning failed
-		// because the project has no Git repository, still link and open the thread.
-		if detail.Thread.ID != "" && (errors.Is(err, threaddomain.ErrNotGitRepository) || errors.Is(err, threaddomain.ErrProjectPathNotFound)) {
+		// If worktree provisioning failed because the project has no Git repository,
+		// fall back to a worktree-less Free thread linked to the card so no ghost
+		// task thread is left behind while still opening a 1:1 discussion thread.
+		if errors.Is(err, threaddomain.ErrNotGitRepository) || errors.Is(err, threaddomain.ErrProjectPathNotFound) {
+			fallback, ferr := s.threads.CreateThread(ctx, appthreads.CreateThreadRequest{
+				ProjectID:      pid,
+				Kind:           threaddomain.ThreadKindFree,
+				Title:          title,
+				LinkedTaskKind: linkKind,
+				LinkedTaskID:   linkID,
+			})
+			if ferr != nil {
+				return threaddomain.Thread{}, false, ferr
+			}
+			detail = fallback
 			err = nil
 		} else {
 			return threaddomain.Thread{}, false, err

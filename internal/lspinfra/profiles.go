@@ -2,6 +2,8 @@ package lspinfra
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +57,104 @@ func readProfilesFile(path, source string) []lsp.Profile {
 			}
 		}
 		return list
+	}
+	return nil
+}
+
+// SaveUserProfiles validates and atomically persists user-configured LSP
+// profiles to <homeDir>/.conduit/lsp-profiles.json with 0600 permissions.
+func SaveUserProfiles(homeDir string, profiles []lsp.Profile) error {
+	dir := strings.TrimSpace(homeDir)
+	if dir == "" {
+		return errors.New("home directory is required to save user lsp profiles")
+	}
+	clean := make([]lsp.Profile, 0, len(profiles))
+	seen := make(map[string]bool, len(profiles))
+	for _, p := range profiles {
+		id := strings.TrimSpace(p.ID)
+		cmd := strings.TrimSpace(p.Command)
+		if id == "" {
+			return errors.New("lsp profile id is required")
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate lsp profile id %q", id)
+		}
+		seen[id] = true
+		if cmd == "" {
+			return fmt.Errorf("lsp profile %q command is required", id)
+		}
+		exts := make([]string, 0, len(p.Extensions))
+		for _, rawExt := range p.Extensions {
+			e := strings.TrimSpace(rawExt)
+			if e == "" {
+				continue
+			}
+			if !strings.HasPrefix(e, ".") {
+				e = "." + e
+			}
+			exts = append(exts, strings.ToLower(e))
+		}
+		if len(exts) == 0 {
+			return fmt.Errorf("lsp profile %q requires at least one file extension", id)
+		}
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			name = id
+		}
+		langIDs := make([]string, 0, len(p.LanguageIDs))
+		for _, lid := range p.LanguageIDs {
+			if s := strings.TrimSpace(lid); s != "" {
+				langIDs = append(langIDs, s)
+			}
+		}
+		args := make([]string, 0, len(p.Args))
+		for _, a := range p.Args {
+			if s := strings.TrimSpace(a); s != "" {
+				args = append(args, s)
+			}
+		}
+		clean = append(clean, lsp.Profile{
+			ID:          id,
+			Name:        name,
+			LanguageIDs: langIDs,
+			Extensions:  exts,
+			Command:     cmd,
+			Args:        args,
+			RootMarkers: p.RootMarkers,
+			InitOptions: p.InitOptions,
+			Source:      "user",
+		})
+	}
+
+	cfgDir := filepath.Join(dir, ".conduit")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		return fmt.Errorf("create conduit config dir: %w", err)
+	}
+	payload := struct {
+		Profiles []lsp.Profile `json:"profiles"`
+	}{Profiles: clean}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode lsp profiles: %w", err)
+	}
+	tmp, err := os.CreateTemp(cfgDir, ".lsp-profiles-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp lsp profiles file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write temp lsp profiles file: %w", err)
+	}
+	_ = tmp.Chmod(0o600)
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("close temp lsp profiles file: %w", err)
+	}
+	if err := os.Rename(tmpPath, filepath.Join(cfgDir, "lsp-profiles.json")); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("persist lsp profiles file: %w", err)
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import {
   GitBranch,
   Lock,
   Plus,
+  RefreshCw,
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
@@ -97,6 +98,7 @@ export function TerminalPanel({
   const presetWrapRef = useRef<HTMLDivElement>(null);
   const presetMenuRef = useRef<HTMLDivElement>(null);
   const [presetCoords, setPresetCoords] = useState<{ left: number; top: number } | null>(null);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
 
   useEffect(() => {
     if (!state.presetMenuOpen) {
@@ -246,7 +248,7 @@ export function TerminalPanel({
         transportRef.current = null;
       }
     };
-  }, [activeTab?.id, transport, dispatch]);
+  }, [activeTab?.id, transport, dispatch, reconnectNonce]);
 
   return (
     <div
@@ -446,11 +448,22 @@ export function TerminalPanel({
               className={cn(
                 state.connectionState === 'live' && 'text-emerald-400',
                 state.connectionState === 'connecting' && 'text-sky-400',
+                state.connectionState === 'disconnected' && 'text-amber-300',
                 state.connectionState === 'error' && 'text-rose-400',
               )}
             >
               {state.connectionState}
             </span>
+            {(state.connectionState === 'disconnected' || state.connectionState === 'error') && (
+              <button
+                type="button"
+                onClick={() => setReconnectNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9.5px] text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              >
+                <RefreshCw className="h-2.5 w-2.5" />
+                <span>Reconnect</span>
+              </button>
+            )}
           </span>
         </div>
       )}

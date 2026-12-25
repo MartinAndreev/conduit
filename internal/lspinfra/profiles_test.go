@@ -4,7 +4,37 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/MartinAndreev/conduit/internal/lsp"
 )
+
+func TestSaveUserProfilesRoundtripAndValidation(t *testing.T) {
+	homeDir := t.TempDir()
+	if err := SaveUserProfiles(homeDir, []lsp.Profile{{ID: "", Command: "zls", Extensions: []string{".zig"}}}); err == nil {
+		t.Fatal("expected error for blank profile id")
+	}
+	if err := SaveUserProfiles(homeDir, []lsp.Profile{{ID: "zls", Command: "zls", Extensions: nil}}); err == nil {
+		t.Fatal("expected error for empty extensions")
+	}
+	if err := SaveUserProfiles(homeDir, []lsp.Profile{
+		{ID: "zls", Name: "Zig Language Server", Command: "zls", Extensions: []string{"zig", ".zon"}},
+	}); err != nil {
+		t.Fatalf("SaveUserProfiles failed: %v", err)
+	}
+	loaded := LoadProfiles(homeDir, "")
+	found := false
+	for _, p := range loaded {
+		if p.ID == "zls" {
+			found = true
+			if p.Source != "user" || len(p.Extensions) != 2 || p.Extensions[0] != ".zig" {
+				t.Fatalf("unexpected loaded profile: %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected saved user profile zls to be loaded")
+	}
+}
 
 func TestLoadProfilesIgnoresUntrustedRepoProfiles(t *testing.T) {
 	homeDir := t.TempDir()

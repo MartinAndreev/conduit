@@ -41,6 +41,7 @@ func registerLSPControllers(s *Server, mux *http.ServeMux) {
 	c := lspCommandController{server: s}
 
 	mux.Handle("GET /api/v1/lsp/profiles", s.requireBearer(http.HandlerFunc(q.listProfiles)))
+	mux.Handle("PUT /api/v1/lsp/profiles", s.requireBearer(http.HandlerFunc(c.saveUserProfiles)))
 	mux.Handle("POST /api/v1/projects/{projectId}/lsp/complete", s.requireBearer(http.HandlerFunc(q.complete)))
 	mux.Handle("POST /api/v1/projects/{projectId}/lsp/definition", s.requireBearer(http.HandlerFunc(q.definition)))
 	mux.Handle("POST /api/v1/projects/{projectId}/lsp/hover", s.requireBearer(http.HandlerFunc(q.hover)))
@@ -57,6 +58,29 @@ func (c lspQueryController) listProfiles(w http.ResponseWriter, r *http.Request)
 	}
 	q := r.URL.Query()
 	profiles := svc.ListProfiles(r.Context(), strings.TrimSpace(q.Get("project_id")), strings.TrimSpace(q.Get("worktree_id")))
+	writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles})
+}
+
+type saveLSPProfilesRequestDTO struct {
+	Profiles []domainlsp.Profile `json:"profiles"`
+}
+
+func (c lspCommandController) saveUserProfiles(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.LSP()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "lsp_unavailable", appdaemon.ErrLSPUnavailable.Error())
+		return
+	}
+	var req saveLSPProfilesRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	profiles, err := svc.SaveUserProfiles(r.Context(), req.Profiles)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles})
 }
 

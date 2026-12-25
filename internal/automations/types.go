@@ -71,6 +71,7 @@ const (
 type ExecutionStatus string
 
 const (
+	ExecRunning          ExecutionStatus = "running"
 	ExecExecuted         ExecutionStatus = "executed"
 	ExecSkippedPaused    ExecutionStatus = "skipped_paused"
 	ExecSkippedUntrusted ExecutionStatus = "skipped_untrusted"

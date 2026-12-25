@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -100,13 +100,35 @@ export function FileDiffViewer({
   const activeTabPath = activeFilePath ?? file?.path;
   const effectiveTabs =
     openFileTabs.length > 0 ? openFileTabs : activeTabPath ? [activeTabPath] : [];
+  const hasAnyDirtyBuffer = Object.values(dirtyByPath).some(Boolean);
+
+  useEffect(() => {
+    if (!hasAnyDirtyBuffer || typeof window === 'undefined') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasAnyDirtyBuffer]);
 
   const handleCloseTab = (tabPath: string) => {
+    if (dirtyByPath[tabPath] && typeof window !== 'undefined') {
+      const ok = window.confirm(`Discard unsaved changes in ${tabPath}?`);
+      if (!ok) return;
+    }
     dispatch({ type: 'evict_buffer', path: tabPath });
     onCloseFileTab?.(tabPath);
   };
 
   const handleCloseOthers = (keepPath: string) => {
+    const dirtyOthers = effectiveTabs.filter((p) => p !== keepPath && dirtyByPath[p]);
+    if (dirtyOthers.length > 0 && typeof window !== 'undefined') {
+      const ok = window.confirm(
+        `Discard unsaved changes in ${dirtyOthers.length} other file${dirtyOthers.length === 1 ? '' : 's'}?`,
+      );
+      if (!ok) return;
+    }
     for (const p of effectiveTabs) {
       if (p !== keepPath) dispatch({ type: 'evict_buffer', path: p });
     }
@@ -147,6 +169,11 @@ export function FileDiffViewer({
             <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
               <Badge variant="success">+{diff.additions}</Badge>
               <Badge variant="destructive">-{diff.deletions}</Badge>
+              {diff.truncated && (
+                <Badge variant="warning" title="Diff output was truncated for display">
+                  Truncated
+                </Badge>
+              )}
             </div>
           )}
           {mode === 'file' && file && (

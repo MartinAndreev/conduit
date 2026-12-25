@@ -62,6 +62,8 @@ func (e *DaemonExecutor) executeNotify(ctx context.Context, req ExecuteRuleReque
 		ConversationID: conv.ID,
 		Content:        content,
 		AuthorID:       "automation",
+		Origin:         appchat.OriginAutomation,
+		ChainDepth:     req.ChainDepth,
 	}); err != nil {
 		return ExecuteRuleResult{ThreadID: threadID}, fmt.Errorf("send automation notice: %w", err)
 	}
@@ -148,6 +150,8 @@ func (e *DaemonExecutor) executeBotTurn(ctx context.Context, req ExecuteRuleRequ
 		ConversationID: conv.ID,
 		Content:        content,
 		AuthorID:       "automation",
+		Origin:         appchat.OriginAutomation,
+		ChainDepth:     req.ChainDepth,
 	})
 	if err != nil {
 		return ExecuteRuleResult{ThreadID: threadID, WorktreeID: worktreeID}, fmt.Errorf("dispatch automation turn to @%s: %w", botID, err)

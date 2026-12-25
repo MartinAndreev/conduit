@@ -1031,9 +1031,20 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 	_, _ = s.bus.Publish(domain.KindDaemonShuttingDown, map[string]any{"instance_id": instanceID})
 	s.bus.Close()
 
-	var httpErr error
-	if transport != nil {
-		httpErr = transport.Shutdown(shutdownCtx)
+	// Cancel active background work (chat turns, schedules, watchers) BEFORE
+	// draining HTTP so long-running turns never burn the entire shutdown budget.
+	var chatDrainErr error
+	if c := s.Chat(); c != nil {
+		chatDrainErr = c.Shutdown(shutdownCtx)
+	}
+
+	var schedulesDrainErr error
+	if sc := s.Schedules(); sc != nil {
+		schedulesDrainErr = sc.Shutdown(shutdownCtx)
+	}
+
+	if ws := s.Watchers(); ws != nil {
+		ws.Stop()
 	}
 
 	var assistantDrainErr error
@@ -1041,9 +1052,9 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		assistantDrainErr = a.Shutdown(shutdownCtx)
 	}
 
-	var chatDrainErr error
-	if c := s.Chat(); c != nil {
-		chatDrainErr = c.Shutdown(shutdownCtx)
+	var httpErr error
+	if transport != nil {
+		httpErr = transport.Shutdown(shutdownCtx)
 	}
 
 	var mcpDrainErr error
@@ -1071,26 +1082,20 @@ func (s *Service) Shutdown(ctx context.Context) domain.ShutdownReport {
 		pluginsDrainErr = p.Shutdown(shutdownCtx)
 	}
 
-	var schedulesDrainErr error
-	if sc := s.Schedules(); sc != nil {
-		schedulesDrainErr = sc.Shutdown(shutdownCtx)
-	}
-
 	var remoteDrainErr error
 	if rm := s.Remote(); rm != nil {
 		remoteDrainErr = rm.Shutdown(shutdownCtx)
-	}
-	if ws := s.Watchers(); ws != nil {
-		ws.Stop()
 	}
 
 	startupDrainErr := s.startup.Drain(shutdownCtx)
 	pending, procCleanupErr := s.processes.ShutdownAll(shutdownCtx)
 	cleanupErr := errors.Join(assistantDrainErr, chatDrainErr, mcpDrainErr, terminalsDrainErr, lspDrainErr, browserDrainErr, pluginsDrainErr, schedulesDrainErr, remoteDrainErr, startupDrainErr, procCleanupErr)
 
+	// Run closers in LIFO order so dependents (e.g. sessionPool) close BEFORE
+	// underlying resources (e.g. Turso DB store).
 	var closerErrs []error
-	for _, c := range closers {
-		if err := c.Close(); err != nil {
+	for i := len(closers) - 1; i >= 0; i-- {
+		if err := closers[i].Close(); err != nil {
 			closerErrs = append(closerErrs, err)
 		}
 	}
