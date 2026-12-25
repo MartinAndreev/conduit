@@ -29,12 +29,17 @@ import { Switch } from '@/shared/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
+import { RemoteAccessPanel } from '@/features/remote';
 import {
   SETTINGS_NAV_ITEMS,
   useSettingsState,
   type ConduitLocalPrefs,
 } from '@/features/settings';
 import { cn, formatTokens } from '@/shared/lib/utils';
+import {
+  dispatchDesktopNotification,
+  type DesktopNotifyWhen,
+} from '@/shared/lib/desktopNotifications';
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CatalogEntryDTO,
@@ -756,35 +761,7 @@ export function SettingsView({
             {activeSection === 'remote' && (
               <section className="space-y-2">
                 <h2 className="text-xs font-medium text-muted-foreground">Tailscale Mobile PWA (Spec 021)</h2>
-                <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
-                  <SettingRow
-                    title="Enable Tailscale listener"
-                    description="By default the daemon binds only to localhost/Unix socket. Enable to access Conduit from your phone over Tailscale."
-                  >
-                    <Switch
-                      checked={prefs.tailscaleEnabled}
-                      onCheckedChange={(v) => setPref({ tailscaleEnabled: v })}
-                      aria-label="Enable Tailscale listener"
-                    />
-                  </SettingRow>
-                  <SettingRow
-                    title="Transport mode"
-                    description="Embedded tsnet (zero-config HTTPS in tailnet) or system tailscale0 bind"
-                  >
-                    <Select
-                      value={prefs.tailscaleTransport}
-                      onValueChange={(v) => setPref({ tailscaleTransport: v as 'tsnet' | 'tailscale0' })}
-                    >
-                      <SelectTrigger className="w-36 h-8 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="tsnet">tsnet (HTTPS)</SelectItem>
-                        <SelectItem value="tailscale0">tailscale0</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </SettingRow>
-                </div>
+                <RemoteAccessPanel transport={daemonTransport} embeddedInSettings />
               </section>
             )}
 
@@ -1046,12 +1023,86 @@ export function SettingsView({
 
             {/* ── NOTIFICATIONS ── */}
             {activeSection === 'notifications' && (
-              <section className="space-y-2">
-                <h2 className="text-xs font-medium text-muted-foreground">Desktop Alerts</h2>
+              <section className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs font-medium text-muted-foreground">Desktop Notifications</h2>
+                    <p className="text-[11px] text-muted-foreground/80">
+                      Native OS banners when a bot replies, asks for approval, or finishes a run.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void dispatchDesktopNotification(
+                        {
+                          title: 'Conduit',
+                          subtitle: 'Test notification',
+                          body: 'Desktop notifications are working.',
+                          playSound: prefs.notifySound,
+                        },
+                        { requestBrowserPermission: true },
+                      );
+                    }}
+                  >
+                    <Bell className="h-3.5 w-3.5" />
+                    <span>Send Test</span>
+                  </Button>
+                </div>
+
                 <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
                   <SettingRow
-                    title="Pending Approval cards"
-                    description="Notify when a bot requests approval for a write or external action"
+                    title="When to notify"
+                    description="Choose whether alerts appear always or only when Conduit is in the background"
+                  >
+                    <Select
+                      value={prefs.notifyWhen}
+                      onValueChange={(v) => setPref({ notifyWhen: v as DesktopNotifyWhen })}
+                    >
+                      <SelectTrigger className="w-52 h-8 text-xs" aria-label="When to notify">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="always">Always (default)</SelectItem>
+                        <SelectItem value="unfocused">Only when unfocused</SelectItem>
+                        <SelectItem value="never">Never (muted)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </SettingRow>
+
+                  <SettingRow
+                    title="Notification sound"
+                    description="Play the system alert sound with desktop banners"
+                  >
+                    <Switch
+                      checked={prefs.notifySound}
+                      disabled={prefs.notifyWhen === 'never'}
+                      onCheckedChange={(v) => setPref({ notifySound: v })}
+                      aria-label="Notification sound"
+                    />
+                  </SettingRow>
+                </div>
+
+                <div
+                  className={cn(
+                    'rounded-xl border border-border bg-card divide-y divide-border/70 transition-opacity',
+                    prefs.notifyWhen === 'never' && 'opacity-50 pointer-events-none',
+                  )}
+                >
+                  <SettingRow
+                    title="Bot replies & messages"
+                    description="Notify when a bot finishes replying in a thread or direct chat"
+                  >
+                    <Switch
+                      checked={prefs.notifyBotReplies}
+                      onCheckedChange={(v) => setPref({ notifyBotReplies: v })}
+                      aria-label="Notify bot replies"
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    title="Needs you & Approvals"
+                    description="Notify when a bot asks you a question, needs approval, hits a rate limit, or runs into a merge conflict"
                   >
                     <Switch
                       checked={prefs.notifyApprovals}
@@ -1060,8 +1111,8 @@ export function SettingsView({
                     />
                   </SettingRow>
                   <SettingRow
-                    title="Bot task completed"
-                    description="Notify when a delegated run or scheduled digest finishes"
+                    title="Tasks & Automations completed"
+                    description="Notify when a task/story moves to Review or Done, or when an automation/schedule finishes"
                   >
                     <Switch
                       checked={prefs.notifyBotDone}
@@ -1070,8 +1121,8 @@ export function SettingsView({
                     />
                   </SettingRow>
                   <SettingRow
-                    title="CI pipeline failed"
-                    description="Notify when a monitored PR check fails on an active thread"
+                    title="PR & CI status updates"
+                    description="Notify when a monitored PR's CI checks fail or pass and are ready for review"
                   >
                     <Switch
                       checked={prefs.notifyCIFailed}

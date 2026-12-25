@@ -8,6 +8,20 @@ import './index.css';
 
 applyStoredAppearancePrefs();
 
+// Register the minimal network-first PWA service worker on HTTP/HTTPS origins
+// (e.g. Tailscale Mobile PWA) while skipping Wails desktop custom schemes.
+if (
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator &&
+  (window.location.protocol === 'https:' || window.location.protocol === 'http:')
+) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Optional PWA registration; ignore in dev/restricted contexts.
+    });
+  });
+}
+
 const queryClient = createAppQueryClient();
 
 createRoot(document.getElementById('root')!).render(

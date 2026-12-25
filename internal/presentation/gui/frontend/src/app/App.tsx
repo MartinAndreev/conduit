@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import {
   createWorkbenchClient,
@@ -10,11 +10,23 @@ import {
   WorkbenchShell,
 } from '@/features/workbench';
 import { useBotTurnActivity } from '@/features/chat';
+import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
+import {
+  classifyDaemonNotification,
+  CONDUIT_PREFS_CHANGED_EVENT,
+  dispatchDesktopNotification,
+  isAppWindowFocused,
+  loadDesktopNotificationPrefs,
+  shouldDispatchDesktopNotification,
+  type DesktopNotificationCategory,
+  type DesktopNotificationPrefs,
+} from '@/shared/lib/desktopNotifications';
+import type { DaemonEnvelope } from '@/shared/api/types';
 
 export function App() {
   const [nav, dispatch] = useWorkbenchNavigation();
-  const { bootstrap, transport, bootError } = useDaemonBootstrap();
+  const { bootstrap, transport, bootError, refetchBootstrap } = useDaemonBootstrap();
   const client = useMemo(() => (transport ? createWorkbenchClient(transport) : null), [transport]);
 
   // Sync locale from daemon bootstrap once available.
@@ -49,14 +61,84 @@ export function App() {
     [nav.railSection, nav.activeSelection],
   );
   const botActivity = useBotTurnActivity(activeChatView);
+  const notifyPrefsRef = useRef<DesktopNotificationPrefs>(loadDesktopNotificationPrefs());
+  const recentNotifyKeysRef = useRef<Map<string, number>>(new Map());
+  const botNamesRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    const syncPrefs = () => {
+      notifyPrefsRef.current = loadDesktopNotificationPrefs();
+    };
+    window.addEventListener(CONDUIT_PREFS_CHANGED_EVENT, syncPrefs);
+    window.addEventListener('storage', syncPrefs);
+    return () => {
+      window.removeEventListener(CONDUIT_PREFS_CHANGED_EVENT, syncPrefs);
+      window.removeEventListener('storage', syncPrefs);
+    };
+  }, []);
+
+  const maybeNotify = useCallback(
+    (
+      category: DesktopNotificationCategory,
+      dedupeKey: string,
+      title: string,
+      subtitle: string,
+      body: string,
+    ) => {
+      const prefs = notifyPrefsRef.current;
+      if (!shouldDispatchDesktopNotification(prefs, category, isAppWindowFocused())) {
+        return;
+      }
+      const now = Date.now();
+      const prev = recentNotifyKeysRef.current.get(dedupeKey);
+      if (prev && now - prev < 3000) {
+        return;
+      }
+      recentNotifyKeysRef.current.set(dedupeKey, now);
+      if (recentNotifyKeysRef.current.size > 64) {
+        for (const [k, ts] of recentNotifyKeysRef.current.entries()) {
+          if (now - ts > 15000) recentNotifyKeysRef.current.delete(k);
+        }
+      }
+      void dispatchDesktopNotification({
+        title,
+        subtitle,
+        body,
+        playSound: prefs.notifySound,
+      });
+    },
+    [],
+  );
+
+  const handleLiveDaemonEvent = useCallback(
+    (env: DaemonEnvelope) => {
+      botActivity.handleDaemonEvent(env);
+      const classified = classifyDaemonNotification(env.kind, env.payload, botNamesRef.current);
+      if (classified) {
+        maybeNotify(
+          classified.category,
+          classified.dedupeKey,
+          classified.title,
+          classified.subtitle,
+          classified.body,
+        );
+      }
+    },
+    [botActivity, maybeNotify],
+  );
+
   const { reconnect } = useDaemonEventSync(
     transport,
     handleWSState,
     handleWSCursor,
-    botActivity.handleDaemonEvent,
+    handleLiveDaemonEvent,
   );
 
   const core = useCoreSnapshotQuery(client, nav.quotaWindow);
+  botNamesRef.current = useMemo(
+    () => Object.fromEntries(core.bots.map((b) => [b.id, b.name])),
+    [core.bots],
+  );
   const threadCtx = useThreadContextQuery(
     client,
     nav.activeSelection,
@@ -93,6 +175,17 @@ export function App() {
       }
     }
   }, [core.projects, core.threadsByProject, dispatch, nav.activeSelection]);
+
+  if (bootstrap?.mode === 'remote' && !bootstrap.remote_authenticated) {
+    return (
+      <RemotePairingGate
+        machineName={bootstrap.machine_name}
+        onPaired={() => {
+          void refetchBootstrap();
+        }}
+      />
+    );
+  }
 
   if (bootError) {
     return (
@@ -301,6 +394,8 @@ export function App() {
         }
         messages={threadCtx.messages}
         activeBots={botActivity.getActiveForConversation(threadCtx.conversation?.id)}
+        activeTasks={botActivity.getTasksForConversation(threadCtx.conversation?.id)}
+        onClearCompletedTasks={() => botActivity.clearCompletedTasks(threadCtx.conversation?.id)}
         chatError={threadChatError}
         onDismissChatError={() => {
           botActivity.clearErrorForConversation(threadCtx.conversation?.id);
@@ -311,6 +406,8 @@ export function App() {
         onLoadOlderMessages={threadCtx.loadOlderMessages}
         botHomeMessages={botHome.botHomeMessages}
         botHomeActiveBots={botActivity.getActiveForConversation(botHome.botHomeConv?.id)}
+        botHomeActiveTasks={botActivity.getTasksForConversation(botHome.botHomeConv?.id)}
+        onClearBotHomeCompletedTasks={() => botActivity.clearCompletedTasks(botHome.botHomeConv?.id)}
         botHomeChatError={botHomeChatError}
         onDismissBotHomeChatError={() => {
           botActivity.clearErrorForConversation(botHome.botHomeConv?.id);

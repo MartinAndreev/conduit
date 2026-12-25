@@ -20,6 +20,21 @@ export interface ActiveBotTurn {
   dmBotId?: string;
 }
 
+export type ObservedBotTaskKind = 'subagent' | 'background_command' | 'watcher';
+export type ObservedBotTaskStatus = 'running' | 'completed' | 'failed';
+
+export interface ObservedBotTask {
+  taskId: string;
+  conversationId: string;
+  botId: string;
+  kind: ObservedBotTaskKind;
+  title: string;
+  detail?: string;
+  status: ObservedBotTaskStatus;
+  startedAt: number;
+  completedAt?: number;
+}
+
 export interface BotTurnFailure {
   conversationId: string;
   botId: string;
@@ -29,6 +44,7 @@ export interface BotTurnFailure {
 
 export interface BotTurnActivityState {
   active: Record<string, ActiveBotTurn[]>;
+  tasks: Record<string, ObservedBotTask[]>;
   lastError: Record<string, BotTurnFailure>;
   botUnreadCounts: Record<string, number>;
   botLastSnippet: Record<string, string>;
@@ -57,6 +73,18 @@ export type BotTurnActivityAction =
       botSnippet?: string;
       unreadThreadKey?: string;
     }
+  | {
+      type: 'task_updated';
+      conversationId: string;
+      botId: string;
+      taskId: string;
+      kind: ObservedBotTaskKind;
+      title: string;
+      detail?: string;
+      status: ObservedBotTaskStatus;
+      now: number;
+    }
+  | { type: 'clear_completed_tasks'; conversationId: string }
   | { type: 'clear_conversation'; conversationId: string }
   | { type: 'mark_bot_read'; botId: string }
   | { type: 'mark_thread_read'; threadKey: string }
@@ -65,6 +93,7 @@ export type BotTurnActivityAction =
 
 export const INITIAL_BOT_TURN_ACTIVITY_STATE: BotTurnActivityState = {
   active: {},
+  tasks: {},
   lastError: {},
   botUnreadCounts: {},
   botLastSnippet: {},
@@ -183,14 +212,66 @@ export function botTurnActivityReducer(
       ) {
         return state;
       }
+      // Close any lingering running tasks for this bot once its turn finishes.
+      let nextTasks = state.tasks;
+      const convTasks = state.tasks[action.conversationId];
+      if (convTasks && convTasks.some((t) => t.botId === action.botId && t.status === 'running')) {
+        const endNow = action.now ?? Date.now();
+        const finalStatus: ObservedBotTaskStatus = action.failedError ? 'failed' : 'completed';
+        nextTasks = {
+          ...state.tasks,
+          [action.conversationId]: convTasks.map((t) =>
+            t.botId === action.botId && t.status === 'running'
+              ? { ...t, status: finalStatus, completedAt: endNow }
+              : t,
+          ),
+        };
+      }
       return {
         ...state,
         active: nextActive,
+        tasks: nextTasks,
         lastError: nextErrors,
         botUnreadCounts: nextBotUnread,
         botLastSnippet: nextBotSnippets,
         threadUnreadCounts: nextThreadUnread,
       };
+    }
+    case 'task_updated': {
+      const existing = state.tasks[action.conversationId] ?? [];
+      const prev = existing.find((t) => t.taskId === action.taskId);
+      const nextItem: ObservedBotTask = {
+        taskId: action.taskId,
+        conversationId: action.conversationId,
+        botId: action.botId,
+        kind: action.kind,
+        title: action.title || prev?.title || 'Task',
+        detail: action.detail ?? prev?.detail,
+        status: action.status,
+        startedAt: prev?.startedAt ?? action.now,
+        completedAt:
+          action.status === 'running' ? undefined : (prev?.completedAt ?? action.now),
+      };
+      const merged = prev
+        ? existing.map((t) => (t.taskId === action.taskId ? nextItem : t))
+        : [...existing, nextItem];
+      const bounded = merged.length > 16 ? merged.slice(merged.length - 16) : merged;
+      return {
+        ...state,
+        tasks: { ...state.tasks, [action.conversationId]: bounded },
+      };
+    }
+    case 'clear_completed_tasks': {
+      const existing = state.tasks[action.conversationId];
+      if (!existing) return state;
+      const remaining = existing.filter((t) => t.status === 'running');
+      const nextTasks = { ...state.tasks };
+      if (remaining.length === 0) {
+        delete nextTasks[action.conversationId];
+      } else {
+        nextTasks[action.conversationId] = remaining;
+      }
+      return { ...state, tasks: nextTasks };
     }
     case 'clear_conversation': {
       if (!state.active[action.conversationId]) return state;
@@ -217,7 +298,7 @@ export function botTurnActivityReducer(
       return { ...state, lastError: nextErrors };
     }
     case 'clear_all':
-      return { ...state, active: {}, lastError: {} };
+      return { ...state, active: {}, tasks: {}, lastError: {} };
     default:
       return state;
   }
@@ -266,6 +347,29 @@ export function useBotTurnActivity(activeView?: ActiveChatViewTarget) {
         baseThreadId,
         dmBotId,
       });
+      return;
+    }
+    if (env.kind === 'chat.bot_task_updated' && conversationId && botId) {
+      const taskId = typeof payload.task_id === 'string' ? payload.task_id : '';
+      const rawKind = typeof payload.kind === 'string' ? payload.kind : '';
+      const kind: ObservedBotTaskKind =
+        rawKind === 'subagent' || rawKind === 'watcher' ? rawKind : 'background_command';
+      const rawStatus = typeof payload.status === 'string' ? payload.status : 'running';
+      const status: ObservedBotTaskStatus =
+        rawStatus === 'completed' || rawStatus === 'failed' ? rawStatus : 'running';
+      if (taskId) {
+        dispatch({
+          type: 'task_updated',
+          conversationId,
+          botId,
+          taskId,
+          kind,
+          title: typeof payload.title === 'string' ? payload.title : 'Task',
+          detail: typeof payload.detail === 'string' ? payload.detail : undefined,
+          status,
+          now: Date.now(),
+        });
+      }
       return;
     }
     if (env.kind === 'chat.bot_turn_activity' && conversationId && botId) {
@@ -334,6 +438,19 @@ export function useBotTurnActivity(activeView?: ActiveChatViewTarget) {
     [state.active],
   );
 
+  const getTasksForConversation = useCallback(
+    (conversationId?: string): ObservedBotTask[] => {
+      if (!conversationId) return [];
+      return state.tasks[conversationId] ?? [];
+    },
+    [state.tasks],
+  );
+
+  const clearCompletedTasks = useCallback((conversationId?: string) => {
+    if (!conversationId) return;
+    dispatch({ type: 'clear_completed_tasks', conversationId });
+  }, []);
+
   const getErrorForConversation = useCallback(
     (conversationId?: string): string | null => {
       if (!conversationId) return null;
@@ -370,6 +487,7 @@ export function useBotTurnActivity(activeView?: ActiveChatViewTarget) {
 
   return {
     byConversation: state.active,
+    tasksByConversation: state.tasks,
     botUnreadCounts: state.botUnreadCounts,
     botLastSnippet: state.botLastSnippet,
     threadUnreadCounts: state.threadUnreadCounts,
@@ -377,6 +495,8 @@ export function useBotTurnActivity(activeView?: ActiveChatViewTarget) {
     threadWorkingKeys,
     handleDaemonEvent,
     getActiveForConversation,
+    getTasksForConversation,
+    clearCompletedTasks,
     getErrorForConversation,
     clearErrorForConversation,
     clearActiveForConversation,

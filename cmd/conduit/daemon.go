@@ -27,11 +27,13 @@ import (
 	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
+	appremote "github.com/MartinAndreev/conduit/internal/app/remote"
 	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
@@ -49,6 +51,8 @@ import (
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/memoryinfra"
 	"github.com/MartinAndreev/conduit/internal/pminfra"
+	"github.com/MartinAndreev/conduit/internal/presentation/gui/views"
+	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
 	"github.com/MartinAndreev/conduit/internal/projectinfra"
 	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -191,6 +195,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		concreteMCPRT = rt
 	}
 
+	var srv *httpapi.Server
 	svc, err = appdaemon.New(appdaemon.Config{
 		Locker:     dataDirLocker{paths: paths},
 		Startup:    startupSvc,
@@ -244,6 +249,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				CodexEphemeral: true,
 			}
 			var automationsSvc *appautomations.Service
+			var watchersSvc *appwatchers.Service
 			publishLive := func(kind string, payload any) {
 				_, _ = svc.Bus().Publish(kind, payload)
 				if automationsSvc == nil {
@@ -391,9 +397,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 						})
 					}(projectID, threadID, string(botID), success)
 				}
+				if watchersSvc != nil {
+					go watchersSvc.OnBotTurnCompleted(context.Background(), projectID, threadID, string(botID))
+				}
 			}
 			chatSvc.OnThreadResumed = func(hookCtx context.Context, projectID, threadID string) {
 				_, _ = assistantSvc.OnThreadResumed(hookCtx, projectID, threadID)
+				if watchersSvc != nil {
+					go watchersSvc.OnThreadResumed(context.Background(), projectID, threadID)
+				}
 			}
 			chatSvc.OnGlobalResumed = func(hookCtx context.Context) {
 				_, _ = assistantSvc.OnGlobalResumed(hookCtx)
@@ -594,7 +606,29 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			schedulesSvc.StartLoop(15 * time.Second)
 			svc.SetSchedules(schedulesSvc)
 			svc.SetAutomations(automationsSvc)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc)
+			remoteSvc := appremote.NewService(appremote.Config{
+				DataDir:    paths.DataDir,
+				InstanceID: string(svc.RuntimeInfo().InstanceID),
+				LocalAuthToken: func() string {
+					return svc.RuntimeInfo().AuthToken
+				},
+				SPAHandler:  views.Handler(i18n.English),
+				PublishLive: publishLive,
+			})
+			if srv != nil {
+				remoteSvc.SetAPIHandler(srv.Handler())
+			}
+			svc.SetRemote(remoteSvc)
+			watchersSvc = appwatchers.NewService(appwatchers.Config{
+				DataDir:     paths.DataDir,
+				Chat:        watcherChatAdapter{chat: chatSvc},
+				PRCI:        watcherPRCIAdapter{prs: prSvc},
+				Terminal:    watcherTerminalAdapter{terminals: terminalsSvc},
+				PublishLive: publishLive,
+			})
+			watchersSvc.StartLoop(5 * time.Second)
+			svc.SetWatchers(watchersSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc, watchersSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,
@@ -607,7 +641,10 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	srv := httpapi.NewServer(svc, httpapi.Options{})
+	srv = httpapi.NewServer(svc, httpapi.Options{})
+	if rm := svc.Remote(); rm != nil {
+		rm.SetAPIHandler(srv.Handler())
+	}
 	info, err := svc.Start(sigCtx, srv)
 	if err != nil {
 		if errors.Is(err, domain.ErrAlreadyRunning) {

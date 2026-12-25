@@ -21,7 +21,9 @@ export interface DaemonBootstrapConfig {
   auth_token: string;
   instance_id?: string;
   locale?: Locale;
-  mode?: 'wails' | 'daemon' | 'proxy';
+  mode?: 'wails' | 'daemon' | 'proxy' | 'remote';
+  remote_authenticated?: boolean;
+  machine_name?: string;
 }
 
 export interface HealthStatus {

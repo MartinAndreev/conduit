@@ -44,6 +44,12 @@ declare global {
           OpenExternalURL?: (url: string) => Promise<void>;
           PickImageDataURL?: () => Promise<string>;
           PickDirectory?: () => Promise<string>;
+          SendDesktopNotification?: (
+            title: string,
+            subtitle: string,
+            body: string,
+            playSound: boolean,
+          ) => Promise<void>;
           ToggleMaximise?: () => Promise<void>;
         };
       };
@@ -78,15 +84,19 @@ export function useDaemonBootstrap() {
     staleTime: Infinity,
   });
 
-  const transport = useMemo(
-    () => (query.data ? new DaemonTransport(query.data) : null),
-    [query.data],
-  );
+  const transport = useMemo(() => {
+    if (!query.data) return null;
+    if (query.data.mode === 'remote' && !query.data.remote_authenticated) {
+      return null;
+    }
+    return new DaemonTransport(query.data);
+  }, [query.data]);
 
   return {
     bootstrap: query.data ?? null,
     transport,
     bootError: query.error instanceof Error ? query.error.message : null,
+    refetchBootstrap: query.refetch,
   };
 }
 
@@ -137,6 +147,8 @@ export function useDaemonEventSync(
       } else if (env.kind.startsWith('automation.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'automations'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'schedules'] });
+      } else if (env.kind.startsWith('remote.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'remote'] });
       } else if (env.kind.startsWith('pr.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'pr-monitor'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'prs'] });
@@ -148,6 +160,8 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-proposals'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-suggestions'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+      } else if (env.kind.startsWith('watcher.')) {
+        void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'watchers'] });
       } else if (
         env.kind.startsWith('projects.') ||
         env.kind.startsWith('thread.') ||

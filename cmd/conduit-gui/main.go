@@ -206,6 +206,12 @@ func (a *App) PickDirectory() (string, error) {
 	return pickNativeDirectory(a.ctx)
 }
 
+// SendDesktopNotification dispatches a native OS notification banner (macOS
+// Notification Center, Linux notify-send, Windows toast).
+func (a *App) SendDesktopNotification(title, subtitle, body string, playSound bool) error {
+	return sendNativeDesktopNotification(a.ctx, title, subtitle, body, playSound)
+}
+
 func main() {
 	fixture := flag.String("fixture", "", "synthetic startup for visual verification (ready, warnings, blocked, slow)")
 	language := flag.String("lang", "en", "presentation language: en or bg")

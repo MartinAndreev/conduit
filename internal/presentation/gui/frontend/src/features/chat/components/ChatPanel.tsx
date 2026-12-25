@@ -29,7 +29,8 @@ import { ChatMembersPopover } from './ChatMembersPopover';
 import { NewChatTabPopover } from './NewChatTabPopover';
 import { hasVisualDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
-import type { ActiveBotTurn } from '../hooks/useBotTurnActivity';
+import type { ActiveBotTurn, ObservedBotTask } from '../hooks/useBotTurnActivity';
+import { BotTasksTray } from './BotTasksTray';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
@@ -116,6 +117,8 @@ export interface ChatPanelProps {
   onApproveCard?: (approvalId: string) => void;
   onDismissCard?: (approvalId: string) => void;
   activeBots?: ActiveBotTurn[];
+  activeTasks?: ObservedBotTask[];
+  onClearCompletedTasks?: () => void;
   transport?: DaemonTransport | null;
   errorBanner?: string | null;
   onDismissError?: () => void;
@@ -166,6 +169,8 @@ export function ChatPanel({
   onApproveCard,
   onDismissCard,
   activeBots = [],
+  activeTasks = [],
+  onClearCompletedTasks,
   transport = null,
   errorBanner = null,
   onDismissError,
@@ -832,6 +837,15 @@ export function ChatPanel({
             </button>
           )}
         </div>
+      )}
+
+      {/* Live Subagents, Background Commands & Watchers Tray */}
+      {activeTasks.length > 0 && (
+        <BotTasksTray
+          tasks={activeTasks}
+          bots={bots}
+          onClearCompleted={onClearCompletedTasks}
+        />
       )}
 
       {/* Rich Composer */}

@@ -18,7 +18,7 @@ import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Textarea } from '@/shared/ui/input';
-import { ChatPanel, type ActiveBotTurn, type PendingAttachment } from '@/features/chat';
+import { ChatPanel, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import type { DaemonTransport } from '@/shared/api/http';
 import { BotSettingsPanel } from './BotSettingsPanel';
 import { useBotHomeState } from '@/features/bots';
@@ -44,6 +44,8 @@ export interface BotHomeViewProps {
   projects: CatalogEntryDTO[];
   messages: ChatMessageDTO[];
   activeBots?: ActiveBotTurn[];
+  activeTasks?: ObservedBotTask[];
+  onClearCompletedTasks?: () => void;
   transport?: DaemonTransport | null;
   chatError?: string | null;
   onDismissChatError?: () => void;
@@ -78,6 +80,8 @@ export function BotHomeView({
   projects,
   messages,
   activeBots = [],
+  activeTasks = [],
+  onClearCompletedTasks,
   transport = null,
   chatError = null,
   onDismissChatError,
@@ -185,6 +189,8 @@ export function BotHomeView({
             activeDMBotId={bot.id}
             messages={messages}
             activeBots={activeBots}
+            activeTasks={activeTasks}
+            onClearCompletedTasks={onClearCompletedTasks}
             transport={transport}
             errorBanner={chatError}
             onDismissError={onDismissChatError}
