@@ -145,7 +145,7 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 	exe, installed := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
 	seen := make(map[string]bool)
 	models := make([]queries.HarnessModelOption, 0, 8)
-	addModel := func(id, label string, ctxWindow int64) {
+	addModel := func(id, label string, ctxWindow int64, effortLevels []string, defaultEffort string, speedModes []queries.HarnessSpeedMode) {
 		id = strings.TrimSpace(id)
 		if id == "" || seen[id] {
 			return
@@ -159,6 +159,9 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 			Label:               label,
 			ProviderID:          "anthropic",
 			ContextWindowTokens: ctxWindow,
+			EffortLevels:        append([]string(nil), effortLevels...),
+			DefaultEffort:       strings.TrimSpace(defaultEffort),
+			SpeedModes:          append([]queries.HarnessSpeedMode(nil), speedModes...),
 		})
 	}
 	discoveredEffortLevels := []string{"low", "medium", "high", "xhigh"}
@@ -175,11 +178,20 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 				Catalog struct {
 					Config struct {
 						Models []struct {
-							ID      string `json:"id"`
-							Name    string `json:"name"`
+							ID       string `json:"id"`
+							Name     string `json:"name"`
+							FastMode *struct {
+								Name    string `json:"name"`
+								Options []struct {
+									ID            string `json:"id"`
+									Name          string `json:"name"`
+									SelectorLabel string `json:"selector_label"`
+								} `json:"options"`
+							} `json:"fast_mode"`
 							Runtime struct {
 								MaxInputTokens int64    `json:"max_input_tokens"`
 								EffortLevels   []string `json:"effort_levels"`
+								DefaultEffort  string   `json:"default_effort"`
 							} `json:"runtime"`
 						} `json:"models"`
 					} `json:"config"`
@@ -191,7 +203,28 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 					if m.Name != "" && m.Name != m.ID {
 						label = m.Name + " (" + m.ID + ")"
 					}
-					addModel(m.ID, label, m.Runtime.MaxInputTokens)
+					var speeds []queries.HarnessSpeedMode
+					if m.FastMode != nil {
+						for _, opt := range m.FastMode.Options {
+							id := strings.ToLower(strings.TrimSpace(opt.ID))
+							if id == "" || id == "off" || id == "standard" {
+								continue
+							}
+							lbl := strings.TrimSpace(opt.SelectorLabel)
+							if lbl == "" {
+								lbl = strings.TrimSpace(opt.Name)
+							}
+							if lbl == "" {
+								lbl = id
+							}
+							speeds = append(speeds, queries.HarnessSpeedMode{
+								ID:          id,
+								Label:       lbl,
+								Description: "Faster responses, increased usage",
+							})
+						}
+					}
+					addModel(m.ID, label, m.Runtime.MaxInputTokens, m.Runtime.EffortLevels, m.Runtime.DefaultEffort, speeds)
 					if len(m.Runtime.EffortLevels) > len(discoveredEffortLevels) {
 						discoveredEffortLevels = append([]string(nil), m.Runtime.EffortLevels...)
 					}
@@ -206,18 +239,18 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 			Model string `json:"model"`
 		}
 		if json.Unmarshal(raw, &cfg) == nil && cfg.Model != "" {
-			addModel(cfg.Model, cfg.Model+" (configured)", 0)
+			addModel(cfg.Model, cfg.Model+" (configured)", 0, discoveredEffortLevels, "medium", nil)
 		}
 	}
 
 	// 3. Collect recently observed Claude CLI model IDs from local project session logs.
 	for _, m := range scanRecentClaudeModels(home, 8) {
-		addModel(m, m, 0)
+		addModel(m, m, 0, discoveredEffortLevels, "medium", nil)
 	}
 
 	if len(models) == 0 {
 		for _, fallback := range []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "default"} {
-			addModel(fallback, fallback, 0)
+			addModel(fallback, fallback, 0, []string{"low", "medium", "high", "max"}, "high", nil)
 		}
 	}
 
@@ -242,14 +275,26 @@ func (h *HarnessInspector) discoverCodex(home string) queries.HarnessCatalogItem
 	models := make([]queries.HarnessModelOption, 0, 16)
 	seen := make(map[string]bool)
 
+	codexEffortLevels := []string{"low", "medium", "high", "xhigh"}
+
 	// Read Codex CLI's own local models_cache.json (public model catalog, zero credentials).
 	if raw, err := os.ReadFile(filepath.Join(home, ".codex", "models_cache.json")); err == nil && len(raw) < 4*1024*1024 {
 		var cache struct {
 			Models []struct {
-				Slug          string `json:"slug"`
-				DisplayName   string `json:"display_name"`
-				Visibility    string `json:"visibility"`
-				ContextWindow int64  `json:"context_window"`
+				Slug                     string `json:"slug"`
+				DisplayName              string `json:"display_name"`
+				Visibility               string `json:"visibility"`
+				ContextWindow            int64  `json:"context_window"`
+				DefaultReasoningLevel    string `json:"default_reasoning_level"`
+				SupportedReasoningLevels []struct {
+					Effort string `json:"effort"`
+				} `json:"supported_reasoning_levels"`
+				ServiceTiers []struct {
+					ID          string `json:"id"`
+					Name        string `json:"name"`
+					Description string `json:"description"`
+				} `json:"service_tiers"`
+				AdditionalSpeedTiers []string `json:"additional_speed_tiers"`
 			} `json:"models"`
 		}
 		if json.Unmarshal(raw, &cache) == nil {
@@ -265,11 +310,65 @@ func (h *HarnessInspector) discoverCodex(home string) queries.HarnessCatalogItem
 				if label == "" {
 					label = m.Slug
 				}
+				efforts := make([]string, 0, len(m.SupportedReasoningLevels))
+				for _, r := range m.SupportedReasoningLevels {
+					if e := strings.ToLower(strings.TrimSpace(r.Effort)); e != "" {
+						efforts = append(efforts, e)
+					}
+				}
+				if len(efforts) > len(codexEffortLevels) {
+					codexEffortLevels = append([]string(nil), efforts...)
+				}
+				speedSeen := make(map[string]bool)
+				var speeds []queries.HarnessSpeedMode
+				for _, st := range m.ServiceTiers {
+					rawID := strings.ToLower(strings.TrimSpace(st.ID))
+					if rawID == "" || rawID == "default" || rawID == "standard" {
+						continue
+					}
+					// Normalize Codex "priority" tier to "fast" when its label is Fast
+					// or additional_speed_tiers includes "fast".
+					normID := rawID
+					if rawID == "priority" && strings.EqualFold(strings.TrimSpace(st.Name), "fast") {
+						normID = "fast"
+					}
+					if speedSeen[normID] {
+						continue
+					}
+					speedSeen[normID] = true
+					name := strings.TrimSpace(st.Name)
+					if name == "" {
+						name = normID
+					}
+					speeds = append(speeds, queries.HarnessSpeedMode{
+						ID:          normID,
+						Label:       name,
+						Description: strings.TrimSpace(st.Description),
+					})
+				}
+				for _, tier := range m.AdditionalSpeedTiers {
+					id := strings.ToLower(strings.TrimSpace(tier))
+					if id == "" || id == "default" || id == "standard" || speedSeen[id] {
+						continue
+					}
+					speedSeen[id] = true
+					lbl := strings.ToUpper(id[:1]) + id[1:]
+					if id == "ultrafast" {
+						lbl = "Ultrafast"
+					}
+					speeds = append(speeds, queries.HarnessSpeedMode{
+						ID:    id,
+						Label: lbl,
+					})
+				}
 				models = append(models, queries.HarnessModelOption{
 					ID:                  m.Slug,
 					Label:               label,
 					ProviderID:          "openai",
 					ContextWindowTokens: m.ContextWindow,
+					EffortLevels:        efforts,
+					DefaultEffort:       strings.ToLower(strings.TrimSpace(m.DefaultReasoningLevel)),
+					SpeedModes:          speeds,
 				})
 			}
 		}
@@ -277,7 +376,12 @@ func (h *HarnessInspector) discoverCodex(home string) queries.HarnessCatalogItem
 
 	if len(models) == 0 {
 		for _, fallback := range []string{"gpt-5.3-codex", "gpt-5.2-codex", "o4-mini"} {
-			models = append(models, queries.HarnessModelOption{ID: fallback, Label: fallback, ProviderID: "openai"})
+			models = append(models, queries.HarnessModelOption{
+				ID:           fallback,
+				Label:        fallback,
+				ProviderID:   "openai",
+				EffortLevels: []string{"low", "medium", "high", "xhigh"},
+			})
 		}
 	}
 
@@ -287,7 +391,7 @@ func (h *HarnessInspector) discoverCodex(home string) queries.HarnessCatalogItem
 		Installed:        installed,
 		ExecutablePath:   exe,
 		SupportsReadOnly: true,
-		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
+		EffortLevels:     codexEffortLevels,
 		PermissionModes: []queries.HarnessPermissionMode{
 			{ID: "read-only", Label: "Read-only sandbox (safe audit)", Writable: false},
 			{ID: "workspace-write", Label: "Workspace write (approval-gated)", Writable: true},
@@ -356,11 +460,12 @@ func (h *HarnessInspector) discoverOpenCode(ctx context.Context, home string) qu
 
 func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatalogItem {
 	exe, installed := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
+	agyEfforts := []string{"none", "low", "medium", "high", "xhigh", "max"}
 	models := []queries.HarnessModelOption{
-		{ID: "gemini-neon", Label: "Gemini Neon", ProviderID: "google", ContextWindowTokens: 1_000_000},
-		{ID: "gemini-carbon", Label: "Gemini Carbon", ProviderID: "google", ContextWindowTokens: 1_000_000},
-		{ID: "gemini-helium", Label: "Gemini Helium", ProviderID: "google", ContextWindowTokens: 1_000_000},
-		{ID: "gemini-hydrogen", Label: "Gemini Hydrogen", ProviderID: "google", ContextWindowTokens: 1_000_000},
+		{ID: "gemini-neon", Label: "Gemini Neon", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
+		{ID: "gemini-carbon", Label: "Gemini Carbon", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
+		{ID: "gemini-helium", Label: "Gemini Helium", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
+		{ID: "gemini-hydrogen", Label: "Gemini Hydrogen", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
 	}
 	return queries.HarnessCatalogItem{
 		ID:               "antigravity",
@@ -368,7 +473,7 @@ func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatal
 		Installed:        installed,
 		ExecutablePath:   exe,
 		SupportsReadOnly: false,
-		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
+		EffortLevels:     agyEfforts,
 		PermissionModes: []queries.HarnessPermissionMode{
 			{ID: "plan", Label: "Plan (read-only)", Writable: false},
 			{ID: "accept-edits", Label: "Accept edits (approval-gated)", Writable: true},

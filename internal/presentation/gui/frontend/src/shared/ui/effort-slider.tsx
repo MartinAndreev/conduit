@@ -28,6 +28,8 @@ const LABELS: Record<string, string> = {
   high: 'High',
   xhigh: 'XHigh',
   max: 'Max',
+  ultra: 'Ultra',
+  persistent: 'Persist',
 };
 
 export function EffortSlider({ value, onChange, levels, className }: EffortSliderProps) {

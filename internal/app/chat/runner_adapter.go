@@ -157,6 +157,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ProviderID:     target.ProviderID,
 		ModelID:        target.ModelID,
 		Variant:        target.Variant,
+		SpeedMode:      target.SpeedMode,
 		ReadOnly:       readOnly,
 		ScopeKind:      string(req.ScopeKind),
 	}
@@ -188,7 +189,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ProjectID:          req.Conversation.ProjectID,
 		WorkspaceDir:       workspaceDir,
 		ReadOnly:           readOnly,
-		Model:              provider.ModelSelection{ProviderID: target.ProviderID, ModelID: target.ModelID, Variant: target.Variant},
+		Model:              provider.ModelSelection{ProviderID: target.ProviderID, ModelID: target.ModelID, Variant: target.Variant, SpeedMode: target.SpeedMode},
 		PermissionMode:     e.PermissionMode,
 		Parts:              parts,
 		Memory:             appexec.MemoryOptions{Mode: memMode},

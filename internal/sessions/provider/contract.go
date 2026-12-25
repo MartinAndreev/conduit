@@ -62,6 +62,7 @@ type ModelSelection struct {
 	ProviderID string
 	ModelID    string
 	Variant    string
+	SpeedMode  string
 }
 
 type WorkspaceBinding struct {

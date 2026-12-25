@@ -5,16 +5,18 @@ export interface ModelSwitcherState {
   search: string;
   selectedHarnessId: string;
   draftVariant: string;
+  draftSpeedMode: string;
   refreshing: boolean;
 }
 
 export type ModelSwitcherAction =
-  | { type: 'open'; harnessId: string; variant: string }
+  | { type: 'open'; harnessId: string; variant: string; speedMode: string }
   | { type: 'close' }
-  | { type: 'toggle'; harnessId: string; variant: string }
+  | { type: 'toggle'; harnessId: string; variant: string; speedMode: string }
   | { type: 'set_search'; search: string }
-  | { type: 'select_harness'; harnessId: string; fallbackVariant?: string }
+  | { type: 'select_harness'; harnessId: string; fallbackVariant?: string; fallbackSpeedMode?: string }
   | { type: 'set_draft_variant'; variant: string }
+  | { type: 'set_draft_speed_mode'; speedMode: string }
   | { type: 'set_refreshing'; refreshing: boolean };
 
 export function modelSwitcherReducer(
@@ -29,6 +31,7 @@ export function modelSwitcherReducer(
         search: '',
         selectedHarnessId: action.harnessId || state.selectedHarnessId,
         draftVariant: action.variant,
+        draftSpeedMode: action.speedMode,
       };
     case 'close':
       return {
@@ -46,6 +49,7 @@ export function modelSwitcherReducer(
         search: '',
         selectedHarnessId: action.harnessId || state.selectedHarnessId,
         draftVariant: action.variant,
+        draftSpeedMode: action.speedMode,
       };
     case 'set_search':
       return { ...state, search: action.search };
@@ -54,9 +58,13 @@ export function modelSwitcherReducer(
         ...state,
         selectedHarnessId: action.harnessId,
         draftVariant: action.fallbackVariant !== undefined ? action.fallbackVariant : state.draftVariant,
+        draftSpeedMode:
+          action.fallbackSpeedMode !== undefined ? action.fallbackSpeedMode : state.draftSpeedMode,
       };
     case 'set_draft_variant':
       return { ...state, draftVariant: action.variant };
+    case 'set_draft_speed_mode':
+      return { ...state, draftSpeedMode: action.speedMode };
     case 'set_refreshing':
       return { ...state, refreshing: action.refreshing };
     default:
@@ -64,12 +72,17 @@ export function modelSwitcherReducer(
   }
 }
 
-export function useModelSwitcherState(initialHarnessId: string, initialVariant: string) {
+export function useModelSwitcherState(
+  initialHarnessId: string,
+  initialVariant: string,
+  initialSpeedMode = '',
+) {
   return useReducer(modelSwitcherReducer, {
     open: false,
     search: '',
     selectedHarnessId: initialHarnessId,
     draftVariant: initialVariant,
+    draftSpeedMode: initialSpeedMode,
     refreshing: false,
   });
 }

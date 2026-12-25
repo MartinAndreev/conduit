@@ -21,12 +21,24 @@ func TestValidateModelSelection(t *testing.T) {
 		HarnessID: "CLAUDE",
 		ModelID:   " claude-opus-4-6 ",
 		Variant:   " HIGH ",
+		SpeedMode: " FAST ",
 	}, supported)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got.HarnessID != configuration.Claude || got.ModelID != "claude-opus-4-6" || got.Variant != "high" {
+	if got.HarnessID != configuration.Claude || got.ModelID != "claude-opus-4-6" || got.Variant != "high" || got.SpeedMode != "fast" {
 		t.Fatalf("unexpected normalized selection: %+v", got)
+	}
+
+	// Extended Codex levels (ultra / persistent) and ultrafast speed mode validate cleanly.
+	codexGot, err := ValidateModelSelection(ModelSelection{
+		HarnessID: configuration.Codex,
+		ModelID:   "gpt-6.3-astra",
+		Variant:   "persistent",
+		SpeedMode: "ultrafast",
+	}, supported)
+	if err != nil || codexGot.Variant != "persistent" || codexGot.SpeedMode != "ultrafast" {
+		t.Fatalf("expected persistent+ultrafast to validate, got (%+v, %v)", codexGot, err)
 	}
 
 	// OpenCode requires provider_id.

@@ -54,6 +54,7 @@ type SetConversationModelRequest struct {
 	ProviderID     string                  `json:"provider_id,omitempty"`
 	ModelID        string                  `json:"model_id"`
 	Variant        string                  `json:"variant,omitempty"`
+	SpeedMode      string                  `json:"speed_mode,omitempty"`
 }
 
 func (s *Service) overridesFilePath() string {
@@ -214,6 +215,7 @@ func (s *Service) SetConversationModel(ctx context.Context, req SetConversationM
 		ProviderID: req.ProviderID,
 		ModelID:    req.ModelID,
 		Variant:    req.Variant,
+		SpeedMode:  req.SpeedMode,
 	}, configuration.Supported())
 	if err != nil {
 		return domain.ConversationModelView{}, err

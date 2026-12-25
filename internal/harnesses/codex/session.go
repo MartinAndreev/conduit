@@ -253,13 +253,21 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 	if effort == "" || strings.EqualFold(effort, "default") {
 		effort = string(s.config.Reasoning)
 	}
+	serviceTier := strings.ToLower(strings.TrimSpace(s.model.SpeedMode))
+	switch serviceTier {
+	case "", "standard", "off", "default":
+		serviceTier = ""
+	case "ultrafast":
+		serviceTier = "fast"
+	}
 	params := struct {
 		ThreadID     string          `json:"threadId"`
 		Input        []nativeInput   `json:"input"`
 		Model        string          `json:"model,omitempty"`
 		Effort       string          `json:"effort,omitempty"`
+		ServiceTier  string          `json:"serviceTier,omitempty"`
 		OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
-	}{ThreadID: threadID, Input: inputs, Model: s.model.ModelID, Effort: effort}
+	}{ThreadID: threadID, Input: inputs, Model: s.model.ModelID, Effort: effort, ServiceTier: serviceTier}
 	if actual == provider.SchemaNative {
 		params.OutputSchema = request.ResultContract.Schema
 	}

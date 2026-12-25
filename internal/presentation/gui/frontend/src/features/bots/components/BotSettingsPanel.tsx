@@ -291,7 +291,10 @@ export function BotSettingsPanel({
               </div>
               <EffortSlider
                 value={state.effort}
-                levels={activeHarness?.effort_levels}
+                levels={
+                  modelsForHarness.find((m) => m.id === state.model)?.effort_levels ??
+                  activeHarness?.effort_levels
+                }
                 onChange={(effort) => dispatch({ type: 'set_field', patch: { effort } })}
               />
             </div>

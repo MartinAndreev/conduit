@@ -30,6 +30,7 @@ type SessionPoolKey struct {
 	ProviderID     string
 	ModelID        string
 	Variant        string
+	SpeedMode      string
 	ReadOnly       bool
 	ScopeKind      string
 }

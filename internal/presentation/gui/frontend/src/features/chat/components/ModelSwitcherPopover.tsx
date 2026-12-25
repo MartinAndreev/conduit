@@ -7,6 +7,7 @@ import {
   RotateCcw,
   Search,
   X,
+  Zap,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { EffortSlider } from '@/shared/ui/effort-slider';
@@ -17,6 +18,7 @@ import { cn } from '@/shared/lib/utils';
 import type {
   HarnessCatalogItemDTO,
   HarnessModelOptionDTO,
+  HarnessSpeedModeDTO,
   ModelSelectionDTO,
 } from '@/shared/api/types';
 
@@ -42,20 +44,22 @@ const EFFORT_LABELS: Record<string, string> = {
   high: 'High',
   xhigh: 'XHigh',
   max: 'Max',
+  ultra: 'Ultra',
+  persistent: 'Persist',
 };
 
 const FALLBACK_CATALOG: HarnessCatalogItemDTO[] = [
   {
     id: 'claude',
-    label: 'Claude Code',
+    label: 'Claude',
     installed: false,
-    supports_read_only: true,
+    supports_read_only: false,
     permission_modes: [],
-    effort_levels: ['low', 'medium', 'high', 'max'],
+    effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
     models: [
-      { id: 'claude-opus-4-6', label: 'Claude Opus 4.6' },
-      { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
-      { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5' },
+      { id: 'claude-opus-5-6', label: 'Opus 5.6', effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'claude-haiku-5-5', label: 'Haiku 5.5', effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
     ],
   },
   {
@@ -64,34 +68,42 @@ const FALLBACK_CATALOG: HarnessCatalogItemDTO[] = [
     installed: false,
     supports_read_only: true,
     permission_modes: [],
-    effort_levels: ['low', 'medium', 'high', 'xhigh'],
+    effort_levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     models: [
-      { id: 'gpt-5.4', label: 'GPT-5.4' },
-      { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' },
-      { id: 'gpt-5.1-codex-mini', label: 'GPT-5.1 Codex Mini' },
+      {
+        id: 'gpt-6.3-astra',
+        label: 'GPT-6.3-Astra',
+        effort_levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+        speed_modes: [{ id: 'fast', label: 'Fast', description: '2x speed, increased usage' }],
+      },
+      {
+        id: 'gpt-5.3-codex',
+        label: 'GPT-5.3 Codex',
+        effort_levels: ['low', 'medium', 'high', 'xhigh'],
+      },
     ],
   },
   {
     id: 'antigravity',
     label: 'Antigravity',
     installed: false,
-    supports_read_only: true,
+    supports_read_only: false,
     permission_modes: [],
-    effort_levels: ['low', 'medium', 'high', 'xhigh'],
+    effort_levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
     models: [
-      { id: 'gemini-3-pro', label: 'Gemini 3 Pro' },
-      { id: 'gemini-3-flash', label: 'Gemini 3 Flash' },
+      { id: 'gemini-neon', label: 'Gemini Neon', effort_levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gemini-carbon', label: 'Gemini Carbon', effort_levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
     ],
   },
   {
     id: 'opencode',
     label: 'OpenCode',
     installed: false,
-    supports_read_only: true,
+    supports_read_only: false,
     permission_modes: [],
-    effort_levels: ['low', 'medium', 'high'],
+    effort_levels: ['low', 'medium', 'high', 'xhigh'],
     models: [
-      { id: 'anthropic/claude-sonnet-4-5', label: 'Claude Sonnet 4.5', provider_id: 'anthropic' },
+      { id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro', provider_id: 'google' },
     ],
   },
 ];
@@ -101,30 +113,69 @@ function formatEffortLabel(variant?: string): string {
   return key ? (EFFORT_LABELS[key] ?? key) : '';
 }
 
+function formatSpeedLabel(speedMode?: string): string {
+  const key = (speedMode ?? '').trim().toLowerCase();
+  if (!key || key === 'standard' || key === 'off') return '';
+  if (key === 'ultrafast') return 'Ultrafast';
+  if (key === 'fast' || key === 'priority') return 'Fast';
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+function resolveModelOption(
+  selection: ModelSelectionDTO | null | undefined,
+  catalog: HarnessCatalogItemDTO[],
+): HarnessModelOptionDTO | undefined {
+  if (!selection || !selection.model_id) return undefined;
+  const harness = catalog.find((h) => h.id === selection.harness_id);
+  return harness?.models.find(
+    (m) =>
+      m.id === selection.model_id &&
+      (!selection.provider_id || !m.provider_id || m.provider_id === selection.provider_id),
+  );
+}
+
 function resolveFriendlyModelLabel(
   selection: ModelSelectionDTO | null | undefined,
   catalog: HarnessCatalogItemDTO[],
 ): string {
   if (!selection || !selection.model_id) return 'Select model';
-  const harness = catalog.find((h) => h.id === selection.harness_id);
-  const found = harness?.models.find(
-    (m) =>
-      m.id === selection.model_id &&
-      (!selection.provider_id || !m.provider_id || m.provider_id === selection.provider_id),
-  );
+  const found = resolveModelOption(selection, catalog);
   if (found?.label) return found.label;
   return selection.model_id;
 }
 
-function clampEffortForHarness(variant: string, levels?: string[]): string {
+function resolveEffortLevelsForModel(
+  model: HarnessModelOptionDTO | undefined,
+  harness: HarnessCatalogItemDTO | undefined,
+): string[] | undefined {
+  // Explicitly preserve empty array if a model explicitly declares no effort levels.
+  if (model && Array.isArray(model.effort_levels)) {
+    return model.effort_levels;
+  }
+  return harness?.effort_levels;
+}
+
+function clampEffortForLevels(variant: string, levels?: string[], defaultEffort?: string): string {
+  if (levels && levels.length === 0) return '';
   const effectiveLevels = levels && levels.length >= 2 ? levels : ['low', 'medium', 'high', 'xhigh'];
   const normalized = variant.trim().toLowerCase();
   if (normalized && effectiveLevels.includes(normalized)) {
     return normalized;
   }
+  if (defaultEffort && effectiveLevels.includes(defaultEffort.toLowerCase())) {
+    return defaultEffort.toLowerCase();
+  }
   if (effectiveLevels.includes('medium')) return 'medium';
   if (effectiveLevels.includes('high')) return 'high';
   return effectiveLevels[0] ?? 'medium';
+}
+
+function clampSpeedForModel(speedMode: string, speedModes?: HarnessSpeedModeDTO[]): string {
+  const norm = speedMode.trim().toLowerCase();
+  if (!norm || norm === 'standard' || norm === 'off') return '';
+  if (!speedModes || speedModes.length === 0) return '';
+  const match = speedModes.find((s) => s.id.toLowerCase() === norm);
+  return match ? match.id : '';
 }
 
 export function ModelSwitcherPopover({
@@ -165,9 +216,10 @@ export function ModelSwitcherPopover({
     orderedCatalog[0]?.id ||
     'claude';
   const initialVariant = effectiveSelection?.variant || 'medium';
+  const initialSpeed = effectiveSelection?.speed_mode || '';
 
-  const [state, dispatch] = useModelSwitcherState(initialHarnessId, initialVariant);
-  const { open, search, selectedHarnessId, draftVariant, refreshing } = state;
+  const [state, dispatch] = useModelSwitcherState(initialHarnessId, initialVariant, initialSpeed);
+  const { open, search, selectedHarnessId, draftVariant, draftSpeedMode, refreshing } = state;
 
   // Close on outside click or Escape key.
   useEffect(() => {
@@ -201,6 +253,16 @@ export function ModelSwitcherPopover({
   const activeHarnessItem =
     orderedCatalog.find((h) => h.id === selectedHarnessId) ?? orderedCatalog[0];
 
+  // Focus model for the footer controls: the active model when browsing its
+  // harness, otherwise the first model of the browsed harness.
+  const focusedModelOption = useMemo(() => {
+    if (effectiveSelection?.harness_id === activeHarnessItem?.id) {
+      const exact = resolveModelOption(effectiveSelection, orderedCatalog);
+      if (exact) return exact;
+    }
+    return activeHarnessItem?.models[0];
+  }, [effectiveSelection, activeHarnessItem, orderedCatalog]);
+
   const trimmedQuery = search.trim().toLowerCase();
 
   const visibleEntries = useMemo<Array<{ harness: HarnessCatalogItemDTO; model: HarnessModelOptionDTO }>>(() => {
@@ -227,27 +289,45 @@ export function ModelSwitcherPopover({
     return activeHarnessItem.models.map((model) => ({ harness: activeHarnessItem, model }));
   }, [orderedCatalog, activeHarnessItem, trimmedQuery]);
 
-  const effectiveEffortLevels = activeHarnessItem?.effort_levels;
-  const sliderValue = clampEffortForHarness(draftVariant, effectiveEffortLevels);
+  const effectiveEffortLevels = resolveEffortLevelsForModel(focusedModelOption, activeHarnessItem);
+  const supportsEffort = !effectiveEffortLevels || effectiveEffortLevels.length >= 2;
+  const sliderValue = clampEffortForLevels(
+    draftVariant,
+    effectiveEffortLevels,
+    focusedModelOption?.default_effort,
+  );
+
+  // Speed modes supported by the focused model (or any model in the active harness if browsing).
+  const availableSpeedModes: HarnessSpeedModeDTO[] = useMemo(() => {
+    if (focusedModelOption?.speed_modes && focusedModelOption.speed_modes.length > 0) {
+      return focusedModelOption.speed_modes;
+    }
+    return [];
+  }, [focusedModelOption]);
+
+  const activeSpeedValue = clampSpeedForModel(draftSpeedMode, availableSpeedModes);
 
   const triggerLabel = resolveFriendlyModelLabel(effectiveSelection, orderedCatalog);
   const triggerEffort = formatEffortLabel(effectiveSelection?.variant);
+  const triggerSpeed = formatSpeedLabel(effectiveSelection?.speed_mode);
   const defaultLabel = resolveFriendlyModelLabel(defaultModel, orderedCatalog);
 
   const handleChooseModel = (harness: HarnessCatalogItemDTO, model: HarnessModelOptionDTO) => {
-    const nextVariant = clampEffortForHarness(draftVariant, harness.effort_levels);
+    const modelEfforts = resolveEffortLevelsForModel(model, harness);
+    const nextVariant = clampEffortForLevels(draftVariant, modelEfforts, model.default_effort);
+    const nextSpeed = clampSpeedForModel(draftSpeedMode, model.speed_modes);
     void onSelectModel({
       harness_id: harness.id,
       provider_id: model.provider_id,
       model_id: model.id,
-      variant: nextVariant,
+      variant: nextVariant || undefined,
+      speed_mode: nextSpeed || undefined,
     });
     dispatch({ type: 'close' });
   };
 
   const handleEffortChange = (nextVariant: string) => {
     dispatch({ type: 'set_draft_variant', variant: nextVariant });
-    // If viewing the currently active harness and a model is active, apply immediately.
     if (
       effectiveSelection &&
       effectiveSelection.model_id &&
@@ -259,6 +339,25 @@ export function ModelSwitcherPopover({
         provider_id: effectiveSelection.provider_id,
         model_id: effectiveSelection.model_id,
         variant: nextVariant,
+        speed_mode: activeSpeedValue || undefined,
+      });
+    }
+  };
+
+  const handleSpeedChange = (nextSpeedMode: string) => {
+    dispatch({ type: 'set_draft_speed_mode', speedMode: nextSpeedMode });
+    if (
+      effectiveSelection &&
+      effectiveSelection.model_id &&
+      effectiveSelection.harness_id === selectedHarnessId &&
+      (effectiveSelection.speed_mode ?? '').toLowerCase() !== nextSpeedMode.toLowerCase()
+    ) {
+      void onSelectModel({
+        harness_id: effectiveSelection.harness_id,
+        provider_id: effectiveSelection.provider_id,
+        model_id: effectiveSelection.model_id,
+        variant: supportsEffort ? sliderValue : effectiveSelection.variant,
+        speed_mode: nextSpeedMode || undefined,
       });
     }
   };
@@ -279,7 +378,7 @@ export function ModelSwitcherPopover({
         label={
           overridden
             ? `Conversation override (bot default: ${defaultLabel}) — click to switch model & hand off context`
-            : 'Switch model, harness, or reasoning effort for this chat (hands off context)'
+            : 'Switch model, harness, reasoning effort, or speed mode for this chat (hands off context)'
         }
         side="top"
       >
@@ -289,18 +388,22 @@ export function ModelSwitcherPopover({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label="Switch conversation model"
-          onClick={() =>
+          onClick={() => {
+            const openModel = resolveModelOption(effectiveSelection, orderedCatalog);
+            const openHarness = orderedCatalog.find((h) => h.id === initialHarnessId);
             dispatch({
               type: 'toggle',
               harnessId: initialHarnessId,
-              variant: clampEffortForHarness(
-                effectiveSelection?.variant || 'medium',
-                orderedCatalog.find((h) => h.id === initialHarnessId)?.effort_levels,
+              variant: clampEffortForLevels(
+                effectiveSelection?.variant || openModel?.default_effort || 'medium',
+                resolveEffortLevelsForModel(openModel, openHarness),
+                openModel?.default_effort,
               ),
-            })
-          }
+              speedMode: clampSpeedForModel(effectiveSelection?.speed_mode || '', openModel?.speed_modes),
+            });
+          }}
           className={cn(
-            'inline-flex h-7 max-w-[235px] items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
+            'inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
             overridden
               ? 'border-primary/45 bg-primary/10 text-foreground hover:bg-primary/15'
               : 'border-border/70 bg-secondary/50 text-foreground/90 hover:bg-accent/70 hover:text-foreground',
@@ -319,6 +422,15 @@ export function ModelSwitcherPopover({
           {triggerEffort && (
             <span className="shrink-0 text-[10.5px] text-muted-foreground">{triggerEffort}</span>
           )}
+          {triggerSpeed && (
+            <span
+              className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.2 text-[9.5px] font-semibold text-amber-300"
+              title={`${triggerSpeed} speed mode active`}
+            >
+              <Zap className="h-2.5 w-2.5 fill-current" />
+              <span>{triggerSpeed}</span>
+            </span>
+          )}
           {overridden && (
             <span
               className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
@@ -333,7 +445,7 @@ export function ModelSwitcherPopover({
         <div
           role="dialog"
           aria-label="Model and harness switcher"
-          className="absolute bottom-full left-0 mb-2 z-30 w-[356px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+          className="absolute bottom-full left-0 mb-2 z-30 w-[372px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
         >
           {/* Search Header */}
           <div className="flex items-center gap-1.5 border-b border-border/70 bg-panel/80 px-2.5 py-2">
@@ -395,13 +507,19 @@ export function ModelSwitcherPopover({
                       role="tab"
                       aria-selected={isSelected}
                       aria-label={harness.label}
-                      onClick={() =>
+                      onClick={() => {
+                        const firstModel = harness.models[0];
                         dispatch({
                           type: 'select_harness',
                           harnessId: harness.id,
-                          fallbackVariant: clampEffortForHarness(draftVariant, harness.effort_levels),
-                        })
-                      }
+                          fallbackVariant: clampEffortForLevels(
+                            draftVariant,
+                            resolveEffortLevelsForModel(firstModel, harness),
+                            firstModel?.default_effort,
+                          ),
+                          fallbackSpeedMode: clampSpeedForModel(draftSpeedMode, firstModel?.speed_modes),
+                        });
+                      }}
                       className={cn(
                         'relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer',
                         isSelected
@@ -454,6 +572,7 @@ export function ModelSwitcherPopover({
                     (!model.provider_id ||
                       !effectiveSelection?.provider_id ||
                       effectiveSelection.provider_id === model.provider_id);
+                  const hasFast = Boolean(model.speed_modes && model.speed_modes.length > 0);
                   return (
                     <button
                       key={`${harness.id}:${model.provider_id ?? ''}:${model.id}`}
@@ -471,7 +590,15 @@ export function ModelSwitcherPopover({
                           <HarnessGlyph harnessId={harness.id} className="h-3.5 w-3.5 shrink-0" />
                         )}
                         <div className="min-w-0">
-                          <div className="truncate text-xs font-medium">{model.label}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium">{model.label}</span>
+                            {hasFast && (
+                              <Zap
+                                className="h-2.5 w-2.5 shrink-0 text-amber-400/80"
+                                aria-label="Supports fast mode"
+                              />
+                            )}
+                          </div>
                           {model.label !== model.id && (
                             <div className="truncate font-mono text-[10px] text-muted-foreground">
                               {model.id}
@@ -492,17 +619,74 @@ export function ModelSwitcherPopover({
             </div>
           </div>
 
-          {/* Reasoning Effort Slider Footer */}
+          {/* Reasoning Effort Slider + Speed Mode Footer */}
           <div className="border-t border-border/70 bg-panel/70 px-3 py-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">Reasoning effort</span>
-              <EffortSlider
-                value={sliderValue}
-                levels={effectiveEffortLevels}
-                onChange={handleEffortChange}
-                className="gap-2"
-              />
-            </div>
+            {supportsEffort && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground">Reasoning effort</span>
+                <EffortSlider
+                  value={sliderValue}
+                  levels={effectiveEffortLevels}
+                  onChange={handleEffortChange}
+                  className="gap-2"
+                />
+              </div>
+            )}
+
+            {availableSpeedModes.length > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                  <Zap className="h-3 w-3 text-amber-400" />
+                  <span>Speed</span>
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Speed mode"
+                  className="inline-flex items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[10.5px]"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={activeSpeedValue === ''}
+                    onClick={() => handleSpeedChange('')}
+                    className={cn(
+                      'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
+                      activeSpeedValue === ''
+                        ? 'bg-accent text-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    Standard
+                  </button>
+                  {availableSpeedModes.map((mode) => {
+                    const checked = activeSpeedValue.toLowerCase() === mode.id.toLowerCase();
+                    return (
+                      <HintTooltip
+                        key={mode.id}
+                        label={mode.description || `${mode.label} speed mode`}
+                        side="top"
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={checked}
+                          onClick={() => handleSpeedChange(mode.id)}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
+                            checked
+                              ? 'bg-amber-500/20 text-amber-200'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <Zap className="h-2.5 w-2.5 fill-current" />
+                          <span>{mode.label}</span>
+                        </button>
+                      </HintTooltip>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {overridden && onResetModel && (
               <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px]">

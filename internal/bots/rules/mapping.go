@@ -13,6 +13,7 @@ type HarnessTarget struct {
 	ProviderID string
 	ModelID    string
 	Variant    string
+	SpeedMode  string
 }
 
 // MappingSource reports which layer produced the resolved harness target.
@@ -110,6 +111,7 @@ func DecideHarnessMapping(f HarnessMappingFacts) HarnessMappingDecision {
 			ProviderID: strings.TrimSpace(chosen.ProviderID),
 			ModelID:    strings.TrimSpace(chosen.ModelID),
 			Variant:    strings.TrimSpace(chosen.Variant),
+			SpeedMode:  strings.TrimSpace(chosen.SpeedMode),
 		},
 		Reason: "resolved local harness/model mapping from " + string(source),
 	}

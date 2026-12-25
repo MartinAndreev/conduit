@@ -70,6 +70,7 @@ describe('ModelSwitcherPopover', () => {
       provider_id: undefined,
       model_id: 'gpt-5.3-codex',
       variant: 'high',
+      speed_mode: undefined,
     });
   });
 
@@ -123,6 +124,67 @@ describe('ModelSwitcherPopover', () => {
       provider_id: undefined,
       model_id: 'claude-opus-4-6',
       variant: 'high',
+      speed_mode: undefined,
+    });
+  });
+
+  it('uses per-model effort levels (ultra/persistent) and toggles Fast/Ultrafast speed modes', () => {
+    const onSelectModel = vi.fn();
+    const richCatalog: HarnessCatalogItemDTO[] = [
+      {
+        id: 'codex',
+        label: 'Codex',
+        installed: true,
+        supports_read_only: true,
+        permission_modes: [],
+        effort_levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+        models: [
+          {
+            id: 'gpt-6.3-astra',
+            label: 'GPT-6.3-Astra',
+            effort_levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+            default_effort: 'medium',
+            speed_modes: [
+              { id: 'fast', label: 'Fast', description: '2x speed' },
+              { id: 'ultrafast', label: 'Ultrafast', description: '4x speed' },
+            ],
+          },
+        ],
+      },
+    ];
+
+    render(
+      <TooltipProvider>
+        <ModelSwitcherPopover
+          active={{ harness_id: 'codex', model_id: 'gpt-6.3-astra', variant: 'max' }}
+          defaultModel={{ harness_id: 'codex', model_id: 'gpt-6.3-astra', variant: 'medium' }}
+          harnessesCatalog={richCatalog}
+          onSelectModel={onSelectModel}
+        />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch conversation model' }));
+
+    // Slider advances from max -> ultra (per-model Codex level).
+    const slider = screen.getByRole('slider', { name: 'Reasoning effort' });
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(onSelectModel).toHaveBeenLastCalledWith({
+      harness_id: 'codex',
+      provider_id: undefined,
+      model_id: 'gpt-6.3-astra',
+      variant: 'ultra',
+      speed_mode: undefined,
+    });
+
+    // Clicking Ultrafast speed radio dispatches speed_mode: 'ultrafast'.
+    fireEvent.click(screen.getByRole('radio', { name: /Ultrafast/i }));
+    expect(onSelectModel).toHaveBeenLastCalledWith({
+      harness_id: 'codex',
+      provider_id: undefined,
+      model_id: 'gpt-6.3-astra',
+      variant: 'ultra',
+      speed_mode: 'ultrafast',
     });
   });
 });

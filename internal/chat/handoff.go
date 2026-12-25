@@ -14,13 +14,14 @@ import (
 // first turn after switching harness/model/effort in a direct conversation.
 const MaxHandoffSummaryBytes = 8192
 
-// ModelSelection identifies a concrete harness, optional provider, model, and
-// reasoning effort variant for a conversation or bot default.
+// ModelSelection identifies a concrete harness, optional provider, model,
+// reasoning effort variant, and optional speed tier (e.g. fast / ultrafast).
 type ModelSelection struct {
 	HarnessID  configuration.HarnessID `json:"harness_id"`
 	ProviderID string                  `json:"provider_id,omitempty"`
 	ModelID    string                  `json:"model_id"`
 	Variant    string                  `json:"variant,omitempty"`
+	SpeedMode  string                  `json:"speed_mode,omitempty"`
 }
 
 // Equal reports whether two normalized model selections are identical.
@@ -28,7 +29,8 @@ func (s ModelSelection) Equal(other ModelSelection) bool {
 	return s.HarnessID == other.HarnessID &&
 		strings.TrimSpace(s.ProviderID) == strings.TrimSpace(other.ProviderID) &&
 		strings.TrimSpace(s.ModelID) == strings.TrimSpace(other.ModelID) &&
-		NormalizeEffortVariant(s.Variant) == NormalizeEffortVariant(other.Variant)
+		NormalizeEffortVariant(s.Variant) == NormalizeEffortVariant(other.Variant) &&
+		NormalizeSpeedMode(s.SpeedMode) == NormalizeSpeedMode(other.SpeedMode)
 }
 
 // ToHarnessTarget converts ModelSelection to bots.HarnessTarget.
@@ -38,6 +40,7 @@ func (s ModelSelection) ToHarnessTarget() bots.HarnessTarget {
 		ProviderID: strings.TrimSpace(s.ProviderID),
 		ModelID:    strings.TrimSpace(s.ModelID),
 		Variant:    NormalizeEffortVariant(s.Variant),
+		SpeedMode:  NormalizeSpeedMode(s.SpeedMode),
 	}
 }
 
@@ -48,6 +51,7 @@ func ModelSelectionFromTarget(t bots.HarnessTarget) ModelSelection {
 		ProviderID: strings.TrimSpace(t.ProviderID),
 		ModelID:    strings.TrimSpace(t.ModelID),
 		Variant:    NormalizeEffortVariant(t.Variant),
+		SpeedMode:  NormalizeSpeedMode(t.SpeedMode),
 	}
 }
 
@@ -86,19 +90,38 @@ type HandoffSummaryRequest struct {
 }
 
 var allowedEffortVariants = map[string]bool{
-	"":        true,
-	"none":    true,
-	"minimal": true,
-	"low":     true,
-	"medium":  true,
-	"high":    true,
-	"xhigh":   true,
-	"max":     true,
+	"":           true,
+	"none":       true,
+	"minimal":    true,
+	"low":        true,
+	"medium":     true,
+	"high":       true,
+	"xhigh":      true,
+	"max":        true,
+	"ultra":      true,
+	"persistent": true,
+}
+
+var allowedSpeedModes = map[string]bool{
+	"":          true,
+	"fast":      true,
+	"ultrafast": true,
+	"priority":  true,
+	"flex":      true,
 }
 
 // NormalizeEffortVariant canonicalizes an optional reasoning effort token.
 func NormalizeEffortVariant(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+// NormalizeSpeedMode canonicalizes an optional speed tier ("standard"/"off" -> "").
+func NormalizeSpeedMode(raw string) string {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	if norm == "standard" || norm == "off" || norm == "default" {
+		return ""
+	}
+	return norm
 }
 
 // ValidateModelSelection validates and normalizes a requested model selection.
@@ -108,6 +131,7 @@ func ValidateModelSelection(sel ModelSelection, supported []configuration.Harnes
 		ProviderID: strings.TrimSpace(sel.ProviderID),
 		ModelID:    strings.TrimSpace(sel.ModelID),
 		Variant:    NormalizeEffortVariant(sel.Variant),
+		SpeedMode:  NormalizeSpeedMode(sel.SpeedMode),
 	}
 	if len(supported) == 0 {
 		supported = configuration.Supported()
@@ -130,16 +154,20 @@ func ValidateModelSelection(sel ModelSelection, supported []configuration.Harnes
 	if !allowedEffortVariants[normalized.Variant] {
 		return ModelSelection{}, fmt.Errorf("%w: unsupported reasoning effort variant %q", ErrInvalidRequest, normalized.Variant)
 	}
+	if !allowedSpeedModes[normalized.SpeedMode] {
+		return ModelSelection{}, fmt.Errorf("%w: unsupported speed_mode %q", ErrInvalidRequest, normalized.SpeedMode)
+	}
 	return normalized, nil
 }
 
 // FormatModelSelection returns a concise human-readable label such as
-// "claude/claude-opus-4-6 (high)" or "opencode/openai/gpt-5 (medium)".
+// "claude/claude-opus-5-6 (max)" or "codex/gpt-6.3-astra (ultra · fast)".
 func FormatModelSelection(sel ModelSelection) string {
 	harness := strings.TrimSpace(string(sel.HarnessID))
 	model := strings.TrimSpace(sel.ModelID)
 	provider := strings.TrimSpace(sel.ProviderID)
 	variant := NormalizeEffortVariant(sel.Variant)
+	speed := NormalizeSpeedMode(sel.SpeedMode)
 
 	base := harness
 	if provider != "" && !strings.HasPrefix(model, provider+"/") {
@@ -159,8 +187,15 @@ func FormatModelSelection(sel ModelSelection) string {
 	if base == "" {
 		base = "default"
 	}
+	var modifiers []string
 	if variant != "" {
-		return fmt.Sprintf("%s (%s)", base, variant)
+		modifiers = append(modifiers, variant)
+	}
+	if speed != "" {
+		modifiers = append(modifiers, speed)
+	}
+	if len(modifiers) > 0 {
+		return fmt.Sprintf("%s (%s)", base, strings.Join(modifiers, " · "))
 	}
 	return base
 }

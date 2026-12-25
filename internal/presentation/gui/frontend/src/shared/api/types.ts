@@ -259,11 +259,20 @@ export interface SkillDTO {
   source?: string;
 }
 
+export interface HarnessSpeedModeDTO {
+  id: string;
+  label: string;
+  description?: string;
+}
+
 export interface HarnessModelOptionDTO {
   id: string;
   label: string;
   provider_id?: string;
   context_window_tokens?: number;
+  effort_levels?: string[];
+  default_effort?: string;
+  speed_modes?: HarnessSpeedModeDTO[];
 }
 
 export interface HarnessPermissionModeDTO {
@@ -316,6 +325,7 @@ export interface ModelSelectionDTO {
   provider_id?: string;
   model_id: string;
   variant?: string;
+  speed_mode?: string;
 }
 
 export interface ConversationModelViewDTO {
