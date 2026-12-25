@@ -2,6 +2,7 @@ export const daemonKeys = {
   all: ['daemon'] as const,
   bootstrap: () => [...daemonKeys.all, 'bootstrap'] as const,
   health: () => [...daemonKeys.all, 'health'] as const,
+  systemResources: () => [...daemonKeys.all, 'system-resources'] as const,
   startup: () => [...daemonKeys.all, 'startup'] as const,
   projects: () => [...daemonKeys.all, 'projects'] as const,
   projectThreads: (projectId: string) => [...daemonKeys.all, 'threads', projectId] as const,

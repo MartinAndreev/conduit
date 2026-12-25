@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import {
   ArrowUpDown,
   ChevronRight,
@@ -29,6 +29,7 @@ export interface UsageStatusBarProps {
   wsCursor: number;
   activeBranch?: string;
   onOpenSettings?: (section?: SettingsSectionId) => void;
+  rightSlot?: ReactNode;
 }
 
 interface HarnessBrand {
@@ -106,6 +107,7 @@ export function UsageStatusBar({
   wsCursor,
   activeBranch,
   onOpenSettings,
+  rightSlot,
 }: UsageStatusBarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
@@ -217,14 +219,15 @@ export function UsageStatusBar({
         )}
       </div>
 
-      {/* Right: Branch, live daemon state & quick Settings trigger */}
-      <div className="flex items-center gap-3 shrink-0">
+      {/* Right: Branch, resource monitor slot, live daemon state & quick Settings trigger */}
+      <div className="flex items-center gap-2.5 shrink-0">
         {activeBranch && (
           <span className="hidden md:inline-flex items-center gap-1 font-mono text-[10.5px] text-muted-foreground">
             <GitBranch className="h-3 w-3 text-sky-400" />
             <span className="max-w-[160px] truncate">{activeBranch}</span>
           </span>
         )}
+        {rightSlot}
         <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px]">
           <span
             className={cn(

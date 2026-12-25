@@ -1,0 +1,16 @@
+import type { DaemonTransport } from '@/shared/api/http';
+
+export function createResourcesCommands(transport: DaemonTransport) {
+  return {
+    evictSession: (conversationId: string, botId: string) =>
+      transport.request<{ evicted: number }>('POST', '/api/v1/system/resources/evict-session', {
+        conversation_id: conversationId,
+        bot_id: botId,
+      }),
+    closeTerminal: (terminalId: string) =>
+      transport.request<{ closed: boolean }>(
+        'DELETE',
+        `/api/v1/terminals/${encodeURIComponent(terminalId)}`,
+      ),
+  };
+}

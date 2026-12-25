@@ -32,6 +32,7 @@ export interface HealthStatus {
   state: string;
   version?: string;
   head_cursor: number;
+  active_pty_count?: number;
   started_at: string;
   uptime_ms: number;
 }
@@ -1438,4 +1439,80 @@ export interface OAuthSessionViewDTO {
   expires_at?: string;
   error?: string;
   descriptor?: CredentialDescriptorDTO;
+}
+
+export interface ResourceCategoryDTO {
+  id: 'conduit' | 'agents' | 'terminals' | 'browser' | 'plugins' | string;
+  label: string;
+  rss_bytes: number;
+  cpu_percent: number;
+  process_count: number;
+}
+
+export interface ResourceNodeDTO {
+  id: string;
+  kind: 'group' | 'daemon' | 'gui' | 'project' | 'thread' | 'agent' | 'terminal' | 'browser' | 'plugin' | string;
+  label: string;
+  subtitle?: string;
+  status?: string;
+  pid?: number;
+  cpu_percent: number;
+  rss_bytes: number;
+  process_count?: number;
+  project_id?: string;
+  thread_id?: string;
+  worktree_id?: string;
+  bot_id?: string;
+  conversation_id?: string;
+  terminal_id?: string;
+  can_stop?: boolean;
+  children?: ResourceNodeDTO[];
+}
+
+export interface PTYResourceDTO {
+  id: string;
+  name: string;
+  project_id: string;
+  project_name?: string;
+  thread_id?: string;
+  thread_title?: string;
+  worktree_id?: string;
+  shell: string;
+  cwd: string;
+  status: string;
+  owner_actor: string;
+  last_bot_id?: string;
+  shared_with_bots: boolean;
+  pid: number;
+  cpu_percent: number;
+  rss_bytes: number;
+  process_count: number;
+  created_at: string;
+}
+
+export interface ProjectCleanupSummaryDTO {
+  project_id: string;
+  project_name: string;
+  total_worktrees: number;
+  stale_worktrees: number;
+  archived_threads: number;
+}
+
+export interface CleanupSummaryDTO {
+  total_worktrees: number;
+  stale_worktrees: number;
+  archived_threads: number;
+  projects: ProjectCleanupSummaryDTO[];
+}
+
+export interface ResourceSnapshotDTO {
+  collected_at: string;
+  system_total_bytes: number;
+  total_rss_bytes: number;
+  total_cpu_percent: number;
+  active_pty_count: number;
+  categories: ResourceCategoryDTO[];
+  tree: ResourceNodeDTO[];
+  ptys: PTYResourceDTO[];
+  cleanup: CleanupSummaryDTO;
 }

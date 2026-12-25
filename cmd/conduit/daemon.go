@@ -30,6 +30,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
 	appremote "github.com/MartinAndreev/conduit/internal/app/remote"
+	appresources "github.com/MartinAndreev/conduit/internal/app/resources"
 	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
@@ -51,6 +52,9 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/githostinfra"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
+	domainplugins "github.com/MartinAndreev/conduit/internal/plugins"
+	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
+	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/memoryinfra"
 	"github.com/MartinAndreev/conduit/internal/pminfra"
@@ -683,6 +687,100 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetWatchers(watchersSvc)
+			resourcesSvc := appresources.NewService(appresources.Config{
+				DaemonPID: os.Getpid(),
+				ListProjects: func(rctx context.Context) []appresources.ProjectInfo {
+					cat, cerr := projectsSvc.ReadCatalog(rctx)
+					if cerr != nil {
+						return nil
+					}
+					settingsStore := svc.ProjectSettings()
+					out := make([]appresources.ProjectInfo, 0, len(cat.Entries))
+					for _, entry := range cat.Entries {
+						name := entry.Project.Name
+						if settingsStore != nil {
+							if cfg := settingsStore.Get(string(entry.Project.ID)); strings.TrimSpace(cfg.DisplayName) != "" {
+								name = strings.TrimSpace(cfg.DisplayName)
+							}
+						}
+						out = append(out, appresources.ProjectInfo{
+							ID:   string(entry.Project.ID),
+							Name: name,
+							Path: entry.Project.CanonicalPath,
+						})
+					}
+					return out
+				},
+				ListThreads: func(rctx context.Context, projectID string) []appresources.ThreadInfo {
+					if threadsSvc == nil {
+						return nil
+					}
+					list, lerr := threadsSvc.ListThreads(rctx, domainthreads.ThreadFilter{ProjectID: projectID})
+					if lerr != nil {
+						return nil
+					}
+					out := make([]appresources.ThreadInfo, 0, len(list))
+					for _, th := range list {
+						out = append(out, appresources.ThreadInfo{
+							ID:       th.ID,
+							Title:    th.Title,
+							Archived: th.Status == domainthreads.ThreadStatusArchived,
+						})
+					}
+					return out
+				},
+				ListWorktrees: func(rctx context.Context, projectID, threadID string) []appresources.WorktreeInfo {
+					if threadsSvc == nil {
+						return nil
+					}
+					wts, werr := threadsSvc.ListThreadWorktrees(rctx, projectID, threadID)
+					if werr != nil {
+						return nil
+					}
+					out := make([]appresources.WorktreeInfo, 0, len(wts))
+					for _, wt := range wts {
+						missing := false
+						if wt.Worktree.CanonicalPath != "" {
+							if _, serr := os.Stat(wt.Worktree.CanonicalPath); errors.Is(serr, os.ErrNotExist) {
+								missing = true
+							}
+						}
+						out = append(out, appresources.WorktreeInfo{
+							ID:      wt.Worktree.ID,
+							Branch:  wt.Worktree.BranchName,
+							Path:    wt.Worktree.CanonicalPath,
+							Role:    string(wt.Worktree.Role),
+							Missing: missing,
+						})
+					}
+					return out
+				},
+				ListTerminals: func(rctx context.Context) []domainterminal.Session {
+					if terminalsSvc == nil {
+						return nil
+					}
+					return terminalsSvc.ListTerminals(rctx, appterminal.ListFilter{})
+				},
+				ListSessions: func() []appexec.PooledSessionInfo {
+					return sessionPool.Snapshot()
+				},
+				EvictSession: func(conversationID, botID string) int {
+					return sessionPool.EvictSession(conversationID, botID)
+				},
+				ListBrowserInstances: func() []appbrowser.InstanceSnapshot {
+					if browserSvc == nil {
+						return nil
+					}
+					return browserSvc.SnapshotInstances()
+				},
+				ListPlugins: func() []domainplugins.RuntimeSnapshot {
+					if pluginsSvc == nil {
+						return nil
+					}
+					return pluginsSvc.List()
+				},
+			})
+			svc.SetResources(resourcesSvc)
 			// Start background loops ONLY after all services (including watchersSvc)
 			// are wired so early callbacks never race on nil pointers (B4).
 			assistantSvc.StartTimerLoop(2 * time.Second)

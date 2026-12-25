@@ -12,8 +12,9 @@ type HealthStatus struct {
 	PID        int        `json:"pid"`
 	State      State      `json:"state"`
 	Version    string     `json:"version,omitempty"`
-	HeadCursor uint64     `json:"head_cursor"`
-	StartedAt  time.Time  `json:"started_at"`
+	HeadCursor     uint64     `json:"head_cursor"`
+	ActivePTYCount int        `json:"active_pty_count,omitempty"`
+	StartedAt      time.Time  `json:"started_at"`
 	UptimeMS   int64      `json:"uptime_ms"`
 }
 

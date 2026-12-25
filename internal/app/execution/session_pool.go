@@ -441,6 +441,62 @@ func (p *SessionPool) CloseAll() int {
 	return len(toClose)
 }
 
+// PooledSessionInfo is a read-only summary of one active or warm harness
+// session in the pool for Resource Monitor observability.
+type PooledSessionInfo struct {
+	Key        SessionPoolKey
+	SessionID  sessions.ID
+	Busy       bool
+	LastUsedAt time.Time
+}
+
+// Snapshot returns read-only metadata for all pooled sessions currently held.
+func (p *SessionPool) Snapshot() []PooledSessionInfo {
+	if p == nil {
+		return nil
+	}
+	var out []PooledSessionInfo
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		out = make([]PooledSessionInfo, 0, len(p.entries))
+		for _, e := range p.entries {
+			out = append(out, PooledSessionInfo{
+				Key:        e.Key,
+				SessionID:  e.SessionID,
+				Busy:       e.Busy,
+				LastUsedAt: e.LastUsedAt,
+			})
+		}
+		return nil
+	})
+	return out
+}
+
+// EvictSession forcefully removes and closes any pooled session matching
+// conversationID and botID (closing outside the lock). Returns evicted count.
+func (p *SessionPool) EvictSession(conversationID, botID string) int {
+	if p == nil {
+		return 0
+	}
+	cid := strings.TrimSpace(conversationID)
+	bid := strings.TrimSpace(botID)
+	var toClose []func()
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		for k, e := range p.entries {
+			if (cid == "" || k.ConversationID == cid) && (bid == "" || k.BotID == bid) {
+				delete(p.entries, k)
+				if e.CloseFunc != nil {
+					toClose = append(toClose, e.CloseFunc)
+				}
+			}
+		}
+		return nil
+	})
+	for _, fn := range toClose {
+		fn()
+	}
+	return len(toClose)
+}
+
 // Size returns the current number of pooled warm sessions.
 func (p *SessionPool) Size() int {
 	if p == nil {
