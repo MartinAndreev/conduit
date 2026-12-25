@@ -4,9 +4,10 @@ import "context"
 
 // HarnessModelOption represents one model discovered from a local harness CLI.
 type HarnessModelOption struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	ProviderID string `json:"provider_id,omitempty"`
+	ID                  string `json:"id"`
+	Label               string `json:"label"`
+	ProviderID          string `json:"provider_id,omitempty"`
+	ContextWindowTokens int64  `json:"context_window_tokens,omitempty"`
 }
 
 // HarnessPermissionMode describes one native permission mode supported by a harness.

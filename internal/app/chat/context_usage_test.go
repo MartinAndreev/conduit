@@ -9,6 +9,7 @@ import (
 
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	domain "github.com/MartinAndreev/conduit/internal/chat"
+	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 )
 
@@ -199,5 +200,71 @@ func TestAutoCompactionTriggersAtThreshold(t *testing.T) {
 	}
 	if !foundAuto {
 		t.Fatalf("expected Auto-compacted system notice after crossing 85%% context threshold")
+	}
+}
+
+type stubContextLimitPort struct {
+	limit int64
+}
+
+func (s stubContextLimitPort) ResolveModelContextWindow(_ context.Context, _ configuration.HarnessID, _ string) int64 {
+	return s.limit
+}
+
+func TestContextWindowUsesCatalogAndPersistsProviderUsage(t *testing.T) {
+	ctx := context.Background()
+	exec := &inspectingFakeExecutor{}
+	exec.handler = func(_ context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		return appchat.BotTurnResult{
+			ReplyText: "Reply",
+			Usage: domain.TurnTokenUsage{
+				InputTokens:         120_000,
+				OutputTokens:        2_000,
+				ContextTokens:       122_000,
+				ContextWindowTokens: 1_000_000,
+			},
+		}, nil
+	}
+
+	h := newTestHarness(t, nil)
+	h.chatSvc.Executor = exec
+	h.chatSvc.DataDir = h.dataDir
+	h.chatSvc.ContextLimits = stubContextLimitPort{limit: 500_000}
+
+	dmConv, err := h.chatSvc.OpenThreadDM(ctx, "proj-1", "thr-persist", "coder")
+	if err != nil {
+		t.Fatalf("OpenThreadDM: %v", err)
+	}
+
+	// Before first turn, catalog context limit (500k) is used.
+	before, err := h.chatSvc.GetConversationContext(ctx, dmConv.ID)
+	if err != nil {
+		t.Fatalf("GetConversationContext before: %v", err)
+	}
+	if before.Bots[0].ContextLimitTokens != 500_000 {
+		t.Fatalf("expected catalog limit 500000 before turn, got %d", before.Bots[0].ContextLimitTokens)
+	}
+
+	// After a turn reporting 122k / 1M, live provider context window wins and persists across restart.
+	if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{
+		ConversationID: dmConv.ID,
+		Content:        "Analyze architecture",
+	}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
+	}
+
+	restarted := appchat.NewService(appchat.Service{
+		Store:         h.store.Chat(),
+		Bots:          h.botsSvc,
+		Executor:      exec,
+		ContextLimits: stubContextLimitPort{limit: 500_000},
+		DataDir:       h.dataDir,
+	})
+	after, err := restarted.GetConversationContext(ctx, dmConv.ID)
+	if err != nil {
+		t.Fatalf("restarted GetConversationContext: %v", err)
+	}
+	if after.Bots[0].UsedTokens != 122_000 || after.Bots[0].ContextLimitTokens != 1_000_000 || after.Bots[0].Source != "provider_usage" {
+		t.Fatalf("expected persisted 122k/1M provider_usage, got %+v", after.Bots[0])
 	}
 }

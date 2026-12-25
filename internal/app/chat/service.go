@@ -70,6 +70,7 @@ type Service struct {
 	Worktrees         WorktreeAllocatorPort
 	Executor          BotTurnExecutor
 	Capabilities      HarnessCapabilityInspector
+	ContextLimits     ModelContextLimitPort
 	Runtime           *RuntimeController
 	MemoryAudit       MemoryAuditTrigger
 	ApprovalsStore    domainapprovals.Store

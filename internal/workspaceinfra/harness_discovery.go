@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/app/workspace/queries"
+	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 )
 
@@ -98,6 +99,33 @@ func (h *HarnessInspector) DiscoverHarnesses(ctx context.Context) ([]queries.Har
 	return items, nil
 }
 
+// ResolveModelContextWindow returns the discovered real context window size in
+// tokens for (harnessID, modelID) from the local CLI model catalogs, or 0 if
+// unknown.
+func (h *HarnessInspector) ResolveModelContextWindow(
+	ctx context.Context,
+	harnessID configuration.HarnessID,
+	modelID string,
+) int64 {
+	items, err := h.DiscoverHarnesses(ctx)
+	if err != nil {
+		return 0
+	}
+	hid := strings.ToLower(strings.TrimSpace(string(harnessID)))
+	mid := strings.ToLower(strings.TrimSpace(modelID))
+	for _, item := range items {
+		if strings.ToLower(item.ID) != hid {
+			continue
+		}
+		for _, m := range item.Models {
+			if strings.ToLower(strings.TrimSpace(m.ID)) == mid && m.ContextWindowTokens > 0 {
+				return m.ContextWindowTokens
+			}
+		}
+	}
+	return 0
+}
+
 func findExecutable(name string, fallbacks ...string) (string, bool) {
 	if p, err := exec.LookPath(name); err == nil && p != "" {
 		return p, true
@@ -117,7 +145,7 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 	exe, installed := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
 	seen := make(map[string]bool)
 	models := make([]queries.HarnessModelOption, 0, 8)
-	addModel := func(id, label string) {
+	addModel := func(id, label string, ctxWindow int64) {
 		id = strings.TrimSpace(id)
 		if id == "" || seen[id] {
 			return
@@ -126,8 +154,14 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 		if label == "" {
 			label = id
 		}
-		models = append(models, queries.HarnessModelOption{ID: id, Label: label, ProviderID: "anthropic"})
+		models = append(models, queries.HarnessModelOption{
+			ID:                  id,
+			Label:               label,
+			ProviderID:          "anthropic",
+			ContextWindowTokens: ctxWindow,
+		})
 	}
+	discoveredEffortLevels := []string{"low", "medium", "high", "xhigh"}
 
 	// 1. Read Claude Code's own local model catalog (~/.claude/cache/model-catalog/*-cc.json).
 	if catalogMatches, err := filepath.Glob(filepath.Join(home, ".claude", "cache", "model-catalog", "*-cc.json")); err == nil {
@@ -141,8 +175,12 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 				Catalog struct {
 					Config struct {
 						Models []struct {
-							ID   string `json:"id"`
-							Name string `json:"name"`
+							ID      string `json:"id"`
+							Name    string `json:"name"`
+							Runtime struct {
+								MaxInputTokens int64    `json:"max_input_tokens"`
+								EffortLevels   []string `json:"effort_levels"`
+							} `json:"runtime"`
 						} `json:"models"`
 					} `json:"config"`
 				} `json:"catalog"`
@@ -153,7 +191,10 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 					if m.Name != "" && m.Name != m.ID {
 						label = m.Name + " (" + m.ID + ")"
 					}
-					addModel(m.ID, label)
+					addModel(m.ID, label, m.Runtime.MaxInputTokens)
+					if len(m.Runtime.EffortLevels) > len(discoveredEffortLevels) {
+						discoveredEffortLevels = append([]string(nil), m.Runtime.EffortLevels...)
+					}
 				}
 			}
 		}
@@ -165,18 +206,18 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 			Model string `json:"model"`
 		}
 		if json.Unmarshal(raw, &cfg) == nil && cfg.Model != "" {
-			addModel(cfg.Model, cfg.Model+" (configured)")
+			addModel(cfg.Model, cfg.Model+" (configured)", 0)
 		}
 	}
 
 	// 3. Collect recently observed Claude CLI model IDs from local project session logs.
 	for _, m := range scanRecentClaudeModels(home, 8) {
-		addModel(m, m)
+		addModel(m, m, 0)
 	}
 
 	if len(models) == 0 {
 		for _, fallback := range []string{"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "default"} {
-			addModel(fallback, fallback)
+			addModel(fallback, fallback, 0)
 		}
 	}
 
@@ -186,7 +227,7 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 		Installed:        installed,
 		ExecutablePath:   exe,
 		SupportsReadOnly: false,
-		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
+		EffortLevels:     discoveredEffortLevels,
 		PermissionModes: []queries.HarnessPermissionMode{
 			{ID: "plan", Label: "Plan (read-only analysis)", Writable: false},
 			{ID: "acceptEdits", Label: "Accept edits (approval-gated)", Writable: true},
@@ -205,9 +246,10 @@ func (h *HarnessInspector) discoverCodex(home string) queries.HarnessCatalogItem
 	if raw, err := os.ReadFile(filepath.Join(home, ".codex", "models_cache.json")); err == nil && len(raw) < 4*1024*1024 {
 		var cache struct {
 			Models []struct {
-				Slug        string `json:"slug"`
-				DisplayName string `json:"display_name"`
-				Visibility  string `json:"visibility"`
+				Slug          string `json:"slug"`
+				DisplayName   string `json:"display_name"`
+				Visibility    string `json:"visibility"`
+				ContextWindow int64  `json:"context_window"`
 			} `json:"models"`
 		}
 		if json.Unmarshal(raw, &cache) == nil {
@@ -224,9 +266,10 @@ func (h *HarnessInspector) discoverCodex(home string) queries.HarnessCatalogItem
 					label = m.Slug
 				}
 				models = append(models, queries.HarnessModelOption{
-					ID:         m.Slug,
-					Label:      label,
-					ProviderID: "openai",
+					ID:                  m.Slug,
+					Label:               label,
+					ProviderID:          "openai",
+					ContextWindowTokens: m.ContextWindow,
 				})
 			}
 		}
@@ -314,10 +357,10 @@ func (h *HarnessInspector) discoverOpenCode(ctx context.Context, home string) qu
 func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatalogItem {
 	exe, installed := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
 	models := []queries.HarnessModelOption{
-		{ID: "gemini-neon", Label: "Gemini Neon", ProviderID: "google"},
-		{ID: "gemini-carbon", Label: "Gemini Carbon", ProviderID: "google"},
-		{ID: "gemini-helium", Label: "Gemini Helium", ProviderID: "google"},
-		{ID: "gemini-hydrogen", Label: "Gemini Hydrogen", ProviderID: "google"},
+		{ID: "gemini-neon", Label: "Gemini Neon", ProviderID: "google", ContextWindowTokens: 1_000_000},
+		{ID: "gemini-carbon", Label: "Gemini Carbon", ProviderID: "google", ContextWindowTokens: 1_000_000},
+		{ID: "gemini-helium", Label: "Gemini Helium", ProviderID: "google", ContextWindowTokens: 1_000_000},
+		{ID: "gemini-hydrogen", Label: "Gemini Hydrogen", ProviderID: "google", ContextWindowTokens: 1_000_000},
 	}
 	return queries.HarnessCatalogItem{
 		ID:               "antigravity",

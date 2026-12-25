@@ -89,6 +89,13 @@ type BotSessionInspector interface {
 	HasConversationBotSession(conversationID, botID string) bool
 }
 
+// ModelContextLimitPort resolves real model context window sizes from local
+// harness CLI catalogs (e.g. Claude model-catalog runtime.max_input_tokens,
+// Codex models_cache.json context_window).
+type ModelContextLimitPort interface {
+	ResolveModelContextWindow(ctx context.Context, harnessID configuration.HarnessID, modelID string) int64
+}
+
 // HarnessCapabilityInfo reports attachment-delivery capabilities for a bot's
 // resolved local harness before a turn is dispatched.
 type HarnessCapabilityInfo struct {

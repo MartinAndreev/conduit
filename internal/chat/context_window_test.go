@@ -13,8 +13,11 @@ func TestModelContextLimitTokens(t *testing.T) {
 		want    int64
 	}{
 		{configuration.Antigravity, "gemini-3-pro", 1_000_000},
-		{configuration.Claude, "claude-opus-4-6", 200_000},
-		{configuration.Claude, "claude-sonnet-4-6-1m", 1_000_000},
+		{configuration.Claude, "claude-opus-5-6", 1_000_000},
+		{configuration.Claude, "claude-opus-4-6", 1_000_000},
+		{configuration.Claude, "claude-haiku-4-5", 200_000},
+		{configuration.Codex, "gpt-6.2-sol", 500_000},
+		{configuration.Codex, "gpt-6.3-astra", 272_000},
 		{configuration.Codex, "gpt-5.4", 400_000},
 		{configuration.Codex, "gpt-5.1-codex-mini", 272_000},
 	}

@@ -286,6 +286,7 @@ export function ContextWindowPopover({
                               )}
                             </div>
                             <div className="truncate font-mono text-[10px] text-muted-foreground">
+                              {b.model?.model_id ? `${b.model.model_id} · ` : ''}
                               {formatContextTokens(b.used_tokens)}/{formatContextTokens(b.context_limit_tokens)} ({Math.round(b.usage_percent)}%)
                             </div>
                           </div>

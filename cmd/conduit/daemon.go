@@ -340,6 +340,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			})
 			chatRunner.WorktreeFencer = threadsSvc
 			chatExec.Runner = chatRunner
+			harnessInspector := &workspaceinfra.HarnessInspector{}
 			chatSvc := appchat.NewService(appchat.Service{
 				Store:          store.Chat(),
 				Blobs:          chatinfra.NewAttachmentStore(paths.DataDir),
@@ -347,6 +348,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				Projects:       catalogPathResolver{catalog: projectsSvc},
 				Worktrees:      threadsSvc,
 				Executor:       chatExec,
+				ContextLimits:  harnessInspector,
 				ApprovalsStore: store.Approvals(),
 				DeferredStore:  store.Assistant(),
 				PublishLive:    publishLive,
@@ -423,7 +425,6 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			svc.SetApprovals(approvalsSvc)
 			svc.SetAssistant(assistantSvc)
 			svc.SetThreads(threadsSvc)
-			harnessInspector := &workspaceinfra.HarnessInspector{}
 			workbenchSvc := appworkspace.NewWorkbench(appworkspace.Config{
 				Projects:       catalogPathResolver{catalog: projectsSvc},
 				FS:             workspaceinfra.FSAdapter{},

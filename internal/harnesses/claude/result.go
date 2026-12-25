@@ -21,9 +21,10 @@ type nativeResult struct {
 	UserMessageUUIDs []string `json:"user_message_uuids"`
 	// QueuedTurnCount is nil when the field is absent, which is unknown and
 	// never treated as zero.
-	QueuedTurnCount  *uint64         `json:"queued_turn_count"`
-	Usage            *nativeUsage    `json:"usage"`
-	StructuredOutput json.RawMessage `json:"structured_output"`
+	QueuedTurnCount  *uint64                  `json:"queued_turn_count"`
+	Usage            *nativeUsage             `json:"usage"`
+	ModelUsage       map[string]nativeModelUsage `json:"modelUsage"`
+	StructuredOutput json.RawMessage          `json:"structured_output"`
 	Origin           *struct {
 		Kind string `json:"kind"`
 	} `json:"origin"`
@@ -43,6 +44,31 @@ func (r nativeResult) reason() string {
 		return r.TerminalReason
 	}
 	return r.Subtype
+}
+
+type nativeModelUsage struct {
+	ContextWindow *uint64 `json:"contextWindow"`
+}
+
+func (r nativeResult) contextWindowTokens(modelID string) provider.Optional[uint64] {
+	if len(r.ModelUsage) == 0 {
+		return provider.None[uint64]()
+	}
+	if modelID != "" {
+		if entry, ok := r.ModelUsage[modelID]; ok && entry.ContextWindow != nil && *entry.ContextWindow > 0 {
+			return provider.Some(*entry.ContextWindow)
+		}
+	}
+	var best uint64
+	for _, entry := range r.ModelUsage {
+		if entry.ContextWindow != nil && *entry.ContextWindow > best {
+			best = *entry.ContextWindow
+		}
+	}
+	if best == 0 {
+		return provider.None[uint64]()
+	}
+	return provider.Some(best)
 }
 
 // nativeUsage mirrors result.usage. Pointers keep an absent counter unknown
@@ -175,9 +201,11 @@ func (s *session) reportIntermediateResult(result nativeResult, facts resultFact
 		OffendingNativeKind: "result",
 	})
 	if result.Usage != nil {
+		counters := result.Usage.counters()
+		counters.ContextWindowTokens = result.contextWindowTokens(facts.model.ModelID)
 		s.emit(provider.UsageEvent{
 			Scope: provider.UsagePrimaryTurn, ScopeID: string(facts.turn.ref.AdapterTurnID),
-			Measurement: provider.UsageMeasurementUnknown, Model: facts.model, Counters: result.Usage.counters(),
+			Measurement: provider.UsageMeasurementUnknown, Model: facts.model, Counters: counters,
 		})
 	}
 }
@@ -196,9 +224,11 @@ func (s *session) completeTurn(result nativeResult, facts resultFacts) {
 		})
 	}
 	if result.Usage != nil {
+		counters := result.Usage.counters()
+		counters.ContextWindowTokens = result.contextWindowTokens(facts.model.ModelID)
 		s.emit(provider.UsageEvent{
 			Scope: provider.UsagePrimaryTurn, ScopeID: string(facts.turn.ref.AdapterTurnID),
-			Measurement: provider.UsageCumulativeSnapshot, Model: facts.model, Counters: result.Usage.counters(),
+			Measurement: provider.UsageCumulativeSnapshot, Model: facts.model, Counters: counters,
 		})
 	}
 	s.emitResultCandidate(result, facts)

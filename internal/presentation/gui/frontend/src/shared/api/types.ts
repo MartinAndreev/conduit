@@ -263,6 +263,7 @@ export interface HarnessModelOptionDTO {
   id: string;
   label: string;
   provider_id?: string;
+  context_window_tokens?: number;
 }
 
 export interface HarnessPermissionModeDTO {

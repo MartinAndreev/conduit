@@ -16,11 +16,12 @@ const DefaultAutoCompactThresholdPercent = 85
 
 // TurnTokenUsage carries provider-reported token counts from one bot turn.
 type TurnTokenUsage struct {
-	InputTokens      int64 `json:"input_tokens,omitempty"`
-	OutputTokens     int64 `json:"output_tokens,omitempty"`
-	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
-	ContextTokens    int64 `json:"context_tokens,omitempty"`
+	InputTokens         int64 `json:"input_tokens,omitempty"`
+	OutputTokens        int64 `json:"output_tokens,omitempty"`
+	CacheReadTokens     int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens    int64 `json:"cache_write_tokens,omitempty"`
+	ContextTokens       int64 `json:"context_tokens,omitempty"`
+	ContextWindowTokens int64 `json:"context_window_tokens,omitempty"`
 }
 
 // BotContextWindowView reports one bot's live context-window occupancy inside a
@@ -57,23 +58,30 @@ type ConversationContextView struct {
 	Bots                 []BotContextWindowView `json:"bots"`
 }
 
-// ModelContextLimitTokens returns the best-known context window size in tokens
-// for a given local harness and model ID.
+// ModelContextLimitTokens returns the fallback context window size in tokens
+// when neither a live provider response nor the local CLI model catalog
+// supplied an explicit context window.
 func ModelContextLimitTokens(harnessID configuration.HarnessID, modelID string) int64 {
 	m := strings.ToLower(strings.TrimSpace(modelID))
 	h := configuration.HarnessID(strings.ToLower(strings.TrimSpace(string(harnessID))))
 
-	// Explicit 1M markers (Gemini, Claude 1M variants, etc.).
+	// Explicit 1M models (Gemini, Antigravity, Claude 4.6/5.x/Fable, 1m variants).
 	if strings.Contains(m, "1m") || strings.Contains(m, "gemini") || h == configuration.Antigravity {
 		return 1_000_000
 	}
 	if strings.Contains(m, "claude") || h == configuration.Claude {
+		if strings.Contains(m, "-5-") || strings.Contains(m, "-4-6") || strings.Contains(m, "fable") {
+			return 1_000_000
+		}
 		return 200_000
+	}
+	if strings.Contains(m, "-sol") || strings.Contains(m, "-terra") {
+		return 500_000
 	}
 	if strings.Contains(m, "gpt-5.4") || strings.Contains(m, "gpt-5.3") || strings.Contains(m, "gpt-5.2") {
 		return 400_000
 	}
-	if strings.Contains(m, "codex") || strings.Contains(m, "gpt-5") || h == configuration.Codex {
+	if strings.Contains(m, "astra") || strings.Contains(m, "codex") || strings.Contains(m, "gpt-6") || strings.Contains(m, "gpt-5") || h == configuration.Codex {
 		return 272_000
 	}
 	if strings.Contains(m, "gpt-4.1") {

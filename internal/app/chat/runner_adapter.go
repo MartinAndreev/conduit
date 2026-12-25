@@ -246,10 +246,11 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		reply = fmt.Sprintf("(%s completed without text output)", req.Bot.Handle)
 	}
 	turnUsage := domain.TurnTokenUsage{
-		InputTokens:      runRes.Usage.InputTokens,
-		OutputTokens:     runRes.Usage.OutputTokens,
-		CacheReadTokens:  runRes.Usage.CacheReadTokens,
-		CacheWriteTokens: runRes.Usage.CacheWriteTokens,
+		InputTokens:         runRes.Usage.InputTokens,
+		OutputTokens:        runRes.Usage.OutputTokens,
+		CacheReadTokens:     runRes.Usage.CacheReadTokens,
+		CacheWriteTokens:    runRes.Usage.CacheWriteTokens,
+		ContextWindowTokens: runRes.Usage.ContextWindowTokens,
 	}
 	turnUsage.ContextTokens = domain.ComputeContextOccupancyTokens(target.HarnessID, turnUsage)
 	return BotTurnResult{

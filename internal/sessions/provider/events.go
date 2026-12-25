@@ -208,13 +208,14 @@ type ResultCandidateEvent struct {
 // UsageCounters preserve unknown separately from a known zero. Cost is a native
 // provider-reported value and does not itself prove billing.
 type UsageCounters struct {
-	InputTokens      Optional[uint64]
-	OutputTokens     Optional[uint64]
-	ReasoningTokens  Optional[uint64]
-	CacheReadTokens  Optional[uint64]
-	CacheWriteTokens Optional[uint64]
-	Cost             Optional[float64]
-	Currency         string
+	InputTokens         Optional[uint64]
+	OutputTokens        Optional[uint64]
+	ReasoningTokens     Optional[uint64]
+	CacheReadTokens     Optional[uint64]
+	CacheWriteTokens    Optional[uint64]
+	ContextWindowTokens Optional[uint64]
+	Cost                Optional[float64]
+	Currency            string
 }
 
 type UsageEvent struct {

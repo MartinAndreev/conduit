@@ -2,7 +2,10 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,15 +19,23 @@ import (
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 )
 
+const contextUsageFileName = "chat-context-usage.json"
+
 type botContextSample struct {
-	UsedTokens      int64
-	Source          string
-	UpdatedAt       time.Time
-	LastCompactedAt *time.Time
+	UsedTokens         int64      `json:"used_tokens"`
+	ContextLimitTokens int64      `json:"context_limit_tokens,omitempty"`
+	Source             string     `json:"source"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	LastCompactedAt    *time.Time `json:"last_compacted_at,omitempty"`
+}
+
+type persistedContextUsage struct {
+	Samples map[string]botContextSample `json:"samples,omitempty"`
 }
 
 type contextUsageStore struct {
 	mu                 sync.Mutex
+	loaded             bool
 	samples            map[string]botContextSample // key: conversationID + "\x00" + botID
 	botBriefings       map[string]string           // key: conversationID + "\x00" + botID
 	autoCompactRunning map[string]bool             // key: conversationID or conversationID + "\x00" + botID
@@ -43,6 +54,71 @@ func (s *Service) contextStore() *contextUsageStore {
 		s.contextUsage = newContextUsageStore()
 	}
 	return s.contextUsage
+}
+
+func (s *Service) contextUsageFilePath() string {
+	dir := strings.TrimSpace(s.DataDir)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, contextUsageFileName)
+}
+
+// ensureLoadedLocked MUST be called while holding st.mu.
+func (st *contextUsageStore) ensureLoadedLocked(path string) {
+	if st.loaded {
+		return
+	}
+	st.loaded = true
+	if st.samples == nil {
+		st.samples = make(map[string]botContextSample)
+	}
+	if path == "" {
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var disk persistedContextUsage
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		return
+	}
+	for k, v := range disk.Samples {
+		st.samples[k] = v
+	}
+}
+
+// copySnapshotLocked MUST be called while holding st.mu.
+func (st *contextUsageStore) copySnapshotLocked() persistedContextUsage {
+	snap := persistedContextUsage{
+		Samples: make(map[string]botContextSample, len(st.samples)),
+	}
+	for k, v := range st.samples {
+		snap.Samples[k] = v
+	}
+	return snap
+}
+
+func (s *Service) persistContextUsageSnapshot(snap persistedContextUsage) {
+	path := s.contextUsageFilePath()
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	encoded, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+	}
 }
 
 func contextBotKey(conversationID string, botID bots.BotID) string {
@@ -65,6 +141,22 @@ func formatCompactTokens(tokens int64) string {
 		return fmt.Sprintf("%.1fk", v)
 	}
 	return fmt.Sprintf("%d", tokens)
+}
+
+func (s *Service) resolveModelContextLimit(
+	ctx context.Context,
+	sel domain.ModelSelection,
+	providerReported int64,
+) int64 {
+	if providerReported > 0 {
+		return providerReported
+	}
+	if s.ContextLimits != nil && sel.HarnessID != "" && sel.ModelID != "" {
+		if discovered := s.ContextLimits.ResolveModelContextWindow(ctx, sel.HarnessID, sel.ModelID); discovered > 0 {
+			return discovered
+		}
+	}
+	return domain.ModelContextLimitTokens(sel.HarnessID, sel.ModelID)
 }
 
 // GetConversationContext returns live per-agent context window telemetry for
@@ -114,6 +206,7 @@ func (s *Service) GetConversationContext(ctx context.Context, conversationID str
 	}
 
 	st := s.contextStore()
+	path := s.contextUsageFilePath()
 	inspector, hasInspector := s.Executor.(BotSessionInspector)
 
 	views := make([]domain.BotContextWindowView, 0, len(activeBots))
@@ -124,14 +217,16 @@ func (s *Service) GetConversationContext(ctx context.Context, conversationID str
 		if profile.Mapping.Kind == bots.MappingResolved {
 			sel = domain.ModelSelectionFromTarget(profile.Mapping.Target)
 		}
-		limit := domain.ModelContextLimitTokens(sel.HarnessID, sel.ModelID)
 
 		var sample botContextSample
 		hasSample := false
 		_ = lockscope.WithMutexLock(&st.mu, func() error {
+			st.ensureLoadedLocked(path)
 			sample, hasSample = st.samples[contextBotKey(conv.ID, profile.ID)]
 			return nil
 		})
+
+		limit := s.resolveModelContextLimit(ctx, sel, sample.ContextLimitTokens)
 
 		used := estimatedBase
 		source := "estimated"
@@ -262,7 +357,7 @@ func (s *Service) recordBotTurnContextUsage(
 	if botProfile.Mapping.Kind == bots.MappingResolved {
 		sel = domain.ModelSelectionFromTarget(botProfile.Mapping.Target)
 	}
-	limit := domain.ModelContextLimitTokens(sel.HarnessID, sel.ModelID)
+	limit := s.resolveModelContextLimit(ctx, sel, usage.ContextWindowTokens)
 
 	used := domain.ComputeContextOccupancyTokens(sel.HarnessID, usage)
 	source := "provider_usage"
@@ -272,17 +367,27 @@ func (s *Service) recordBotTurnContextUsage(
 	}
 	now := s.now()
 	st := s.contextStore()
+	path := s.contextUsageFilePath()
 	key := contextBotKey(conv.ID, botProfile.ID)
+	var snap persistedContextUsage
 	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		st.ensureLoadedLocked(path)
 		prev := st.samples[key]
-		st.samples[key] = botContextSample{
-			UsedTokens:      used,
-			Source:          source,
-			UpdatedAt:       now,
-			LastCompactedAt: prev.LastCompactedAt,
+		ctxWin := usage.ContextWindowTokens
+		if ctxWin <= 0 {
+			ctxWin = prev.ContextLimitTokens
 		}
+		st.samples[key] = botContextSample{
+			UsedTokens:         used,
+			ContextLimitTokens: ctxWin,
+			Source:             source,
+			UpdatedAt:          now,
+			LastCompactedAt:    prev.LastCompactedAt,
+		}
+		snap = st.copySnapshotLocked()
 		return nil
 	})
+	s.persistContextUsageSnapshot(snap)
 
 	pct := domain.ComputeContextUsagePercent(used, limit)
 	s.emit(EventChatContextUpdated, map[string]any{
@@ -365,10 +470,14 @@ func (s *Service) compactBotContext(
 
 	// Capture previous token reading for transparent before -> after notice.
 	st := s.contextStore()
+	path := s.contextUsageFilePath()
 	key := contextBotKey(conv.ID, bid)
 	var beforeTokens int64
+	var prevLimit int64
 	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		st.ensureLoadedLocked(path)
 		beforeTokens = st.samples[key].UsedTokens
+		prevLimit = st.samples[key].ContextLimitTokens
 		return nil
 	})
 
@@ -411,21 +520,26 @@ func (s *Service) compactBotContext(
 		afterTokens = 128
 	}
 	now := s.now()
+	var snap persistedContextUsage
 	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		st.ensureLoadedLocked(path)
 		ts := now
 		st.samples[key] = botContextSample{
-			UsedTokens:      afterTokens,
-			Source:          "estimated",
-			UpdatedAt:       now,
-			LastCompactedAt: &ts,
+			UsedTokens:         afterTokens,
+			ContextLimitTokens: prevLimit,
+			Source:             "estimated",
+			UpdatedAt:          now,
+			LastCompactedAt:    &ts,
 		}
 		if briefing != "" {
 			st.botBriefings[key] = briefing
 		} else {
 			delete(st.botBriefings, key)
 		}
+		snap = st.copySnapshotLocked()
 		return nil
 	})
+	s.persistContextUsageSnapshot(snap)
 
 	reason := fmt.Sprintf("compacted context for @%s (%s → %s tokens)", bid, formatCompactTokens(beforeTokens), formatCompactTokens(afterTokens))
 	if req.Announce {
@@ -456,9 +570,12 @@ func (s *Service) compactBotContext(
 
 func (s *Service) resetConversationContextUsage(conversationID string, afterTokens int64, markCompacted bool) {
 	st := s.contextStore()
+	path := s.contextUsageFilePath()
 	prefix := strings.TrimSpace(conversationID) + "\x00"
 	now := s.now()
+	var snap persistedContextUsage
 	_ = lockscope.WithMutexLock(&st.mu, func() error {
+		st.ensureLoadedLocked(path)
 		for k, sample := range st.samples {
 			if !strings.HasPrefix(k, prefix) {
 				continue
@@ -476,8 +593,10 @@ func (s *Service) resetConversationContextUsage(conversationID string, afterToke
 				delete(st.samples, k)
 			}
 		}
+		snap = st.copySnapshotLocked()
 		return nil
 	})
+	s.persistContextUsageSnapshot(snap)
 	s.emit(EventChatContextUpdated, map[string]any{
 		"conversation_id": conversationID,
 		"used_tokens":     afterTokens,

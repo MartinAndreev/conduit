@@ -74,11 +74,12 @@ type TurnTelemetryRecorder interface {
 
 // TurnUsageTotals accumulates token and cost counters observed during one turn.
 type TurnUsageTotals struct {
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	CostMicroUSD     int64
+	InputTokens         int64
+	OutputTokens        int64
+	CacheReadTokens     int64
+	CacheWriteTokens    int64
+	ContextWindowTokens int64
+	CostMicroUSD        int64
 }
 
 // Runner owns the single-turn session lifecycle procedures (spec 003 Slice A):
@@ -788,6 +789,9 @@ func accumulateTurnUsage(dst *TurnUsageTotals, ev provider.UsageEvent) {
 		return
 	}
 	c := ev.Counters
+	if c.ContextWindowTokens.Present && int64(c.ContextWindowTokens.Value) > dst.ContextWindowTokens {
+		dst.ContextWindowTokens = int64(c.ContextWindowTokens.Value)
+	}
 	switch ev.Measurement {
 	case provider.UsageCumulativeSnapshot:
 		if c.InputTokens.Present && int64(c.InputTokens.Value) > dst.InputTokens {
