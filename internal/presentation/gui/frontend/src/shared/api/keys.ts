@@ -33,6 +33,8 @@ export const daemonKeys = {
     [...daemonKeys.all, 'bot-home', botId, scope, projectId ?? ''] as const,
   chatMessages: (conversationId: string) =>
     [...daemonKeys.all, 'chat-messages', conversationId] as const,
+  conversationModel: (conversationId: string) =>
+    [...daemonKeys.all, 'conversation-model', conversationId] as const,
   noteLinks: (projectId: string, noteId: string) =>
     [...daemonKeys.all, 'note-links', projectId, noteId] as const,
   memoryRecords: (projectId: string, query?: string) =>

@@ -42,6 +42,7 @@ const (
 	EventChatGlobalResumed   = "chat.global_resumed"
 	EventChatCompacted       = "chat.compacted"
 	EventChatSettingsUpdated = "chat.settings_updated"
+	EventChatModelSwitched   = "chat.model_switched"
 
 	// subChatThreadSeparator namespaces in-thread multi-bot sub-chat tabs
 	// ("<parentThreadID>__sub__<tabID>") so each sub-chat gets its own
@@ -81,6 +82,9 @@ type Service struct {
 	NewID             func(prefix string) (string, error)
 	NewMarker         func() (render.Marker, error)
 	PublishLive       func(kind string, payload any)
+	DataDir           string
+
+	overrides *modelOverrideStore
 }
 
 var (
@@ -95,6 +99,9 @@ func NewService(s Service) *Service {
 	}
 	if s.Capabilities == nil {
 		s.Capabilities = DefaultHarnessCapabilityInspector{}
+	}
+	if s.overrides == nil {
+		s.overrides = newModelOverrideStore()
 	}
 	return &s
 }
@@ -1165,7 +1172,7 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 			}
 		}
 		for _, targetID := range routingDec.Targets {
-			botProfile := botsByID[targetID]
+			botProfile := s.applyConversationModelOverride(conv, botsByID[targetID])
 			capInfo := s.capInspector().InspectBotCapabilities(ctx, botProfile)
 			planDec := s.evaluateAttachmentsForBot(attachments, capInfo)
 			switch planDec.Kind {
@@ -1598,6 +1605,7 @@ func (s *Service) dispatchTargetBots(
 		wg.Add(1)
 		go func(idx int, bid bots.BotID) {
 			defer wg.Done()
+			effectiveBot := s.applyConversationModelOverride(conv, botsByID[bid])
 			// If this bot already has an active steerable warm session in this
 			// conversation, steer it mid-flight instead of queuing a duplicate turn.
 			if hopDepth == 0 {
@@ -1605,7 +1613,7 @@ func (s *Service) dispatchTargetBots(
 					if steerParts, perr := s.buildTurnInputParts(ctx, triggerMsg.Content, attachments, plans[bid]); perr == nil && len(steerParts) > 0 {
 						if steered, serr := steerable.TrySteerBotTurn(ctx, BotTurnRequest{
 							Conversation: conv,
-							Bot:          botsByID[bid],
+							Bot:          effectiveBot,
 							WorkspaceDir: wsDir,
 							Prompt:       triggerMsg.Content,
 							Parts:        steerParts,
@@ -1635,7 +1643,7 @@ func (s *Service) dispatchTargetBots(
 				return
 			}
 			defer release()
-			msg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[bid], triggerMsg, attachments, plans[bid], extraSkills, hopDepth, parallelWriters, onEvent)
+			msg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, effectiveBot, triggerMsg, attachments, plans[bid], extraSkills, hopDepth, parallelWriters, onEvent)
 			results[idx] = outcome{msg: msg, err: err}
 		}(i, targetID)
 	}
@@ -1668,6 +1676,7 @@ func (s *Service) executeSingleBotTurn(
 	parallelWriters int,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (outMsg domain.Message, retErr error) {
+	botProfile = s.applyConversationModelOverride(conv, botProfile)
 	baseTID := baseThreadID(conv.ThreadID)
 	s.emit(EventChatBotTurnStarted, map[string]any{
 		"conversation_id": conv.ID,
@@ -1760,6 +1769,7 @@ func (s *Service) executeSingleBotTurn(
 		}
 	}
 
+	pendingHandoff := s.peekPendingHandoff(conv.ID)
 	renderedHistory, err := domain.RenderConversationContext(domain.RenderHistoryRequest{
 		Conversation:       conv,
 		RecipientBotID:     botProfile.ID,
@@ -1768,6 +1778,7 @@ func (s *Service) executeSingleBotTurn(
 		Marker:             marker,
 		ExcludeMessageID:   triggerMsg.ID,
 		ActiveParticipants: activeParticipants,
+		HandoffPreface:     pendingHandoff,
 	})
 	if err != nil {
 		return domain.Message{}, err
@@ -1894,20 +1905,24 @@ func (s *Service) executeSingleBotTurn(
 	}
 
 	turnRes, err := s.Executor.RunBotTurn(ctx, BotTurnRequest{
-		Conversation:   conv,
-		Bot:            botProfile,
-		WorkspaceDir:   effectiveWS,
-		WorktreeID:     worktreeID,
-		BaseCommit:     baseCommit,
-		ScopeKind:      scopeKind,
-		HistoryContext: renderedHistory.Text,
-		Prompt:         triggerMsg.Content,
-		Parts:          parts,
-		ActiveSkills:   extraSkills,
-		Attachments:    attachments,
-		HopDepth:       hopDepth,
-		OnEvent:        eventBridge,
+		Conversation:        conv,
+		Bot:                 botProfile,
+		WorkspaceDir:        effectiveWS,
+		WorktreeID:          worktreeID,
+		BaseCommit:          baseCommit,
+		ScopeKind:           scopeKind,
+		HistoryContext:      renderedHistory.Text,
+		ForceHistoryContext: pendingHandoff != "",
+		Prompt:              triggerMsg.Content,
+		Parts:               parts,
+		ActiveSkills:        extraSkills,
+		Attachments:         attachments,
+		HopDepth:            hopDepth,
+		OnEvent:             eventBridge,
 	})
+	if err == nil && pendingHandoff != "" {
+		s.clearPendingHandoff(conv.ID)
+	}
 	if err != nil {
 		if turnRes.RateLimit != nil && turnRes.RateLimit.Limited {
 			rl := turnRes.RateLimit

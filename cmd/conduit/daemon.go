@@ -350,6 +350,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				ApprovalsStore: store.Approvals(),
 				DeferredStore:  store.Assistant(),
 				PublishLive:    publishLive,
+				DataDir:        paths.DataDir,
 			})
 			threadsSvc.SetNotifier(chatSvc)
 			execReg := domainapprovals.NewExecutorRegistry()

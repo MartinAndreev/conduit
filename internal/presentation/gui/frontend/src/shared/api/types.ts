@@ -310,6 +310,25 @@ export interface ConversationDTO {
   updated_at: string;
 }
 
+export interface ModelSelectionDTO {
+  harness_id: string;
+  provider_id?: string;
+  model_id: string;
+  variant?: string;
+}
+
+export interface ConversationModelViewDTO {
+  conversation_id: string;
+  mode: 'group' | 'thread_dm' | 'global_home';
+  direct_chat: boolean;
+  bot_id?: string;
+  active: ModelSelectionDTO;
+  default: ModelSelectionDTO;
+  overridden: boolean;
+  updated_at?: string;
+  handoff_applied?: boolean;
+}
+
 export interface CollapsibleEntryDTO {
   kind: string;
   label: string;

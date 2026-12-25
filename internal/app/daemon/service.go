@@ -199,6 +199,9 @@ type ChatService interface {
 	CompactConversation(ctx context.Context, req appchat.CompactRequest) (appchat.CompactResult, error)
 	SendMessage(ctx context.Context, req appchat.SendMessageRequest) (appchat.SendMessageResult, error)
 	StopConversation(ctx context.Context, conversationID string) (int, error)
+	GetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)
+	SetConversationModel(ctx context.Context, req appchat.SetConversationModelRequest) (domainchat.ConversationModelView, error)
+	ResetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)
 	AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcptools.AskBotResult, error)
 	Shutdown(ctx context.Context) error
 }

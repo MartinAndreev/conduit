@@ -146,7 +146,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	warmReady := e.Runner.SessionPool != nil && e.Runner.SessionPool.HasIdle(poolKey)
 
 	parts := make([]provider.InputPart, 0, len(req.Parts)+1)
-	if !warmReady && strings.TrimSpace(req.HistoryContext) != "" {
+	if (!warmReady || req.ForceHistoryContext) && strings.TrimSpace(req.HistoryContext) != "" {
 		parts = append(parts, provider.InputPart{
 			Kind: provider.InputInstruction,
 			Text: req.HistoryContext,

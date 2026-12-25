@@ -44,9 +44,10 @@ type BotTurnRequest struct {
 	WorkspaceDir   string
 	WorktreeID     string
 	BaseCommit     string
-	ScopeKind      domainmcp.ScopeKind
-	HistoryContext string
-	Prompt         string
+	ScopeKind           domainmcp.ScopeKind
+	HistoryContext      string
+	ForceHistoryContext bool
+	Prompt              string
 	Parts          []provider.InputPart
 	ActiveSkills   []bots.SkillID
 	Attachments    []domain.Attachment

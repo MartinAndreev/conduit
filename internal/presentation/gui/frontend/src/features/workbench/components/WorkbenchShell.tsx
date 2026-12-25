@@ -65,6 +65,7 @@ import {
   CenterTab,
   ChangesSummaryDTO,
   ChatMessageDTO,
+  ConversationModelViewDTO,
   CrossLinkDTO,
   EffectiveBotProfile,
   ExternalTaskItem,
@@ -77,6 +78,7 @@ import {
   HealthStatus,
   InspectorTab,
   Locale,
+  ModelSelectionDTO,
   NoteDTO,
   NotificationDTO,
   ProjectMemoryItemDTO,
@@ -121,6 +123,14 @@ export interface WorkbenchShellProps {
   groups: BotGroupDTO[];
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
+  onRefreshHarnesses?: () => void | Promise<unknown>;
+  conversationModel?: ConversationModelViewDTO | null;
+  botHomeModel?: ConversationModelViewDTO | null;
+  switchingModel?: boolean;
+  onSelectConversationModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
+  onResetConversationModel?: () => void | Promise<unknown>;
+  onSelectBotHomeModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
+  onResetBotHomeModel?: () => void | Promise<unknown>;
   activeSelection:
     | { kind: 'thread'; projectId: string; threadId: string; worktreeId?: string }
     | { kind: 'bot'; botId: string }
@@ -769,6 +779,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onChangeMemoryScope={props.onChangeBotMemoryScope}
                       skills={props.skills}
                       harnessesCatalog={props.harnessesCatalog}
+                      conversationModel={props.botHomeModel}
+                      switchingModel={props.switchingModel}
+                      onSelectConversationModel={props.onSelectBotHomeModel}
+                      onResetConversationModel={props.onResetBotHomeModel}
+                      onRefreshHarnesses={props.onRefreshHarnesses}
                       onSendMessage={(content) => props.onSendBotHomeMessage?.(content)}
                       onStopGeneration={props.onStopBotHomeGeneration}
                       stopping={props.stoppingGeneration}
@@ -814,6 +829,12 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onSendMessage={props.onSendMessage}
                       onStopGeneration={props.onStopGeneration}
                       stopping={props.stoppingGeneration}
+                      conversationModel={props.conversationModel}
+                      harnessesCatalog={props.harnessesCatalog}
+                      switchingModel={props.switchingModel}
+                      onSelectConversationModel={props.onSelectConversationModel}
+                      onResetConversationModel={props.onResetConversationModel}
+                      onRefreshHarnesses={props.onRefreshHarnesses}
                       onPauseThread={props.onPauseThread}
                       onResumeThread={props.onResumeThread}
                       onApproveCard={props.onApproveCard}
@@ -860,6 +881,12 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSendMessage={props.onSendMessage}
                         onStopGeneration={props.onStopGeneration}
                         stopping={props.stoppingGeneration}
+                        conversationModel={props.conversationModel}
+                        harnessesCatalog={props.harnessesCatalog}
+                        switchingModel={props.switchingModel}
+                        onSelectConversationModel={props.onSelectConversationModel}
+                        onResetConversationModel={props.onResetConversationModel}
+                        onRefreshHarnesses={props.onRefreshHarnesses}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
@@ -974,6 +1001,12 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSendMessage={props.onSendMessage}
                         onStopGeneration={props.onStopGeneration}
                         stopping={props.stoppingGeneration}
+                        conversationModel={props.conversationModel}
+                        harnessesCatalog={props.harnessesCatalog}
+                        switchingModel={props.switchingModel}
+                        onSelectConversationModel={props.onSelectConversationModel}
+                        onResetConversationModel={props.onResetConversationModel}
+                        onRefreshHarnesses={props.onRefreshHarnesses}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}

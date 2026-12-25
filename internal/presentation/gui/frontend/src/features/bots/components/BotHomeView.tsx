@@ -30,9 +30,11 @@ import type {
   BotMemoryRevision,
   CatalogEntryDTO,
   ChatMessageDTO,
+  ConversationModelViewDTO,
   EffectiveBotProfile,
   HarnessCatalogItemDTO,
   Locale,
+  ModelSelectionDTO,
   SkillDTO,
   SlashCommandItem,
   UpsertBotPayload,
@@ -62,6 +64,11 @@ export interface BotHomeViewProps {
   onChangeMemoryScope: (scope: 'global' | 'project') => void;
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
+  conversationModel?: ConversationModelViewDTO | null;
+  switchingModel?: boolean;
+  onSelectConversationModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
+  onResetConversationModel?: () => void | Promise<unknown>;
+  onRefreshHarnesses?: () => void | Promise<unknown>;
   onSendMessage: (content: string) => void;
   onStopGeneration?: () => void;
   stopping?: boolean;
@@ -98,6 +105,11 @@ export function BotHomeView({
   onChangeMemoryScope,
   skills,
   harnessesCatalog,
+  conversationModel = null,
+  switchingModel = false,
+  onSelectConversationModel,
+  onResetConversationModel,
+  onRefreshHarnesses,
   onSendMessage,
   onStopGeneration,
   stopping = false,
@@ -135,9 +147,19 @@ export function BotHomeView({
               <span className="font-mono text-[11px] text-violet-300">{bot.handle}</span>
               <Badge variant="outline">{bot.role}</Badge>
               {!bot.enabled && <Badge variant="warning">Disabled</Badge>}
-              {bot.mapping?.harness && (
-                <Badge variant="default" className="font-mono hidden md:inline-flex">
-                  {bot.mapping.harness}/{bot.mapping.model ?? 'default'}
+              {(conversationModel?.active?.model_id || bot.mapping?.harness) && (
+                <Badge
+                  variant={conversationModel?.overridden ? 'default' : 'outline'}
+                  className="font-mono hidden md:inline-flex"
+                  title={
+                    conversationModel?.overridden
+                      ? 'Per-conversation model override active'
+                      : 'Bot default model'
+                  }
+                >
+                  {conversationModel?.active?.model_id
+                    ? `${conversationModel.active.harness_id}/${conversationModel.active.model_id}${conversationModel.active.variant ? ` (${conversationModel.active.variant})` : ''}`
+                    : `${bot.mapping?.harness}/${bot.mapping?.model ?? 'default'}`}
                 </Badge>
               )}
             </div>
@@ -205,6 +227,12 @@ export function BotHomeView({
             onSendMessage={onSendMessage}
             onStopGeneration={onStopGeneration}
             stopping={stopping}
+            conversationModel={conversationModel}
+            harnessesCatalog={harnessesCatalog}
+            switchingModel={switchingModel}
+            onSelectConversationModel={onSelectConversationModel}
+            onResetConversationModel={onResetConversationModel}
+            onRefreshHarnesses={onRefreshHarnesses}
             locale={locale}
           />
         </div>

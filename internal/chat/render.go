@@ -24,6 +24,9 @@ type RenderHistoryRequest struct {
 	// conversation (e.g. "@kyle (Kyle, reviewer)") so bots know who else is in
 	// the room.
 	ActiveParticipants []string
+	// HandoffPreface optionally carries a one-shot structured briefing compiled
+	// when the user switched harness/model/effort in this direct conversation.
+	HandoffPreface string
 }
 
 // RenderedHistory is the bounded, boundary-marked conversation history block
@@ -100,7 +103,8 @@ func RenderConversationContext(req RenderHistoryRequest) (RenderedHistory, error
 		filtered = append(filtered, m)
 	}
 
-	if !hasCompaction && len(filtered) == 0 && len(req.ActiveParticipants) == 0 {
+	handoffPreface := strings.TrimSpace(req.HandoffPreface)
+	if !hasCompaction && len(filtered) == 0 && len(req.ActiveParticipants) == 0 && handoffPreface == "" {
 		return RenderedHistory{}, nil
 	}
 
@@ -126,6 +130,12 @@ func RenderConversationContext(req RenderHistoryRequest) (RenderedHistory, error
 			req.Conversation.DMBotID, sanitize(req.Conversation.ProjectID), sanitize(req.Conversation.ThreadID))
 	case ModeGlobalHome:
 		fmt.Fprintf(&b, "Conversation: Global Bot Home Chat with @%s (outside any project context)\n", req.Conversation.DMBotID)
+	}
+
+	if handoffPreface != "" {
+		b.WriteString("\n## Model Handoff Briefing\n")
+		b.WriteString(sanitize(handoffPreface))
+		b.WriteString("\n")
 	}
 
 	if hasCompaction {

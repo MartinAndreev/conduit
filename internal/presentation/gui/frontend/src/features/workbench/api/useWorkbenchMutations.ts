@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { WorkbenchClient } from './client';
 import type {
   EffectiveBotProfile,
+  ModelSelectionDTO,
   NoteDTO,
   RegisterProjectPayload,
   TodoDTO,
@@ -112,6 +113,28 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
 
   const stopConversation = useMutation({
     mutationFn: (conversationId: string) => client!.commands.stopConversation(conversationId),
+  });
+
+  const setConversationModel = useMutation({
+    mutationFn: ({
+      conversationId,
+      selection,
+    }: {
+      conversationId: string;
+      selection: ModelSelectionDTO;
+    }) => client!.commands.setConversationModel(conversationId, selection),
+    onSuccess: (data, variables) => {
+      queryClient.setQueryData(daemonKeys.conversationModel(variables.conversationId), data);
+      void queryClient.invalidateQueries({ queryKey: daemonKeys.chatMessages(variables.conversationId) });
+    },
+  });
+
+  const resetConversationModel = useMutation({
+    mutationFn: (conversationId: string) => client!.commands.resetConversationModel(conversationId),
+    onSuccess: (data, conversationId) => {
+      queryClient.setQueryData(daemonKeys.conversationModel(conversationId), data);
+      void queryClient.invalidateQueries({ queryKey: daemonKeys.chatMessages(conversationId) });
+    },
   });
 
   const uploadAttachment = useMutation({
@@ -293,6 +316,8 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     createThread,
     sendMessage,
     stopConversation,
+    setConversationModel,
+    resetConversationModel,
     uploadAttachment,
     pauseThread,
     resumeThread,

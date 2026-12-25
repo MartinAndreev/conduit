@@ -39,8 +39,11 @@ import {
   type ApprovalCardDTO,
   type BotGroupDTO,
   type ChatMessageDTO,
+  type ConversationModelViewDTO,
   type EffectiveBotProfile,
+  type HarnessCatalogItemDTO,
   type Locale,
+  type ModelSelectionDTO,
   type SlashCommandItem,
   type ThreadSettingsDTO,
   type UpdateThreadSettingsPayload,
@@ -112,6 +115,12 @@ export interface ChatPanelProps {
   onSendMessage: (content: string) => void;
   onStopGeneration?: () => void;
   stopping?: boolean;
+  conversationModel?: ConversationModelViewDTO | null;
+  harnessesCatalog?: HarnessCatalogItemDTO[];
+  switchingModel?: boolean;
+  onSelectConversationModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
+  onResetConversationModel?: () => void | Promise<unknown>;
+  onRefreshHarnesses?: () => void | Promise<unknown>;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
@@ -164,6 +173,12 @@ export function ChatPanel({
   onSendMessage,
   onStopGeneration,
   stopping = false,
+  conversationModel = null,
+  harnessesCatalog = [],
+  switchingModel = false,
+  onSelectConversationModel,
+  onResetConversationModel,
+  onRefreshHarnesses,
   onPauseThread,
   onResumeThread,
   onApproveCard,
@@ -190,6 +205,47 @@ export function ChatPanel({
   const prevLastIdRef = useRef<string | undefined>(undefined);
 
   const botById = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b])), [bots]);
+  const directModelSwitcher = useMemo(() => {
+    if ((mode !== 'thread_dm' && mode !== 'global_home') || !onSelectConversationModel) {
+      return undefined;
+    }
+    const dmBot = activeDMBotId ? botById[activeDMBotId] : undefined;
+    const fallbackDefault: ModelSelectionDTO | null =
+      dmBot?.mapping?.Target?.ModelID || dmBot?.mapping?.model
+        ? {
+            harness_id: dmBot.mapping.Target?.HarnessID || dmBot.mapping.harness || '',
+            provider_id: dmBot.mapping.Target?.ProviderID || undefined,
+            model_id: dmBot.mapping.Target?.ModelID || dmBot.mapping.model || '',
+            variant: dmBot.mapping.Target?.Variant || dmBot.mapping.variant || undefined,
+          }
+        : null;
+    const activeSel = conversationModel?.active?.model_id
+      ? conversationModel.active
+      : fallbackDefault;
+    const defaultSel = conversationModel?.default?.model_id
+      ? conversationModel.default
+      : fallbackDefault;
+    return {
+      active: activeSel,
+      defaultModel: defaultSel,
+      overridden: Boolean(conversationModel?.overridden),
+      harnessesCatalog,
+      switching: switchingModel,
+      onSelectModel: onSelectConversationModel,
+      onResetModel: onResetConversationModel,
+      onRefreshHarnesses,
+    };
+  }, [
+    mode,
+    activeDMBotId,
+    botById,
+    conversationModel,
+    harnessesCatalog,
+    switchingModel,
+    onSelectConversationModel,
+    onResetConversationModel,
+    onRefreshHarnesses,
+  ]);
   const projectVisibleBots = useMemo(
     () => (mode === 'global_home' ? bots : bots.filter((b) => isBotEnabledForProject(b, projectId))),
     [bots, mode, projectId],
@@ -857,6 +913,7 @@ export function ChatPanel({
         onAttachFile={onAttachFile}
         onRemoveAttachment={onRemoveAttachment}
         onSend={handleSendFromComposer}
+        modelSwitcher={directModelSwitcher}
         isGenerating={activeBots.length > 0}
         onStop={onStopGeneration}
         stopping={stopping}

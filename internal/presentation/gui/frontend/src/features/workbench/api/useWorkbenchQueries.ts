@@ -154,6 +154,7 @@ export function useCoreSnapshotQuery(client: WorkbenchClient | null, quotaWindow
     notifications: notificationsQuery.data ?? [],
     quota: quotaQuery.data ?? null,
     harnessesCatalog: harnessesCatalogQuery.data ?? [],
+    refetchHarnessesCatalog: () => harnessesCatalogQuery.refetch(),
     refetchQuota,
   };
 }
@@ -249,6 +250,12 @@ export function useThreadContextQuery(
   const threadConversationId = contextQuery.data?.conversation?.id;
   const chatFeed = useChatMessages(client?.queries ?? null, threadConversationId, 40);
 
+  const conversationModelQuery = useQuery({
+    queryKey: daemonKeys.conversationModel(threadConversationId ?? ''),
+    enabled: Boolean(client) && chatMode === 'thread_dm' && Boolean(threadConversationId),
+    queryFn: () => client!.queries.getConversationModel(threadConversationId!),
+  });
+
   const fileContentQuery = useQuery({
     queryKey: daemonKeys.fileContent(projectId, worktreeId, selectedFilePath ?? ''),
     enabled: Boolean(client) && isThread && Boolean(selectedFilePath),
@@ -263,6 +270,7 @@ export function useThreadContextQuery(
 
   return {
     conversation: contextQuery.data?.conversation ?? null,
+    conversationModel: chatMode === 'thread_dm' ? (conversationModelQuery.data ?? null) : null,
     messages: chatFeed.messages,
     hasMoreMessages: chatFeed.hasMore,
     loadingOlderMessages: chatFeed.loadingOlder,
@@ -317,8 +325,15 @@ export function useBotHomeContextQuery(
   const botHomeConvId = query.data?.conversation?.id;
   const botFeed = useChatMessages(client?.queries ?? null, botHomeConvId, 40);
 
+  const botHomeModelQuery = useQuery({
+    queryKey: daemonKeys.conversationModel(botHomeConvId ?? ''),
+    enabled: Boolean(client) && isBot && Boolean(botHomeConvId),
+    queryFn: () => client!.queries.getConversationModel(botHomeConvId!),
+  });
+
   return {
     botHomeConv: query.data?.conversation ?? null,
+    botHomeModel: botHomeModelQuery.data ?? null,
     botHomeMessages: botFeed.messages,
     botHomeHasMoreMessages: botFeed.hasMore,
     botHomeLoadingOlderMessages: botFeed.loadingOlder,
