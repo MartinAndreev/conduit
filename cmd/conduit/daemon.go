@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainautomations "github.com/MartinAndreev/conduit/internal/automations"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
+	domaincredentials "github.com/MartinAndreev/conduit/internal/credentials"
 	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
@@ -515,15 +517,22 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				},
 			}))
 			pluginsSvc.RegisterBuiltinPM("conduit.linear", pminfra.NewLinearProvider(pminfra.LinearOptions{
-				ResolveToken: func(ctx context.Context) (string, error) {
+				ResolveAuth: func(ctx context.Context) (pminfra.LinearAuth, error) {
 					resolved, rerr := credsSvc.ResolveSecret(ctx, "linear")
 					if rerr != nil {
-						return "", rerr
+						return pminfra.LinearAuth{}, rerr
 					}
+					if resolved.Source == domaincredentials.SourceOAuth && strings.Contains(strings.ToLower(resolved.ResourceURL), "mcp.linear.app") {
+						return pminfra.LinearAuth{
+							Token:       resolved.Secret,
+							MCPEndpoint: "https://mcp.linear.app/mcp",
+						}, nil
+					}
+					tok := resolved.Secret
 					if resolved.AuthScheme == "bearer" {
-						return "Bearer " + resolved.Secret, nil
+						tok = "Bearer " + resolved.Secret
 					}
-					return resolved.Secret, nil
+					return pminfra.LinearAuth{Token: tok}, nil
 				},
 			}))
 			pluginsSvc.RegisterBuiltinPM("conduit.speckit", pminfra.NewSpecKitProvider(pminfra.SpecKitOptions{}))
@@ -532,6 +541,17 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 					resolved, rerr := credsSvc.ResolveSecret(ctx, "jira")
 					if rerr != nil {
 						return pminfra.JiraCredential{}, rerr
+					}
+					if resolved.Source == domaincredentials.SourceOAuth && strings.Contains(strings.ToLower(resolved.ResourceURL), "mcp.atlassian.com") {
+						baseURL, _ := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
+						if baseURL == "" {
+							baseURL = resolved.SiteURL
+						}
+						return pminfra.JiraCredential{
+							BaseURL:     baseURL,
+							Token:       resolved.Secret,
+							MCPEndpoint: "https://mcp.atlassian.com/v1/mcp",
+						}, nil
 					}
 					if resolved.AuthScheme == "bearer" {
 						baseURL, _ := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)

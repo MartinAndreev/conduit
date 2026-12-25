@@ -325,12 +325,13 @@ func (s *Service) ResolveSecret(ctx context.Context, rawProvider string) (domain
 						acc = account
 					}
 					return domain.ResolvedSecret{
-						Provider:   id,
-						Source:     domain.SourceOAuth,
-						Account:    acc,
-						Secret:     refreshedEnv.AccessToken,
-						AuthScheme: "bearer",
-						SiteURL:    refreshedEnv.SiteURL,
+						Provider:    id,
+						Source:      domain.SourceOAuth,
+						Account:     acc,
+						Secret:      refreshedEnv.AccessToken,
+						AuthScheme:  "bearer",
+						ResourceURL: refreshedEnv.ResourceURL,
+						SiteURL:     refreshedEnv.SiteURL,
 					}, nil
 				}
 			} else {

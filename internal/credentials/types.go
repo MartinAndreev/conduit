@@ -103,12 +103,13 @@ type Descriptor struct {
 // ResolvedSecret is an internal-only credential payload passed directly to
 // daemon adapters or isolated plugin child processes. It must never be logged or serialized.
 type ResolvedSecret struct {
-	Provider   string
-	Source     Source
-	Account    string
-	Secret     string
-	AuthScheme string // "bearer" for OAuth tokens, "" for provider default (API key / PAT)
-	SiteURL    string // Optional discovered cloud site / API base URL (e.g. Atlassian Jira cloud)
+	Provider    string
+	Source      Source
+	Account     string
+	Secret      string
+	AuthScheme  string // "bearer" for OAuth tokens, "" for provider default (API key / PAT)
+	ResourceURL string // Optional OAuth MCP resource URL (e.g. https://mcp.linear.app)
+	SiteURL     string // Optional discovered cloud site / API base URL (e.g. Atlassian Jira cloud)
 }
 
 // Store persists secrets exclusively in the OS Keychain (or an in-memory test

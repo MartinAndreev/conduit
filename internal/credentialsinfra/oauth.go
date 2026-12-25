@@ -1,6 +1,7 @@
 package credentialsinfra
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -385,6 +386,30 @@ func (c *OAuthClient) ProbeAccountInfo(ctx context.Context, provider, accessToke
 
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "linear":
+		if strings.Contains(strings.ToLower(baseURL), "mcp.linear.app") {
+			mcpEndpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/mcp"
+			if text, structured, ok := c.probeMCPTool(pctx, mcpEndpoint, accessToken, "GetCurrentUser", map[string]any{}); ok {
+				raw := structured
+				if len(raw) == 0 {
+					raw = []byte(text)
+				}
+				var out struct {
+					User struct {
+						Name  string `json:"name"`
+						Email string `json:"email"`
+					} `json:"user"`
+				}
+				if json.Unmarshal(raw, &out) == nil {
+					who := strings.TrimSpace(out.User.Email)
+					if who == "" {
+						who = strings.TrimSpace(out.User.Name)
+					}
+					if who != "" {
+						return who, ""
+					}
+				}
+			}
+		}
 		endpoint := strings.TrimSpace(c.LinearGraphQLURL)
 		if endpoint == "" {
 			endpoint = "https://api.linear.app/graphql"
@@ -427,6 +452,42 @@ func (c *OAuthClient) ProbeAccountInfo(ctx context.Context, provider, accessToke
 		}
 
 	case "jira":
+		if strings.Contains(strings.ToLower(baseURL), "mcp.atlassian.com") {
+			mcpEndpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/v1/mcp"
+			if text, structured, ok := c.probeMCPTool(pctx, mcpEndpoint, accessToken, "getAccessibleAtlassianResources", map[string]any{}); ok {
+				raw := []byte(strings.TrimSpace(text))
+				if len(raw) == 0 {
+					raw = structured
+				}
+				var sites []struct {
+					ID     string   `json:"id"`
+					Name   string   `json:"name"`
+					URL    string   `json:"url"`
+					Scopes []string `json:"scopes"`
+				}
+				if json.Unmarshal(raw, &sites) == nil && len(sites) > 0 {
+					s := sites[0]
+					for _, cand := range sites {
+						for _, sc := range cand.Scopes {
+							if strings.Contains(strings.ToLower(sc), "jira") {
+								s = cand
+								break
+							}
+						}
+					}
+					label := strings.TrimSpace(s.Name)
+					site := strings.TrimRight(strings.TrimSpace(s.URL), "/")
+					if site != "" {
+						if label != "" {
+							label = fmt.Sprintf("%s (%s)", label, strings.TrimPrefix(site, "https://"))
+						} else {
+							label = site
+						}
+					}
+					return label, site
+				}
+			}
+		}
 		endpoint := strings.TrimSpace(c.AtlassianSitesURL)
 		if endpoint == "" {
 			endpoint = "https://api.atlassian.com/oauth/token/accessible-resources"
@@ -754,4 +815,109 @@ func (c *OAuthClient) getJSON(ctx context.Context, endpoint string, out any) (in
 		}
 	}
 	return resp.StatusCode, nil
+}
+
+// probeMCPTool performs a minimal initialize + tools/call exchange against a
+// remote Streamable HTTP MCP server to discover the signed-in user or site.
+func (c *OAuthClient) probeMCPTool(
+	ctx context.Context,
+	endpoint, accessToken, toolName string,
+	args map[string]any,
+) (text string, structured json.RawMessage, ok bool) {
+	post := func(sessionID string, payload map[string]any) (json.RawMessage, string, bool) {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, "", false
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, "", false
+		}
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("User-Agent", "Conduit-OAuth/1.0")
+		if sessionID != "" {
+			req.Header.Set("Mcp-Session-Id", sessionID)
+		}
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			return nil, "", false
+		}
+		defer resp.Body.Close()
+		sid := strings.TrimSpace(resp.Header.Get("Mcp-Session-Id"))
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxOAuthResponseBytes))
+		if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, sid, false
+		}
+		var env struct {
+			Result json.RawMessage `json:"result"`
+		}
+		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		if strings.Contains(ct, "text/event-stream") || bytes.HasPrefix(bytes.TrimSpace(raw), []byte("event:")) || bytes.HasPrefix(bytes.TrimSpace(raw), []byte("data:")) {
+			sc := bufio.NewScanner(bytes.NewReader(raw))
+			for sc.Scan() {
+				line := strings.TrimSpace(sc.Text())
+				if !strings.HasPrefix(line, "data:") {
+					continue
+				}
+				data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+				var candidate struct {
+					Result json.RawMessage `json:"result"`
+				}
+				if json.Unmarshal([]byte(data), &candidate) == nil && len(candidate.Result) > 0 {
+					env = candidate
+				}
+			}
+		} else {
+			_ = json.Unmarshal(bytes.TrimSpace(raw), &env)
+		}
+		if len(env.Result) == 0 {
+			return nil, sid, false
+		}
+		return env.Result, sid, true
+	}
+
+	_, sid, ok := post("", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-03-26",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]string{"name": "conduit", "version": "1.0.0"},
+		},
+	})
+	if !ok {
+		return "", nil, false
+	}
+	resRaw, _, ok := post(sid, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      toolName,
+			"arguments": args,
+		},
+	})
+	if !ok {
+		return "", nil, false
+	}
+	var toolRes struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		StructuredContent json.RawMessage `json:"structuredContent"`
+		IsError           bool            `json:"isError"`
+	}
+	if json.Unmarshal(resRaw, &toolRes) != nil || toolRes.IsError {
+		return "", nil, false
+	}
+	var parts []string
+	for _, b := range toolRes.Content {
+		if strings.TrimSpace(b.Text) != "" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n"), toolRes.StructuredContent, true
 }
