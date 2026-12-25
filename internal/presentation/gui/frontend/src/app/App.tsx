@@ -207,12 +207,23 @@ export function App() {
     : '';
   const sendMutationError =
     mutations.sendMessage.error instanceof Error ? mutations.sendMessage.error.message : null;
+  const modelSwitchError =
+    mutations.setConversationModel.error instanceof Error
+      ? mutations.setConversationModel.error.message
+      : mutations.resetConversationModel.error instanceof Error
+        ? mutations.resetConversationModel.error.message
+        : mutations.compactConversation.error instanceof Error
+          ? mutations.compactConversation.error.message
+          : null;
+  const compactingTarget = mutations.compactConversation.isPending
+    ? (mutations.compactConversation.variables?.botId ?? '__all__')
+    : null;
   const threadChatError =
     botActivity.getErrorForConversation(threadCtx.conversation?.id) ??
-    (activeThreadSelection ? sendMutationError : null);
+    (activeThreadSelection ? (sendMutationError ?? modelSwitchError) : null);
   const botHomeChatError =
     botActivity.getErrorForConversation(botHome.botHomeConv?.id) ??
-    (activeBotSelection ? sendMutationError : null);
+    (activeBotSelection ? (sendMutationError ?? modelSwitchError) : null);
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -238,8 +249,61 @@ export function App() {
         threadUnreadCounts={botActivity.threadUnreadCounts}
         threadWorkingKeys={botActivity.threadWorkingKeys}
         groups={core.groups}
-        skills={core.skills}
+        skills={
+          activeBotSelection && botHome.botSkills.length > 0
+            ? botHome.botSkills
+            : core.skills
+        }
         harnessesCatalog={core.harnessesCatalog}
+        onRefreshHarnesses={() => void core.refetchHarnessesCatalog()}
+        conversationModel={threadCtx.conversationModel}
+        botHomeModel={botHome.botHomeModel}
+        switchingModel={
+          mutations.setConversationModel.isPending || mutations.resetConversationModel.isPending
+        }
+        onSelectConversationModel={(selection) => {
+          const convId = threadCtx.conversation?.id;
+          if (!client || !convId) return;
+          mutations.setConversationModel.reset();
+          mutations.resetConversationModel.reset();
+          return mutations.setConversationModel.mutateAsync({ conversationId: convId, selection });
+        }}
+        onResetConversationModel={() => {
+          const convId = threadCtx.conversation?.id;
+          if (!client || !convId) return;
+          mutations.setConversationModel.reset();
+          mutations.resetConversationModel.reset();
+          return mutations.resetConversationModel.mutateAsync(convId);
+        }}
+        onSelectBotHomeModel={(selection) => {
+          const convId = botHome.botHomeConv?.id;
+          if (!client || !convId) return;
+          mutations.setConversationModel.reset();
+          mutations.resetConversationModel.reset();
+          return mutations.setConversationModel.mutateAsync({ conversationId: convId, selection });
+        }}
+        onResetBotHomeModel={() => {
+          const convId = botHome.botHomeConv?.id;
+          if (!client || !convId) return;
+          mutations.setConversationModel.reset();
+          mutations.resetConversationModel.reset();
+          return mutations.resetConversationModel.mutateAsync(convId);
+        }}
+        conversationContext={threadCtx.conversationContext}
+        botHomeContext={botHome.botHomeContext}
+        compactingTarget={compactingTarget}
+        onCompactConversation={(botId) => {
+          const convId = threadCtx.conversation?.id;
+          if (!client || !convId) return;
+          mutations.compactConversation.reset();
+          return mutations.compactConversation.mutateAsync({ conversationId: convId, botId });
+        }}
+        onCompactBotHome={(botId) => {
+          const convId = botHome.botHomeConv?.id;
+          if (!client || !convId) return;
+          mutations.compactConversation.reset();
+          return mutations.compactConversation.mutateAsync({ conversationId: convId, botId });
+        }}
         activeSelection={nav.activeSelection}
         initialBotSubTab={nav.botSubTab}
         onSelectThread={(projectId, threadId, worktreeId) =>
@@ -400,6 +464,9 @@ export function App() {
         onDismissChatError={() => {
           botActivity.clearErrorForConversation(threadCtx.conversation?.id);
           mutations.sendMessage.reset();
+          mutations.setConversationModel.reset();
+          mutations.resetConversationModel.reset();
+          mutations.compactConversation.reset();
         }}
         hasMoreMessages={threadCtx.hasMoreMessages}
         loadingOlderMessages={threadCtx.loadingOlderMessages}
@@ -412,6 +479,9 @@ export function App() {
         onDismissBotHomeChatError={() => {
           botActivity.clearErrorForConversation(botHome.botHomeConv?.id);
           mutations.sendMessage.reset();
+          mutations.setConversationModel.reset();
+          mutations.resetConversationModel.reset();
+          mutations.compactConversation.reset();
         }}
         botHomeHasMoreMessages={botHome.botHomeHasMoreMessages}
         botHomeLoadingOlderMessages={botHome.botHomeLoadingOlderMessages}

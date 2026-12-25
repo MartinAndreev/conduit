@@ -32,17 +32,31 @@ func TestLoadBuiltinCatalog(t *testing.T) {
 		t.Fatalf("builtin bots = %v, want %v", gotBots, wantBots)
 	}
 
-	var hasArchResearcher bool
+	skillIDs := make(map[SkillID]Skill, len(cat.Skills))
 	for _, s := range cat.Skills {
-		if s.ID == "architect-researcher" {
-			hasArchResearcher = true
-			if s.SlashCommand != "/architect-researcher" {
-				t.Errorf("architect-researcher slash_command = %q", s.SlashCommand)
-			}
-		}
+		skillIDs[s.ID] = s
 	}
-	if !hasArchResearcher {
-		t.Fatal("builtin catalog missing architect-researcher skill")
+	if s, ok := skillIDs["architect-researcher"]; !ok || s.SlashCommand != "/architect-researcher" {
+		t.Fatalf("builtin catalog missing or invalid architect-researcher skill: %+v", s)
+	}
+	for _, wantSkill := range []SkillID{
+		"architect-researcher",
+		"code-review",
+		"deep-design",
+		"diagnose-bug",
+		"explain",
+		"grill-me",
+		"plan",
+		"pr-prep",
+		"retro",
+		"tdd",
+		"test-verification",
+		"to-spec",
+		"to-tickets",
+	} {
+		if _, ok := skillIDs[wantSkill]; !ok {
+			t.Errorf("builtin catalog missing expected skill %q", wantSkill)
+		}
 	}
 
 	if len(cat.Groups) < 2 {
@@ -202,6 +216,12 @@ func TestRenderBotContextEnforcesProjectIsolation(t *testing.T) {
 	}
 	for _, needle := range []string{
 		"<<<CONDUIT_BOT_CONTEXT:deadbeef>>>",
+		"## Soul, Memory & Skills Policy",
+		"SOUL.md (`conduit_update_soul`)",
+		"Global Bot Memory",
+		"Project Bot Memory",
+		"expected_version",
+		"Never store",
 		"# Coder Soul",
 		"Global preference: concise answers",
 		"Project A uses ./scripts/go.sh",

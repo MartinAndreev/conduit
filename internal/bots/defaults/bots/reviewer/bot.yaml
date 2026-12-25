@@ -6,6 +6,9 @@ role: reviewer
 recommended_tier: reasoning
 skills:
   - code-review
+  - diagnose-bug
+  - pr-prep
+  - retro
 groups:
   - review-council
 workspace_writable: false

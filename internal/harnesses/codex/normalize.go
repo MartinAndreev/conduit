@@ -371,8 +371,9 @@ func (s *session) normalizeUsage(raw json.RawMessage) {
 		ThreadID   string `json:"threadId"`
 		TurnID     string `json:"turnId"`
 		TokenUsage struct {
-			Total nativeTokenBreakdown `json:"total"`
-			Last  nativeTokenBreakdown `json:"last"`
+			Total              nativeTokenBreakdown `json:"total"`
+			Last               nativeTokenBreakdown `json:"last"`
+			ModelContextWindow *uint64              `json:"modelContextWindow"`
 		} `json:"tokenUsage"`
 	}
 	if json.Unmarshal(raw, &message) != nil {
@@ -392,6 +393,9 @@ func (s *session) normalizeUsage(raw json.RawMessage) {
 		model := s.model
 		if s.reroutedModel.Present {
 			model = s.reroutedModel.Value
+		}
+		if message.TokenUsage.ModelContextWindow != nil && *message.TokenUsage.ModelContextWindow > 0 {
+			counters.ContextWindowTokens = provider.Some(*message.TokenUsage.ModelContextWindow)
 		}
 		event = provider.UsageEvent{
 			Scope: provider.UsagePrimaryTurn, ScopeID: message.TurnID,

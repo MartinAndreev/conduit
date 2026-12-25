@@ -44,9 +44,10 @@ type BotTurnRequest struct {
 	WorkspaceDir   string
 	WorktreeID     string
 	BaseCommit     string
-	ScopeKind      domainmcp.ScopeKind
-	HistoryContext string
-	Prompt         string
+	ScopeKind           domainmcp.ScopeKind
+	HistoryContext      string
+	ForceHistoryContext bool
+	Prompt              string
 	Parts          []provider.InputPart
 	ActiveSkills   []bots.SkillID
 	Attachments    []domain.Attachment
@@ -62,6 +63,8 @@ type BotTurnResult struct {
 	Collapsible       []domain.CollapsibleEntry
 	Capabilities      provider.CapabilitySnapshot
 	ReusedWarmSession bool
+	Usage             domain.TurnTokenUsage
+	ContextReport     *provider.ContextUsageReport
 	RateLimit         *appexec.RateLimitInfo
 }
 
@@ -78,6 +81,20 @@ type SteerableBotExecutor interface {
 	EvictConversationSessions(conversationID string)
 	EvictThreadSessions(projectID, threadID string)
 	EvictAllSessions()
+}
+
+// BotSessionInspector is an optional extension implemented by executors backed
+// by a warm SessionPool for per-bot session inspection and targeted eviction.
+type BotSessionInspector interface {
+	EvictConversationBotSession(conversationID, botID string) int
+	HasConversationBotSession(conversationID, botID string) bool
+}
+
+// ModelContextLimitPort resolves real model context window sizes from local
+// harness CLI catalogs (e.g. Claude model-catalog runtime.max_input_tokens,
+// Codex models_cache.json context_window).
+type ModelContextLimitPort interface {
+	ResolveModelContextWindow(ctx context.Context, harnessID configuration.HarnessID, modelID string) int64
 }
 
 // HarnessCapabilityInfo reports attachment-delivery capabilities for a bot's

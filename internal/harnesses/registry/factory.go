@@ -146,7 +146,14 @@ func (f Factory) BaselineCapabilities(ctx context.Context, id configuration.Harn
 
 func codexReasoning(variant string) codex.ReasoningEffort {
 	switch codex.ReasoningEffort(variant) {
-	case codex.ReasoningMinimal, codex.ReasoningLow, codex.ReasoningMedium, codex.ReasoningHigh, codex.ReasoningXHigh:
+	case codex.ReasoningMinimal,
+		codex.ReasoningLow,
+		codex.ReasoningMedium,
+		codex.ReasoningHigh,
+		codex.ReasoningXHigh,
+		codex.ReasoningMax,
+		codex.ReasoningUltra,
+		codex.ReasoningPersistent:
 		return codex.ReasoningEffort(variant)
 	default:
 		return ""

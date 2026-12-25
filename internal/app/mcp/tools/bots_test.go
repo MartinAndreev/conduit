@@ -119,16 +119,22 @@ func TestMCPBotMemorySoulAndSkillTools(t *testing.T) {
 		t.Fatalf("expected ErrCrossProjectDenied for global home writing project memory, got %v", err)
 	}
 
-	// 4. Global Home Chat updates SOUL.md and SKILL.md.
+	// 4. Both Global Home Chat and Project Threads can update SOUL.md (bot-self scope).
 	soulEntry, ok := reg.Lookup(mcp.ToolUpdateSoul)
 	if !ok {
 		t.Fatal("conduit_update_soul not registered")
 	}
+	if soulEntry.Spec.Scope != mcp.ToolScopeBotSelf {
+		t.Fatalf("conduit_update_soul scope = %q, want %q", soulEntry.Spec.Scope, mcp.ToolScopeBotSelf)
+	}
 	if _, err := soulEntry.Execute(ctx, reg.Ports(), globalHomeLease, json.RawMessage(`{"content":"# Custom Coder Soul\nBe crisp."}`)); err != nil {
-		t.Fatalf("conduit_update_soul: %v", err)
+		t.Fatalf("conduit_update_soul (global home): %v", err)
+	}
+	if _, err := soulEntry.Execute(ctx, reg.Ports(), projALease, json.RawMessage(`{"content":"# Custom Coder Soul\nBe crisp.\n- Never push before user asks."}`)); err != nil {
+		t.Fatalf("conduit_update_soul (project thread): %v", err)
 	}
 	bot, err := botsSvc.GetBot(ctx, "coder", appbots.ProjectRef{})
-	if err != nil || !strings.Contains(bot.Soul, "Custom Coder Soul") {
+	if err != nil || !strings.Contains(bot.Soul, "Never push before user asks.") {
 		t.Fatalf("updated SOUL.md not loaded: bot=%+v err=%v", bot, err)
 	}
 

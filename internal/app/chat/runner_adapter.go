@@ -28,6 +28,7 @@ type RunnerBotExecutor struct {
 var (
 	_ BotTurnExecutor      = RunnerBotExecutor{}
 	_ SteerableBotExecutor = RunnerBotExecutor{}
+	_ BotSessionInspector  = RunnerBotExecutor{}
 )
 
 // TrySteerBotTurn attempts to steer a currently running, steerable warm session
@@ -57,6 +58,22 @@ func (e RunnerBotExecutor) EvictConversationSessions(conversationID string) {
 	if e.Runner.SessionPool != nil {
 		e.Runner.SessionPool.EvictConversation(conversationID)
 	}
+}
+
+// EvictConversationBotSession closes warm pooled sessions strictly for (conversationID, botID).
+func (e RunnerBotExecutor) EvictConversationBotSession(conversationID, botID string) int {
+	if e.Runner.SessionPool != nil {
+		return e.Runner.SessionPool.EvictConversationBot(conversationID, botID)
+	}
+	return 0
+}
+
+// HasConversationBotSession reports whether a warm session is active for (conversationID, botID).
+func (e RunnerBotExecutor) HasConversationBotSession(conversationID, botID string) bool {
+	if e.Runner.SessionPool != nil {
+		return e.Runner.SessionPool.HasConversationBot(conversationID, botID)
+	}
+	return false
 }
 
 // EvictThreadSessions closes any warm pooled sessions for (projectID, threadID).
@@ -131,22 +148,24 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	}
 
 	poolKey := appexec.SessionPoolKey{
-		ConversationID: req.Conversation.ID,
-		ProjectID:      req.Conversation.ProjectID,
-		ThreadID:       baseThreadID(req.Conversation.ThreadID),
-		BotID:          string(req.Bot.ID),
-		WorkspaceDir:   workspaceDir,
-		HarnessID:      string(target.HarnessID),
-		ProviderID:     target.ProviderID,
-		ModelID:        target.ModelID,
-		Variant:        target.Variant,
-		ReadOnly:       readOnly,
-		ScopeKind:      string(req.ScopeKind),
+		ConversationID:      req.Conversation.ID,
+		ProjectID:           req.Conversation.ProjectID,
+		ThreadID:            baseThreadID(req.Conversation.ThreadID),
+		BotID:               string(req.Bot.ID),
+		WorkspaceDir:        workspaceDir,
+		HarnessID:           string(target.HarnessID),
+		ProviderID:          target.ProviderID,
+		ModelID:             target.ModelID,
+		Variant:             target.Variant,
+		SpeedMode:           target.SpeedMode,
+		ContextWindowTokens: target.ContextWindowTokens,
+		ReadOnly:            readOnly,
+		ScopeKind:           string(req.ScopeKind),
 	}
 	warmReady := e.Runner.SessionPool != nil && e.Runner.SessionPool.HasIdle(poolKey)
 
 	parts := make([]provider.InputPart, 0, len(req.Parts)+1)
-	if !warmReady && strings.TrimSpace(req.HistoryContext) != "" {
+	if (!warmReady || req.ForceHistoryContext) && strings.TrimSpace(req.HistoryContext) != "" {
 		parts = append(parts, provider.InputPart{
 			Kind: provider.InputInstruction,
 			Text: req.HistoryContext,
@@ -171,7 +190,13 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ProjectID:          req.Conversation.ProjectID,
 		WorkspaceDir:       workspaceDir,
 		ReadOnly:           readOnly,
-		Model:              provider.ModelSelection{ProviderID: target.ProviderID, ModelID: target.ModelID, Variant: target.Variant},
+		Model: provider.ModelSelection{
+			ProviderID:          target.ProviderID,
+			ModelID:             target.ModelID,
+			Variant:             target.Variant,
+			SpeedMode:           target.SpeedMode,
+			ContextWindowTokens: target.ContextWindowTokens,
+		},
 		PermissionMode:     e.PermissionMode,
 		Parts:              parts,
 		Memory:             appexec.MemoryOptions{Mode: memMode},
@@ -228,6 +253,17 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	if reply == "" {
 		reply = fmt.Sprintf("(%s completed without text output)", req.Bot.Handle)
 	}
+	turnUsage := domain.TurnTokenUsage{
+		InputTokens:         runRes.Usage.InputTokens,
+		OutputTokens:        runRes.Usage.OutputTokens,
+		CacheReadTokens:     runRes.Usage.CacheReadTokens,
+		CacheWriteTokens:    runRes.Usage.CacheWriteTokens,
+		ContextWindowTokens: runRes.Usage.ContextWindowTokens,
+	}
+	turnUsage.ContextTokens = domain.ComputeContextOccupancyTokens(target.HarnessID, turnUsage)
+	if runRes.ContextReport != nil && runRes.ContextReport.WindowTokens > 0 {
+		turnUsage.ContextWindowTokens = runRes.ContextReport.WindowTokens
+	}
 	return BotTurnResult{
 		ReplyText:         reply,
 		SessionID:         string(runRes.SessionID),
@@ -235,6 +271,8 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		Collapsible:       collapsible,
 		Capabilities:      runRes.Capabilities,
 		ReusedWarmSession: runRes.ReusedWarmSession,
+		Usage:             turnUsage,
+		ContextReport:     runRes.ContextReport,
 	}, nil
 }
 

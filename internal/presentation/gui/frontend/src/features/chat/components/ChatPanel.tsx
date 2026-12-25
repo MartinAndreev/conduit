@@ -2,12 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   ChevronRight,
   Globe,
   Loader2,
   Lock,
+  Minimize2,
   Pause,
   PenLine,
   Play,
@@ -39,8 +41,12 @@ import {
   type ApprovalCardDTO,
   type BotGroupDTO,
   type ChatMessageDTO,
+  type ConversationContextViewDTO,
+  type ConversationModelViewDTO,
   type EffectiveBotProfile,
+  type HarnessCatalogItemDTO,
   type Locale,
+  type ModelSelectionDTO,
   type SlashCommandItem,
   type ThreadSettingsDTO,
   type UpdateThreadSettingsPayload,
@@ -112,6 +118,15 @@ export interface ChatPanelProps {
   onSendMessage: (content: string) => void;
   onStopGeneration?: () => void;
   stopping?: boolean;
+  conversationModel?: ConversationModelViewDTO | null;
+  harnessesCatalog?: HarnessCatalogItemDTO[];
+  switchingModel?: boolean;
+  onSelectConversationModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
+  onResetConversationModel?: () => void | Promise<unknown>;
+  onRefreshHarnesses?: () => void | Promise<unknown>;
+  conversationContext?: ConversationContextViewDTO | null;
+  compactingTarget?: string | null;
+  onCompactConversation?: (botId?: string) => void | Promise<unknown>;
   onPauseThread?: () => void;
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
@@ -164,6 +179,15 @@ export function ChatPanel({
   onSendMessage,
   onStopGeneration,
   stopping = false,
+  conversationModel = null,
+  harnessesCatalog = [],
+  switchingModel = false,
+  onSelectConversationModel,
+  onResetConversationModel,
+  onRefreshHarnesses,
+  conversationContext = null,
+  compactingTarget = null,
+  onCompactConversation,
   onPauseThread,
   onResumeThread,
   onApproveCard,
@@ -190,6 +214,47 @@ export function ChatPanel({
   const prevLastIdRef = useRef<string | undefined>(undefined);
 
   const botById = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b])), [bots]);
+  const directModelSwitcher = useMemo(() => {
+    if ((mode !== 'thread_dm' && mode !== 'global_home') || !onSelectConversationModel) {
+      return undefined;
+    }
+    const dmBot = activeDMBotId ? botById[activeDMBotId] : undefined;
+    const fallbackDefault: ModelSelectionDTO | null =
+      dmBot?.mapping?.Target?.ModelID || dmBot?.mapping?.model
+        ? {
+            harness_id: dmBot.mapping.Target?.HarnessID || dmBot.mapping.harness || '',
+            provider_id: dmBot.mapping.Target?.ProviderID || undefined,
+            model_id: dmBot.mapping.Target?.ModelID || dmBot.mapping.model || '',
+            variant: dmBot.mapping.Target?.Variant || dmBot.mapping.variant || undefined,
+          }
+        : null;
+    const activeSel = conversationModel?.active?.model_id
+      ? conversationModel.active
+      : fallbackDefault;
+    const defaultSel = conversationModel?.default?.model_id
+      ? conversationModel.default
+      : fallbackDefault;
+    return {
+      active: activeSel,
+      defaultModel: defaultSel,
+      overridden: Boolean(conversationModel?.overridden),
+      harnessesCatalog,
+      switching: switchingModel,
+      onSelectModel: onSelectConversationModel,
+      onResetModel: onResetConversationModel,
+      onRefreshHarnesses,
+    };
+  }, [
+    mode,
+    activeDMBotId,
+    botById,
+    conversationModel,
+    harnessesCatalog,
+    switchingModel,
+    onSelectConversationModel,
+    onResetConversationModel,
+    onRefreshHarnesses,
+  ]);
   const projectVisibleBots = useMemo(
     () => (mode === 'global_home' ? bots : bots.filter((b) => isBotEnabledForProject(b, projectId))),
     [bots, mode, projectId],
@@ -625,6 +690,29 @@ export function ChatPanel({
                   {row.kind === 'message' ? (
                     (() => {
                       const msg = row.msg;
+                      if (msg.author_kind === 'system') {
+                        const lower = msg.content.toLowerCase();
+                        const isCompactNotice = lower.includes('compact');
+                        const isSwitchNotice =
+                          lower.includes('switched to') || lower.includes('reset to bot default');
+                        return (
+                          <div className="flex items-center justify-center py-0.5">
+                            <div className="inline-flex max-w-2xl items-center gap-1.5 rounded-full border border-border/70 bg-panel/80 px-3 py-1 text-[11px] text-muted-foreground shadow-sm">
+                              {isCompactNotice ? (
+                                <Minimize2 className="h-3 w-3 shrink-0 text-sky-400" />
+                              ) : isSwitchNotice ? (
+                                <ArrowLeftRight className="h-3 w-3 shrink-0 text-violet-400" />
+                              ) : (
+                                <Sparkles className="h-3 w-3 shrink-0 text-amber-400" />
+                              )}
+                              <span className="text-foreground/85">{msg.content}</span>
+                              <span className="shrink-0 text-[10px] text-muted-foreground/70">
+                                {formatRelativeTime(msg.created_at)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
                       const isHuman = msg.author_kind === 'human';
                       const bot = !isHuman ? botById[msg.author_id] : undefined;
                       const displayName = isHuman ? 'You' : bot?.name ?? `@${msg.author_id}`;
@@ -857,6 +945,16 @@ export function ChatPanel({
         onAttachFile={onAttachFile}
         onRemoveAttachment={onRemoveAttachment}
         onSend={handleSendFromComposer}
+        modelSwitcher={directModelSwitcher}
+        contextWindow={
+          conversationContext || onCompactConversation
+            ? {
+                context: conversationContext,
+                compactingTarget,
+                onCompact: onCompactConversation,
+              }
+            : undefined
+        }
         isGenerating={activeBots.length > 0}
         onStop={onStopGeneration}
         stopping={stopping}

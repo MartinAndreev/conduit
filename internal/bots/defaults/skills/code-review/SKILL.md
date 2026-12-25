@@ -1,7 +1,7 @@
 ---
 id: code-review
 name: Code & Contract Review
-description: Independent advisory review of contracts, security, concurrency, error boundaries, and readability.
+description: Two-axis advisory review checking Spec/Contract correctness and Repo Standards, prioritizing real user-facing bugs with reproducible evidence.
 slash_command: /code-review
 roles:
   - reviewer
@@ -12,8 +12,19 @@ tags:
   - quality
 ---
 
-# Code & Contract Review
+# Two-Axis Code & Contract Review
 
-1. Verify implementation matches the approved spec, pure rules, and package dependency direction.
-2. Inspect failure paths, error wrapping, cancellation, lock scopes (`internal/lockscope`), and security boundaries (redaction, isolation, trust gates).
-3. Report findings grouped by severity (blocking defects vs non-blocking suggestions) with exact file paths and reproduction steps.
+Review changes independently across two explicit axes without modifying repository source:
+
+## Axis 1 — Correctness & Spec Contract
+1. Verify behavior against the approved spec, pure rules (`Decide...`), and public API/UI contracts.
+2. Prioritize **real bugs users can actually hit** (auth/isolation bypasses, data loss, race conditions, stale UI state, broken error handling) before theoretical edge cases or style nits.
+3. Trace failure paths, cancellation, partial responses, redaction boundaries, and cross-project/cross-thread isolation.
+
+## Axis 2 — Repository Standards & Maintainability
+1. Check package dependency direction, lock scopes (`internal/lockscope`), structured error wrapping, and frontend rules (custom reducer hooks, shared UI primitives, stories).
+2. Flag only concrete rule violations or clear maintainability hazards — do not nitpick formatting or invent unstated rules.
+
+## Output Format
+- Group findings by severity (**High / Blocking** → **Medium** → **Low / Nit**) with exact `file:line`, concrete trigger, impact, and recommended fix.
+- State clearly what was verified (commands/tests run) and what remains unverified (e.g. live external APIs or native packaging).

@@ -313,19 +313,23 @@ type RepoTrustRecord struct {
 
 // LocalMappingEntry is the YAML/JSON wire format for one local harness/model target.
 type LocalMappingEntry struct {
-	HarnessID  configuration.HarnessID `yaml:"harness_id" json:"harness_id"`
-	ProviderID string                  `yaml:"provider_id,omitempty" json:"provider_id,omitempty"`
-	ModelID    string                  `yaml:"model_id" json:"model_id"`
-	Variant    string                  `yaml:"variant,omitempty" json:"variant,omitempty"`
+	HarnessID           configuration.HarnessID `yaml:"harness_id" json:"harness_id"`
+	ProviderID          string                  `yaml:"provider_id,omitempty" json:"provider_id,omitempty"`
+	ModelID             string                  `yaml:"model_id" json:"model_id"`
+	Variant             string                  `yaml:"variant,omitempty" json:"variant,omitempty"`
+	SpeedMode           string                  `yaml:"speed_mode,omitempty" json:"speed_mode,omitempty"`
+	ContextWindowTokens int64                   `yaml:"context_window_tokens,omitempty" json:"context_window_tokens,omitempty"`
 }
 
 // ToTarget converts a wire entry into a rules.HarnessTarget.
 func (e LocalMappingEntry) ToTarget() HarnessTarget {
 	return HarnessTarget{
-		HarnessID:  e.HarnessID,
-		ProviderID: e.ProviderID,
-		ModelID:    e.ModelID,
-		Variant:    e.Variant,
+		HarnessID:           e.HarnessID,
+		ProviderID:          e.ProviderID,
+		ModelID:             e.ModelID,
+		Variant:             e.Variant,
+		SpeedMode:           e.SpeedMode,
+		ContextWindowTokens: e.ContextWindowTokens,
 	}
 }
 

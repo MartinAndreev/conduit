@@ -206,12 +206,16 @@ export interface EffectiveBotProfile {
     harness?: string;
     model?: string;
     variant?: string;
+    speed_mode?: string;
+    context_window_tokens?: number;
     reason?: string;
     Target?: {
       HarnessID?: string;
       ProviderID?: string;
       ModelID?: string;
       Variant?: string;
+      SpeedMode?: string;
+      ContextWindowTokens?: number;
     };
   };
 }
@@ -239,6 +243,8 @@ export interface UpsertBotPayload {
   provider_id?: string;
   model_id?: string;
   variant?: string;
+  speed_mode?: string;
+  context_window_tokens?: number;
 }
 
 export interface BotGroupDTO {
@@ -257,12 +263,23 @@ export interface SkillDTO {
   tags?: string[];
   body?: string;
   source?: string;
+  owner_bot_id?: string;
+}
+
+export interface HarnessSpeedModeDTO {
+  id: string;
+  label: string;
+  description?: string;
 }
 
 export interface HarnessModelOptionDTO {
   id: string;
   label: string;
   provider_id?: string;
+  context_window_tokens?: number;
+  effort_levels?: string[];
+  default_effort?: string;
+  speed_modes?: HarnessSpeedModeDTO[];
 }
 
 export interface HarnessPermissionModeDTO {
@@ -308,6 +325,68 @@ export interface ConversationDTO {
   dm_bot_id?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface ModelSelectionDTO {
+  harness_id: string;
+  provider_id?: string;
+  model_id: string;
+  variant?: string;
+  speed_mode?: string;
+  context_window_tokens?: number;
+}
+
+export interface ConversationModelViewDTO {
+  conversation_id: string;
+  mode: 'group' | 'thread_dm' | 'global_home';
+  direct_chat: boolean;
+  bot_id?: string;
+  active: ModelSelectionDTO;
+  default: ModelSelectionDTO;
+  overridden: boolean;
+  updated_at?: string;
+  handoff_applied?: boolean;
+}
+
+export interface ContextBreakdownItemDTO {
+  id?: string;
+  name: string;
+  tokens: number;
+  percent: number;
+  deferred?: boolean;
+}
+
+export interface BotContextWindowDTO {
+  bot_id: string;
+  bot_name: string;
+  handle: string;
+  avatar?: string;
+  avatar_image?: string;
+  model: ModelSelectionDTO;
+  used_tokens: number;
+  context_limit_tokens: number;
+  usage_percent: number;
+  source: 'provider_report' | 'provider_usage' | 'estimated' | string;
+  warm_session_active: boolean;
+  auto_compact_threshold: number;
+  auto_compact_at_tokens?: number;
+  breakdown?: ContextBreakdownItemDTO[];
+  breakdown_source?: 'provider_report' | 'estimated' | string;
+  last_compacted_at?: string;
+  updated_at?: string;
+}
+
+export interface ConversationContextViewDTO {
+  conversation_id: string;
+  mode: 'group' | 'thread_dm' | 'global_home';
+  max_usage_percent: number;
+  total_messages: number;
+  uncompacted_messages: number;
+  compacted_through_seq: number;
+  last_compacted_at?: string;
+  auto_compact_enabled: boolean;
+  auto_compact_threshold: number;
+  bots: BotContextWindowDTO[];
 }
 
 export interface CollapsibleEntryDTO {

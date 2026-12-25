@@ -9,10 +9,12 @@ import (
 
 // HarnessTarget identifies a concrete local harness and model selection.
 type HarnessTarget struct {
-	HarnessID  configuration.HarnessID
-	ProviderID string
-	ModelID    string
-	Variant    string
+	HarnessID           configuration.HarnessID
+	ProviderID          string
+	ModelID             string
+	Variant             string
+	SpeedMode           string
+	ContextWindowTokens int64
 }
 
 // MappingSource reports which layer produced the resolved harness target.
@@ -106,10 +108,12 @@ func DecideHarnessMapping(f HarnessMappingFacts) HarnessMappingDecision {
 		Kind:   MappingResolved,
 		Source: source,
 		Target: HarnessTarget{
-			HarnessID:  chosen.HarnessID,
-			ProviderID: strings.TrimSpace(chosen.ProviderID),
-			ModelID:    strings.TrimSpace(chosen.ModelID),
-			Variant:    strings.TrimSpace(chosen.Variant),
+			HarnessID:           chosen.HarnessID,
+			ProviderID:          strings.TrimSpace(chosen.ProviderID),
+			ModelID:             strings.TrimSpace(chosen.ModelID),
+			Variant:             strings.TrimSpace(chosen.Variant),
+			SpeedMode:           strings.TrimSpace(chosen.SpeedMode),
+			ContextWindowTokens: chosen.ContextWindowTokens,
 		},
 		Reason: "resolved local harness/model mapping from " + string(source),
 	}

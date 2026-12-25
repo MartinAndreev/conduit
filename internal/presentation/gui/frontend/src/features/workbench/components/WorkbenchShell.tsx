@@ -65,6 +65,8 @@ import {
   CenterTab,
   ChangesSummaryDTO,
   ChatMessageDTO,
+  ConversationContextViewDTO,
+  ConversationModelViewDTO,
   CrossLinkDTO,
   EffectiveBotProfile,
   ExternalTaskItem,
@@ -77,6 +79,7 @@ import {
   HealthStatus,
   InspectorTab,
   Locale,
+  ModelSelectionDTO,
   NoteDTO,
   NotificationDTO,
   ProjectMemoryItemDTO,
@@ -121,6 +124,19 @@ export interface WorkbenchShellProps {
   groups: BotGroupDTO[];
   skills: SkillDTO[];
   harnessesCatalog?: HarnessCatalogItemDTO[];
+  onRefreshHarnesses?: () => void | Promise<unknown>;
+  conversationModel?: ConversationModelViewDTO | null;
+  botHomeModel?: ConversationModelViewDTO | null;
+  switchingModel?: boolean;
+  onSelectConversationModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
+  onResetConversationModel?: () => void | Promise<unknown>;
+  onSelectBotHomeModel?: (selection: ModelSelectionDTO) => void | Promise<unknown>;
+  onResetBotHomeModel?: () => void | Promise<unknown>;
+  conversationContext?: ConversationContextViewDTO | null;
+  botHomeContext?: ConversationContextViewDTO | null;
+  compactingTarget?: string | null;
+  onCompactConversation?: (botId?: string) => void | Promise<unknown>;
+  onCompactBotHome?: (botId?: string) => void | Promise<unknown>;
   activeSelection:
     | { kind: 'thread'; projectId: string; threadId: string; worktreeId?: string }
     | { kind: 'bot'; botId: string }
@@ -502,6 +518,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             initialProvider={props.initialTasksProvider ?? (props.daemonTransport ? 'local' : 'linear')}
             initialViewMode={props.initialTasksViewMode ?? (props.daemonTransport ? 'board' : 'list')}
             onOpenTaskWorkspace={props.onOpenExternalTask}
+            onOpenIntegrations={() => handleOpenSettings('integrations')}
             onNavigateToThread={(projectId, threadId) => {
               props.onSelectThread(projectId, threadId);
               props.onSelectRailSection('workspace');
@@ -769,6 +786,14 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onChangeMemoryScope={props.onChangeBotMemoryScope}
                       skills={props.skills}
                       harnessesCatalog={props.harnessesCatalog}
+                      conversationModel={props.botHomeModel}
+                      switchingModel={props.switchingModel}
+                      onSelectConversationModel={props.onSelectBotHomeModel}
+                      onResetConversationModel={props.onResetBotHomeModel}
+                      onRefreshHarnesses={props.onRefreshHarnesses}
+                      conversationContext={props.botHomeContext}
+                      compactingTarget={props.compactingTarget}
+                      onCompactConversation={props.onCompactBotHome}
                       onSendMessage={(content) => props.onSendBotHomeMessage?.(content)}
                       onStopGeneration={props.onStopBotHomeGeneration}
                       stopping={props.stoppingGeneration}
@@ -814,6 +839,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onSendMessage={props.onSendMessage}
                       onStopGeneration={props.onStopGeneration}
                       stopping={props.stoppingGeneration}
+                      conversationModel={props.conversationModel}
+                      harnessesCatalog={props.harnessesCatalog}
+                      switchingModel={props.switchingModel}
+                      onSelectConversationModel={props.onSelectConversationModel}
+                      onResetConversationModel={props.onResetConversationModel}
+                      onRefreshHarnesses={props.onRefreshHarnesses}
+                      conversationContext={props.conversationContext}
+                      compactingTarget={props.compactingTarget}
+                      onCompactConversation={props.onCompactConversation}
                       onPauseThread={props.onPauseThread}
                       onResumeThread={props.onResumeThread}
                       onApproveCard={props.onApproveCard}
@@ -860,6 +894,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSendMessage={props.onSendMessage}
                         onStopGeneration={props.onStopGeneration}
                         stopping={props.stoppingGeneration}
+                        conversationModel={props.conversationModel}
+                        harnessesCatalog={props.harnessesCatalog}
+                        switchingModel={props.switchingModel}
+                        onSelectConversationModel={props.onSelectConversationModel}
+                        onResetConversationModel={props.onResetConversationModel}
+                        onRefreshHarnesses={props.onRefreshHarnesses}
+                        conversationContext={props.conversationContext}
+                        compactingTarget={props.compactingTarget}
+                        onCompactConversation={props.onCompactConversation}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
@@ -974,6 +1017,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onSendMessage={props.onSendMessage}
                         onStopGeneration={props.onStopGeneration}
                         stopping={props.stoppingGeneration}
+                        conversationModel={props.conversationModel}
+                        harnessesCatalog={props.harnessesCatalog}
+                        switchingModel={props.switchingModel}
+                        onSelectConversationModel={props.onSelectConversationModel}
+                        onResetConversationModel={props.onResetConversationModel}
+                        onRefreshHarnesses={props.onRefreshHarnesses}
+                        conversationContext={props.conversationContext}
+                        compactingTarget={props.compactingTarget}
+                        onCompactConversation={props.onCompactConversation}
                         onPauseThread={props.onPauseThread}
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}

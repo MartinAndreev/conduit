@@ -1,5 +1,11 @@
 import type { DaemonTransport } from '@/shared/api/http';
-import type { ChatMessageDTO, SlashCommandItem, ThreadSettingsDTO } from '@/shared/api/types';
+import type {
+  ChatMessageDTO,
+  ConversationContextViewDTO,
+  ConversationModelViewDTO,
+  SlashCommandItem,
+  ThreadSettingsDTO,
+} from '@/shared/api/types';
 
 export interface ChatMessagesPageDTO {
   messages: ChatMessageDTO[];
@@ -55,5 +61,15 @@ export function createChatQueries(transport: DaemonTransport) {
     },
     getVisual: (visualId: string) =>
       transport.request<InlineVisualDTO>('GET', `/api/v1/visuals/${encodeURIComponent(visualId)}`),
+    getConversationModel: (conversationId: string) =>
+      transport.request<ConversationModelViewDTO>(
+        'GET',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/model`,
+      ),
+    getConversationContext: (conversationId: string) =>
+      transport.request<ConversationContextViewDTO>(
+        'GET',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/context`,
+      ),
   };
 }

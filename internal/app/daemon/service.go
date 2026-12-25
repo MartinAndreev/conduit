@@ -161,6 +161,7 @@ type BotsService interface {
 	GetBot(ctx context.Context, rawBotID string, ref appbots.ProjectRef) (domainbots.EffectiveBotProfile, error)
 	ListGroups(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.BotGroup, error)
 	ListSkills(ctx context.Context, ref appbots.ProjectRef) ([]domainbots.Skill, error)
+	ListSkillsForBot(ctx context.Context, rawBotID string, ref appbots.ProjectRef) ([]domainbots.Skill, error)
 	UpdateBotSoul(ctx context.Context, req appbots.UpdateBotSoulRequest) (appbots.UpdateBotSoulResult, error)
 	UpsertUserBot(ctx context.Context, req appbots.UpsertUserBotRequest) (domainbots.EffectiveBotProfile, error)
 	SetBotEnabled(ctx context.Context, botID string, enabled bool, ref appbots.ProjectRef) (domainbots.EffectiveBotProfile, error)
@@ -199,6 +200,10 @@ type ChatService interface {
 	CompactConversation(ctx context.Context, req appchat.CompactRequest) (appchat.CompactResult, error)
 	SendMessage(ctx context.Context, req appchat.SendMessageRequest) (appchat.SendMessageResult, error)
 	StopConversation(ctx context.Context, conversationID string) (int, error)
+	GetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)
+	SetConversationModel(ctx context.Context, req appchat.SetConversationModelRequest) (domainchat.ConversationModelView, error)
+	ResetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)
+	GetConversationContext(ctx context.Context, conversationID string) (domainchat.ConversationContextView, error)
 	AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcptools.AskBotResult, error)
 	Shutdown(ctx context.Context) error
 }

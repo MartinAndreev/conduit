@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -74,25 +75,30 @@ func launchArguments(nativeSessionID, model string, schema json.RawMessage) []st
 // --allowedTools, and extends --settings denyRead/permissions.deny to hide the
 // shared MCP runtime root from sibling sessions.
 func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessage, mcpServers []provider.MCPServerConfig) []string {
-	return launchArgumentsForSession(nativeSessionID, model, "", schema, mcpServers, true, "")
+	return launchArgumentsForSession(nativeSessionID, model, "", "", 0, schema, mcpServers, true, "")
 }
 
-func launchArgumentsForSession(nativeSessionID, model, effort string, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) []string {
+func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string, contextWindowTokens int64, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) []string {
 	args := launchProtocolArguments()
 	args = append(args, "--session-id", nativeSessionID, "--model", model)
 	if trimmedEffort := strings.TrimSpace(effort); trimmedEffort != "" && !strings.EqualFold(trimmedEffort, "default") {
 		args = append(args, "--effort", trimmedEffort)
 	}
+	if contextWindowTokens >= 100_000 {
+		args = append(args, "--autocompact", strconv.FormatInt(contextWindowTokens, 10))
+	}
 	if len(schema) != 0 {
 		args = append(args, "--json-schema", string(schema))
 	}
+	normSpeed := strings.ToLower(strings.TrimSpace(speedMode))
+	fastMode := normSpeed == "fast" || normSpeed == "ultrafast"
 	inConduitDir := isInsideConduitStateDir(workspacePath)
-	if writable && len(mcpServers) == 0 && !inConduitDir {
+	if writable && len(mcpServers) == 0 && !inConduitDir && !fastMode {
 		return append(args, launchPolicyArguments()...)
 	}
 	permMode := permissionModeArgument
 	disallowedTools := disallowedToolsArgument
-	settingsArg := launchSettingsWithMCP(mcpServers, writable, workspacePath)
+	settingsArg := launchSettingsWithMCP(mcpServers, writable, workspacePath, fastMode)
 	if !writable {
 		permMode = readOnlyPermissionModeArgument
 		disallowedTools = readOnlyDisallowedToolsArgument
@@ -167,9 +173,9 @@ func conduitStateTargetedDenyPermissions(workspacePath string) []string {
 	return denies
 }
 
-func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool, workspacePath string) string {
+func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool, workspacePath string, fastMode bool) string {
 	inConduitDir := isInsideConduitStateDir(workspacePath)
-	if !writable && len(mcpServers) == 0 && !inConduitDir {
+	if !writable && len(mcpServers) == 0 && !inConduitDir && !fastMode {
 		return readOnlyLaunchSettingsArgument
 	}
 	denyRead := []string{"~/.conduit"}
@@ -228,6 +234,9 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool,
 		},
 		"permissions":       permSettings,
 		"autoMemoryEnabled": false,
+	}
+	if fastMode {
+		payload["fastMode"] = true
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

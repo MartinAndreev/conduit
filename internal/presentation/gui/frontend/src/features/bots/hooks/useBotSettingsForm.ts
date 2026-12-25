@@ -100,6 +100,8 @@ export interface BotSettingsFormState {
   providerId: string;
   model: string;
   effort: string;
+  speedMode: string;
+  contextWindowTokens: number;
   workspaceWritable: boolean;
   browserAccess: boolean;
   projectScope: string;
@@ -152,6 +154,9 @@ export function createInitialBotSettingsState(
   const mappedModel = bot.mapping?.Target?.ModelID || bot.mapping?.model || defaultModel.id;
   const mappedProvider = bot.mapping?.Target?.ProviderID || defaultModel.provider_id || '';
   const mappedVariant = bot.mapping?.Target?.Variant || bot.mapping?.variant || 'medium';
+  const mappedSpeedMode = bot.mapping?.Target?.SpeedMode || bot.mapping?.speed_mode || '';
+  const mappedContextWindow =
+    bot.mapping?.Target?.ContextWindowTokens ?? bot.mapping?.context_window_tokens ?? 0;
   const initial: BotSettingsFormState = {
     name: bot.name,
     handleSlug: bot.id,
@@ -164,6 +169,8 @@ export function createInitialBotSettingsState(
     providerId: mappedProvider,
     model: mappedModel,
     effort: mappedVariant,
+    speedMode: mappedSpeedMode,
+    contextWindowTokens: mappedContextWindow,
     workspaceWritable: bot.workspace_writable,
     browserAccess:
       !(bot.denied_capabilities ?? []).includes('browser.control') &&
@@ -363,6 +370,8 @@ export function buildUpsertBotPayload(bot: EffectiveBotProfile, state: BotSettin
     provider_id: state.harness === 'opencode' ? state.providerId || 'openai' : state.providerId || undefined,
     model_id: state.model,
     variant: state.effort || undefined,
+    speed_mode: state.speedMode || undefined,
+    context_window_tokens: state.contextWindowTokens,
   };
 }
 

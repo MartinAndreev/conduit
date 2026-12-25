@@ -59,9 +59,11 @@ type ProviderDescriptor struct {
 }
 
 type ModelSelection struct {
-	ProviderID string
-	ModelID    string
-	Variant    string
+	ProviderID          string
+	ModelID             string
+	Variant             string
+	SpeedMode           string
+	ContextWindowTokens int64
 }
 
 type WorkspaceBinding struct {
@@ -364,4 +366,32 @@ func (s CapabilitySnapshot) SupportFor(cap Capability) SupportState {
 		}
 	}
 	return SupportUnknown
+}
+
+// ContextUsageCategory is one slice of a model's active or deferred context
+// window breakdown (e.g. Messages, Skills, MCP instructions, MCP tools deferred).
+type ContextUsageCategory struct {
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name"`
+	Tokens   int64  `json:"tokens"`
+	Deferred bool   `json:"deferred,omitempty"`
+}
+
+// ContextUsageReport is a provider-reported snapshot of a session's real
+// effective context window, occupancy, autocompact threshold, and breakdown.
+type ContextUsageReport struct {
+	Model               string                 `json:"model,omitempty"`
+	UsedTokens          int64                  `json:"used_tokens"`
+	WindowTokens        int64                  `json:"window_tokens"`
+	Percentage          float64                `json:"percentage"`
+	AutoCompactEnabled  bool                   `json:"auto_compact_enabled,omitempty"`
+	AutoCompactAtTokens int64                  `json:"auto_compact_at_tokens,omitempty"`
+	Categories          []ContextUsageCategory `json:"categories,omitempty"`
+}
+
+// ContextUsageReporter is an optional extension implemented by provider
+// sessions (such as Claude Code) that natively expose detailed context-window
+// usage and per-category breakdowns over their control protocol.
+type ContextUsageReporter interface {
+	GetContextUsage(ctx context.Context) (ContextUsageReport, bool)
 }

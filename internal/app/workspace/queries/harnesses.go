@@ -2,11 +2,23 @@ package queries
 
 import "context"
 
+// HarnessSpeedMode describes an optional execution speed / service tier for a
+// model (such as Claude Fast mode or Codex Fast / Priority / Ultrafast tiers).
+type HarnessSpeedMode struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
 // HarnessModelOption represents one model discovered from a local harness CLI.
 type HarnessModelOption struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	ProviderID string `json:"provider_id,omitempty"`
+	ID                  string             `json:"id"`
+	Label               string             `json:"label"`
+	ProviderID          string             `json:"provider_id,omitempty"`
+	ContextWindowTokens int64              `json:"context_window_tokens,omitempty"`
+	EffortLevels        []string           `json:"effort_levels,omitempty"`
+	DefaultEffort       string             `json:"default_effort,omitempty"`
+	SpeedModes          []HarnessSpeedMode `json:"speed_modes,omitempty"`
 }
 
 // HarnessPermissionMode describes one native permission mode supported by a harness.

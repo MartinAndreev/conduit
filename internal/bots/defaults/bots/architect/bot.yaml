@@ -6,8 +6,11 @@ role: architect
 recommended_tier: reasoning
 skills:
   - architect-researcher
-  - plan
   - grill-me
+  - to-spec
+  - to-tickets
+  - deep-design
+  - plan
 groups:
   - dev-squad
   - review-council

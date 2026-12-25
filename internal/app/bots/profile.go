@@ -38,11 +38,13 @@ type UpsertUserBotRequest struct {
 	Schedule          *domain.BotScheduleSettings
 	Notifications     *domain.BotNotificationSettings
 	Soul              *string
-	HarnessID         *configuration.HarnessID
-	ProviderID        *string
-	ModelID           *string
-	Variant           *string
-	Project           ProjectRef
+	HarnessID           *configuration.HarnessID
+	ProviderID          *string
+	ModelID             *string
+	Variant             *string
+	SpeedMode           *string
+	ContextWindowTokens *int64
+	Project             ProjectRef
 }
 
 // UpsertUserBot merges requested settings into ~/.conduit/bots/<id>/bot.yaml
@@ -214,6 +216,12 @@ func (s Service) UpsertUserBot(ctx context.Context, req UpsertUserBotRequest) (d
 		}
 		if req.Variant != nil {
 			entry.Variant = strings.TrimSpace(*req.Variant)
+		}
+		if req.SpeedMode != nil {
+			entry.SpeedMode = strings.TrimSpace(*req.SpeedMode)
+		}
+		if req.ContextWindowTokens != nil && *req.ContextWindowTokens >= 100_000 {
+			entry.ContextWindowTokens = *req.ContextWindowTokens
 		}
 		if renaming {
 			delete(cfg.Bots, bid)

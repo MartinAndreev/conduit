@@ -4,6 +4,8 @@ import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { useComposerState } from '@/features/chat';
+import { ModelSwitcherPopover, type ModelSwitcherPopoverProps } from './ModelSwitcherPopover';
+import { ContextWindowPopover, type ContextWindowPopoverProps } from './ContextWindowPopover';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type { BotGroupDTO, EffectiveBotProfile, Locale, SlashCommandItem } from '@/shared/api/types';
@@ -30,6 +32,8 @@ export interface ComposerProps {
   onAttachFile?: (file: File) => void;
   onRemoveAttachment?: (id: string) => void;
   onSend: (content: string) => void;
+  modelSwitcher?: ModelSwitcherPopoverProps;
+  contextWindow?: ContextWindowPopoverProps;
   locale: Locale;
   initialValue?: string;
 }
@@ -48,6 +52,8 @@ export function Composer({
   onAttachFile,
   onRemoveAttachment,
   onSend,
+  modelSwitcher,
+  contextWindow,
   locale,
   initialValue = '',
 }: ComposerProps) {
@@ -440,6 +446,19 @@ export function Composer({
                 <Slash className="h-3.5 w-3.5" />
               </Button>
             </HintTooltip>
+            {(modelSwitcher || contextWindow) && (
+              <>
+                <span className="mx-1 h-4 w-px bg-border/70" aria-hidden="true" />
+                <div className="inline-flex items-center gap-1">
+                  {modelSwitcher && (
+                    <ModelSwitcherPopover {...modelSwitcher} disabled={disabled || modelSwitcher.disabled} />
+                  )}
+                  {contextWindow && (
+                    <ContextWindowPopover {...contextWindow} disabled={disabled || contextWindow.disabled} />
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

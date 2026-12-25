@@ -48,8 +48,10 @@ func botTools() []ToolEntry {
 		},
 		{
 			Spec: mcp.ToolSpec{
-				Name:               mcp.ToolUpdateBotMemory,
-				Description:        "Update this bot's own local Bot Memory (global or current project scope) with automatic redaction and version history.",
+				Name: mcp.ToolUpdateBotMemory,
+				Description: "Update this bot's own local Bot Memory (global or current project scope) with automatic redaction and version history. " +
+					"Proactively save durable user preferences/corrections (scope='global') and project decisions/accepted trade-offs (scope='project'). " +
+					"Always call conduit_read_bot_memory first, pass expected_version and a short summary, date new bullets ([YYYY-MM-DD]), replace stale lines instead of duplicating, and never store secrets or transient status.",
 				RequiredCapability: mcp.CapBotMemoryWrite,
 				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
@@ -70,10 +72,12 @@ func botTools() []ToolEntry {
 		},
 		{
 			Spec: mcp.ToolSpec{
-				Name:               mcp.ToolUpdateSoul,
-				Description:        "Update this bot's user-local SOUL.md profile (Global Home Chat only).",
+				Name: mcp.ToolUpdateSoul,
+				Description: "Update this bot's user-local SOUL.md profile (works in Global Home Chat and project chats). " +
+					"Call this immediately when the user gives a standing instruction about how you work, your boundaries, tone, or workflow (e.g. 'never push before I ask'), and briefly confirm what you saved. " +
+					"Never modify SOUL.md on your own initiative without a clear user instruction.",
 				RequiredCapability: mcp.CapBotUpdateSoul,
-				Scope:              mcp.ToolScopeGlobalHome,
+				Scope:              mcp.ToolScopeBotSelf,
 				InputSchema: json.RawMessage(`{
 					"type":"object",
 					"properties":{

@@ -154,6 +154,7 @@ export function useCoreSnapshotQuery(client: WorkbenchClient | null, quotaWindow
     notifications: notificationsQuery.data ?? [],
     quota: quotaQuery.data ?? null,
     harnessesCatalog: harnessesCatalogQuery.data ?? [],
+    refetchHarnessesCatalog: () => harnessesCatalogQuery.refetch(),
     refetchQuota,
   };
 }
@@ -249,6 +250,18 @@ export function useThreadContextQuery(
   const threadConversationId = contextQuery.data?.conversation?.id;
   const chatFeed = useChatMessages(client?.queries ?? null, threadConversationId, 40);
 
+  const conversationModelQuery = useQuery({
+    queryKey: daemonKeys.conversationModel(threadConversationId ?? ''),
+    enabled: Boolean(client) && chatMode === 'thread_dm' && Boolean(threadConversationId),
+    queryFn: () => client!.queries.getConversationModel(threadConversationId!),
+  });
+
+  const conversationContextQuery = useQuery({
+    queryKey: daemonKeys.conversationContext(threadConversationId ?? ''),
+    enabled: Boolean(client) && Boolean(threadConversationId),
+    queryFn: () => client!.queries.getConversationContext(threadConversationId!),
+  });
+
   const fileContentQuery = useQuery({
     queryKey: daemonKeys.fileContent(projectId, worktreeId, selectedFilePath ?? ''),
     enabled: Boolean(client) && isThread && Boolean(selectedFilePath),
@@ -263,6 +276,8 @@ export function useThreadContextQuery(
 
   return {
     conversation: contextQuery.data?.conversation ?? null,
+    conversationModel: chatMode === 'thread_dm' ? (conversationModelQuery.data ?? null) : null,
+    conversationContext: conversationContextQuery.data ?? null,
     messages: chatFeed.messages,
     hasMoreMessages: chatFeed.hasMore,
     loadingOlderMessages: chatFeed.loadingOlder,
@@ -298,11 +313,12 @@ export function useBotHomeContextQuery(
     queryKey: daemonKeys.botHome(botId, botMemoryScope, scopedProjectId),
     enabled: Boolean(client) && isBot,
     queryFn: async () => {
-      const [convRes, memRes, histRes, slashRes] = await Promise.allSettled([
+      const [convRes, memRes, histRes, slashRes, botSkillsRes] = await Promise.allSettled([
         client!.commands.openGlobalHomeChat(botId),
         client!.queries.readBotMemory(botId, botMemoryScope, scopedProjectId),
         client!.queries.listBotMemoryHistory(botId, botMemoryScope, scopedProjectId),
         client!.queries.listSlashCommands('global_home'),
+        client!.queries.listSkills(undefined, botId),
       ]);
       const conversation = convRes.status === 'fulfilled' ? convRes.value : null;
       return {
@@ -310,6 +326,7 @@ export function useBotHomeContextQuery(
         memoryDoc: memRes.status === 'fulfilled' ? memRes.value : null,
         memoryRevisions: histRes.status === 'fulfilled' ? histRes.value.revisions ?? [] : [],
         slashCommands: slashRes.status === 'fulfilled' ? slashRes.value.commands ?? [] : [],
+        botSkills: botSkillsRes.status === 'fulfilled' ? botSkillsRes.value.skills ?? [] : [],
       };
     },
   });
@@ -317,8 +334,22 @@ export function useBotHomeContextQuery(
   const botHomeConvId = query.data?.conversation?.id;
   const botFeed = useChatMessages(client?.queries ?? null, botHomeConvId, 40);
 
+  const botHomeModelQuery = useQuery({
+    queryKey: daemonKeys.conversationModel(botHomeConvId ?? ''),
+    enabled: Boolean(client) && isBot && Boolean(botHomeConvId),
+    queryFn: () => client!.queries.getConversationModel(botHomeConvId!),
+  });
+
+  const botHomeContextQuery = useQuery({
+    queryKey: daemonKeys.conversationContext(botHomeConvId ?? ''),
+    enabled: Boolean(client) && isBot && Boolean(botHomeConvId),
+    queryFn: () => client!.queries.getConversationContext(botHomeConvId!),
+  });
+
   return {
     botHomeConv: query.data?.conversation ?? null,
+    botHomeModel: botHomeModelQuery.data ?? null,
+    botHomeContext: botHomeContextQuery.data ?? null,
     botHomeMessages: botFeed.messages,
     botHomeHasMoreMessages: botFeed.hasMore,
     botHomeLoadingOlderMessages: botFeed.loadingOlder,
@@ -326,5 +357,6 @@ export function useBotHomeContextQuery(
     botMemoryDoc: query.data?.memoryDoc ?? null,
     botMemoryRevisions: query.data?.memoryRevisions ?? [],
     botSlashCommands: query.data?.slashCommands ?? [],
+    botSkills: query.data?.botSkills ?? [],
   };
 }

@@ -3,6 +3,8 @@ import type {
   AttachmentDTO,
   ChatMessageDTO,
   ConversationDTO,
+  ConversationModelViewDTO,
+  ModelSelectionDTO,
   ThreadSettingsDTO,
   UpdateThreadSettingsPayload,
 } from '@/shared/api/types';
@@ -58,6 +60,26 @@ export function createChatCommands(transport: DaemonTransport) {
         'PUT',
         `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/chat/settings`,
         payload,
+      ),
+    setConversationModel: (conversationId: string, selection: ModelSelectionDTO) =>
+      transport.request<ConversationModelViewDTO>(
+        'PUT',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/model`,
+        selection,
+      ),
+    resetConversationModel: (conversationId: string) =>
+      transport.request<ConversationModelViewDTO>(
+        'DELETE',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/model`,
+      ),
+    compactConversation: (
+      conversationId: string,
+      payload?: { bot_id?: string; keep_recent?: number; announce?: boolean },
+    ) =>
+      transport.request<unknown>(
+        'POST',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/compact`,
+        payload ?? {},
       ),
   };
 }
