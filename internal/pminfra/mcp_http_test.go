@@ -47,6 +47,9 @@ func TestLinearProviderMCPModeLifecycle(t *testing.T) {
 				if !ok || view["type"] != "All" {
 					t.Fatalf("expected view={type:All}, got %#v", args["view"])
 				}
+				if lim, ok := args["limit"].(float64); !ok || lim <= 0 || lim > 50 {
+					t.Fatalf("Linear MCP ListIssues requires 1 <= limit <= 50, got %#v", args["limit"])
+				}
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"jsonrpc": "2.0",
@@ -139,7 +142,7 @@ func TestLinearProviderMCPModeLifecycle(t *testing.T) {
 		t.Fatalf("expected healthy linear MCP provider, got info=%+v err=%v", info, err)
 	}
 
-	stories, err := provider.ListStories(ctx, plugins.StoryFilter{})
+	stories, err := provider.ListStories(ctx, plugins.StoryFilter{Limit: 100})
 	if err != nil || len(stories) != 1 {
 		t.Fatalf("ListStories MCP: err=%v stories=%+v", err, stories)
 	}
@@ -298,7 +301,7 @@ func TestJiraProviderMCPModeSessionDiscoveryBoundedJQLAndReinit(t *testing.T) {
 		t.Fatalf("expected healthy Jira MCP provider, got info=%+v err=%v", info, err)
 	}
 
-	stories, err := provider.ListStories(ctx, plugins.StoryFilter{})
+	stories, err := provider.ListStories(ctx, plugins.StoryFilter{Limit: 100})
 	if err != nil || len(stories) != 1 {
 		t.Fatalf("Jira ListStories MCP: err=%v stories=%+v", err, stories)
 	}

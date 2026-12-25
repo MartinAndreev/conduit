@@ -847,9 +847,13 @@ func (p *LinearProvider) listStoriesMCP(
 	if err != nil {
 		return nil, err
 	}
+	mcpLimit := limit
+	if mcpLimit <= 0 || mcpLimit > 50 {
+		mcpLimit = 50
+	}
 	args := map[string]any{
 		"view":  map[string]any{"type": "All"},
-		"limit": limit,
+		"limit": mcpLimit,
 	}
 	res, err := p.mcp.CallTool(ctx, endpoint, auth.Token, "ListIssues", args)
 	if err != nil {
@@ -896,7 +900,7 @@ func (p *LinearProvider) listStoriesMCP(
 }
 
 func (p *LinearProvider) getStoryMCP(ctx context.Context, auth LinearAuth, id string) (plugins.Story, error) {
-	stories, err := p.listStoriesMCP(ctx, auth, plugins.StoryFilter{Limit: 100}, 100, "list|||||100")
+	stories, err := p.listStoriesMCP(ctx, auth, plugins.StoryFilter{Limit: 50}, 50, "list|||||50")
 	if err != nil {
 		return plugins.Story{}, err
 	}
