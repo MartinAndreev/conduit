@@ -13,7 +13,7 @@ const enabledStatus: VoiceStatusDTO = {
     muted: false,
     language: 'auto',
     stt_model: 'parakeet-tdt-0.6b-v3-int8',
-    tts_model_bg: 'vits-piper-bg_BG-dimitar-medium',
+    tts_model_bg: 'vits-coqui-bg-cv',
     tts_model_en: 'kokoro-en-v0_19',
     audio_target: 'auto',
     speech_rate: 1.0,
@@ -33,10 +33,10 @@ const enabledStatus: VoiceStatusDTO = {
   queue: [],
   models: [
     {
-      id: 'vits-piper-bg_BG-dimitar-medium',
-      name: 'Piper Bulgarian (Dimitar Medium)',
+      id: 'vits-coqui-bg-cv',
+      name: 'Bulgarian VITS (Coqui CV)',
       kind: 'tts',
-      engine: 'piper_vits',
+      engine: 'vits',
       languages: ['bg'],
       size_mb: 63,
       description: 'Bulgarian VITS voice',
@@ -75,12 +75,12 @@ describe('VoiceSettingsPanel (CON-29)', () => {
     );
 
     expect(screen.getByText('Test Voice Output')).toBeInTheDocument();
-    expect(screen.getByText('Piper Bulgarian (Dimitar Medium)')).toBeInTheDocument();
+    expect(screen.getAllByText('Bulgarian VITS (Coqui CV)').length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole('button', { name: /Download/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Download$/i }));
     await waitFor(() => {
       expect(req).toHaveBeenCalledWith('POST', '/api/v1/voice/models/download', {
-        model_id: 'vits-piper-bg_BG-dimitar-medium',
+        model_id: 'vits-coqui-bg-cv',
       });
     });
 

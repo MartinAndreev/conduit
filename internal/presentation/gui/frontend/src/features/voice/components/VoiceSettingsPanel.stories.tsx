@@ -11,7 +11,7 @@ const enabledSample: VoiceStatusDTO = {
     muted: false,
     language: 'auto',
     stt_model: 'parakeet-tdt-0.6b-v3-int8',
-    tts_model_bg: 'vits-piper-bg_BG-dimitar-medium',
+    tts_model_bg: 'vits-coqui-bg-cv',
     tts_model_en: 'kokoro-en-v0_19',
     audio_target: 'auto',
     speech_rate: 1.0,

@@ -22,9 +22,9 @@ const (
 type TTSModelID string
 
 const (
-	TTSModelPiperBG      TTSModelID = "vits-piper-bg_BG-dimitar-medium"
-	TTSModelKokoroEN     TTSModelID = "kokoro-en-v0_19"
-	TTSModelKokoroMulti  TTSModelID = "kokoro-multi-lang-v1_1"
+	TTSModelPiperBG     TTSModelID = "vits-coqui-bg-cv"
+	TTSModelKokoroEN    TTSModelID = "kokoro-en-v0_19"
+	TTSModelKokoroMulti TTSModelID = "kokoro-multi-lang-v1_1"
 )
 
 // AudioTarget determines where TTS audio is played and where local dictation runs.

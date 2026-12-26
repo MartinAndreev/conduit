@@ -36,7 +36,7 @@ func main() {
 	spike := flag.Bool("spike", false, "run Phase 1 cross-OS spike (record mic -> STT -> TTS playback)")
 	spikeSeconds := flag.Int("spike-seconds", 4, "recording duration for --spike mode")
 	spikeSTT := flag.String("stt-model", "parakeet-tdt-0.6b-v3-int8", "STT model id for --spike mode")
-	spikeTTS := flag.String("tts-model", "vits-piper-bg_BG-dimitar-medium", "TTS model id for --spike mode")
+	spikeTTS := flag.String("tts-model", "vits-coqui-bg-cv", "TTS model id for --spike mode")
 	spikeLang := flag.String("lang", "bg", "language hint for --spike mode")
 	flag.Parse()
 

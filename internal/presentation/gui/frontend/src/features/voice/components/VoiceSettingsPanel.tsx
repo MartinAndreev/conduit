@@ -40,7 +40,7 @@ const DEFAULT_OFFLINE_STATUS: VoiceStatusDTO = {
     muted: false,
     language: 'auto',
     stt_model: 'parakeet-tdt-0.6b-v3-int8',
-    tts_model_bg: 'vits-piper-bg_BG-dimitar-medium',
+    tts_model_bg: 'vits-coqui-bg-cv',
     tts_model_en: 'kokoro-en-v0_19',
     audio_target: 'auto',
     speech_rate: 1.0,
@@ -321,7 +321,7 @@ export function VoiceSettingsPanel({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="vits-piper-bg_BG-dimitar-medium">Piper BG (Dimitar)</SelectItem>
+                      <SelectItem value="vits-coqui-bg-cv">Bulgarian VITS (Coqui CV)</SelectItem>
                     </SelectContent>
                   </Select>
                   <Select
@@ -372,13 +372,45 @@ export function VoiceSettingsPanel({
           {/* On-Demand Runtime & Model Downloads */}
           {status.models.length > 0 && (
             <section className="space-y-2">
-              <h2 className="text-xs font-medium text-muted-foreground">
-                Runtime & On-Demand Models (~/.conduit/voice)
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-medium text-muted-foreground">
+                    Runtime & On-Demand Models (~/.conduit/voice)
+                  </h2>
+                  <p className="text-[11px] text-muted-foreground/80">
+                    Recommended setup: 1 Runtime + 1 STT (Parakeet) + 1 BG Voice + 1 EN Voice.
+                  </p>
+                </div>
+                {status.models.some((m) => m.recommended && !m.installed) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!transport}
+                    onClick={() => {
+                      const missing = status.models.filter((m) => m.recommended && !m.installed);
+                      for (const m of missing) {
+                        void handleDownload(m.id, m.name);
+                      }
+                    }}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Install Recommended Pack</span>
+                  </Button>
+                )}
+              </div>
               <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
                 {status.models.map((model) => {
                   const dl = downloadsByModel[model.id];
                   const activeDL = dl && (dl.status === 'downloading' || dl.status === 'extracting');
+                  const recLabel =
+                    model.kind === 'runtime'
+                      ? 'Required'
+                      : model.kind === 'stt'
+                        ? 'Recommended STT'
+                        : model.languages.includes('bg')
+                          ? 'Recommended BG Voice'
+                          : 'Recommended EN Voice';
                   return (
                     <div
                       key={model.id}
@@ -395,7 +427,7 @@ export function VoiceSettingsPanel({
                           </span>
                           {model.recommended && (
                             <Badge variant="secondary" className="text-[10px]">
-                              Recommended
+                              {recLabel}
                             </Badge>
                           )}
                         </div>

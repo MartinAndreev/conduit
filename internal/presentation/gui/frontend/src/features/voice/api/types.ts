@@ -4,7 +4,7 @@ export type VoiceSTTModelID =
   | 'whisper-turbo';
 
 export type VoiceTTSModelID =
-  | 'vits-piper-bg_BG-dimitar-medium'
+  | 'vits-coqui-bg-cv'
   | 'kokoro-en-v0_19'
   | 'kokoro-multi-lang-v1_1';
 

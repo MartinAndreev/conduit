@@ -36,7 +36,7 @@ func NormalizeConfig(in Config) Config {
 	if out.STTModel == "" {
 		out.STTModel = def.STTModel
 	}
-	if out.TTSModelBG == "" {
+	if out.TTSModelBG == "" || string(out.TTSModelBG) == "vits-piper-bg_BG-dimitar-medium" {
 		out.TTSModelBG = def.TTSModelBG
 	}
 	if out.TTSModelEN == "" {
