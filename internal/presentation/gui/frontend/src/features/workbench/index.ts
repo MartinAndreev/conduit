@@ -10,7 +10,14 @@ export {
   useWorkbenchNavigation,
   workbenchNavReducer,
   initialWorkbenchNavState,
+  LAST_SELECTION_STORAGE_KEY,
+  isActiveThread,
+  loadLastWorkbenchSelection,
+  saveLastWorkbenchSelection,
+  clearLastWorkbenchSelection,
+  pickSmartInitialSelection,
   type ActiveWorkbenchSelection,
+  type PersistedChatSelection,
 } from './hooks/useWorkbenchNavigation';
 export { useSidebarState } from './hooks/useSidebarState';
 export { WorkbenchShell, type WorkbenchShellProps } from './components/WorkbenchShell';

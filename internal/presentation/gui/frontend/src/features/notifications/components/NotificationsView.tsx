@@ -29,19 +29,19 @@ export function NotificationsView({
 
   return (
     <div className="flex h-full flex-col bg-background overflow-y-auto">
-      <div className="border-b border-border bg-panel/50 px-5 py-3 flex items-center justify-between">
-        <div>
+      <div className="border-b border-border bg-panel/50 px-3.5 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
           <h1 className="text-sm font-semibold text-foreground">{t(locale, 'rail.notifications')}</h1>
           <p className="text-[11px] text-muted-foreground">
             Durable hash-bound 1-click approvals & live daemon inbox
           </p>
         </div>
-        <Badge variant={pending.length > 0 ? 'warning' : 'success'}>
+        <Badge variant={pending.length > 0 ? 'warning' : 'success'} className="shrink-0">
           {pending.length} pending approvals
         </Badge>
       </div>
 
-      <div className="p-5 max-w-4xl space-y-6">
+      <div className="p-3.5 sm:p-5 max-w-4xl space-y-6">
         {/* Pending Approvals */}
         <section className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -73,16 +73,26 @@ export function NotificationsView({
                 {card.agent_rationale && (
                   <p className="text-[11.5px] text-muted-foreground">{card.agent_rationale}</p>
                 )}
-                <pre className="rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground overflow-x-auto">
+                <pre className="rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground whitespace-pre-wrap break-all sm:whitespace-pre sm:break-normal overflow-x-auto">
                   {card.canonical_args_json}
                 </pre>
                 <div className="flex items-center gap-2 pt-1">
-                  <Button size="sm" variant="success" onClick={() => onApproveCard(card.id)}>
-                    <Check className="h-3.5 w-3.5" />
+                  <Button
+                    size="sm"
+                    variant="success"
+                    onClick={() => onApproveCard(card.id)}
+                    className="h-11 flex-1 text-xs sm:h-7 sm:flex-none"
+                  >
+                    <Check className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     <span>{t(locale, 'action.approve')}</span>
                   </Button>
-                  <Button size="sm" variant="destructive" onClick={() => onDismissCard(card.id)}>
-                    <X className="h-3.5 w-3.5" />
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => onDismissCard(card.id)}
+                    className="h-11 flex-1 text-xs sm:h-7 sm:flex-none"
+                  >
+                    <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     <span>{t(locale, 'action.dismiss')}</span>
                   </Button>
                 </div>
@@ -98,7 +108,12 @@ export function NotificationsView({
             <span>Notifications ({notifications.length})</span>
           </div>
           <div className="space-y-1.5">
-            {notifications.map((n) => (
+            {notifications.length === 0 ? (
+              <div className="rounded-lg border border-border/70 bg-card/50 p-4 text-xs text-muted-foreground">
+                You're all caught up — no notifications yet.
+              </div>
+            ) : (
+              notifications.map((n) => (
               <div
                 key={n.id}
                 className="flex items-start justify-between gap-3 rounded-lg border border-border/70 bg-card/80 p-3"
@@ -137,7 +152,8 @@ export function NotificationsView({
                   </Button>
                 </div>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </section>
 

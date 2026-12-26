@@ -144,7 +144,7 @@ export function BotHomeView({
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {/* Bot Home Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-border bg-panel/60 px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-panel/60 px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <Avatar
             label={bot.avatar || bot.name}
@@ -153,10 +153,10 @@ export function BotHomeView({
             status={bot.enabled ? 'online' : 'idle'}
           />
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-foreground">{bot.name}</span>
-              <span className="font-mono text-[11px] text-violet-300">{bot.handle}</span>
-              <Badge variant="outline">{bot.role}</Badge>
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className="text-xs font-semibold text-foreground truncate">{bot.name}</span>
+              <span className="font-mono text-[11px] text-violet-300 truncate">{bot.handle}</span>
+              <Badge variant="outline" className="hidden sm:inline-flex">{bot.role}</Badge>
               {!bot.enabled && <Badge variant="warning">Disabled</Badge>}
               {(conversationModel?.active?.model_id || bot.mapping?.harness) && (
                 <Badge
@@ -174,7 +174,7 @@ export function BotHomeView({
                 </Badge>
               )}
             </div>
-            <p className="truncate text-[11px] text-muted-foreground">{bot.description}</p>
+            <p className="hidden sm:block truncate text-[11px] text-muted-foreground">{bot.description}</p>
           </div>
         </div>
 
@@ -183,7 +183,7 @@ export function BotHomeView({
             type="button"
             onClick={() => dispatch({ type: 'set_sub_tab', tab: 'home_chat' })}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium cursor-pointer transition-colors',
+              'inline-flex items-center gap-1.5 rounded px-2 py-1 sm:px-2.5 font-medium cursor-pointer transition-colors',
               subTab === 'home_chat' ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >

@@ -882,16 +882,26 @@ export function ChatPanel({
                       {row.card.agent_rationale && (
                         <p className="text-[11px] text-muted-foreground">{row.card.agent_rationale}</p>
                       )}
-                      <div className="flex items-center gap-2 pt-1">
-                        <Button size="sm" variant="success" onClick={() => onApproveCard?.(row.card.id)}>
-                          <Check className="h-3.5 w-3.5" />
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Button
+                          size="sm"
+                          variant="success"
+                          onClick={() => onApproveCard?.(row.card.id)}
+                          className="h-11 flex-1 text-xs sm:h-7 sm:flex-none"
+                        >
+                          <Check className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                           <span>{t(locale, 'action.approve')}</span>
                         </Button>
-                        <Button size="sm" variant="destructive" onClick={() => onDismissCard?.(row.card.id)}>
-                          <X className="h-3.5 w-3.5" />
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => onDismissCard?.(row.card.id)}
+                          className="h-11 flex-1 text-xs sm:h-7 sm:flex-none"
+                        >
+                          <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                           <span>{t(locale, 'action.dismiss')}</span>
                         </Button>
-                        <span className="ml-auto font-mono text-[9.5px] text-muted-foreground/70">
+                        <span className="hidden sm:inline ml-auto font-mono text-[9.5px] text-muted-foreground/70">
                           {row.card.binding_hash.slice(0, 16)}
                         </span>
                       </div>

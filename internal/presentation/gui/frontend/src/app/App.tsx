@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import { pushToast } from '@/shared/ui/toast';
 import { daemonKeys } from '@/shared/api/keys';
 import {
+  clearLastWorkbenchSelection,
   createWorkbenchClient,
+  loadLastWorkbenchSelection,
+  pickSmartInitialSelection,
+  saveLastWorkbenchSelection,
   useBotHomeContextQuery,
   useCoreSnapshotQuery,
   useThreadContextQuery,
@@ -49,9 +53,20 @@ export function App() {
     [dispatch],
   );
 
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsMobileViewport(window.innerWidth < 640);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const activeChatView = useMemo(
     () =>
-      nav.railSection !== 'workspace'
+      nav.railSection !== 'workspace' || (isMobileViewport && nav.mobilePane !== 'chat')
         ? ({ kind: 'other' } as const)
         : nav.activeSelection.kind === 'bot'
           ? ({ kind: 'bot', botId: nav.activeSelection.botId } as const)
@@ -62,7 +77,7 @@ export function App() {
                 threadId: nav.activeSelection.threadId,
               } as const)
             : ({ kind: 'other' } as const),
-    [nav.railSection, nav.activeSelection],
+    [isMobileViewport, nav.mobilePane, nav.railSection, nav.activeSelection],
   );
   const botActivity = useBotTurnActivity(activeChatView);
   const notifyPrefsRef = useRef<DesktopNotificationPrefs>(loadDesktopNotificationPrefs());
@@ -160,25 +175,54 @@ export function App() {
   );
   const mutations = useWorkbenchMutations(client);
 
-  // Pick initial thread once projects & threads load.
+  // Restore last opened chat/bot once threads & bots have loaded, or pick the most
+  // recently active thread on desktop. On mobile (<640px) with no valid saved chat,
+  // stay unselected so tapping Chat shows a clean picker instead of forcing projects[0].
   useEffect(() => {
+    if (!core.coreLoaded) return;
     if (nav.activeSelection.kind !== 'thread' || (nav.activeSelection.projectId && nav.activeSelection.threadId)) {
       return;
     }
-    for (const entry of core.projects) {
-      const threads = core.threadsByProject[entry.project.id] ?? [];
-      if (threads.length > 0) {
-        const first = threads[0];
-        dispatch({
-          type: 'select_initial_thread',
-          projectId: entry.project.id,
-          threadId: first.id,
-          worktreeId: first.integration_worktree_id || undefined,
-        });
-        break;
+    const persisted = loadLastWorkbenchSelection();
+    // Never discard a persisted selection or fall back prematurely when a thread query errored.
+    if (persisted && core.coreHasThreadErrors) return;
+
+    const picked = pickSmartInitialSelection({
+      projects: core.projects,
+      threadsByProject: core.threadsByProject,
+      bots: core.bots,
+      persisted,
+      isMobile: isMobileViewport,
+    });
+    if (!picked) {
+      if (persisted && !core.coreHasThreadErrors) {
+        clearLastWorkbenchSelection();
       }
+      return;
     }
-  }, [core.projects, core.threadsByProject, dispatch, nav.activeSelection]);
+    if (picked.kind === 'bot') {
+      dispatch({ type: 'select_initial_bot', botId: picked.botId });
+    } else {
+      dispatch({
+        type: 'select_initial_thread',
+        projectId: picked.projectId,
+        threadId: picked.threadId,
+        worktreeId: picked.worktreeId,
+        chatMode: picked.chatMode,
+        activeDMBotId: picked.activeDMBotId,
+        activeSubChatId: picked.activeSubChatId,
+      });
+    }
+  }, [
+    core.bots,
+    core.coreHasThreadErrors,
+    core.coreLoaded,
+    core.projects,
+    core.threadsByProject,
+    dispatch,
+    isMobileViewport,
+    nav.activeSelection,
+  ]);
 
   if (bootstrap?.mode === 'remote' && !bootstrap.remote_authenticated) {
     return (
@@ -233,6 +277,7 @@ export function App() {
     <TooltipProvider delayDuration={200}>
       <WorkbenchShell
         daemonTransport={transport}
+        machineName={bootstrap?.machine_name}
         locale={nav.locale}
         onChangeLocale={(locale) => dispatch({ type: 'set_locale', locale })}
         wsState={nav.wsState}
@@ -242,6 +287,8 @@ export function App() {
         startup={core.startup}
         railSection={nav.railSection}
         onSelectRailSection={(section) => dispatch({ type: 'set_rail_section', section })}
+        mobilePane={nav.mobilePane}
+        onChangeMobilePane={(pane) => dispatch({ type: 'set_mobile_pane', pane })}
         projects={core.projects}
         threadsByProject={core.threadsByProject}
         worktreesByProject={core.worktreesByProject}
@@ -310,10 +357,18 @@ export function App() {
         }}
         activeSelection={nav.activeSelection}
         initialBotSubTab={nav.botSubTab}
-        onSelectThread={(projectId, threadId, worktreeId) =>
-          dispatch({ type: 'select_thread', projectId, threadId, worktreeId })
-        }
-        onSelectBot={(botId, initialTab) => dispatch({ type: 'select_bot', botId, initialTab })}
+        onSelectThread={(projectId, threadId, worktreeId) => {
+          if (projectId && threadId) {
+            saveLastWorkbenchSelection({ kind: 'thread', projectId, threadId, worktreeId, chatMode: 'group' });
+          }
+          dispatch({ type: 'select_thread', projectId, threadId, worktreeId });
+        }}
+        onSelectBot={(botId, initialTab) => {
+          if (botId) {
+            saveLastWorkbenchSelection({ kind: 'bot', botId });
+          }
+          dispatch({ type: 'select_bot', botId, initialTab });
+        }}
         onOpenBotsDirectory={() => dispatch({ type: 'open_bots_directory' })}
         onToggleBotEnabled={(botId, enabled) => {
           if (client) mutations.setBotEnabled.mutate({ botId, enabled });
@@ -476,6 +531,10 @@ export function App() {
           if (!client) return;
           await client.commands.unregisterProject(projectId);
           await queryClient.invalidateQueries({ queryKey: daemonKeys.all });
+          if (nav.activeSelection.kind === 'thread' && nav.activeSelection.projectId === projectId) {
+            clearLastWorkbenchSelection();
+            dispatch(isMobileViewport ? { type: 'clear_selection' } : { type: 'open_bots_directory' });
+          }
           pushToast({ title: 'Project removed from Conduit', variant: 'success' });
         }}
         onArchiveThread={async (projectId, threadId) => {
@@ -487,7 +546,8 @@ export function App() {
             nav.activeSelection.projectId === projectId &&
             nav.activeSelection.threadId === threadId
           ) {
-            dispatch({ type: 'open_bots_directory' });
+            clearLastWorkbenchSelection();
+            dispatch(isMobileViewport ? { type: 'clear_selection' } : { type: 'open_bots_directory' });
           }
           pushToast({ title: 'Thread archived', variant: 'success' });
         }}
@@ -506,6 +566,12 @@ export function App() {
             defaultBotId,
           });
           if (created?.thread?.id) {
+            saveLastWorkbenchSelection({
+              kind: 'thread',
+              projectId,
+              threadId: created.thread.id,
+              chatMode: 'group',
+            });
             dispatch({ type: 'select_thread', projectId, threadId: created.thread.id });
             dispatch({ type: 'select_chat_mode', mode: 'group' });
           }
@@ -513,9 +579,24 @@ export function App() {
         chatMode={nav.chatMode}
         activeDMBotId={nav.activeDMBotId}
         activeSubChatId={nav.activeSubChatId}
-        onSelectChatMode={(mode, botId, subChatId) =>
-          dispatch({ type: 'select_chat_mode', mode, botId, subChatId })
-        }
+        onSelectChatMode={(mode, botId, subChatId) => {
+          if (
+            nav.activeSelection.kind === 'thread' &&
+            nav.activeSelection.projectId &&
+            nav.activeSelection.threadId
+          ) {
+            saveLastWorkbenchSelection({
+              kind: 'thread',
+              projectId: nav.activeSelection.projectId,
+              threadId: nav.activeSelection.threadId,
+              worktreeId: nav.activeSelection.worktreeId,
+              chatMode: mode,
+              activeDMBotId: mode === 'thread_dm' ? botId : undefined,
+              activeSubChatId: mode === 'group' ? subChatId : undefined,
+            });
+          }
+          dispatch({ type: 'select_chat_mode', mode, botId, subChatId });
+        }}
         onCreateSubChat={
           client && activeThreadSelection?.projectId && activeThreadSelection?.threadId
             ? async (title, botIds) => {

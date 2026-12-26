@@ -8,10 +8,10 @@ import {
   FlaskConical,
   GitBranch,
   Loader2,
+  Menu,
   MessageSquare,
   Plus,
   Search,
-  Settings,
   Shield,
   Sparkles,
   Terminal,
@@ -46,7 +46,7 @@ export interface MobileFeedViewProps {
   onSelectBot: (botId: string) => void;
   onSelectThread: (projectId: string, threadId: string, worktreeId?: string) => void;
   onOpenApprovals: () => void;
-  onOpenSettings: () => void;
+  onOpenSidebar?: () => void;
   onOpenNewChat: () => void;
   onOpenBotsDirectory: () => void;
 }
@@ -133,7 +133,7 @@ export function MobileFeedView({
   onSelectBot,
   onSelectThread,
   onOpenApprovals,
-  onOpenSettings,
+  onOpenSidebar,
   onOpenNewChat,
   onOpenBotsDirectory,
 }: MobileFeedViewProps) {
@@ -175,7 +175,9 @@ export function MobileFeedView({
     const seen = new Set<string>();
 
     const pushProjectThreads = (projectId: string, projectName: string, isGlobal: boolean) => {
-      const threads = threadsByProject[projectId] ?? [];
+      const threads = (threadsByProject[projectId] ?? []).filter(
+        (th) => (th.status || '').toLowerCase() !== 'archived',
+      );
       const worktrees = worktreesByProject[projectId] ?? [];
       const wtById = new Map(worktrees.map((w) => [w.worktree.ID, w.worktree.BranchName]));
       for (const thread of threads) {
@@ -245,8 +247,22 @@ export function MobileFeedView({
   return (
     <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-background text-foreground">
       {/* Top Feed Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between px-4 pt-1">
-        <h1 className="text-xl font-bold tracking-tight text-foreground">Feed</h1>
+      <header className="flex min-h-12 shrink-0 items-center justify-between px-3 pt-[max(0.25rem,env(safe-area-inset-top))]">
+        <div className="flex items-center gap-2 min-w-0">
+          {onOpenSidebar && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Open sidebar menu"
+              title="Open sidebar"
+              onClick={onOpenSidebar}
+              className="h-9 w-9 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <Menu className="h-5 w-5" />
+            </Button>
+          )}
+          <h1 className="text-xl font-bold tracking-tight text-foreground truncate">Feed</h1>
+        </div>
         <div className="flex items-center gap-1.5">
           {installPrompt && (
             <Button
@@ -259,15 +275,6 @@ export function MobileFeedView({
               <span>Install App</span>
             </Button>
           )}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Open settings"
-            onClick={onOpenSettings}
-            className="h-9 w-9 text-muted-foreground hover:text-foreground"
-          >
-            <Settings className="h-5 w-5" />
-          </Button>
         </div>
       </header>
 

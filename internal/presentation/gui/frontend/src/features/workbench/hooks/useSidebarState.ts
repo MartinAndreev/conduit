@@ -1,5 +1,6 @@
 import { useMemo, useReducer } from 'react';
 import { GLOBAL_GROUP_PROJECT_ID, type CatalogEntryDTO, type EffectiveBotProfile, type ThreadDTO } from '@/shared/api/types';
+import { isActiveThread } from './useWorkbenchNavigation';
 
 export interface SidebarState {
   search: string;
@@ -73,7 +74,7 @@ export function useSidebarState(
   }, [bots, query]);
 
   const filteredGroupChats = useMemo(() => {
-    const rooms = threadsByProject[GLOBAL_GROUP_PROJECT_ID] ?? [];
+    const rooms = (threadsByProject[GLOBAL_GROUP_PROJECT_ID] ?? []).filter(isActiveThread);
     if (!query) return rooms;
     return rooms.filter(
       (th) => th.title.toLowerCase().includes(query) || th.slug.toLowerCase().includes(query),
@@ -84,7 +85,7 @@ export function useSidebarState(
     if (!query) return projects;
     return projects.filter((entry) => {
       if (entry.project.name.toLowerCase().includes(query)) return true;
-      const threads = threadsByProject[entry.project.id] ?? [];
+      const threads = (threadsByProject[entry.project.id] ?? []).filter(isActiveThread);
       return threads.some(
         (th) => th.title.toLowerCase().includes(query) || th.slug.toLowerCase().includes(query),
       );

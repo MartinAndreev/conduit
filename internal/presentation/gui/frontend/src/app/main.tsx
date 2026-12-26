@@ -17,9 +17,18 @@ if (
   (window.location.protocol === 'https:' || window.location.protocol === 'http:')
 ) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Optional PWA registration; ignore in dev/restricted contexts.
-    });
+    void navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            void reg.update().catch(() => {});
+          }
+        });
+      })
+      .catch(() => {
+        // Optional PWA registration; ignore in dev/restricted contexts.
+      });
   });
 }
 

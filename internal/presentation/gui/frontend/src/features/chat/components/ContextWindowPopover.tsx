@@ -331,8 +331,8 @@ export function ContextWindowPopover({
           role="dialog"
           aria-label="Context window usage"
           className={cn(
-            'absolute bottom-full left-0 mb-2 z-30 rounded-xl border border-border bg-popover p-3.5 shadow-2xl',
-            isGroupMulti ? 'w-[368px] max-w-[calc(100vw-2rem)]' : 'w-[316px] max-w-[calc(100vw-2rem)]',
+            'fixed inset-x-3 bottom-[max(4.5rem,env(safe-area-inset-bottom))] z-50 rounded-xl border border-border bg-popover p-3.5 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-full sm:left-0 sm:mb-2 sm:z-30',
+            isGroupMulti ? 'sm:w-[368px] sm:max-w-[calc(100vw-2rem)]' : 'sm:w-[316px] sm:max-w-[calc(100vw-2rem)]',
           )}
         >
           {isGroupMulti ? (

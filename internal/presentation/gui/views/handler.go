@@ -136,12 +136,13 @@ func Handler(locale i18n.Locale, opts ...Option) http.Handler {
 		}
 
 		if info, statErr := fs.Stat(sub, cleanPath); statErr == nil && !info.IsDir() {
+			applyStaticHeaders(w, cleanPath)
 			fileServer.ServeHTTP(w, r)
 			return
 		}
 
-		// SPA fallback for client routes (never mask missing static assets).
-		if strings.HasPrefix(cleanPath, "assets/") {
+		// SPA fallback for client routes (never mask missing static assets or PWA files).
+		if isStaticAssetPath(cleanPath) {
 			http.NotFound(w, r)
 			return
 		}
@@ -191,8 +192,34 @@ func proxyToDaemon(w http.ResponseWriter, r *http.Request, boot BootstrapConfig)
 
 func serveIndex(w http.ResponseWriter, indexBytes []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(indexBytes)
+}
+
+func applyStaticHeaders(w http.ResponseWriter, cleanPath string) {
+	switch {
+	case strings.HasPrefix(cleanPath, "assets/"):
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	case cleanPath == "manifest.webmanifest":
+		w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+	case cleanPath == "sw.js" || strings.HasSuffix(cleanPath, ".png") || strings.HasSuffix(cleanPath, ".svg") || strings.HasSuffix(cleanPath, ".ico"):
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+}
+
+func isStaticAssetPath(cleanPath string) bool {
+	if strings.HasPrefix(cleanPath, "assets/") {
+		return true
+	}
+	ext := strings.ToLower(path.Ext(cleanPath))
+	switch ext {
+	case ".js", ".mjs", ".css", ".map", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".webmanifest", ".json", ".woff", ".woff2":
+		return true
+	default:
+		return false
+	}
 }
 
 func allowServeAPIRequest(r *http.Request, serveAddr string) bool {

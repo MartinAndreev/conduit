@@ -154,6 +154,12 @@ export function useCoreSnapshotQuery(client: WorkbenchClient | null, quotaWindow
     notifications: notificationsQuery.data ?? [],
     quota: quotaQuery.data ?? null,
     harnessesCatalog: harnessesCatalogQuery.data ?? [],
+    coreLoaded:
+      projectsQuery.isSuccess &&
+      botsQuery.isSuccess &&
+      globalGroupChatsQuery.isSuccess &&
+      threadQueries.every((q) => q.isSuccess || q.isError),
+    coreHasThreadErrors: threadQueries.some((q) => q.isError),
     refetchHarnessesCatalog: () => harnessesCatalogQuery.refetch(),
     refetchQuota,
   };
