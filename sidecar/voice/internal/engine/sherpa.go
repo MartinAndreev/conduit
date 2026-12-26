@@ -40,6 +40,7 @@ func (e *SherpaEngine) Transcribe(ctx context.Context, wavBytes []byte, modelID,
 	if err != nil {
 		return "", err
 	}
+	workDir := modelWorkDir(modelDir)
 
 	tmp, err := os.CreateTemp("", "conduit-stt-*.wav")
 	if err != nil {
@@ -57,12 +58,15 @@ func (e *SherpaEngine) Transcribe(ctx context.Context, wavBytes []byte, modelID,
 
 	args = append(args, tmpPath)
 	cmd := exec.CommandContext(ctx, binPath, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
 	cmd.Env = e.runtimeEnv(binPath)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("sherpa-onnx-offline failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("sherpa-onnx-offline failed: %w (%s)", err, summarizeStderr(stderr.String()))
 	}
 	return ParseSherpaSTTOutput(stdout.String() + "\n" + stderr.String()), nil
 }
@@ -74,6 +78,7 @@ func (e *SherpaEngine) Synthesize(ctx context.Context, text, modelID, voice stri
 		return nil, fmt.Errorf("sherpa-onnx-offline-tts runtime not installed: %w", err)
 	}
 	modelDir := filepath.Join(e.DataDir, "models", modelID)
+	workDir := modelWorkDir(modelDir)
 	outFile, err := os.CreateTemp("", "conduit-tts-*.wav")
 	if err != nil {
 		return nil, err
@@ -87,11 +92,14 @@ func (e *SherpaEngine) Synthesize(ctx context.Context, text, modelID, voice stri
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, binPath, args...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
 	cmd.Env = e.runtimeEnv(binPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("sherpa-onnx-offline-tts failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("sherpa-onnx-offline-tts failed: %w (%s)", err, summarizeStderr(stderr.String()))
 	}
 	wavBytes, err := os.ReadFile(outPath)
 	if err != nil {
@@ -316,4 +324,32 @@ func findDirNamed(root, name string) string {
 		return nil
 	})
 	return found
+}
+
+// modelWorkDir returns the directory containing the model's .onnx files so
+// ONNX Runtime resolves external .weights files (e.g. Parakeet encoder.int8.weights).
+func modelWorkDir(modelRoot string) string {
+	if p := findFirstFile(modelRoot, func(name string) bool { return strings.HasSuffix(strings.ToLower(name), ".onnx") }); p != "" {
+		return filepath.Dir(p)
+	}
+	return modelRoot
+}
+
+func summarizeStderr(raw string) string {
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	var kept []string
+	for _, line := range lines {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "OfflineRecognizerConfig(") || strings.HasPrefix(l, "OfflineTtsConfig(") {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if len(kept) > 4 {
+		kept = kept[len(kept)-4:]
+	}
+	if len(kept) == 0 {
+		return "see sidecar logs"
+	}
+	return strings.Join(kept, " | ")
 }
