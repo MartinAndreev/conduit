@@ -369,106 +369,142 @@ export function VoiceSettingsPanel({
             </div>
           </section>
 
-          {/* On-Demand Runtime & Model Downloads */}
-          {status.models.length > 0 && (
-            <section className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-xs font-medium text-muted-foreground">
-                    Runtime & On-Demand Models (~/.conduit/voice)
-                  </h2>
-                  <p className="text-[11px] text-muted-foreground/80">
-                    Recommended setup: 1 Runtime + 1 STT (Parakeet) + 1 BG Voice + 1 EN Voice.
-                  </p>
-                </div>
-                {status.models.some((m) => m.recommended && !m.installed) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={!transport}
-                    onClick={() => {
-                      const missing = status.models.filter((m) => m.recommended && !m.installed);
-                      for (const m of missing) {
-                        void handleDownload(m.id, m.name);
-                      }
-                    }}
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Install Recommended Pack</span>
-                  </Button>
-                )}
-              </div>
-              <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
-                {status.models.map((model) => {
-                  const dl = downloadsByModel[model.id];
-                  const activeDL = dl && (dl.status === 'downloading' || dl.status === 'extracting');
-                  const recLabel =
-                    model.kind === 'runtime'
-                      ? 'Required'
-                      : model.kind === 'stt'
-                        ? 'Recommended STT'
-                        : model.languages.includes('bg')
-                          ? 'Recommended BG Voice'
-                          : 'Recommended EN Voice';
-                  return (
-                    <div
-                      key={model.id}
-                      className="flex flex-col items-start gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          {/* On-Demand Runtime & Model Downloads (grouped by Runtime / STT / TTS) */}
+          {status.models.length > 0 && (() => {
+            const missingRecommended = status.models.filter((m) => m.recommended && !m.installed);
+            const missingMB = missingRecommended.reduce((acc, m) => acc + m.size_mb, 0);
+            const modelGroups: Array<{
+              kind: 'runtime' | 'stt' | 'tts';
+              title: string;
+              hint: string;
+            }> = [
+              {
+                kind: 'runtime',
+                title: '1. Runtime (Required)',
+                hint: 'Core sherpa-onnx engine shared by dictation and speech output',
+              },
+              {
+                kind: 'stt',
+                title: '2. Speech-to-Text (Dictation)',
+                hint: 'Pick one model for mic dictation — Parakeet v3 covers BG + EN',
+              },
+              {
+                kind: 'tts',
+                title: '3. Text-to-Speech (Agent Voices)',
+                hint: 'Bulgarian VITS for BG + Kokoro for EN',
+              },
+            ];
+            return (
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs font-medium text-muted-foreground">
+                      Runtime & On-Demand Models (~/.conduit/voice)
+                    </h2>
+                    <p className="text-[11px] text-muted-foreground/80">
+                      Recommended pack installs 1 Runtime + Parakeet STT + BG Voice + EN Voice.
+                    </p>
+                  </div>
+                  {missingRecommended.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={!transport}
+                      onClick={() => {
+                        for (const m of missingRecommended) {
+                          void handleDownload(m.id, m.name);
+                        }
+                      }}
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-medium text-foreground">{model.name}</span>
-                          <Badge variant="outline" className="text-[10px] uppercase">
-                            {model.kind}
-                          </Badge>
-                          <span className="font-mono text-[10px] text-muted-foreground">
-                            ~{model.size_mb} MB
-                          </span>
-                          {model.recommended && (
-                            <Badge variant="secondary" className="text-[10px]">
-                              {recLabel}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-muted-foreground">{model.description}</div>
-                        {dl?.status === 'failed' && dl.error && (
-                          <div className="mt-1 font-mono text-[10px] text-rose-300">{dl.error}</div>
-                        )}
-                      </div>
+                      <Download className="h-3.5 w-3.5" />
+                      <span>
+                        Install Recommended Pack (~{missingMB} MB)
+                      </span>
+                    </Button>
+                  )}
+                </div>
 
-                      <div className="shrink-0">
-                        {activeDL ? (
-                          <Badge variant="info" className="gap-1.5 font-mono">
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                            <span>
-                              {dl.status === 'extracting' ? 'Extracting…' : `${dl.percent}%`}
-                            </span>
-                          </Badge>
-                        ) : model.installed ? (
-                          <Badge variant="success" className="gap-1">
-                            <CheckCircle2 className="h-3 w-3" />
-                            <span>Installed</span>
-                          </Badge>
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={!transport}
-                            onClick={() => void handleDownload(model.id, model.name)}
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            <span>Download</span>
-                          </Button>
-                        )}
+                {modelGroups.map((group) => {
+                  const items = status.models.filter((m) => m.kind === group.kind);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={group.kind} className="space-y-1.5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-1 px-0.5">
+                        <span className="text-[11px] font-semibold text-foreground/90">{group.title}</span>
+                        <span className="text-[10.5px] text-muted-foreground">{group.hint}</span>
+                      </div>
+                      <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+                        {items.map((model) => {
+                          const dl = downloadsByModel[model.id];
+                          const activeDL = dl && (dl.status === 'downloading' || dl.status === 'extracting');
+                          const recLabel =
+                            model.kind === 'runtime'
+                              ? 'Required'
+                              : model.kind === 'stt'
+                                ? 'Recommended STT'
+                                : model.languages.includes('bg')
+                                  ? 'Recommended BG Voice'
+                                  : 'Recommended EN Voice';
+                          return (
+                            <div
+                              key={model.id}
+                              className="flex flex-col items-start gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-xs font-medium text-foreground">{model.name}</span>
+                                  <span className="font-mono text-[10px] text-muted-foreground">
+                                    ~{model.size_mb} MB
+                                  </span>
+                                  {model.recommended && (
+                                    <Badge variant="secondary" className="text-[10px]">
+                                      {recLabel}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-muted-foreground">{model.description}</div>
+                                {dl?.status === 'failed' && dl.error && (
+                                  <div className="mt-1 font-mono text-[10px] text-rose-300">{dl.error}</div>
+                                )}
+                              </div>
+
+                              <div className="shrink-0">
+                                {activeDL ? (
+                                  <Badge variant="info" className="gap-1.5 font-mono">
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                    <span>
+                                      {dl.status === 'extracting' ? 'Extracting…' : `${dl.percent}%`}
+                                    </span>
+                                  </Badge>
+                                ) : model.installed ? (
+                                  <Badge variant="success" className="gap-1">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    <span>Installed</span>
+                                  </Badge>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={!transport}
+                                    onClick={() => void handleDownload(model.id, model.name)}
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                    <span>Download</span>
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   );
                 })}
-              </div>
-            </section>
-          )}
+              </section>
+            );
+          })()}
 
           {/* Per-Bot conduit_speak Permissions */}
           <section className="space-y-2">
