@@ -296,6 +296,10 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 	}
 	if becameStopped {
 		_ = s.sidecar.Stop()
+	} else if !wasEnabled && next.Enabled {
+		// Warm-start sidecar lazily once the user explicitly enables Experimental Voice Mode
+		// so Settings and Composer immediately see real malgo/sherpa capabilities.
+		_ = s.sidecar.EnsureStarted(ctx, next.SidecarBinaryPath)
 	}
 
 	st := s.Status(ctx)

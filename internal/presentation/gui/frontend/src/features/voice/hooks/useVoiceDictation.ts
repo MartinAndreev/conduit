@@ -96,16 +96,27 @@ export function useVoiceDictation(
     const isDesktopLocal =
       typeof window !== 'undefined' &&
       Boolean((window as unknown as { go?: { main?: { App?: unknown } } }).go?.main?.App);
-    const preferLocalMalgo =
+    const shouldTryLocalMalgo =
       isDesktopLocal &&
       status?.config.audio_target !== 'remote' &&
-      Boolean(status?.sidecar.binary_found && status?.sidecar.malgo_supported);
+      Boolean(status?.sidecar.binary_found) &&
+      (!status?.sidecar.running || Boolean(status?.sidecar.malgo_supported));
 
     if (!recording) {
       try {
-        if (preferLocalMalgo) {
-          await mutations.startLocalRecord.mutateAsync();
-          modeRef.current = 'local';
+        if (shouldTryLocalMalgo) {
+          try {
+            await mutations.startLocalRecord.mutateAsync();
+            modeRef.current = 'local';
+          } catch (localErr) {
+            const msg = localErr instanceof Error ? localErr.message : String(localErr);
+            if (msg.includes('-tags malgo')) {
+              await startBrowserCapture();
+              modeRef.current = 'browser';
+            } else {
+              throw localErr;
+            }
+          }
         } else {
           await startBrowserCapture();
           modeRef.current = 'browser';
