@@ -84,6 +84,7 @@ export interface VoiceStatusDTO {
   active_item?: VoiceUtteranceDTO | null;
   queue_depth: number;
   queue: VoiceUtteranceDTO[];
+  last_error?: string;
   models: VoiceModelSpecDTO[];
   downloads: VoiceDownloadJobDTO[];
   updated_at: string;

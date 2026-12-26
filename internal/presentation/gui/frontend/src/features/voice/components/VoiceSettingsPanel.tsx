@@ -209,9 +209,9 @@ export function VoiceSettingsPanel({
                       ? `${status.sidecar.binary_path || 'conduit-voice-sidecar'} · ${status.sidecar.audio_backend || (status.sidecar.malgo_supported ? 'malgo (miniaudio)' : 'ready')}`
                       : 'Sidecar binary not found — run scripts/build-voice-sidecar.sh once to compile the isolated malgo sidecar.'}
                   </div>
-                  {status.sidecar.last_error && (
+                  {(status.sidecar.last_error || status.last_error) && (
                     <div className="mt-1 font-mono text-[10.5px] text-rose-300">
-                      {status.sidecar.last_error}
+                      {status.last_error || status.sidecar.last_error}
                     </div>
                   )}
                 </div>

@@ -205,6 +205,7 @@ func (s *Server) handleVoiceTest(w http.ResponseWriter, r *http.Request) {
 		Language:         req.Language,
 		Voice:            req.Voice,
 		RemoteClientHint: isRemote,
+		LocalClientHint:  !isRemote,
 	})
 	if err != nil {
 		writeVoiceError(w, err)

@@ -181,6 +181,7 @@ type Status struct {
 	ActiveItem     *Utterance    `json:"active_item,omitempty"`
 	QueueDepth     int           `json:"queue_depth"`
 	Queue          []Utterance   `json:"queue"`
+	LastError      string        `json:"last_error,omitempty"`
 	Models         []ModelSpec   `json:"models"`
 	Downloads      []DownloadJob `json:"downloads"`
 	UpdatedAt      time.Time     `json:"updated_at"`

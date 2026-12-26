@@ -76,6 +76,7 @@ type SpeakRequest struct {
 	Language         string
 	Voice            string
 	RemoteClientHint bool
+	LocalClientHint  bool
 }
 
 // SpeakResult summarizes the queued or skipped speech result.
@@ -119,6 +120,7 @@ type Service struct {
 	audioByID       map[string]cachedAudio
 	remoteAckChs    map[string]chan struct{}
 	downloads       map[string]domain.DownloadJob
+	lastErr         string
 	updatedAt       time.Time
 	closed          bool
 
@@ -183,6 +185,7 @@ func (s *Service) Status(ctx context.Context) domain.Status {
 		activeCopy *domain.Utterance
 		queueCopy  []domain.Utterance
 		downloads  []domain.DownloadJob
+		lastErr    string
 		updatedAt  time.Time
 	)
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
@@ -197,6 +200,7 @@ func (s *Service) Status(ctx context.Context) domain.Status {
 		for _, job := range s.downloads {
 			downloads = append(downloads, job)
 		}
+		lastErr = s.lastErr
 		updatedAt = s.updatedAt
 		return nil
 	})
@@ -213,6 +217,7 @@ func (s *Service) Status(ctx context.Context) domain.Status {
 		ActiveItem:   activeCopy,
 		QueueDepth:   len(queueCopy),
 		Queue:        queueCopy,
+		LastError:    lastErr,
 		Models:       models,
 		Downloads:    downloads,
 		UpdatedAt:    updatedAt,
@@ -329,7 +334,7 @@ func (s *Service) Speak(ctx context.Context, req SpeakRequest) (SpeakResult, err
 		}, nil
 	}
 
-	target := s.resolveAudioTarget(cfg.AudioTarget, req.RemoteClientHint)
+	target := s.resolveAudioTarget(cfg.AudioTarget, req.RemoteClientHint, req.LocalClientHint)
 	uttID, err := id.New("utt")
 	if err != nil {
 		uttID = fmt.Sprintf("utt_%d", s.now().UnixNano())
@@ -662,6 +667,11 @@ func (s *Service) processUtterance(item domain.Utterance, cfg domain.Config) {
 			s.activeItem = nil
 			s.activeCancel = nil
 			delete(s.remoteAckChs, item.ID)
+			if item.Status == domain.UtteranceFailed && item.Error != "" {
+				s.lastErr = item.Error
+			} else if item.Status == domain.UtteranceCompleted {
+				s.lastErr = ""
+			}
 			s.updatedAt = s.now()
 			return nil
 		})
@@ -752,14 +762,20 @@ func (s *Service) storeCachedAudio(utteranceID string, wav []byte, durMS int64) 
 	})
 }
 
-func (s *Service) resolveAudioTarget(configured domain.AudioTarget, remoteHint bool) domain.AudioTarget {
+func (s *Service) resolveAudioTarget(configured domain.AudioTarget, remoteHint, localHint bool) domain.AudioTarget {
 	switch configured {
 	case domain.AudioTargetLocal:
 		return domain.AudioTargetLocal
 	case domain.AudioTargetRemote:
 		return domain.AudioTargetRemote
 	default:
-		if remoteHint || (s.hasActiveRemote != nil && s.hasActiveRemote()) {
+		if remoteHint {
+			return domain.AudioTargetRemote
+		}
+		if localHint {
+			return domain.AudioTargetLocal
+		}
+		if s.hasActiveRemote != nil && s.hasActiveRemote() {
 			return domain.AudioTargetRemote
 		}
 		return domain.AudioTargetLocal

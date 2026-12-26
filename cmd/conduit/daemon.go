@@ -867,7 +867,20 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				StatePath: filepath.Join(paths.DataDir, "voice-config.json"),
 				DataDir:   filepath.Join(paths.DataDir, "voice"),
 				HasActiveRemote: func() bool {
-					return remoteSvc != nil && len(remoteSvc.Status(context.Background()).ActiveSessions) > 0
+					if remoteSvc == nil {
+						return false
+					}
+					st := remoteSvc.Status(context.Background())
+					if !st.Running {
+						return false
+					}
+					cutoff := time.Now().UTC().Add(-2 * time.Minute)
+					for _, sess := range st.ActiveSessions {
+						if !sess.LastSeenAt.IsZero() && sess.LastSeenAt.After(cutoff) {
+							return true
+						}
+					}
+					return false
 				},
 				PublishLive: publishLive,
 			})
