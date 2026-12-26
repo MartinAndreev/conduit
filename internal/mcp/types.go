@@ -76,6 +76,7 @@ const (
 	CapPMWrite            = rules.CapPMWrite
 	CapWorktreeDelete     = rules.CapWorktreeDelete
 	CapScheduleWrite      = rules.CapScheduleWrite
+	CapVoiceSpeak         = rules.CapVoiceSpeak
 	CapPRMerge            = rules.CapPRMerge
 
 	ToolSearchMemory       = rules.ToolSearchMemory
@@ -122,6 +123,7 @@ const (
 	ToolBrowserSnapshot    = rules.ToolBrowserSnapshot
 	ToolBrowserClose       = rules.ToolBrowserClose
 	ToolRenderVisual       = rules.ToolRenderVisual
+	ToolSpeak              = rules.ToolSpeak
 	ToolPRMerge            = rules.ToolPRMerge
 )
 

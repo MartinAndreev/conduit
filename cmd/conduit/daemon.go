@@ -37,6 +37,7 @@ import (
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appvoice "github.com/MartinAndreev/conduit/internal/app/voice"
 	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
@@ -862,6 +863,16 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			})
 			svc.SetAwake(awakeSvc)
 			svc.RegisterCloser(awakeSvc)
+			voiceSvc := appvoice.NewService(appvoice.Config{
+				StatePath: filepath.Join(paths.DataDir, "voice-config.json"),
+				DataDir:   filepath.Join(paths.DataDir, "voice"),
+				HasActiveRemote: func() bool {
+					return remoteSvc != nil && len(remoteSvc.Status(context.Background()).ActiveSessions) > 0
+				},
+				PublishLive: publishLive,
+			})
+			svc.SetVoice(voiceSvc)
+			svc.RegisterCloser(voiceSvc)
 			// Start background loops ONLY after all services (including watchersSvc)
 			// are wired so early callbacks never race on nil pointers (B4).
 			assistantSvc.StartTimerLoop(2 * time.Second)
@@ -883,7 +894,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}, publishLive, 3*time.Second)
 			fsWatcher.Start()
 			svc.RegisterCloser(fsWatcher)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, pmSvc, watchersSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, voiceSvc, pmSvc, watchersSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

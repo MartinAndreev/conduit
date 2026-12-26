@@ -17,6 +17,7 @@ import {
   WorkbenchShell,
 } from '@/features/workbench';
 import { useBotTurnActivity } from '@/features/chat';
+import { useRemoteVoicePlayback } from '@/features/voice';
 import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
 import {
@@ -80,6 +81,7 @@ export function App() {
     [isMobileViewport, nav.mobilePane, nav.railSection, nav.activeSelection],
   );
   const botActivity = useBotTurnActivity(activeChatView);
+  const { handleVoiceEvent } = useRemoteVoicePlayback(transport, bootstrap?.mode === 'remote');
   const notifyPrefsRef = useRef<DesktopNotificationPrefs>(loadDesktopNotificationPrefs());
   const recentNotifyKeysRef = useRef<Map<string, number>>(new Map());
   const botNamesRef = useRef<Record<string, string>>({});
@@ -132,6 +134,7 @@ export function App() {
   const handleLiveDaemonEvent = useCallback(
     (env: DaemonEnvelope) => {
       botActivity.handleDaemonEvent(env);
+      handleVoiceEvent(env);
       const classified = classifyDaemonNotification(env.kind, env.payload, botNamesRef.current);
       if (classified) {
         maybeNotify(
@@ -143,7 +146,7 @@ export function App() {
         );
       }
     },
-    [botActivity, maybeNotify],
+    [botActivity, handleVoiceEvent, maybeNotify],
   );
 
   const { reconnect } = useDaemonEventSync(

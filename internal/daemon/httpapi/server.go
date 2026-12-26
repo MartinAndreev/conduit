@@ -254,6 +254,7 @@ func (s *Server) routes() http.Handler {
 	registerBrowserControllers(s, mux)
 	registerPluginControllers(s, mux)
 	registerVisualControllers(s, mux)
+	registerVoiceControllers(s, mux)
 	registerKanbanControllers(s, mux)
 	registerPullRequestControllers(s, mux)
 	registerPMControllers(s, mux)

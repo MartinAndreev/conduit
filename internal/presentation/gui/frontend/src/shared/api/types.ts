@@ -949,6 +949,7 @@ export type SettingsSectionId =
   | 'notifications'
   | 'shortcuts'
   | 'privacy'
+  | 'voice'
   | 'project';
 
 export interface TerminalSessionDTO {

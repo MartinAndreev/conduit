@@ -17,6 +17,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appvoice "github.com/MartinAndreev/conduit/internal/app/voice"
 	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
@@ -169,6 +170,7 @@ func wireDaemonMCPStorePorts(
 	terminalsSvc *appterminal.Service,
 	browserSvc *appbrowser.Service,
 	visualsSvc *appvisuals.Service,
+	voiceSvc *appvoice.Service,
 	pmSvc *apppm.Service,
 	watchersSvc *appwatchers.Service,
 ) {
@@ -219,6 +221,9 @@ func wireDaemonMCPStorePorts(
 		}
 		if visualsSvc != nil {
 			p.Visuals = visualsSvc
+		}
+		if voiceSvc != nil {
+			p.Voice = voiceSvc
 		}
 		if pmSvc != nil {
 			p.PM = pmSvc

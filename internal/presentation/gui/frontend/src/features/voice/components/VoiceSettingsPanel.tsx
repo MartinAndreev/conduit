@@ -1,0 +1,501 @@
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  FlaskConical,
+  Loader2,
+  Mic,
+  Play,
+  Square,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/button';
+import { Input } from '@/shared/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { Switch } from '@/shared/ui/switch';
+import { pushToast } from '@/shared/ui/toast';
+import type { DaemonTransport } from '@/shared/api/http';
+import type { EffectiveBotProfile } from '@/shared/api/types';
+import { useVoiceStatus } from '../api/queries';
+import { useVoiceMutations } from '../api/commands';
+import type {
+  VoiceAudioTarget,
+  VoiceSTTModelID,
+  VoiceStatusDTO,
+  VoiceTTSModelID,
+} from '../api/types';
+
+export interface VoiceSettingsPanelProps {
+  transport?: DaemonTransport | null;
+  bots: EffectiveBotProfile[];
+  initialStatus?: VoiceStatusDTO;
+}
+
+const DEFAULT_OFFLINE_STATUS: VoiceStatusDTO = {
+  experimental: true,
+  config: {
+    enabled: false,
+    muted: false,
+    language: 'auto',
+    stt_model: 'parakeet-tdt-0.6b-v3-int8',
+    tts_model_bg: 'vits-piper-bg_BG-dimitar-medium',
+    tts_model_en: 'kokoro-en-v0_19',
+    audio_target: 'auto',
+    speech_rate: 1.0,
+    allow_all_bots: false,
+    allowed_bots: { assistant: true },
+    bot_voices: {},
+  },
+  sidecar: {
+    binary_found: false,
+    running: false,
+    malgo_supported: false,
+    sherpa_available: false,
+  },
+  recording: false,
+  speaking: false,
+  queue_depth: 0,
+  queue: [],
+  models: [],
+  downloads: [],
+  updated_at: '',
+};
+
+export function VoiceSettingsPanel({
+  transport = null,
+  bots,
+  initialStatus,
+}: VoiceSettingsPanelProps) {
+  const statusQuery = useVoiceStatus(transport);
+  const mutations = useVoiceMutations(transport);
+  const [testPhrase, setTestPhrase] = useState('Здравей от експерименталния гласов режим на Conduit.');
+
+  const status = statusQuery.data ?? initialStatus ?? DEFAULT_OFFLINE_STATUS;
+  const cfg = status.config;
+  const disabledControls = !transport || mutations.updateConfig.isPending;
+
+  const downloadsByModel = Object.fromEntries(status.downloads.map((d) => [d.model_id, d]));
+
+  const handleUpdate = async (patch: Parameters<typeof mutations.updateConfig.mutateAsync>[0]) => {
+    try {
+      await mutations.updateConfig.mutateAsync(patch);
+    } catch (err) {
+      pushToast({
+        title: 'Failed to update voice settings',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleDownload = async (modelId: string, name: string) => {
+    try {
+      await mutations.downloadModel.mutateAsync(modelId);
+      pushToast({ title: `Downloading ${name}…`, variant: 'info' });
+    } catch (err) {
+      pushToast({
+        title: `Download failed for ${name}`,
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleTestSpeak = async () => {
+    try {
+      await mutations.testVoice.mutateAsync({
+        text: testPhrase.trim() || undefined,
+        language: cfg.language,
+      });
+      pushToast({ title: 'Queued test voice utterance', variant: 'success' });
+    } catch (err) {
+      pushToast({
+        title: 'Voice test failed',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      });
+    }
+  };
+
+  const toggleBotPermission = (botId: string, allowed: boolean) => {
+    const next = { ...(cfg.allowed_bots ?? {}), [botId]: allowed };
+    void handleUpdate({ allowed_bots: next });
+  };
+
+  const updateBotVoice = (botId: string, voice: string) => {
+    const next = { ...(cfg.bot_voices ?? {}) };
+    if (voice.trim()) {
+      next[botId] = voice.trim();
+    } else {
+      delete next[botId];
+    }
+    void handleUpdate({ bot_voices: next });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Experimental Banner + Master Opt-In Toggle */}
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="warning" className="gap-1">
+            <FlaskConical className="h-3 w-3" />
+            <span>Experimental</span>
+          </Badge>
+          <span className="text-xs text-muted-foreground">
+            Disabled by default — cross-platform sherpa-onnx speech sidecar (macOS, Windows, Linux)
+          </span>
+        </div>
+
+        <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+          <div className="flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-foreground">Enable Experimental Voice Mode</div>
+              <div className="mt-0.5 text-[11px] text-muted-foreground">
+                Enables local STT dictation in Composer and the <code className="font-mono">conduit_speak</code> MCP tool. When off, the sidecar never starts and all voice controls stay hidden.
+              </div>
+            </div>
+            <Switch
+              checked={cfg.enabled}
+              disabled={disabledControls}
+              onCheckedChange={(checked) => void handleUpdate({ enabled: checked })}
+              aria-label="Enable Experimental Voice Mode"
+            />
+          </div>
+
+          {cfg.enabled && (
+            <>
+              <div className="flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Global Mute & Queue Control</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    {status.speaking
+                      ? `Speaking now (${status.active_item?.bot_id || 'system'}) · ${status.queue_depth} queued`
+                      : status.queue_depth > 0
+                        ? `${status.queue_depth} utterances queued`
+                        : 'Idle — serialized queue prevents overlapping voices'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={cfg.muted ? 'destructive' : 'outline'}
+                    disabled={disabledControls}
+                    onClick={() => void handleUpdate({ muted: !cfg.muted })}
+                  >
+                    {cfg.muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                    <span>{cfg.muted ? 'Muted' : 'Mute'}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!transport || (!status.speaking && status.queue_depth === 0)}
+                    onClick={() => mutations.stopSpeaking.mutate()}
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>Stop</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Speech Sidecar Status</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    {status.sidecar.binary_found
+                      ? `${status.sidecar.binary_path || 'conduit-voice-sidecar'} · ${status.sidecar.audio_backend || (status.sidecar.malgo_supported ? 'malgo (miniaudio)' : 'ready')}`
+                      : 'Sidecar binary not found — run scripts/build-voice-sidecar.sh once to compile the isolated malgo sidecar.'}
+                  </div>
+                  {status.sidecar.last_error && (
+                    <div className="mt-1 font-mono text-[10.5px] text-rose-300">
+                      {status.sidecar.last_error}
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={status.sidecar.running ? 'success' : status.sidecar.binary_found ? 'secondary' : 'warning'}>
+                    {status.sidecar.running ? 'Running' : status.sidecar.binary_found ? 'Ready (lazy)' : 'Not installed'}
+                  </Badge>
+                  <Badge variant={status.sidecar.sherpa_available ? 'success' : 'outline'}>
+                    {status.sidecar.sherpa_available ? 'sherpa-onnx OK' : 'Runtime missing'}
+                  </Badge>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      {cfg.enabled && (
+        <>
+          {/* Language, Routing & Models Selection */}
+          <section className="space-y-2">
+            <h2 className="text-xs font-medium text-muted-foreground">Speech Language, Routing & Models</h2>
+            <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+              <div className="flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Language Mode</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    Auto-detect routes Bulgarian to Piper BG and English to Kokoro EN
+                  </div>
+                </div>
+                <Select
+                  value={cfg.language}
+                  disabled={disabledControls}
+                  onValueChange={(v) => void handleUpdate({ language: v as 'auto' | 'bg' | 'en' })}
+                >
+                  <SelectTrigger size="sm" aria-label="Voice language" className="w-44">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto (BG + EN)</SelectItem>
+                    <SelectItem value="bg">Bulgarian (bg)</SelectItem>
+                    <SelectItem value="en">English (en)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Audio Transport Target</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    Auto uses local malgo on desktop and streams audio to your phone when paired via Tailscale PWA
+                  </div>
+                </div>
+                <Select
+                  value={cfg.audio_target}
+                  disabled={disabledControls}
+                  onValueChange={(v) => void handleUpdate({ audio_target: v as VoiceAudioTarget })}
+                >
+                  <SelectTrigger size="sm" aria-label="Audio transport target" className="w-44">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto (Hybrid)</SelectItem>
+                    <SelectItem value="local">Local Desktop (malgo)</SelectItem>
+                    <SelectItem value="remote">Remote PWA (&lt;audio&gt;)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">STT Model (Speech-to-Text)</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    Parakeet v3 recommended; Whisper Small/Turbo available for BG+EN dev jargon
+                  </div>
+                </div>
+                <Select
+                  value={cfg.stt_model}
+                  disabled={disabledControls}
+                  onValueChange={(v) => void handleUpdate({ stt_model: v as VoiceSTTModelID })}
+                >
+                  <SelectTrigger size="sm" aria-label="STT model" className="w-56">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="parakeet-tdt-0.6b-v3-int8">Parakeet TDT v3 (0.6B INT8)</SelectItem>
+                    <SelectItem value="whisper-small">Whisper Small (INT8)</SelectItem>
+                    <SelectItem value="whisper-turbo">Whisper Turbo (INT8)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Bulgarian TTS / English TTS</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    Piper for Bulgarian, Kokoro for English
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={cfg.tts_model_bg}
+                    disabled={disabledControls}
+                    onValueChange={(v) => void handleUpdate({ tts_model_bg: v as VoiceTTSModelID })}
+                  >
+                    <SelectTrigger size="sm" aria-label="Bulgarian TTS model" className="w-44">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="vits-piper-bg_BG-dimitar-medium">Piper BG (Dimitar)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={cfg.tts_model_en}
+                    disabled={disabledControls}
+                    onValueChange={(v) => void handleUpdate({ tts_model_en: v as VoiceTTSModelID })}
+                  >
+                    <SelectTrigger size="sm" aria-label="English TTS model" className="w-44">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="kokoro-en-v0_19">Kokoro EN v0.19</SelectItem>
+                      <SelectItem value="kokoro-multi-lang-v1_1">Kokoro Multi v1.1</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Test Voice Bar */}
+              <div className="px-4 py-3 space-y-2">
+                <div className="text-xs font-medium text-foreground">Test Voice Output</div>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <Input
+                    value={testPhrase}
+                    onChange={(e) => setTestPhrase(e.target.value)}
+                    placeholder="Type a Bulgarian or English phrase to test TTS…"
+                    aria-label="Test voice phrase"
+                    className="h-8 flex-1 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!transport || mutations.testVoice.isPending}
+                    onClick={() => void handleTestSpeak()}
+                  >
+                    {mutations.testVoice.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5" />
+                    )}
+                    <span>Test Voice</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* On-Demand Runtime & Model Downloads */}
+          {status.models.length > 0 && (
+            <section className="space-y-2">
+              <h2 className="text-xs font-medium text-muted-foreground">
+                Runtime & On-Demand Models (~/.conduit/voice)
+              </h2>
+              <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+                {status.models.map((model) => {
+                  const dl = downloadsByModel[model.id];
+                  const activeDL = dl && (dl.status === 'downloading' || dl.status === 'extracting');
+                  return (
+                    <div
+                      key={model.id}
+                      className="flex flex-col items-start gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-medium text-foreground">{model.name}</span>
+                          <Badge variant="outline" className="text-[10px] uppercase">
+                            {model.kind}
+                          </Badge>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            ~{model.size_mb} MB
+                          </span>
+                          {model.recommended && (
+                            <Badge variant="secondary" className="text-[10px]">
+                              Recommended
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">{model.description}</div>
+                        {dl?.status === 'failed' && dl.error && (
+                          <div className="mt-1 font-mono text-[10px] text-rose-300">{dl.error}</div>
+                        )}
+                      </div>
+
+                      <div className="shrink-0">
+                        {activeDL ? (
+                          <Badge variant="info" className="gap-1.5 font-mono">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <span>
+                              {dl.status === 'extracting' ? 'Extracting…' : `${dl.percent}%`}
+                            </span>
+                          </Badge>
+                        ) : model.installed ? (
+                          <Badge variant="success" className="gap-1">
+                            <CheckCircle2 className="h-3 w-3" />
+                            <span>Installed</span>
+                          </Badge>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!transport}
+                            onClick={() => void handleDownload(model.id, model.name)}
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Per-Bot conduit_speak Permissions */}
+          <section className="space-y-2">
+            <h2 className="text-xs font-medium text-muted-foreground">
+              Per-Bot <code className="font-mono">conduit_speak</code> Permissions
+            </h2>
+            <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
+              <div className="flex items-center justify-between gap-4 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Allow all bots by default</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    When off, only explicitly enabled bots below may invoke <code className="font-mono">conduit_speak</code>
+                  </div>
+                </div>
+                <Switch
+                  checked={cfg.allow_all_bots}
+                  disabled={disabledControls}
+                  onCheckedChange={(v) => void handleUpdate({ allow_all_bots: v })}
+                  aria-label="Allow all bots to speak"
+                />
+              </div>
+
+              {bots.map((bot) => {
+                const explicit = cfg.allowed_bots?.[bot.id];
+                const allowed = cfg.allow_all_bots ? explicit !== false : Boolean(explicit);
+                const voiceOverride = cfg.bot_voices?.[bot.id] ?? '';
+                return (
+                  <div
+                    key={bot.id}
+                    className="flex flex-col items-start gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Mic className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                      <span className="text-xs font-medium text-foreground truncate">{bot.name}</span>
+                      <span className="font-mono text-[10.5px] text-muted-foreground">{bot.handle}</span>
+                    </div>
+                    <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                      <Input
+                        value={voiceOverride}
+                        onChange={(e) => updateBotVoice(bot.id, e.target.value)}
+                        placeholder="Voice ID (optional)"
+                        aria-label={`Voice override for ${bot.name}`}
+                        disabled={disabledControls || !allowed}
+                        className="h-7 w-36 text-[11px]"
+                      />
+                      <Switch
+                        checked={allowed}
+                        disabled={disabledControls}
+                        onCheckedChange={(v) => toggleBotPermission(bot.id, v)}
+                        aria-label={`Allow ${bot.name} to speak`}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

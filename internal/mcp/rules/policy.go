@@ -88,6 +88,7 @@ const (
 	CapPMWrite            Capability = "pm.write"
 	CapWorktreeDelete     Capability = "worktree.delete"
 	CapScheduleWrite      Capability = "schedule.write"
+	CapVoiceSpeak         Capability = "voice.speak"
 	// CapPRMerge is an unconditional sentinel forbidden for every bot role.
 	CapPRMerge Capability = "pr.merge"
 )
@@ -140,6 +141,7 @@ const (
 	ToolBrowserSnapshot    ToolName = "conduit_browser_snapshot"
 	ToolBrowserClose       ToolName = "conduit_browser_close"
 	ToolRenderVisual       ToolName = "conduit_render_visual"
+	ToolSpeak              ToolName = "conduit_speak"
 	// ToolPRMerge is never registered and always hard-denied by DecideMCPCall.
 	ToolPRMerge ToolName = "conduit_pr_merge"
 )
@@ -180,6 +182,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapVoiceSpeak,
 			CapPMRead,
 		},
 	},
@@ -204,6 +207,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapVoiceSpeak,
 			CapPMRead,
 		},
 		ApprovalRequired: []Capability{
@@ -228,6 +232,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapVoiceSpeak,
 			CapPMRead,
 			CapPRComment,
 		},
@@ -255,6 +260,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapVoiceSpeak,
 			CapPMRead,
 		},
 		ApprovalRequired: []Capability{
@@ -284,6 +290,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapBrowserRead,
 			CapBrowserControl,
 			CapVisualRender,
+			CapVoiceSpeak,
 			CapPRComment,
 			CapPMRead,
 			CapPMWrite,

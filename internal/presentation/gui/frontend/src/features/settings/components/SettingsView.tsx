@@ -16,6 +16,7 @@ import {
   Keyboard,
   ListFilter,
   Lock,
+  Mic,
   Network,
   Palette,
   Plug,
@@ -33,6 +34,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
+import { VoiceSettingsPanel } from '@/features/voice';
 import { LanguageServersPanel } from './LanguageServersPanel';
 import {
   BRANCH_PREFIX_OPTIONS,
@@ -99,15 +101,17 @@ const SECTION_ICON: Record<SettingsSectionId, typeof Home> = {
   notifications: Bell,
   shortcuts: Keyboard,
   privacy: ShieldCheck,
+  voice: Mic,
   project: FolderGit2,
 };
 
-const GROUPS: Array<'Core' | 'Agents' | 'Connections' | 'Workspace' | 'App'> = [
+const GROUPS: Array<'Core' | 'Agents' | 'Connections' | 'Workspace' | 'App' | 'Experimental'> = [
   'Core',
   'Agents',
   'Connections',
   'Workspace',
   'App',
+  'Experimental',
 ];
 
 const KEYBOARD_SHORTCUTS = [
@@ -265,6 +269,11 @@ export function SettingsView({
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{item.label}</span>
+                      {item.experimental && (
+                        <Badge variant="warning" className="ml-auto px-1 py-0 text-[9px]">
+                          Exp
+                        </Badge>
+                      )}
                     </button>
                   );
                 })}
@@ -1276,6 +1285,11 @@ export function SettingsView({
                   </SettingRow>
                 </div>
               </section>
+            )}
+
+            {/* ── EXPERIMENTAL: VOICE ── */}
+            {activeSection === 'voice' && (
+              <VoiceSettingsPanel transport={daemonTransport} bots={bots} />
             )}
 
             {/* ── PROJECT SETTINGS ── */}

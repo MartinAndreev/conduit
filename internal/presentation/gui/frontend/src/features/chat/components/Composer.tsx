@@ -1,11 +1,13 @@
-import { useEffect, useRef, type ClipboardEvent, type DragEvent } from 'react';
-import { AtSign, Loader2, Paperclip, Send, Slash, Square, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, type ClipboardEvent, type DragEvent } from 'react';
+import { AtSign, Loader2, Mic, MicOff, Paperclip, Send, Slash, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { useComposerState } from '@/features/chat';
+import { useVoiceDictation } from '@/features/voice';
 import { ModelSwitcherPopover, type ModelSwitcherPopoverProps } from './ModelSwitcherPopover';
 import { ContextWindowPopover, type ContextWindowPopoverProps } from './ContextWindowPopover';
+import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import type { BotGroupDTO, EffectiveBotProfile, Locale, SlashCommandItem } from '@/shared/api/types';
@@ -34,8 +36,80 @@ export interface ComposerProps {
   onSend: (content: string) => void;
   modelSwitcher?: ModelSwitcherPopoverProps;
   contextWindow?: ContextWindowPopoverProps;
+  transport?: DaemonTransport | null;
   locale: Locale;
   initialValue?: string;
+}
+
+function ComposerVoiceControls({
+  transport,
+  disabled,
+  onTranscript,
+}: {
+  transport: DaemonTransport;
+  disabled: boolean;
+  onTranscript: (text: string) => void;
+}) {
+  const voice = useVoiceDictation(transport, onTranscript);
+  if (!voice.enabled) return null;
+
+  return (
+    <>
+      {(voice.speaking || voice.queueDepth > 0) && (
+        <div className="inline-flex items-center gap-1 rounded-md border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 text-[10.5px] text-violet-200">
+          <Volume2 className="h-3 w-3 animate-pulse shrink-0" />
+          <span className="hidden sm:inline truncate max-w-[90px]">
+            {voice.activeBotId ? `@${voice.activeBotId}` : 'Speaking'}
+            {voice.queueDepth > 0 ? ` +${voice.queueDepth}` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={voice.toggleMute}
+            aria-label={voice.muted ? 'Unmute voice' : 'Mute voice'}
+            className="rounded p-0.5 hover:bg-violet-500/20 cursor-pointer"
+          >
+            {voice.muted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={voice.stopSpeaking}
+            aria-label="Stop speaking"
+            className="rounded p-0.5 hover:bg-violet-500/20 cursor-pointer"
+          >
+            <Square className="h-2.5 w-2.5 fill-current" />
+          </button>
+        </div>
+      )}
+      <HintTooltip
+        label={
+          voice.recording
+            ? 'Stop dictation and transcribe'
+            : voice.transcribing
+              ? 'Transcribing speech…'
+              : 'Dictate message (Experimental Voice)'
+        }
+        side="top"
+      >
+        <Button
+          type="button"
+          size="icon-sm"
+          variant={voice.recording ? 'destructive' : 'ghost'}
+          disabled={disabled || voice.transcribing}
+          onClick={() => void voice.toggleRecording()}
+          aria-label={voice.recording ? 'Stop dictation' : 'Start voice dictation'}
+          className={cn('h-9 w-9 sm:h-7 sm:w-7', voice.recording && 'animate-pulse')}
+        >
+          {voice.transcribing ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : voice.recording ? (
+            <MicOff className="h-3.5 w-3.5" />
+          ) : (
+            <Mic className="h-3.5 w-3.5" />
+          )}
+        </Button>
+      </HintTooltip>
+    </>
+  );
 }
 
 export function Composer({
@@ -54,15 +128,28 @@ export function Composer({
   onSend,
   modelSwitcher,
   contextWindow,
+  transport = null,
   locale,
   initialValue = '',
 }: ComposerProps) {
   const [state, dispatch] = useComposerState(initialValue);
   const { text, activeIndex, popoverDismissed } = state;
+  const textRef = useRef(text);
+  textRef.current = text;
   const containerRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const handleVoiceTranscript = useCallback(
+    (transcript: string) => {
+      const cur = textRef.current;
+      const next = cur.trim() ? `${cur.trimEnd()} ${transcript}` : transcript;
+      dispatch({ type: 'set_text', text: next });
+      textareaRef.current?.focus();
+    },
+    [dispatch],
+  );
 
   // Detect active `@` mention token or leading `/` slash command token.
   const mentionMatch = !popoverDismissed ? text.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/) : null;
@@ -476,8 +563,15 @@ export function Composer({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <span className="hidden sm:inline text-[10px] text-muted-foreground/70">Shift+Enter newline</span>
+            {transport && (
+              <ComposerVoiceControls
+                transport={transport}
+                disabled={disabled}
+                onTranscript={handleVoiceTranscript}
+              />
+            )}
             {isGenerating && onStop && (
               <HintTooltip label="Stop running bot turn" side="top">
                 <Button

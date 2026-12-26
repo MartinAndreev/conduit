@@ -157,6 +157,8 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'schedules'] });
       } else if (env.kind.startsWith('remote.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'remote'] });
+      } else if (env.kind.startsWith('voice.')) {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.voiceStatus() });
       } else if (env.kind.startsWith('pr.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'pr-monitor'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'prs'] });

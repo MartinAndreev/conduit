@@ -33,6 +33,7 @@ import (
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appvoice "github.com/MartinAndreev/conduit/internal/app/voice"
 	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
 	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
@@ -276,6 +277,7 @@ type Config struct {
 	Remote          *appremote.Service
 	Resources       *appresources.Service
 	Awake           *appawake.Service
+	Voice           *appvoice.Service
 	Watchers        *appwatchers.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
@@ -312,6 +314,7 @@ type Service struct {
 	remote          *appremote.Service
 	resources       *appresources.Service
 	awake           *appawake.Service
+	voice           *appvoice.Service
 	watchers        *appwatchers.Service
 	mcp             MCPRuntime
 	listenAddr      string
@@ -400,6 +403,7 @@ func New(cfg Config) (*Service, error) {
 		remote:          cfg.Remote,
 		resources:       cfg.Resources,
 		awake:           cfg.Awake,
+		voice:           cfg.Voice,
 		watchers:        cfg.Watchers,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
@@ -610,6 +614,24 @@ func (s *Service) Awake() *appawake.Service {
 func (s *Service) SetAwake(a *appawake.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.awake = a
+		return nil
+	})
+}
+
+// Voice returns the daemon's optional Experimental Voice Mode service.
+func (s *Service) Voice() *appvoice.Service {
+	var v *appvoice.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		v = s.voice
+		return nil
+	})
+	return v
+}
+
+// SetVoice attaches or replaces the Experimental Voice Mode service during initialization.
+func (s *Service) SetVoice(v *appvoice.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.voice = v
 		return nil
 	})
 }
