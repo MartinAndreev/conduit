@@ -77,10 +77,9 @@ describe('RemoteAccessPanel & RemotePairingGate (CON-22)', () => {
     expect(screen.getByText('Stage-2 Multi-Machine Ready')).toBeInTheDocument();
 
     // Toggling Show QR renders the Mobile PWA URL QR SVG.
-    fireEvent.click(screen.getByRole('button', { name: /Show QR/i }));
-    const urlQR = screen.getByRole('img', { name: /Mobile PWA URL QR code/i });
-    expect(urlQR.tagName.toLowerCase()).toBe('svg');
-    expect(urlQR.querySelector('path')?.getAttribute('d')).toBeTruthy();
+    // One unified 1-scan pairing QR button (no duplicate URL-only QR).
+    expect(screen.getByRole('button', { name: /Generate 1-Scan Pairing QR/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Show QR/i })).not.toBeInTheDocument();
 
     // Setup guide header shows 3/3 ready when Tailscale is up, listening, and paired.
     expect(screen.getByText('How to set up & connect your phone')).toBeInTheDocument();
@@ -261,5 +260,52 @@ describe('RemoteAccessPanel & RemotePairingGate (CON-22)', () => {
     expect(screen.getByText('Enable Cloudflare Tunnel')).toBeInTheDocument();
     expect(screen.getByText('https://swift-falcon.trycloudflare.com')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Quick Tunnel/i })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('upgrades a raw pairing token QR into a clickable #pair= URL once the listener is running', () => {
+    renderWithProviders(
+      <RemoteAccessPanel
+        mockStatus={{
+          config: {
+            enabled: true,
+            transport: 'tailscale0',
+            port: 47821,
+            hostname: 'conduit',
+            enable_https: true,
+            require_device_token: true,
+          },
+          active_provider: 'tailscale',
+          running: true,
+          is_https: true,
+          listen_addr: '100.88.12.5:47821',
+          access_url: 'https://macbook.tailnet.ts.net',
+          https_url: 'https://macbook.tailnet.ts.net',
+          tailscale: {
+            available: true,
+            ipv4: '100.88.12.5',
+            dns_name: 'macbook.tailnet.ts.net',
+          },
+          active_sessions: [],
+          machines: [],
+        }}
+        initialIssuedToken={{
+          session: {
+            id: 'rsess_before_on',
+            label: 'Phone',
+            token_preview: 'cnd_re••••1234',
+            created_at: '2026-12-26T09:00:00Z',
+            last_seen_at: '2026-12-26T09:00:00Z',
+            revoked: false,
+          },
+          token: 'cnd_rem_early_token',
+          pairing_url: '',
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/Scan with phone camera to pair/i)).toBeInTheDocument();
+    expect(
+      screen.getByText('https://macbook.tailnet.ts.net/#pair=cnd_rem_early_token'),
+    ).toBeInTheDocument();
   });
 });

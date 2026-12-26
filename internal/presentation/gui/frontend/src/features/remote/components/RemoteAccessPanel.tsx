@@ -7,7 +7,6 @@ import {
   Copy,
   Globe,
   HelpCircle,
-  KeyRound,
   Laptop,
   Loader2,
   Lock,
@@ -52,7 +51,6 @@ interface RemoteUIState {
   cfTokenDraft: string;
   issued: IssuedRemoteTokenDTO | null;
   copiedField: 'token' | 'url' | 'brew' | 'cf_brew' | 'serve_url' | null;
-  showAccessQR: boolean;
   qrHostMode: 'auto' | 'ip' | 'dns';
   setupGuideOverride: boolean | null;
   error: string | null;
@@ -91,7 +89,6 @@ export function RemoteAccessPanel({
     cfTokenDraft: '',
     issued: initialIssuedToken,
     copiedField: null,
-    showAccessQR: false,
     qrHostMode: 'auto',
     setupGuideOverride: null,
     error: null,
@@ -302,13 +299,12 @@ export function RemoteAccessPanel({
       ? (effectiveHostMode === 'ip' ? ipBaseUrl : dnsBaseUrl) || status.access_url || ipBaseUrl || ''
       : status.access_url || '';
   const hasBothHostModes = Boolean(ipBaseUrl && dnsBaseUrl);
-  const issuedQrValue = ui.issued
-    ? ui.issued.pairing_url
-      ? preferredAccessUrl
-        ? `${preferredAccessUrl}/#pair=${ui.issued.token}`
-        : ui.issued.pairing_url
-      : ui.issued.token
+  const effectivePairingUrl = ui.issued
+    ? status.running && preferredAccessUrl
+      ? `${preferredAccessUrl}/#pair=${ui.issued.token}`
+      : ui.issued.pairing_url || ''
     : '';
+  const issuedQrValue = ui.issued ? effectivePairingUrl || ui.issued.token : '';
 
   return (
     <div
@@ -920,27 +916,17 @@ export function RemoteAccessPanel({
           )}
 
           {status.running && status.access_url && (
-            <div className="px-4 py-3 bg-emerald-500/5 space-y-3">
+            <div className="px-4 py-3 bg-emerald-500/5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[11px] font-medium text-emerald-400">Mobile PWA URL</div>
-                  <div className="font-mono text-xs text-foreground truncate">{status.access_url}</div>
+                  <div className="font-mono text-xs text-foreground truncate">{preferredAccessUrl || status.access_url}</div>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() =>
-                      dispatch({ type: 'patch', patch: { showAccessQR: !ui.showAccessQR } })
-                    }
-                  >
-                    <QrCode className="h-3.5 w-3.5" />
-                    <span>{ui.showAccessQR ? 'Hide QR' : 'Show QR'}</span>
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleCopy(status.access_url!, 'url')}
+                    onClick={() => void handleCopy(preferredAccessUrl || status.access_url!, 'url')}
                   >
                     {ui.copiedField === 'url' ? (
                       <Check className="h-3.5 w-3.5" />
@@ -951,49 +937,6 @@ export function RemoteAccessPanel({
                   </Button>
                 </div>
               </div>
-              {ui.showAccessQR && (
-                <div className="flex flex-col sm:flex-row items-center gap-4 rounded-lg border border-emerald-500/25 bg-background/60 p-3">
-                  <PairingQRCode
-                    value={preferredAccessUrl}
-                    size={140}
-                    label="Mobile PWA URL QR code"
-                  />
-                  <div className="space-y-2 text-[11.5px] text-muted-foreground">
-                    <div className="font-medium text-foreground">Open Conduit PWA on your phone</div>
-                    {hasBothHostModes && (
-                      <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[10.5px]">
-                        <button
-                          type="button"
-                          onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'ip' } })}
-                          className={
-                            effectiveHostMode === 'ip'
-                              ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
-                              : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
-                          }
-                        >
-                          Tailscale IP (HTTP)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => dispatch({ type: 'patch', patch: { qrHostMode: 'dns' } })}
-                          className={
-                            effectiveHostMode === 'dns'
-                              ? 'rounded px-2 py-0.5 bg-accent text-foreground font-medium cursor-pointer'
-                              : 'rounded px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer'
-                          }
-                        >
-                          {status.https_url ? 'HTTPS (Install App)' : 'MagicDNS'}
-                        </button>
-                      </div>
-                    )}
-                    <p>
-                      Scan with your phone camera while connected to Tailscale, then add to Home Screen.
-                      Use <span className="text-foreground font-medium">Generate Pairing Token</span> below
-                      for a 1-scan auto-login QR code.
-                    </p>
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -1025,9 +968,9 @@ export function RemoteAccessPanel({
               {mutations.issueToken.isPending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <KeyRound className="h-3.5 w-3.5" />
+                <QrCode className="h-3.5 w-3.5" />
               )}
-              <span>Generate Pairing Token</span>
+              <span>{status.running ? 'Generate 1-Scan Pairing QR' : 'Generate Pairing Token'}</span>
             </Button>
           </div>
 
@@ -1039,9 +982,9 @@ export function RemoteAccessPanel({
                   size={152}
                   label={`Pairing QR code for ${ui.issued.session.label}`}
                   caption={
-                    ui.issued.pairing_url
+                    effectivePairingUrl
                       ? 'Scan with phone camera to pair'
-                      : 'Raw pairing token QR'
+                      : 'Enable listener above for a 1-scan link QR'
                   }
                 />
                 <div className="min-w-0 flex-1 w-full space-y-2.5">
@@ -1049,7 +992,7 @@ export function RemoteAccessPanel({
                     <div className="font-medium text-violet-200">
                       One-time pairing code for {ui.issued.session.label} (shown once)
                     </div>
-                    {hasBothHostModes && ui.issued.pairing_url && (
+                    {hasBothHostModes && effectivePairingUrl && (
                       <div className="inline-flex rounded-md border border-border bg-background/70 p-0.5 text-[10.5px]">
                         <button
                           type="button"
@@ -1077,9 +1020,9 @@ export function RemoteAccessPanel({
                     )}
                   </div>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {ui.issued.pairing_url
-                      ? 'Scan the QR code on your phone (connected to Tailscale) to open Conduit PWA and auto-pair in one step. Tailscale IP avoids Android Chrome Secure DNS issues.'
-                      : 'Enable the Tailscale listener above and generate a new token to get a 1-scan auto-pairing link QR. You can still paste this token manually on the login screen.'}
+                    {effectivePairingUrl
+                      ? 'Scan the QR code on your phone to open Conduit PWA and auto-pair in one step.'
+                      : 'Remote listener is currently disabled, so this QR only contains the raw token (not a clickable URL). Enable the listener above and the QR will immediately turn into a 1-scan pairing link.'}
                   </p>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 truncate rounded bg-background/80 px-2 py-1.5 font-mono text-[11px]">
