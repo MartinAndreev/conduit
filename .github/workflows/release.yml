@@ -1,0 +1,302 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. v0.1.0)'
+        required: true
+        type: string
+      draft:
+        description: 'Create GitHub Release as draft'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  frontend:
+    name: Build Frontend Dist
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: internal/presentation/gui/frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: internal/presentation/gui/frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build production SPA bundle
+        run: pnpm build
+
+      - name: Upload built frontend dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: internal/presentation/gui/views/dist
+          retention-days: 1
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    needs: frontend
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-14
+          - arch: amd64
+            runner: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download fresh frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: internal/presentation/gui/views/dist
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          RAW="${{ github.event.inputs.version || github.ref_name }}"
+          echo "tag=${RAW}" >> "$GITHUB_OUTPUT"
+          echo "clean=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Import Apple Developer ID certificate (optional)
+        id: cert
+        if: ${{ env.APPLE_CERT_P12_BASE64 != '' && env.APPLE_SIGN_IDENTITY != '' }}
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/conduit-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 16)"
+          CERT_PATH="$RUNNER_TEMP/dev-id.p12"
+          echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Package macOS Conduit.app, DMG, and ZIP
+        env:
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          SIGN_ID="${APPLE_SIGN_IDENTITY:--}"
+          mkdir -p dist-release
+          ./scripts/package-macos-app.sh \
+            --version "${{ steps.ver.outputs.clean }}" \
+            --arch "${{ matrix.arch }}" \
+            --sign-identity "${SIGN_ID}" \
+            --out-dir "${{ github.workspace }}/dist-release" \
+            --dmg
+          # Also publish standalone CLI/daemon tarball for headless/server usage
+          tar -czf "dist-release/conduit-cli-${{ steps.ver.outputs.clean }}-darwin-${{ matrix.arch }}.tar.gz" \
+            -C dist-release conduit
+
+      - name: Notarize macOS DMG (optional, when Apple credentials configured)
+        if: ${{ steps.cert.outputs.signed == 'true' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          DMG="dist-release/Conduit-${{ steps.ver.outputs.clean }}-darwin-${{ matrix.arch }}.dmg"
+          xcrun notarytool submit "$DMG" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --wait
+          xcrun stapler staple "$DMG"
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-darwin-${{ matrix.arch }}
+          path: |
+            dist-release/Conduit-*.dmg
+            dist-release/Conduit-*.zip
+            dist-release/conduit-cli-*.tar.gz
+          retention-days: 1
+
+  build-windows:
+    name: Windows (amd64)
+    needs: frontend
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download fresh frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: internal/presentation/gui/views/dist
+
+      - name: Resolve release version
+        id: ver
+        shell: pwsh
+        run: |
+          $raw = "${{ github.event.inputs.version }}"
+          if (-not $raw) { $raw = "${{ github.ref_name }}" }
+          $clean = $raw.TrimStart('v')
+          Add-Content $env:GITHUB_OUTPUT "tag=$raw"
+          Add-Content $env:GITHUB_OUTPUT "clean=$clean"
+
+      - name: Build Windows Desktop GUI and Daemon binaries
+        shell: pwsh
+        run: |
+          $stage = "dist-release/Conduit-${{ steps.ver.outputs.clean }}-windows-amd64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          go build -tags "desktop,production" -ldflags "-s -w -H windowsgui" -o "$stage/conduit-gui.exe" ./cmd/conduit-gui
+          go build -ldflags "-s -w" -o "$stage/conduit.exe" ./cmd/conduit
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist-release/Conduit-${{ steps.ver.outputs.clean }}-windows-amd64.zip" -Force
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-amd64
+          path: dist-release/Conduit-*-windows-amd64.zip
+          retention-days: 1
+
+  build-linux:
+    name: Linux (amd64)
+    needs: frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install GTK3 & WebKit2GTK 4.1 headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Download fresh frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: internal/presentation/gui/views/dist
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          RAW="${{ github.event.inputs.version || github.ref_name }}"
+          echo "tag=${RAW}" >> "$GITHUB_OUTPUT"
+          echo "clean=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Linux Desktop GUI and Daemon tarball
+        run: |
+          VER="${{ steps.ver.outputs.clean }}"
+          STAGE="dist-release/Conduit-${VER}-linux-amd64"
+          mkdir -p "${STAGE}"
+          go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o "${STAGE}/conduit-gui" ./cmd/conduit-gui
+          go build -ldflags "-s -w" -o "${STAGE}/conduit" ./cmd/conduit
+          cp cmd/conduit-gui/icon.png "${STAGE}/conduit.png"
+          cat > "${STAGE}/conduit.desktop" <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=Conduit
+          Comment=Multi-agent Go workspace & orchestration workbench
+          Exec=conduit-gui
+          Icon=conduit
+          Terminal=false
+          Categories=Development;IDE;
+          DESKTOP
+          tar -czf "dist-release/Conduit-${VER}-linux-amd64.tar.gz" -C dist-release "Conduit-${VER}-linux-amd64"
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-amd64
+          path: dist-release/Conduit-*-linux-amd64.tar.gz
+          retention-days: 1
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: ver
+        run: |
+          TAG="${{ github.event.inputs.version || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "draft=${{ github.event.inputs.draft || 'false' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create / Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Conduit ${{ steps.ver.outputs.tag }}
+          draft: ${{ steps.ver.outputs.draft == 'true' }}
+          generate_release_notes: true
+          files: release-assets/*
+          body: |
+            ## Downloads
+            - **macOS (Apple Silicon):** `Conduit-*-darwin-arm64.dmg` (or `.zip`)
+            - **macOS (Intel):** `Conduit-*-darwin-amd64.dmg` (or `.zip`)
+            - **Windows (x64):** `Conduit-*-windows-amd64.zip` (`conduit-gui.exe` + `conduit.exe`)
+            - **Linux (x64):** `Conduit-*-linux-amd64.tar.gz` (`conduit-gui` + `conduit` + `.desktop`)
+
+            > **macOS note (if unsigned / ad-hoc build):** If Gatekeeper warns that Conduit cannot be verified, run:
+            > ```bash
+            > xattr -cr /Applications/Conduit.app
+            > ```
