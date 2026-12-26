@@ -1,5 +1,6 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
+  AwakeStatusDTO,
   CleanupCandidateDTO,
   CleanupJobDTO,
   ResourceSnapshotDTO,
@@ -8,6 +9,7 @@ import type {
 export function createResourcesQueries(transport: DaemonTransport) {
   return {
     getSnapshot: () => transport.request<ResourceSnapshotDTO>('GET', '/api/v1/system/resources'),
+    getAwakeStatus: () => transport.request<AwakeStatusDTO>('GET', '/api/v1/system/awake'),
     listCleanupCandidates: () =>
       transport.request<{ candidates: CleanupCandidateDTO[] }>(
         'GET',

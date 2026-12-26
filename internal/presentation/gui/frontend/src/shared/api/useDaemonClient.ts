@@ -175,6 +175,12 @@ export function useDaemonEventSync(
       } else if (env.kind.startsWith('project.settings.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+      } else if (env.kind === 'system.awake_updated') {
+        if (env.payload) {
+          queryClient.setQueryData(daemonKeys.systemAwake(), env.payload);
+        } else {
+          void queryClient.invalidateQueries({ queryKey: daemonKeys.systemAwake() });
+        }
       } else if (
         env.kind === 'worktree.cleanup_progress' ||
         env.kind === 'worktree.cleanup_completed'

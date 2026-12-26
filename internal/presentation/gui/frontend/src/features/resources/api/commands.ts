@@ -1,5 +1,10 @@
 import type { DaemonTransport } from '@/shared/api/http';
-import type { CleanupJobDTO, StartCleanupPayload } from '@/shared/api/types';
+import type {
+  AwakeStatusDTO,
+  CleanupJobDTO,
+  StartCleanupPayload,
+  UpdateAwakePayload,
+} from '@/shared/api/types';
 
 export function createResourcesCommands(transport: DaemonTransport) {
   return {
@@ -15,5 +20,7 @@ export function createResourcesCommands(transport: DaemonTransport) {
       ),
     startBulkCleanup: (payload: StartCleanupPayload) =>
       transport.request<CleanupJobDTO>('POST', '/api/v1/worktrees/cleanup', payload),
+    updateAwake: (payload: UpdateAwakePayload) =>
+      transport.request<AwakeStatusDTO>('PUT', '/api/v1/system/awake', payload),
   };
 }
