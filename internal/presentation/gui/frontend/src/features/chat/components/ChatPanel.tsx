@@ -956,6 +956,7 @@ export function ChatPanel({
         onRemoveAttachment={onRemoveAttachment}
         onSend={handleSendFromComposer}
         modelSwitcher={directModelSwitcher}
+        transport={transport}
         contextWindow={
           conversationContext || onCompactConversation
             ? {

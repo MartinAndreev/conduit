@@ -99,6 +99,7 @@ type Ports struct {
 	Terminals         TerminalPort
 	Browser           BrowserPort
 	Visuals           VisualsPort
+	Voice             VoicePort
 	PM                PMStoriesPort
 	Redactor          redaction.Redactor
 	Now               func() time.Time
@@ -165,6 +166,7 @@ func NewRegistry(ports Ports) *Registry {
 		terminalTools(),
 		browserTools(),
 		visualTools(),
+		voiceTools(),
 		pmTools(),
 		externalApprovalTools(),
 	} {

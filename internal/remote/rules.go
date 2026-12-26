@@ -436,6 +436,21 @@ func DecideRemoteEndpoint(method, rawPath string) (bool, string) {
 		return true, "allowed"
 	case strings.HasPrefix(p, "/api/v1/visuals/") && m == "GET":
 		return true, "allowed"
+	case strings.HasPrefix(p, "/api/v1/voice/"):
+		// Remote PWA clients may read voice status, upload browser-recorded audio
+		// for STT, stream synthesized TTS utterances, acknowledge playback, and
+		// mute/stop playback — but cannot reconfigure voice, download models, or
+		// trigger the workstation's physical microphone remotely.
+		switch {
+		case m == "GET" && p == "/api/v1/voice/status":
+			return true, "allowed"
+		case m == "POST" && (p == "/api/v1/voice/transcribe" || p == "/api/v1/voice/synthesize" || p == "/api/v1/voice/stop" || p == "/api/v1/voice/mute"):
+			return true, "allowed"
+		case strings.HasPrefix(p, "/api/v1/voice/utterances/") && ((m == "GET" && strings.HasSuffix(p, "/audio")) || (m == "POST" && strings.HasSuffix(p, "/ack"))):
+			return true, "allowed"
+		default:
+			return false, "voice configuration, model downloads, and workstation mic capture require local access"
+		}
 	case strings.HasPrefix(p, "/api/v1/bots"):
 		// Allow reading bot profiles/directory and opening/messaging Global Home Chats,
 		// but block mutating bot definitions, souls, or harness mappings remotely.

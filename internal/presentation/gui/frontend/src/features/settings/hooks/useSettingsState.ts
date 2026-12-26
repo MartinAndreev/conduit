@@ -114,8 +114,9 @@ function loadPrefs(): ConduitLocalPrefs {
 export interface SettingsNavItem {
   id: SettingsSectionId;
   label: string;
-  group: 'Core' | 'Agents' | 'Connections' | 'Workspace' | 'App';
+  group: 'Core' | 'Agents' | 'Connections' | 'Workspace' | 'App' | 'Experimental';
   keywords: string;
+  experimental?: boolean;
 }
 
 export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
@@ -136,6 +137,13 @@ export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
   { id: 'notifications', label: 'Notifications', group: 'App', keywords: 'alerts approvals ci desktop sound' },
   { id: 'shortcuts', label: 'Keyboard Shortcuts', group: 'App', keywords: 'hotkeys keybindings cmd' },
   { id: 'privacy', label: 'Privacy & Security', group: 'App', keywords: 'keychain redaction trust local-first' },
+  {
+    id: 'voice',
+    label: 'Voice',
+    group: 'Experimental',
+    keywords: 'experimental voice speech stt tts whisper parakeet piper kokoro sherpa-onnx malgo microphone dictation speak',
+    experimental: true,
+  },
 ];
 
 export interface SettingsState {
