@@ -64,6 +64,7 @@ export interface SidebarProps {
   onChangeQuotaWindow: (window: 'day' | 'month') => void;
   onRefreshQuota?: () => void;
   locale: Locale;
+  className?: string;
 }
 
 const BOT_ACCENTS: Record<string, string> = {
@@ -95,6 +96,7 @@ export function Sidebar({
   onToggleBotInProject,
   onManageBots,
   locale,
+  className,
 }: SidebarProps) {
   const [pendingArchive, setPendingArchive] = useState<{
     projectId: string;
@@ -112,7 +114,10 @@ export function Sidebar({
   return (
     <aside
       aria-label="Workspace Sidebar"
-      className="flex h-full w-[264px] shrink-0 flex-col border-r border-border bg-sidebar select-none"
+      className={cn(
+        'flex h-full w-[264px] shrink-0 flex-col border-r border-border bg-sidebar select-none',
+        className,
+      )}
     >
       {/* Top Search */}
       <div className="p-2.5 pb-2 border-b border-border/70">
@@ -383,7 +388,9 @@ export function Sidebar({
               const pid = entry.project.id;
               const isCollapsed = collapsedProjects[pid];
               const threads = (threadsByProject[pid] ?? []).filter(
-                (th) => !q || th.title.toLowerCase().includes(q) || entry.project.name.toLowerCase().includes(q),
+                (th) =>
+                  (th.status || '').toLowerCase() !== 'archived' &&
+                  (!q || th.title.toLowerCase().includes(q) || entry.project.name.toLowerCase().includes(q)),
               );
               const allWts = worktreesByProject[pid] ?? [];
               const prs = prsByProject[pid] ?? [];
@@ -414,7 +421,7 @@ export function Sidebar({
                         type="button"
                         onClick={() => onOpenProjectSettings(pid)}
                         title={`Project settings for ${entry.project.name}`}
-                        className="ml-1 rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer transition-opacity"
+                        className="ml-1 rounded p-0.5 text-muted-foreground opacity-0 pointer-coarse:opacity-75 group-hover:opacity-100 focus:opacity-100 hover:bg-accent hover:text-foreground cursor-pointer transition-opacity"
                         aria-label={`Project settings ${entry.project.name}`}
                       >
                         <Settings className="h-3 w-3" />

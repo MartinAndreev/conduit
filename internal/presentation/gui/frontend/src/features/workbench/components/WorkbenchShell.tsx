@@ -3,7 +3,7 @@ import {
   Bell,
   Bot,
   Brain,
-  ChevronLeft,
+  ChevronDown,
   Columns2,
   FileCode2,
   GitBranch,
@@ -12,10 +12,12 @@ import {
   Inbox,
   KanbanSquare,
   ListChecks,
+  Menu,
   MessageSquare,
   MoreHorizontal,
   PanelLeft,
   PanelRight,
+  Plus,
   Settings,
   StickyNote,
   Terminal,
@@ -26,6 +28,7 @@ import {
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
+import { isActiveThread } from '../hooks/useWorkbenchNavigation';
 import { ActivityRail } from './ActivityRail';
 import { Sidebar } from './Sidebar';
 import { MobileFeedView } from './MobileFeedView';
@@ -107,6 +110,7 @@ import {
 
 export interface WorkbenchShellProps {
   daemonTransport?: DaemonTransport | null;
+  machineName?: string;
   locale: Locale;
   onChangeLocale: (locale: Locale) => void;
   wsState: WSConnectionState;
@@ -116,6 +120,8 @@ export interface WorkbenchShellProps {
   startup: StartupState | null;
   railSection: RailSection;
   onSelectRailSection: (section: RailSection) => void;
+  mobilePane?: 'feed' | 'chat';
+  onChangeMobilePane?: (pane: 'feed' | 'chat') => void;
   projects: CatalogEntryDTO[];
   threadsByProject: Record<string, ThreadDTO[]>;
   worktreesByProject: Record<string, WorktreeViewDTO[]>;
@@ -317,7 +323,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : false,
   );
-  const [mobileView, setMobileView] = useState<'feed' | 'chat'>('feed');
+  const [uncontrolledMobileView, setUncontrolledMobileView] = useState<'feed' | 'chat'>('feed');
+  const mobileView = props.mobilePane ?? uncontrolledMobileView;
+  const setMobileView = useCallback(
+    (next: 'feed' | 'chat') => {
+      if (props.onChangeMobilePane) {
+        props.onChangeMobilePane(next);
+      } else {
+        setUncontrolledMobileView(next);
+      }
+    },
+    [props.onChangeMobilePane],
+  );
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sidebar' | 'inspector' | 'more'>('none');
 
   useEffect(() => {
@@ -330,6 +347,37 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // Android / mobile hardware Back handling: close overlays first, then return Chat -> Feed.
+  useEffect(() => {
+    if (!isMobile || typeof window === 'undefined') return;
+    const hasOverlay = mobileDrawer !== 'none';
+    const inSubView = railSection !== 'workspace' || mobileView === 'chat';
+    if (!hasOverlay && !inSubView) return;
+
+    const currentState = window.history.state as { conduitMobile?: string } | null;
+    const tag = hasOverlay ? `drawer:${mobileDrawer}` : `${railSection}:${mobileView}`;
+    if (currentState?.conduitMobile !== tag) {
+      window.history.pushState({ conduitMobile: tag }, '');
+    }
+
+    const onPopState = () => {
+      if (mobileDrawer !== 'none') {
+        setMobileDrawer('none');
+        return;
+      }
+      if (railSection !== 'workspace') {
+        props.onSelectRailSection('workspace');
+        setMobileView('feed');
+        return;
+      }
+      if (mobileView === 'chat') {
+        setMobileView('feed');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isMobile, mobileDrawer, mobileView, props.onSelectRailSection, railSection, setMobileView]);
 
   const handleOpenSettings = (section: SettingsSectionId = 'general') => {
     layoutDispatch({ type: 'set_settings_section', section });
@@ -380,6 +428,62 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
       : undefined;
   const activeBot =
     activeSelection.kind === 'bot' ? bots.find((b) => b.id === activeSelection.botId) : undefined;
+  const hasActiveThread =
+    activeSelection.kind === 'thread' &&
+    Boolean(activeSelection.projectId) &&
+    Boolean(activeSelection.threadId);
+  const hasActiveProjectThread = hasActiveThread && !isGlobalGroupChat;
+
+  const mobileRecentThreads = useMemo(() => {
+    const out: Array<{
+      projectId: string;
+      projectName: string;
+      thread: ThreadDTO;
+      isGlobal: boolean;
+      updatedMs: number;
+    }> = [];
+    const seen = new Set<string>();
+    const addList = (projectId: string, projectName: string, isGlobal: boolean) => {
+      for (const thread of (threadsByProject[projectId] ?? []).filter(isActiveThread)) {
+        const key = `${projectId}:${thread.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          projectId,
+          projectName,
+          thread,
+          isGlobal,
+          updatedMs: Date.parse(thread.updated_at || thread.created_at || '') || 0,
+        });
+      }
+    };
+    addList(GLOBAL_GROUP_PROJECT_ID, 'Global Group', true);
+    for (const p of projects) {
+      addList(p.project.id, p.project.name, false);
+    }
+    return out.sort((a, b) => b.updatedMs - a.updatedMs).slice(0, 8);
+  }, [projects, threadsByProject]);
+
+  const mobileRailTitle = useMemo(() => {
+    switch (railSection) {
+      case 'notifications':
+        return 'Approvals & Inbox';
+      case 'kanban':
+        return 'Board';
+      case 'automations':
+        return 'Automations';
+      case 'settings':
+        return 'Settings';
+      case 'artifacts':
+        return 'Artifacts';
+      case 'skills':
+        return 'Skills';
+      case 'remote':
+        return 'Remote Access';
+      default:
+        return 'Conduit';
+    }
+  }, [railSection]);
 
   const handleOpenFile = useCallback(
     (path: string, line?: number, col?: number) => {
@@ -573,6 +677,23 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
 
       {/* Zone 3 + Zone 4 Container */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {isMobile && railSection !== 'workspace' && (
+          <header className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/85 px-2.5 pt-[env(safe-area-inset-top)] select-none">
+            <div className="flex items-center gap-2 min-w-0">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => setMobileDrawer('sidebar')}
+                aria-label="Open sidebar menu"
+                title="Open sidebar"
+                className="h-8 w-8 shrink-0"
+              >
+                <Menu className="h-4 w-4" />
+              </Button>
+              <span className="text-sm font-semibold text-foreground truncate">{mobileRailTitle}</span>
+            </div>
+          </header>
+        )}
         {railSection === 'notifications' ? (
           <NotificationsView
             approvals={approvals}
@@ -677,6 +798,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             threadUnreadCounts={props.threadUnreadCounts}
             approvals={props.approvals}
             wsState={wsState}
+            machineName={props.machineName}
             onSelectBot={(botId) => {
               props.onSelectBot(botId, 'home_chat');
               setMobileView('chat');
@@ -690,15 +812,12 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               setMobileDrawer('none');
               props.onSelectRailSection('notifications');
             }}
-            onOpenSettings={() => {
-              setMobileDrawer('none');
-              handleOpenSettings('remote');
-            }}
+            onOpenSidebar={() => setMobileDrawer('sidebar')}
             onOpenNewChat={() => {
               const targetProject =
-                activeSelection.kind === 'thread'
-                  ? activeSelection.projectId
-                  : projects[0]?.project.id ?? GLOBAL_GROUP_PROJECT_ID;
+                (activeSelection.kind === 'thread' && activeSelection.projectId) ||
+                projects[0]?.project.id ||
+                GLOBAL_GROUP_PROJECT_ID;
               setCreateModalProjectId(targetProject);
             }}
             onOpenBotsDirectory={() => {
@@ -709,18 +828,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         ) : (
           <>
             {/* Compact Top Workbench Bar */}
-            <header className="flex h-11 md:h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/75 px-2.5 select-none">
+            <header className="flex min-h-11 md:min-h-10 md:h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/75 px-2.5 pt-[env(safe-area-inset-top)] md:pt-0 select-none">
               <div className="flex items-center gap-1.5 min-w-0">
                 {isMobile ? (
                   <Button
                     size="icon-sm"
                     variant="ghost"
-                    onClick={() => setMobileView('feed')}
-                    aria-label="Back to Feed"
-                    title="Back to Feed"
+                    onClick={() => setMobileDrawer('sidebar')}
+                    aria-label="Open sidebar menu"
+                    title="Open sidebar"
                     className="h-8 w-8 shrink-0"
                   >
-                    <ChevronLeft className="h-4 w-4" />
+                    <Menu className="h-4 w-4" />
                   </Button>
                 ) : (
                   !isMacDesktop && (
@@ -744,22 +863,59 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     </Badge>
                   </div>
                 ) : activeSelection.kind === 'bot' && activeBot ? (
-                  <div className="flex items-center gap-1.5 min-w-0 pl-1">
-                    <span className="text-xs font-semibold truncate">{activeBot.name}</span>
-                    <Badge variant="default" className="font-mono text-[10px]">
-                      Home DM
-                    </Badge>
-                  </div>
+                  isMobile ? (
+                    <button
+                      type="button"
+                      onClick={() => setMobileDrawer('sidebar')}
+                      className="flex items-center gap-1.5 min-w-0 pl-0.5 text-left cursor-pointer"
+                    >
+                      <span className="text-xs font-semibold truncate">{activeBot.name}</span>
+                      <Badge variant="default" className="font-mono text-[10px] shrink-0">
+                        DM
+                      </Badge>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5 min-w-0 pl-1">
+                      <span className="text-xs font-semibold truncate">{activeBot.name}</span>
+                      <Badge variant="default" className="font-mono text-[10px]">
+                        Home DM
+                      </Badge>
+                    </div>
+                  )
                 ) : isGlobalGroupChat ? (
                   <div className="flex items-center gap-1.5 min-w-0 pl-1">
                     <Users className="h-3.5 w-3.5 text-violet-400 shrink-0" />
                     <span className="text-xs font-semibold text-foreground truncate">
                       {activeThread?.title ?? 'Group Chat'}
                     </span>
-                    <Badge variant="default" className="font-mono text-[10px]">
+                    <Badge variant="default" className="font-mono text-[10px] shrink-0">
                       Global Group
                     </Badge>
                   </div>
+                ) : isMobile ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawer('sidebar')}
+                    className="flex items-center gap-1.5 min-w-0 pl-0.5 text-left cursor-pointer"
+                  >
+                    {hasActiveThread ? (
+                      <>
+                        <span className="text-xs text-muted-foreground truncate">
+                          {activeProject?.name ?? 'Workspace'}
+                        </span>
+                        <span className="text-muted-foreground/50">/</span>
+                        <span className="text-xs font-semibold text-foreground truncate">
+                          {activeThread?.title ?? 'Chat'}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-xs font-semibold text-foreground truncate">
+                        Choose a chat
+                      </span>
+                    )}
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  </button>
                 ) : (
                   <div className="flex items-center gap-1.5 min-w-0 pl-1">
                     <span className="text-xs text-muted-foreground truncate">{activeProject?.name ?? 'Workspace'}</span>
@@ -778,7 +934,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               </div>
 
               {/* Center Tab Switcher + Split Toggle + Inspector Toggle (desktop) or compact Inspector trigger (mobile) */}
-              {activeSelection.kind === 'thread' && !isGlobalGroupChat && (
+              {hasActiveProjectThread && (
                 isMobile ? (
                   <div className="flex items-center gap-1 shrink-0">
                     <Button
@@ -848,7 +1004,109 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             <div className="flex min-h-0 flex-1 overflow-hidden">
               {/* Zone 3: Spacious Central Canvas */}
               <main className="flex min-w-0 flex-1 overflow-hidden">
-                {activeSelection.kind === 'bots_directory' ? (
+                {isMobile && activeSelection.kind === 'thread' && !hasActiveThread ? (
+                  <div className="flex h-full w-full flex-col overflow-y-auto px-4 py-5 space-y-5">
+                    <div className="space-y-1">
+                      <h2 className="text-base font-semibold text-foreground">Choose a conversation</h2>
+                      <p className="text-xs text-muted-foreground">
+                        Pick a bot or thread below, or open the sidebar menu to browse all projects.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setMobileDrawer('sidebar')}
+                        className="flex-1 gap-1.5"
+                      >
+                        <Menu className="h-3.5 w-3.5" />
+                        <span>Browse Sidebar</span>
+                      </Button>
+                      {props.onCreateChatRoom && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            setCreateModalProjectId(projects[0]?.project.id ?? GLOBAL_GROUP_PROJECT_ID)
+                          }
+                          className="flex-1 gap-1.5"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>New Chat</span>
+                        </Button>
+                      )}
+                    </div>
+
+                    {bots.some((b) => b.enabled) && (
+                      <section className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Direct Bot Chats
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {bots
+                            .filter((b) => b.enabled)
+                            .slice(0, 6)
+                            .map((bot) => (
+                              <button
+                                key={bot.id}
+                                type="button"
+                                onClick={() => {
+                                  props.onSelectBot(bot.id, 'home_chat');
+                                  setMobileView('chat');
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground active:bg-accent cursor-pointer"
+                              >
+                                <Bot className="h-3.5 w-3.5 text-violet-400" />
+                                <span>{bot.name}</span>
+                              </button>
+                            ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {mobileRecentThreads.length > 0 && (
+                      <section className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Recent Threads
+                        </div>
+                        <div className="divide-y divide-border/50 rounded-2xl border border-border/70 bg-card/50 overflow-hidden">
+                          {mobileRecentThreads.map((item) => (
+                            <button
+                              key={`${item.projectId}:${item.thread.id}`}
+                              type="button"
+                              onClick={() => {
+                                props.onSelectThread(
+                                  item.projectId,
+                                  item.thread.id,
+                                  item.thread.integration_worktree_id,
+                                );
+                                layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+                                setMobileView('chat');
+                              }}
+                              className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left active:bg-accent/50 cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {item.isGlobal ? (
+                                  <Users className="h-4 w-4 shrink-0 text-violet-400" />
+                                ) : (
+                                  <MessageSquare className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="truncate text-sm font-medium text-foreground">
+                                    {item.thread.title}
+                                  </div>
+                                  <div className="truncate text-xs text-muted-foreground">
+                                    {item.projectName}
+                                  </div>
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                ) : activeSelection.kind === 'bots_directory' ? (
                   <div className="flex-1 min-w-0 h-full">
                     <BotsDirectoryView
                       bots={bots}
@@ -1276,22 +1534,24 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           onClick={() => setMobileDrawer('none')}
         >
           <div
-            className="relative flex h-full w-[min(86vw,300px)] flex-col bg-panel shadow-2xl"
+            className="relative flex h-full w-[min(86vw,300px)] flex-col bg-panel pt-[env(safe-area-inset-top)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex h-10 items-center justify-between border-b border-border px-3">
+            <div className="flex h-11 items-center justify-between border-b border-border px-3">
               <span className="text-xs font-semibold">Projects, Threads & Bots</span>
               <Button
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Close mobile drawer"
                 onClick={() => setMobileDrawer('none')}
+                className="h-9 w-9"
               >
                 <X className="h-4 w-4" />
               </Button>
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
               <Sidebar
+                className="w-full border-r-0"
                 projects={projects}
                 threadsByProject={threadsByProject}
                 worktreesByProject={worktreesByProject}
@@ -1341,9 +1601,19 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                   }
                 }}
                 onArchiveThread={props.onArchiveThread}
+                onCreateGroupChat={
+                  props.onCreateChatRoom
+                    ? () => {
+                        setMobileDrawer('none');
+                        setCreateModalProjectId(GLOBAL_GROUP_PROJECT_ID);
+                      }
+                    : undefined
+                }
                 onManageBots={() => {
                   setMobileDrawer('none');
+                  props.onSelectRailSection('workspace');
                   props.onOpenBotsDirectory?.();
+                  setMobileView('chat');
                 }}
                 quota={props.quota}
                 quotaWindow={props.quotaWindow}
@@ -1365,16 +1635,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           onClick={() => setMobileDrawer('none')}
         >
           <div
-            className="relative flex h-full w-[min(92vw,360px)] flex-col bg-panel shadow-2xl"
+            className="relative flex h-full w-[min(92vw,360px)] flex-col bg-panel pt-[env(safe-area-inset-top)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex h-10 items-center justify-between border-b border-border px-3">
+            <div className="flex h-11 items-center justify-between border-b border-border px-3">
               <span className="text-xs font-semibold">PR Monitor, TODOs & Files</span>
               <Button
                 size="icon-sm"
                 variant="ghost"
                 aria-label="Close inspector drawer"
                 onClick={() => setMobileDrawer('none')}
+                className="h-9 w-9"
               >
                 <X className="h-4 w-4" />
               </Button>
@@ -1465,36 +1736,32 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               </Button>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  layoutDispatch({ type: 'set_inspector_tab', tab: 'pr' });
-                  setMobileDrawer('inspector');
-                }}
-                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
-              >
-                <GitPullRequest className="h-4 w-4 text-emerald-400 shrink-0" />
-                <span>PR Monitor</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  layoutDispatch({ type: 'set_inspector_tab', tab: 'todo' });
-                  setMobileDrawer('inspector');
-                }}
-                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
-              >
-                <ListChecks className="h-4 w-4 text-sky-400 shrink-0" />
-                <span>TODOs & Handover</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileDrawer('sidebar')}
-                className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
-              >
-                <PanelLeft className="h-4 w-4 text-violet-400 shrink-0" />
-                <span>All Projects</span>
-              </button>
+              {hasActiveProjectThread && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      layoutDispatch({ type: 'set_inspector_tab', tab: 'pr' });
+                      setMobileDrawer('inspector');
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+                  >
+                    <GitPullRequest className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <span>PR Monitor</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      layoutDispatch({ type: 'set_inspector_tab', tab: 'todo' });
+                      setMobileDrawer('inspector');
+                    }}
+                    className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+                  >
+                    <ListChecks className="h-4 w-4 text-sky-400 shrink-0" />
+                    <span>TODOs & Handover</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1618,7 +1885,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             onClick={() => setMobileDrawer((cur) => (cur === 'more' ? 'none' : 'more'))}
             className={cn(
               'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 text-[10.5px] cursor-pointer',
-              mobileDrawer === 'more' || mobileDrawer === 'inspector' || mobileDrawer === 'sidebar'
+              mobileDrawer === 'more' || mobileDrawer === 'inspector'
                 ? 'text-foreground font-semibold'
                 : 'text-muted-foreground',
             )}

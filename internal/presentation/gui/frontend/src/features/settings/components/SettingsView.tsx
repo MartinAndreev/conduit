@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -13,6 +14,7 @@ import {
   Home,
   KeyRound,
   Keyboard,
+  ListFilter,
   Lock,
   Network,
   Palette,
@@ -128,12 +130,12 @@ function SettingRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 px-4 py-3">
+    <div className="flex flex-col items-start gap-2.5 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4">
       <div className="min-w-0">
         <div className="text-xs font-medium text-foreground">{title}</div>
         {description && <div className="mt-0.5 text-[11px] text-muted-foreground">{description}</div>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="shrink-0 max-w-full">{children}</div>
     </div>
   );
 }
@@ -160,6 +162,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const { state, dispatch, filteredNavItems } = useSettingsState(initialSection);
   const { activeSection, selectedProjectId, searchQuery, prefs } = state;
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const observations = startup?.snapshot.observations ?? [];
   const activeProject = projects.find((p) => p.project.id === selectedProjectId) ?? projects[0] ?? null;
@@ -173,20 +176,41 @@ export function SettingsView({
       : activeNavMeta?.label || 'General';
 
   return (
-    <div className="flex h-full min-h-0 w-full bg-background overflow-hidden">
-      {/* Left Settings Sidebar (Orca-inspired grouped navigation + live search) */}
-      <aside className="flex h-full w-60 shrink-0 flex-col border-r border-border bg-rail/80 select-none">
+    <div className="relative flex h-full min-h-0 w-full bg-background overflow-hidden">
+      {/* Left Settings Sidebar (desktop inline; mobile full-width overlay when opened) */}
+      <aside
+        className={cn(
+          'flex h-full shrink-0 flex-col border-r border-border bg-rail/95 select-none',
+          mobileNavOpen
+            ? 'absolute inset-0 z-20 w-full md:static md:w-60'
+            : 'hidden md:flex md:w-60',
+        )}
+      >
         <div className="px-3 pt-3 pb-2 space-y-2.5">
-          {onBackToApp && (
-            <button
-              type="button"
-              onClick={onBackToApp}
-              className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to app</span>
-            </button>
-          )}
+          <div className="flex items-center justify-between gap-2">
+            {onBackToApp ? (
+              <button
+                type="button"
+                onClick={onBackToApp}
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back to app</span>
+              </button>
+            ) : (
+              <span className="text-xs font-semibold text-foreground">Settings</span>
+            )}
+            {mobileNavOpen && (
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close settings sections"
+                className="md:hidden rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
 
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -228,7 +252,10 @@ export function SettingsView({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => dispatch({ type: 'select_section', section: item.id })}
+                      onClick={() => {
+                        dispatch({ type: 'select_section', section: item.id });
+                        setMobileNavOpen(false);
+                      }}
                       className={cn(
                         'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer',
                         active
@@ -254,9 +281,10 @@ export function SettingsView({
                   <button
                     key={proj.project.id}
                     type="button"
-                    onClick={() =>
-                      dispatch({ type: 'select_section', section: 'project', projectId: proj.project.id })
-                    }
+                    onClick={() => {
+                      dispatch({ type: 'select_section', section: 'project', projectId: proj.project.id });
+                      setMobileNavOpen(false);
+                    }}
                     className={cn(
                       'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer',
                       active
@@ -307,25 +335,35 @@ export function SettingsView({
 
       {/* Right Settings Content */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-11 shrink-0 items-center justify-between border-b border-border bg-panel/40 px-5">
-          <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-muted-foreground">Settings</span>
-            <span className="text-muted-foreground/60">›</span>
-            <span className="font-medium text-foreground">{sectionTitle}</span>
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-panel/40 px-3 sm:px-5">
+          <div className="flex items-center gap-2 min-w-0 text-xs">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open settings sections"
+              className="md:hidden h-7 gap-1 px-2 text-[11px] shrink-0"
+            >
+              <ListFilter className="h-3.5 w-3.5" />
+              <span>Sections</span>
+            </Button>
+            <span className="hidden sm:inline text-muted-foreground">Settings</span>
+            <span className="hidden sm:inline text-muted-foreground/60">›</span>
+            <span className="font-medium text-foreground truncate">{sectionTitle}</span>
           </div>
           {onBackToApp && (
             <button
               type="button"
               onClick={onBackToApp}
               aria-label="Close settings"
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer shrink-0"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </header>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex-1 overflow-y-auto px-3.5 py-4 sm:px-6 sm:py-5">
           <div className="mx-auto max-w-2xl space-y-6">
             <div>
               <h1 className="text-lg font-semibold text-foreground">{sectionTitle}</h1>

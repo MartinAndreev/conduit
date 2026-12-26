@@ -547,8 +547,8 @@ export function TasksIntegrationsView({
   return (
     <div className="flex h-full flex-col bg-background text-foreground select-none overflow-hidden">
       {/* Top Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-panel/70 px-4">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-panel/70 px-3 py-1.5 sm:flex-nowrap sm:gap-3 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 sm:flex-nowrap sm:gap-2.5">
           <h1 className="text-xs font-semibold tracking-tight text-foreground">Tasks</h1>
 
           {/* Global vs Per-Project Scope Selector */}
@@ -556,7 +556,7 @@ export function TasksIntegrationsView({
             value={scopeProjectId}
             onValueChange={(projectId) => dispatch({ type: 'set_scope_project', projectId })}
           >
-            <SelectTrigger size="sm" aria-label="Project scope" className="w-[168px]">
+            <SelectTrigger size="sm" aria-label="Project scope" className="w-[136px] sm:w-[168px]">
               <span className="inline-flex items-center gap-1.5 truncate">
                 {scopeProjectId === 'all' ? (
                   <Globe className="h-3 w-3 text-primary shrink-0" />
@@ -663,7 +663,7 @@ export function TasksIntegrationsView({
       </header>
 
       {/* Secondary Nav + Filters + Search */}
-      <div className="flex items-center justify-between gap-3 border-b border-border/80 bg-panel/35 px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-panel/35 px-3 sm:flex-nowrap sm:gap-3 sm:px-4">
         <div className="flex items-center gap-4 text-xs">
           {(
             [
@@ -690,12 +690,12 @@ export function TasksIntegrationsView({
           })}
         </div>
 
-        <div className="flex items-center gap-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2 py-1.5 sm:flex-nowrap">
           <Select
             value={statusFilter}
             onValueChange={(v) => dispatch({ type: 'set_status_filter', status: v as TaskStatusKind | 'all' })}
           >
-            <SelectTrigger size="sm" aria-label="Status filter" className="w-[134px]">
+            <SelectTrigger size="sm" aria-label="Status filter" className="w-[122px] sm:w-[134px]">
               <span className="inline-flex items-center gap-1.5">
                 <Filter className="h-3 w-3 text-muted-foreground shrink-0" />
                 <SelectValue />
@@ -710,7 +710,7 @@ export function TasksIntegrationsView({
             </SelectContent>
           </Select>
 
-          <div className="relative w-44 sm:w-52">
+          <div className="relative min-w-[130px] flex-1 sm:w-52 sm:flex-none">
             <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input
               value={search}

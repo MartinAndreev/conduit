@@ -1,6 +1,6 @@
 // Network-first Service Worker with static shell fallback for Conduit Mobile PWA.
 // Never caches /api/v1/* responses so live daemon state & auth stay authoritative.
-const SHELL_CACHE = 'conduit-shell-v1';
+const SHELL_CACHE = 'conduit-shell-v2';
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="en">

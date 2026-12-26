@@ -129,6 +129,9 @@ export function Composer({
     if (!trimmed && attachments.length === 0) return;
     onSend(trimmed);
     dispatch({ type: 'clear' });
+    if (textareaRef.current) {
+      textareaRef.current.style.height = '';
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -160,6 +163,13 @@ export function Composer({
     }
 
     if (e.key === 'Enter' && !e.shiftKey) {
+      const isCoarsePointer =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches;
+      if (isCoarsePointer) {
+        return;
+      }
       e.preventDefault();
       submit();
     }
@@ -379,16 +389,21 @@ export function Composer({
           rows={1}
           disabled={disabled}
           value={text}
-          onChange={(e) => dispatch({ type: 'set_text', text: e.target.value })}
+          onChange={(e) => {
+            dispatch({ type: 'set_text', text: e.target.value });
+            const el = e.currentTarget;
+            el.style.height = 'auto';
+            el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+          }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={placeholder ?? 'Message @bot, @group, or type /...'}
           style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
-          className="w-full min-h-[38px] md:min-h-[52px] max-h-[140px] resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+          className="w-full min-h-[40px] md:min-h-[52px] max-h-[140px] resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none pointer-coarse:text-[16px]"
         />
 
         <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
-          <div className="flex items-center gap-0.5">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -487,8 +502,9 @@ export function Composer({
               size="sm"
               disabled={disabled || sending || (!text.trim() && attachments.length === 0)}
               onClick={submit}
+              className="h-9 px-3 sm:h-7 sm:px-2.5"
             >
-              <Send className="h-3 w-3" />
+              <Send className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
               <span>{t(locale, 'action.send')}</span>
             </Button>
           </div>

@@ -477,7 +477,7 @@ export function ModelSwitcherPopover({
             });
           }}
           className={cn(
-            'inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
+            'inline-flex h-7 max-w-[132px] sm:max-w-[260px] items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
             overridden
               ? 'border-primary/45 bg-primary/10 text-foreground hover:bg-primary/15'
               : 'border-border/70 bg-secondary/50 text-foreground/90 hover:bg-accent/70 hover:text-foreground',
@@ -527,7 +527,7 @@ export function ModelSwitcherPopover({
         <div
           role="dialog"
           aria-label="Model and harness switcher"
-          className="absolute bottom-full left-0 mb-2 z-30 w-[372px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+          className="fixed inset-x-3 bottom-[max(4.5rem,env(safe-area-inset-bottom))] z-50 overflow-hidden rounded-xl border border-border bg-popover shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-full sm:left-0 sm:mb-2 sm:z-30 sm:w-[372px] sm:max-w-[calc(100vw-2rem)]"
         >
           {/* Search Header */}
           <div className="flex items-center gap-1.5 border-b border-border/70 bg-panel/80 px-2.5 py-2">
