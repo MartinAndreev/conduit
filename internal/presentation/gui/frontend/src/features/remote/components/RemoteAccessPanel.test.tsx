@@ -77,10 +77,9 @@ describe('RemoteAccessPanel & RemotePairingGate (CON-22)', () => {
     expect(screen.getByText('Stage-2 Multi-Machine Ready')).toBeInTheDocument();
 
     // Toggling Show QR renders the Mobile PWA URL QR SVG.
-    fireEvent.click(screen.getByRole('button', { name: /Show QR/i }));
-    const urlQR = screen.getByRole('img', { name: /Mobile PWA URL QR code/i });
-    expect(urlQR.tagName.toLowerCase()).toBe('svg');
-    expect(urlQR.querySelector('path')?.getAttribute('d')).toBeTruthy();
+    // One unified 1-scan pairing QR button (no duplicate URL-only QR).
+    expect(screen.getByRole('button', { name: /Generate 1-Scan Pairing QR/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Show QR/i })).not.toBeInTheDocument();
 
     // Setup guide header shows 3/3 ready when Tailscale is up, listening, and paired.
     expect(screen.getByText('How to set up & connect your phone')).toBeInTheDocument();
