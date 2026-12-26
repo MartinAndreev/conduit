@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/lockscope"
@@ -69,7 +68,7 @@ func StartClient(ctx context.Context, profile lsp.Profile, worktreeRoot string) 
 	}
 	cmd := exec.Command(exe, profile.Args...)
 	cmd.Dir = worktreeRoot
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureLSPCmd(cmd)
 	cmd.Stderr = io.Discard
 
 	stdin, err := cmd.StdinPipe()
@@ -721,9 +720,7 @@ func (c *Client) Close(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 
-	if c.pid > 0 {
-		_ = syscall.Kill(-c.pid, syscall.SIGTERM)
-	}
+	terminateLSPProcess(c.cmd, c.pid, false)
 	select {
 	case <-c.waitDone:
 		return nil
@@ -731,9 +728,7 @@ func (c *Client) Close(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 
-	if c.pid > 0 {
-		_ = syscall.Kill(-c.pid, syscall.SIGKILL)
-	}
+	terminateLSPProcess(c.cmd, c.pid, true)
 	select {
 	case <-c.waitDone:
 		return nil

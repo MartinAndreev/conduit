@@ -79,13 +79,11 @@ jobs:
       - name: Run Go test suite with race detector
         run: go test -race -count=1 -timeout 4m ./cmd/conduit ./internal/...
 
-      - name: Verify cross-platform OS Keychain adapters
+      - name: Verify cross-platform CLI & Keychain builds
         run: |
-          GOOS=windows GOARCH=amd64 go build ./internal/credentialsinfra/...
-          GOOS=linux GOARCH=amd64 go build ./internal/credentialsinfra/...
-
-      - name: Build conduit CLI & daemon binary
-        run: go build ./cmd/conduit
+          GOOS=windows GOARCH=amd64 go build ./cmd/conduit
+          GOOS=linux GOARCH=amd64 go build ./cmd/conduit
+          rm -f conduit conduit.exe
 
   gui-macos:
     name: macOS Desktop GUI (Wails + WKWebView + Keychain)
