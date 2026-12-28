@@ -111,9 +111,11 @@ export function PluginsPlatformPanel({
   const showPluginsFirst = mode === 'plugins';
   const text = (key: string, values?: Record<string, string | number>) => t(locale, `plugins.${key}`, values);
 
-  const pluginSource = ({ source }: PluginRuntimeSnapshotDTO) => {
+  const pluginSource = ({ source, approval }: PluginRuntimeSnapshotDTO) => {
     if (source === 'builtin') return text('partOfConduit');
-    return source === 'dev' ? text('dev') : source;
+    if (source === 'dev') return text('dev');
+    if (source === 'workspace') return text('fromProject');
+    return approval.origin.kind === 'git' ? 'Git' : text('origin.manual');
   };
 
   const renderPluginsSection = () => (

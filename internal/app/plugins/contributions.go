@@ -153,3 +153,21 @@ func (s *Service) followEditor() {
 	}
 	s.emit("plugin.updated", "", "editor")
 }
+
+// ViewerExtensions lists the types of files that plugins in use can show.
+func (s *Service) ViewerExtensions() []string {
+	var out []string
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		for _, mp := range s.plugins {
+			if !mp.inUse() {
+				continue
+			}
+			for _, renderer := range mp.discovered.Manifest.Contributes.Renderers {
+				out = append(out, renderer.Extensions...)
+			}
+		}
+		return nil
+	})
+	slices.Sort(out)
+	return slices.Compact(out)
+}

@@ -285,6 +285,13 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			chatRunner.MCPRuntime = concreteMCPRT
 			chatRunner.MCPBridgeBinary = bridgeBin
 			chatRunner.SessionPool = sessionPool
+			chatRunner.ViewerExtensions = func() []string {
+				// The plugins are created later than the runner.
+				if pluginsSvc := svc.Plugins(); pluginsSvc != nil {
+					return pluginsSvc.ViewerExtensions()
+				}
+				return nil
+			}
 			homeWorkspace := filepath.Join(paths.DataDir, "home-workspace")
 			if mkErr := os.MkdirAll(homeWorkspace, 0o700); mkErr != nil {
 				return fmt.Errorf("create isolated global home workspace: %w", mkErr)

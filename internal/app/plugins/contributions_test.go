@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -153,5 +154,24 @@ func TestDevelopmentPluginMovesToItsNewFiles(t *testing.T) {
 	})
 	if err := svc.CheckLanguageServer(ctx, trackerID, f.get(svc).Approval.ContentHash); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestViewerExtensionsOfPluginsInUse(t *testing.T) {
+	f := newFixture(t)
+	f.write("viewer.html", "<!doctype html>")
+	f.write("plugin.json", `{"schema_version":2,"id":"acme.tracker","name":"Viewer","version":"1.0.0","execution":"sandboxed-ui",
+		"contributes":{"renderers":[{"id":"model","title":"Model","kind":"model3d","extensions":[".stl",".glb"],"entry":"viewer.html"}]}}`)
+	svc := f.open()
+	svc.List()
+	if got := svc.ViewerExtensions(); len(got) != 0 {
+		t.Fatalf("before the approval: %v", got)
+	}
+	f.approve(svc)
+	if _, err := svc.SetEnabled(context.Background(), trackerID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ViewerExtensions(); !slices.Equal(got, []string{".glb", ".stl"}) {
+		t.Fatalf("extensions = %v", got)
 	}
 }

@@ -92,6 +92,7 @@ export function PluginAccessSummary({ access, agentTools, locale }: PluginAccess
         {access.panels?.map((panel) => (
           <li key={panel.id}>
             {panel.title} <span className="text-muted-foreground">({text(`location.${panel.location}`)})</span>
+            {panel.kind === 'html' && <OwnPageNote locale={locale} />}
           </li>
         ))}
       </Section>
@@ -100,6 +101,7 @@ export function PluginAccessSummary({ access, agentTools, locale }: PluginAccess
           <li key={renderer.id}>
             {renderer.title}{' '}
             <span className="text-muted-foreground">({[renderer.kind, ...(renderer.extensions ?? [])].join(', ')})</span>
+            <OwnPageNote locale={locale} />
           </li>
         ))}
       </Section>
@@ -108,6 +110,10 @@ export function PluginAccessSummary({ access, agentTools, locale }: PluginAccess
       </Section>
     </div>
   );
+}
+
+function OwnPageNote({ locale }: { locale: Locale }) {
+  return <p className="text-muted-foreground">{t(locale, 'plugins.ownPage')}</p>;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode[] | ReactNode | undefined }) {
