@@ -1848,7 +1848,14 @@ func (s *Service) dispatchTargetBots(
 							WorkspaceDir: wsDir,
 							Prompt:       triggerMsg.Content,
 							Parts:        steerParts,
-						}); serr == nil && steered {
+						}); errors.Is(serr, ErrSteerOutcomeUnknown) {
+							_, _ = s.appendSystemMessage(
+								context.WithoutCancel(ctx),
+								conv.ID,
+								fmt.Sprintf("@%s mid-turn steer had an uncertain delivery outcome; check its active reply before resending.", bid),
+							)
+							return
+						} else if serr == nil && steered {
 							s.emit(EventChatBotSteered, map[string]any{
 								"conversation_id": conv.ID,
 								"project_id":      conv.ProjectID,
@@ -2186,6 +2193,25 @@ func (s *Service) executeSingleBotTurn(
 			}
 			worktreeID = wtLease.WorktreeID
 			baseCommit = wtLease.BaseCommit
+			if wtLease.BranchName != "" {
+				dirtyLabel := "clean"
+				if wtLease.Dirty {
+					dirtyLabel = "dirty (has uncommitted changes)"
+				}
+				var wtNote string
+				if wtLease.Role == "child" {
+					wtNote = fmt.Sprintf(
+						"Workspace: isolated child worktree %s (branch %s, status: %s). Commit your completed changes locally on this branch before finishing your turn so Conduit can automatically merge them back into the thread's integration branch for teammates (do not push unless explicitly asked).",
+						effectiveWS, wtLease.BranchName, dirtyLabel,
+					)
+				} else {
+					wtNote = fmt.Sprintf(
+						"Workspace: thread integration worktree %s (branch %s, status: %s).",
+						effectiveWS, wtLease.BranchName, dirtyLabel,
+					)
+				}
+				parts = append([]provider.InputPart{{Kind: provider.InputInstruction, Text: wtNote}}, parts...)
+			}
 		}
 	}
 
@@ -2433,6 +2459,13 @@ func (s *Service) processBotReplyMentionHops(
 			release()
 			if rerr != nil {
 				hopErrs = append(hopErrs, rerr)
+				if !errors.Is(rerr, context.Canceled) {
+					_, _ = s.appendSystemMessage(
+						context.WithoutCancel(ctx),
+						conv.ID,
+						fmt.Sprintf("@%s could not start handoff from @%s: %s", targetID, fromID, s.redactor().Redact(rerr.Error()).Text),
+					)
+				}
 				continue
 			}
 			allReplies = append(allReplies, reply)

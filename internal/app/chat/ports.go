@@ -24,10 +24,13 @@ type BotCatalogPort interface {
 
 // WorktreeTurnLease is the optional fenced worktree assignment for one bot turn.
 type WorktreeTurnLease struct {
-	WorktreeID    string
-	WorkspaceDir  string
-	BaseCommit    string
-	Release       func()
+	WorktreeID   string
+	WorkspaceDir string
+	BranchName   string
+	Role         string
+	Dirty        bool
+	BaseCommit   string
+	Release      func()
 }
 
 // WorktreeAllocatorPort allocates hybrid integration/child worktrees for bot

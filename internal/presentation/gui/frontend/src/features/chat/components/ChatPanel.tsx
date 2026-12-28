@@ -34,8 +34,9 @@ import { splitBrowserContext } from '../lib/parseBrowserContext';
 import type { ActiveBotTurn, ObservedBotTask } from '../hooks/useBotTurnActivity';
 import { BotTasksTray } from './BotTasksTray';
 import type { DaemonTransport } from '@/shared/api/http';
+import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
-import { approvalLabel } from '@/shared/lib/approvals';
+import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
 import { t } from '@/shared/lib/i18n';
 import {
   isBotEnabledForProject,
@@ -708,16 +709,33 @@ export function ChatPanel({
                         const isCompactNotice = lower.includes('compact');
                         const isSwitchNotice =
                           lower.includes('switched to') || lower.includes('reset to bot default');
+                        const isMultiLine = msg.content.includes('\n') || msg.content.length > 120;
+                        const icon = isCompactNotice ? (
+                          <Minimize2 className="h-3 w-3 shrink-0 text-sky-400" />
+                        ) : isSwitchNotice ? (
+                          <ArrowLeftRight className="h-3 w-3 shrink-0 text-violet-400" />
+                        ) : (
+                          <Sparkles className="h-3 w-3 shrink-0 text-amber-400" />
+                        );
+                        if (isMultiLine) {
+                          return (
+                            <div className="flex justify-center py-0.5">
+                              <div className="flex w-full max-w-2xl items-start gap-2 rounded-xl border border-border/70 bg-panel/85 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted-foreground shadow-sm">
+                                <span className="mt-0.5 shrink-0">{icon}</span>
+                                <div className="min-w-0 flex-1 max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/85">
+                                  {msg.content}
+                                </div>
+                                <span className="shrink-0 text-[10px] text-muted-foreground/70">
+                                  {formatRelativeTime(msg.created_at)}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        }
                         return (
                           <div className="flex items-center justify-center py-0.5">
                             <div className="inline-flex max-w-2xl items-center gap-1.5 rounded-2xl border border-border/70 bg-panel/80 px-3 py-1 text-[11px] text-muted-foreground shadow-sm">
-                              {isCompactNotice ? (
-                                <Minimize2 className="h-3 w-3 shrink-0 text-sky-400" />
-                              ) : isSwitchNotice ? (
-                                <ArrowLeftRight className="h-3 w-3 shrink-0 text-violet-400" />
-                              ) : (
-                                <Sparkles className="h-3 w-3 shrink-0 text-amber-400" />
-                              )}
+                              {icon}
                               <span className="min-w-0 whitespace-pre-line break-words text-foreground/85">{msg.content}</span>
                               <span className="shrink-0 text-[10px] text-muted-foreground/70">
                                 {formatRelativeTime(msg.created_at)}
@@ -891,9 +909,16 @@ export function ChatPanel({
                         </div>
                         <span className="font-mono text-[10px] text-muted-foreground">@{row.card.bot_id}</span>
                       </div>
-                      <p className="text-xs text-foreground/95">{row.card.summary}</p>
+                      <p className="text-xs text-foreground/95 [overflow-wrap:anywhere]">{row.card.summary}</p>
+                      {!isHarnessPermission(row.card) && row.card.canonical_args_json && (
+                        <pre className="max-h-48 overflow-auto rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-foreground/85 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                          {formatApprovalArgsForDisplay(row.card.canonical_args_json)}
+                        </pre>
+                      )}
                       {row.card.agent_rationale && (
-                        <p className="text-[11px] text-muted-foreground">{row.card.agent_rationale}</p>
+                        <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+                          {row.card.agent_rationale}
+                        </p>
                       )}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Button

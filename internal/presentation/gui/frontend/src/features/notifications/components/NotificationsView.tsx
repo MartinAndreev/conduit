@@ -1,6 +1,7 @@
 import { Bell, Check, CheckCheck, ShieldAlert, X } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
 import { formatRelativeTime } from '@/shared/lib/utils';
 import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
 import { t } from '@/shared/lib/i18n';
@@ -75,8 +76,8 @@ export function NotificationsView({
                   <p className="text-[11.5px] text-muted-foreground">{card.agent_rationale}</p>
                 )}
                 {!isHarnessPermission(card) && (
-                  <pre className="rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground whitespace-pre-wrap break-all sm:whitespace-pre sm:break-normal overflow-x-auto">
-                    {card.canonical_args_json}
+                  <pre className="max-h-48 overflow-auto rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {formatApprovalArgsForDisplay(card.canonical_args_json)}
                   </pre>
                 )}
                 <div className="flex items-center gap-2 pt-1">

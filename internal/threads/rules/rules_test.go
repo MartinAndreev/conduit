@@ -92,14 +92,72 @@ func TestDecideWorktreeAllocation(t *testing.T) {
 			wantID:   "wt_child_tester",
 		},
 		{
-			name: "parallel writer creates new child when existing child is missing/conflict",
+			name: "single writer reuses existing child when child has uncommitted or unmerged work",
+			mutate: func(f *rules.WorktreeAllocationFacts) {
+				f.ExistingChildWorktreeID = "wt_child_coder"
+				f.ExistingChildAvailability = projectstate.WorktreeAvailable
+				f.ExistingChildHasWork = true
+			},
+			wantKind: rules.AllocationReuseChildWriter,
+			wantID:   "wt_child_coder",
+		},
+		{
+			name: "single writer returns to integration when existing child is clean and merged",
+			mutate: func(f *rules.WorktreeAllocationFacts) {
+				f.ExistingChildWorktreeID = "wt_child_coder"
+				f.ExistingChildAvailability = projectstate.WorktreeAvailable
+				f.ExistingChildHasWork = false
+			},
+			wantKind: rules.AllocationIntegrationWriter,
+			wantID:   "wt_int",
+		},
+		{
+			name: "parallel writer creates new child when existing child is missing",
 			mutate: func(f *rules.WorktreeAllocationFacts) {
 				f.BotID = "tester"
 				f.ActiveIntegrationWriterBotID = "coder"
 				f.ExistingChildWorktreeID = "wt_child_old"
-				f.ExistingChildAvailability = projectstate.WorktreeConflict
+				f.ExistingChildAvailability = projectstate.WorktreeMissing
 			},
 			wantKind: rules.AllocationCreateChildWriter,
+			wantID:   "wt_int",
+		},
+		{
+			name: "conflicted child blocks single turn instead of falling back to integration",
+			mutate: func(f *rules.WorktreeAllocationFacts) {
+				f.ExistingChildWorktreeID = "wt_child_conflict"
+				f.ExistingChildAvailability = projectstate.WorktreeConflict
+			},
+			wantKind: rules.AllocationBlocked,
+			wantID:   "wt_child_conflict",
+		},
+		{
+			name: "conflicted child blocks parallel wave instead of spawning a second orphaned child",
+			mutate: func(f *rules.WorktreeAllocationFacts) {
+				f.ParallelWriterCount = 2
+				f.ExistingChildWorktreeID = "wt_child_conflict"
+				f.ExistingChildAvailability = projectstate.WorktreeConflict
+			},
+			wantKind: rules.AllocationBlocked,
+			wantID:   "wt_child_conflict",
+		},
+		{
+			name: "dirty integration routes free wave writer sequentially into integration instead of branching child",
+			mutate: func(f *rules.WorktreeAllocationFacts) {
+				f.ParallelWriterCount = 2
+				f.IntegrationDirty = true
+			},
+			wantKind: rules.AllocationIntegrationWriter,
+			wantID:   "wt_int",
+		},
+		{
+			name: "dirty integration blocks second concurrent writer while first edits integration",
+			mutate: func(f *rules.WorktreeAllocationFacts) {
+				f.BotID = "tester"
+				f.ActiveIntegrationWriterBotID = "coder"
+				f.IntegrationDirty = true
+			},
+			wantKind: rules.AllocationBlocked,
 			wantID:   "wt_int",
 		},
 		{

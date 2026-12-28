@@ -62,8 +62,8 @@ type MessageRoutingDecision struct {
 
 // ParseMentions extracts normalized mention tokens (without leading '@',
 // preserving order and deduplicating) from chat message text. Mentions inside
-// fenced code blocks or inline code spans, as well as email addresses
-// (e.g. "alice@example.com"), are ignored.
+// fenced code blocks, inline code spans, or Markdown blockquotes ('> ...'), as
+// well as email addresses (e.g. "alice@example.com"), are ignored.
 func ParseMentions(text string) []string {
 	var out []string
 	seen := make(map[string]struct{})
@@ -78,7 +78,7 @@ func ParseMentions(text string) []string {
 			inInline = false
 			continue
 		}
-		if inFence {
+		if inFence || strings.HasPrefix(trimmed, ">") {
 			continue
 		}
 		for i := 0; i < len(line); i++ {

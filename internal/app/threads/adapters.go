@@ -43,10 +43,13 @@ func (s *Service) AllocateForBotTurn(
 		return appchat.WorktreeTurnLease{}, false, err
 	}
 	return appchat.WorktreeTurnLease{
-		WorktreeID:    lease.WorktreeID,
-		WorkspaceDir:  lease.CanonicalPath,
-		BaseCommit:    lease.HeadCommitSHA,
-		Release:       lease.Release,
+		WorktreeID:   lease.WorktreeID,
+		WorkspaceDir: lease.CanonicalPath,
+		BranchName:   lease.BranchName,
+		Role:         string(lease.Role),
+		Dirty:        lease.Dirty,
+		BaseCommit:   lease.HeadCommitSHA,
+		Release:      lease.Release,
 	}, true, nil
 }
 

@@ -2,17 +2,25 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
 	"github.com/MartinAndreev/conduit/internal/bots"
 	domain "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/configuration"
+	domainexec "github.com/MartinAndreev/conduit/internal/execution"
+	"github.com/MartinAndreev/conduit/internal/execution/dispatch"
 	"github.com/MartinAndreev/conduit/internal/harnesses/registry"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
+
+// ErrSteerOutcomeUnknown signals that a mid-turn Steer had an uncertain
+// delivery outcome; callers must not silently resend a duplicate turn.
+var ErrSteerOutcomeUnknown = errors.New("steer delivery outcome uncertain")
 
 // RunnerBotExecutor bridges Conduit's single-turn execution Runner and harness
 // registry to chat.BotTurnExecutor for live daemon/CLI execution.
@@ -47,10 +55,15 @@ func (e RunnerBotExecutor) TrySteerBotTurn(ctx context.Context, req BotTurnReque
 	if !attempted {
 		return false, nil
 	}
+	var settlement *dispatch.SettlementError
+	if errors.As(err, &settlement) || res.Kind == appexec.ResultDeliveryUnknown ||
+		res.Dispatch.Outcome.Outcome == domainexec.OutcomeUnknown {
+		return false, ErrSteerOutcomeUnknown
+	}
 	if err != nil {
 		return false, err
 	}
-	return res.Kind == appexec.ResultDispatched, nil
+	return res.Kind == appexec.ResultDispatched && res.Dispatch.IntentState == domainexec.StateAccepted, nil
 }
 
 // EvictConversationSessions closes any warm pooled sessions for conversationID.
@@ -106,7 +119,11 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	}
 
 	target := req.Bot.Mapping.Target
-	readOnly := !req.Bot.WorkspaceWritable || req.Bot.Role == domainmcp.RoleAssistant || req.ScopeKind == domainmcp.ScopeGlobalHome
+	readOnly := !req.Bot.WorkspaceWritable ||
+		req.Bot.Role == domainmcp.RoleAssistant ||
+		req.Bot.Role == domainmcp.RoleReviewer ||
+		req.Bot.Role == domainmcp.RoleArchitect ||
+		req.ScopeKind == domainmcp.ScopeGlobalHome
 	factory := registry.Factory{
 		Options: registry.Options{
 			ReadOnly:       readOnly && target.HarnessID != configuration.FX,
@@ -147,6 +164,20 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		}
 	}
 
+	// Enforce per-bot capability denials and Private DM isolation at the MCP
+	// lease layer: bots running inside a Thread Private DM or Global Home Chat
+	// must never invoke conduit_ask_bot to leak DM context or wake sibling bots.
+	deniedCaps := append([]domainmcp.Capability(nil), req.Bot.DeniedCapabilities...)
+	if req.Conversation.Mode.IsPrivateDM() {
+		deniedCaps = append(deniedCaps, domainmcp.CapCollabAskBot)
+	}
+	deniedKeyParts := make([]string, 0, len(deniedCaps))
+	for _, c := range deniedCaps {
+		deniedKeyParts = append(deniedKeyParts, string(c))
+	}
+	slices.Sort(deniedKeyParts)
+	deniedKeyParts = slices.Compact(deniedKeyParts)
+
 	poolKey := appexec.SessionPoolKey{
 		ConversationID:      req.Conversation.ID,
 		ProjectID:           req.Conversation.ProjectID,
@@ -161,6 +192,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ContextWindowTokens: target.ContextWindowTokens,
 		ReadOnly:            readOnly,
 		ScopeKind:           string(req.ScopeKind),
+		DeniedCapsKey:       strings.Join(deniedKeyParts, ","),
 	}
 	var poolKeyPtr *appexec.SessionPoolKey
 	warmReady := false
@@ -188,14 +220,6 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	memMode := appexec.MemoryModeCompose
 	if req.ScopeKind == domainmcp.ScopeGlobalHome {
 		memMode = appexec.MemoryModeNone
-	}
-
-	// Enforce per-bot capability denials and Private DM isolation at the MCP
-	// lease layer: bots running inside a Thread Private DM or Global Home Chat
-	// must never invoke conduit_ask_bot to leak DM context or wake sibling bots.
-	deniedCaps := append([]domainmcp.Capability(nil), req.Bot.DeniedCapabilities...)
-	if req.Conversation.Mode.IsPrivateDM() {
-		deniedCaps = append(deniedCaps, domainmcp.CapCollabAskBot)
 	}
 
 	runRes, runErr := e.Runner.RunTurn(ctx, prov, appexec.RunTurnRequest{

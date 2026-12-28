@@ -1,9 +1,11 @@
 package approvals
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
@@ -42,13 +44,24 @@ func HarnessPermissionSummary(scopeKind, resource string) string {
 // never from untrusted AgentRationale.
 func BuildOwnerCardSummary(tool domainmcp.ToolName, canonicalArgsJSON string) string {
 	var fields map[string]any
-	_ = json.Unmarshal([]byte(canonicalArgsJSON), &fields)
+	dec := json.NewDecoder(strings.NewReader(canonicalArgsJSON))
+	dec.UseNumber()
+	_ = dec.Decode(&fields)
 
 	str := func(keys ...string) string {
 		for _, k := range keys {
-			if raw, ok := fields[k]; ok {
-				if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
-					return strings.TrimSpace(s)
+			raw, ok := fields[k]
+			if !ok {
+				continue
+			}
+			switch v := raw.(type) {
+			case string:
+				if s := SanitizeInlineDisplay(v); s != "" {
+					return s
+				}
+			case json.Number:
+				if s := strings.TrimSpace(v.String()); s != "" {
+					return s
 				}
 			}
 		}
@@ -58,8 +71,13 @@ func BuildOwnerCardSummary(tool domainmcp.ToolName, canonicalArgsJSON string) st
 	var summary string
 	switch tool {
 	case domainmcp.ToolPRComment:
-		target := str("pr_id", "pr_url", "number")
+		// Match pullrequests/service.go execution order: numeric `number` takes
+		// precedence over string `pr_id`/`pr_url`.
+		target := str("number", "pr_id", "pr_url")
 		if target != "" {
+			if !strings.HasPrefix(target, "#") && !strings.Contains(target, "/") {
+				target = "#" + target
+			}
 			summary = fmt.Sprintf("Post PR comment on %s", target)
 		} else {
 			summary = "Post PR comment"
@@ -99,23 +117,94 @@ func BuildOwnerCardSummary(tool domainmcp.ToolName, canonicalArgsJSON string) st
 	case ToolHarnessPermission:
 		summary = HarnessPermissionSummary(str("scope_kind"), str("resource"))
 	default:
-		summary = fmt.Sprintf("Execute %s", strings.TrimSpace(string(tool)))
+		summary = fmt.Sprintf("Execute %s", SanitizeInlineDisplay(string(tool)))
 	}
-	return TruncateUTF8Bytes(summary, MaxSummaryBytes)
+	return TruncateUTF8Bytes(SanitizeInlineDisplay(summary), MaxSummaryBytes)
+}
+
+// SanitizeInlineDisplay collapses line breaks/tabs to single spaces and strips
+// control, bidi override, and zero-width runes so untrusted bot-supplied fields
+// cannot spoof extra lines or reorder approval text.
+func SanitizeInlineDisplay(s string) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	prevSpace := false
+	for _, r := range s {
+		if r == '\r' || r == '\n' || r == '\t' || r == ' ' {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		if unicode.IsControl(r) || isBidiOrZeroWidth(r) {
+			continue
+		}
+		b.WriteRune(r)
+		prevSpace = false
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func isBidiOrZeroWidth(r rune) bool {
+	switch {
+	case r >= 0x202A && r <= 0x202E: // LRE, RLE, PDF, LRO, RLO
+		return true
+	case r >= 0x2066 && r <= 0x2069: // LRI, RLI, FSI, PDI
+		return true
+	case r == 0x200B || r == 0x200C || r == 0x200D || r == 0x200E || r == 0x200F || r == 0x061C || r == 0xFEFF:
+		return true
+	default:
+		return false
+	}
+}
+
+// FormatArgsForDisplay re-encodes canonical JSON with SetEscapeHTML(false) and
+// UseNumber() so shell operators like &&, <, and > display cleanly without
+// mutating the stored CanonicalArgsJSON or its hash binding.
+func FormatArgsForDisplay(canonicalArgsJSON string) string {
+	trimmed := strings.TrimSpace(canonicalArgsJSON)
+	if trimmed == "" {
+		return "{}"
+	}
+	var parsed any
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&parsed); err != nil {
+		return SanitizeInlineDisplay(trimmed)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(parsed); err != nil {
+		return SanitizeInlineDisplay(trimmed)
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 // RenderChatCardNotice formats the durable chat message for a pending approval card.
 func RenderChatCardNotice(card ApprovalCard) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Approval Required: %s] %s\n", card.ID, card.Summary)
+	summary := SanitizeInlineDisplay(card.Summary)
+	fmt.Fprintf(&b, "[Approval Required: %s] %s\n", card.ID, summary)
 	if card.ToolName == ToolHarnessPermission { // Its summary already is the whole request.
 		fmt.Fprintf(&b, "Requested by: %s", card.BotID)
 	} else {
 		fmt.Fprintf(&b, "Tool: %s | Requested by: %s | Binding: %s\n", card.ToolName, card.BotID, card.BindingHash)
-		fmt.Fprintf(&b, "Arguments: %s", TruncateUTF8Bytes(card.CanonicalArgsJSON, 1024))
+		displayArgs := FormatArgsForDisplay(card.CanonicalArgsJSON)
+		if len(displayArgs) > 1024 {
+			displayArgs = TruncateUTF8Bytes(displayArgs, 1024) + " … (truncated)"
+		}
+		fmt.Fprintf(&b, "Arguments: %s", displayArgs)
 	}
-	if strings.TrimSpace(card.AgentRationale) != "" {
-		fmt.Fprintf(&b, "\nAgent rationale (untrusted): %s", TruncateUTF8Bytes(card.AgentRationale, 512))
+	if rat := SanitizeInlineDisplay(card.AgentRationale); rat != "" {
+		if len(rat) > 512 {
+			rat = TruncateUTF8Bytes(rat, 512) + " … (truncated)"
+		}
+		fmt.Fprintf(&b, "\nAgent rationale (untrusted): %s", rat)
 	}
 	return b.String()
 }

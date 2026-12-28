@@ -123,6 +123,7 @@ func RenderConversationContext(req RenderHistoryRequest) (RenderedHistory, error
 			}
 			if len(clean) > 0 {
 				fmt.Fprintf(&b, "Active bot participants in this chat: %s\n", strings.Join(clean, ", "))
+				b.WriteString("Mention rule: writing a plain @handle at a word boundary outside code spans and blockquotes immediately wakes that bot and spends a hop. Only use plain @handle when handing off an action to run right now, and do not also @mention a bot you just called via conduit_ask_bot. When citing a teammate, describing future steps, or waiting on the human, write their name without @, bolded (**@name**), or in backticks (`@name`).\n")
 			}
 		}
 	case ModeThreadDM:

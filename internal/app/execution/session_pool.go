@@ -36,6 +36,7 @@ type SessionPoolKey struct {
 	ContextWindowTokens int64
 	ReadOnly            bool
 	ScopeKind           string
+	DeniedCapsKey       string
 }
 
 // PooledSession holds one warm provider.Session, its single live EventStream

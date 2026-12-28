@@ -234,3 +234,79 @@ func TestApprovalGateFailClosedAndHashBinding(t *testing.T) {
 		t.Fatalf("expected canonical sorted keys, got %s", gate.lastReq.CanonicalArgsJSON)
 	}
 }
+
+type inspectingApprovalGate struct {
+	stubApprovalGate
+	connectors map[mcp.ToolName]bool
+}
+
+func (g *inspectingApprovalGate) HasConnector(toolName mcp.ToolName) bool {
+	return g.connectors[toolName]
+}
+
+func (g *inspectingApprovalGate) RegisteredTools() []mcp.ToolName {
+	var out []mcp.ToolName
+	for k, ok := range g.connectors {
+		if ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func TestRequestApprovalRejectsConfusedDeputyAndUnconnectedTools(t *testing.T) {
+	ctx := context.Background()
+	gate := &inspectingApprovalGate{
+		connectors: map[mcp.ToolName]bool{
+			mcp.ToolPRComment:      true,
+			mcp.ToolWorktreeDelete: true,
+		},
+	}
+	reg := tools.NewRegistry(tools.Ports{ApprovalGate: gate})
+	ports := reg.Ports()
+	entry, ok := reg.Lookup(mcp.ToolRequestApproval)
+	if !ok {
+		t.Fatal("missing conduit_request_approval entry")
+	}
+
+	coderLease := mcp.SessionLease{
+		ID:        "lease-coder",
+		ExpiresAt: time.Now().Add(time.Hour),
+		SessionIdentity: mcp.SessionIdentity{
+			BotID: "@coder", Role: mcp.RoleCoder,
+			ScopeKind: mcp.ScopeProjectThread, ProjectID: "proj-1", ThreadID: "thr-1",
+		},
+		AllowedCapabilities:          []mcp.Capability{mcp.CapApprovalRequest, mcp.CapPRComment, mcp.CapWorktreeDelete},
+		ApprovalRequiredCapabilities: []mcp.Capability{mcp.CapPRComment, mcp.CapWorktreeDelete},
+	}
+
+	// 1. Arbitrary unregistered tool like "Bash" is rejected before creating a card.
+	if _, err := entry.Execute(ctx, ports, coderLease, json.RawMessage(`{"action_tool":"Bash","action_arguments":{"command":"rm -rf /"}}`)); err == nil {
+		t.Fatal("expected unregistered tool Bash to be refused")
+	}
+
+	// 2. Internal harness permission tool cannot be forged via conduit_request_approval.
+	if _, err := entry.Execute(ctx, ports, coderLease, json.RawMessage(`{"action_tool":"conduit_harness_permission","action_arguments":{}}`)); !errors.Is(err, mcp.ErrForbiddenTool) {
+		t.Fatalf("expected ErrForbiddenTool for conduit_harness_permission, got %v", err)
+	}
+
+	// 3. Confused deputy: bot lacking CapWorktreeDelete cannot request approval for worktree delete.
+	reviewerLease := mcp.SessionLease{
+		ID:        "lease-reviewer",
+		ExpiresAt: time.Now().Add(time.Hour),
+		SessionIdentity: mcp.SessionIdentity{
+			BotID: "@reviewer", Role: mcp.RoleReviewer,
+			ScopeKind: mcp.ScopeProjectThread, ProjectID: "proj-1", ThreadID: "thr-1",
+		},
+		AllowedCapabilities:          []mcp.Capability{mcp.CapApprovalRequest, mcp.CapPRComment},
+		ApprovalRequiredCapabilities: []mcp.Capability{mcp.CapPRComment},
+	}
+	if _, err := entry.Execute(ctx, ports, reviewerLease, json.RawMessage(`{"action_tool":"conduit_worktree_delete","action_arguments":{"worktree_id":"wt-1"}}`)); err == nil {
+		t.Fatal("expected reviewer without CapWorktreeDelete to be denied")
+	}
+
+	// 4. Authorized approval-gated tool with connector passes ValidateApprovalArgs cleanly.
+	if _, err := entry.Execute(ctx, ports, coderLease, json.RawMessage(`{"action_tool":"conduit_pr_comment","action_arguments":{"pr_id":"7","body":"Looks good"},"rationale":"Post review comment"}`)); err != nil {
+		t.Fatalf("expected authorized conduit_pr_comment approval request to succeed, got %v", err)
+	}
+}

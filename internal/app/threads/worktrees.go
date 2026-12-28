@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	mcprules "github.com/MartinAndreev/conduit/internal/mcp/rules"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
@@ -55,6 +56,7 @@ type WorktreeAllocationLease struct {
 	BranchName    string
 	HeadCommitSHA string
 	Role          projectstate.WorktreeRole
+	Dirty         bool
 	Release       func()
 }
 
@@ -401,9 +403,50 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 			integrationWT = &cp
 		}
 		if wt.Role == projectstate.WorktreeChild && views[i].Metadata != nil && views[i].Metadata.OwnerBotID == botID {
-			if existingChildWT == nil || wt.Availability == projectstate.WorktreeAvailable {
+			if existingChildWT == nil || wt.Availability == projectstate.WorktreeConflict ||
+				(existingChildWT.Availability != projectstate.WorktreeConflict && wt.Availability == projectstate.WorktreeAvailable) {
 				cp := wt
 				existingChildWT = &cp
+			}
+		}
+	}
+
+	// Gather live Git state outside s.mu so allocation never trusts stale
+	// WorktreeCache.Dirty flags or blocks on missing child directories.
+	var (
+		integrationDirty     bool
+		existingChildHasWork bool
+	)
+	if s.git != nil {
+		repoRoot, _ := s.resolveProjectRepoRoot(ctx, pid, req.RepoRootOverride)
+		if integrationWT != nil && integrationWT.Availability == projectstate.WorktreeAvailable {
+			if intObs, ierr := s.git.InspectWorktree(ctx, repoRoot, integrationWT.CanonicalPath); ierr == nil && intObs.DirectoryExists && intObs.IsValidGitWorktree {
+				integrationDirty = intObs.Dirty
+			}
+		}
+		if existingChildWT != nil && existingChildWT.Availability == projectstate.WorktreeAvailable {
+			childObs, cerr := s.git.InspectWorktree(ctx, repoRoot, existingChildWT.CanonicalPath)
+			if cerr != nil {
+				// Fail safe: treat uninspectable child as having work so we never strand it.
+				existingChildHasWork = true
+			} else if !childObs.DirectoryExists || !childObs.IsValidGitWorktree {
+				// Reconcile missing child before deciding so we don't waste a turn fencing it.
+				missing := *existingChildWT
+				missing.Availability = projectstate.WorktreeMissing
+				missing.Dirty = false
+				missing.SyncedAt = s.now()
+				if updated, uerr := s.worktrees.UpsertWorktree(ctx, missing, missing.Version); uerr == nil {
+					s.emit(EventWorktreeUpdated, updated)
+				}
+				existingChildWT = nil
+			} else {
+				existingChildHasWork = childObs.Dirty
+				if !existingChildHasWork && integrationWT != nil && integrationWT.BranchName != "" && existingChildWT.BranchName != "" {
+					ahead, aerr := s.git.CommitsAhead(ctx, integrationWT.CanonicalPath, integrationWT.BranchName, existingChildWT.BranchName)
+					if aerr != nil || ahead > 0 {
+						existingChildHasWork = true
+					}
+				}
 			}
 		}
 	}
@@ -421,6 +464,8 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 			BotRole:                      req.BotRole,
 			WorkspaceWritable:            req.WorkspaceWritable,
 			ActiveIntegrationWriterBotID: s.activeIntegrationWriter[tKey],
+			ExistingChildHasWork:         existingChildHasWork,
+			IntegrationDirty:             integrationDirty,
 			ParallelWriterCount:          req.ParallelWriterCount,
 			ForceIsolatedChild:           req.ForceIsolatedChild,
 		}
@@ -511,10 +556,10 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 			return nil
 		})
 		decision.TargetWorktreeID = childView.Worktree.ID
-		return s.finalizeFencedLease(ctx, pid, tid, childView.Worktree.ID, req.RepoRootOverride, decision, releaseReservation)
+		return s.finalizeFencedLease(ctx, pid, tid, botID, childView.Worktree.ID, req.RepoRootOverride, decision, releaseReservation)
 
 	case rules.AllocationIntegrationReadOnly, rules.AllocationIntegrationWriter, rules.AllocationReuseChildWriter:
-		return s.finalizeFencedLease(ctx, pid, tid, decision.TargetWorktreeID, req.RepoRootOverride, decision, releaseReservation)
+		return s.finalizeFencedLease(ctx, pid, tid, botID, decision.TargetWorktreeID, req.RepoRootOverride, decision, releaseReservation)
 
 	default:
 		releaseReservation()
@@ -524,7 +569,7 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 
 func (s *Service) finalizeFencedLease(
 	ctx context.Context,
-	projectID, threadID, worktreeID, repoOverride string,
+	projectID, threadID, botID, worktreeID, repoOverride string,
 	decision domain.WorktreeAllocationDecision,
 	release func(),
 ) (WorktreeAllocationLease, error) {
@@ -538,6 +583,9 @@ func (s *Service) finalizeFencedLease(
 		release()
 		return WorktreeAllocationLease{Decision: decision}, fmt.Errorf("%w (%s): %w", domain.ErrWorktreeFencingFailed, fenceDec.Kind, ferr)
 	}
+	isWriterLease := decision.Kind == rules.AllocationIntegrationWriter ||
+		decision.Kind == rules.AllocationCreateChildWriter ||
+		decision.Kind == rules.AllocationReuseChildWriter
 	var once sync.Once
 	return WorktreeAllocationLease{
 		Decision:      decision,
@@ -546,8 +594,109 @@ func (s *Service) finalizeFencedLease(
 		BranchName:    wt.BranchName,
 		HeadCommitSHA: wt.HeadCommitSHA,
 		Role:          wt.Role,
-		Release:       func() { once.Do(release) },
+		Dirty:         wt.Dirty,
+		Release: func() {
+			once.Do(func() {
+				release()
+				if isWriterLease {
+					s.onWriterLeaseReleased(projectID, threadID, botID, wt, repoOverride)
+				}
+			})
+		},
 	}, nil
+}
+
+// onWriterLeaseReleased refreshes live Dirty/HeadCommitSHA in WorktreeCache
+// using a non-cancelled bounded context (so /stop never aborts cleanup), and
+// for child worktrees automatically merges back clean committed work into
+// integration (or posts a thread notice when uncommitted edits remain).
+func (s *Service) onWriterLeaseReleased(projectID, threadID, botID string, wt projectstate.WorktreeCache, repoOverride string) {
+	if s.git == nil || s.worktrees == nil {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	repoRoot, rerr := s.resolveProjectRepoRoot(syncCtx, projectID, repoOverride)
+	if rerr != nil {
+		return
+	}
+	current, gerr := s.worktrees.GetWorktree(syncCtx, projectID, wt.ID)
+	if gerr != nil {
+		return
+	}
+	obs, oerr := s.git.InspectWorktree(syncCtx, repoRoot, current.CanonicalPath)
+	if oerr != nil {
+		return
+	}
+
+	nextAvail := current.Availability
+	if !obs.DirectoryExists || !obs.IsValidGitWorktree {
+		nextAvail = projectstate.WorktreeMissing
+	}
+	changed := current.Dirty != obs.Dirty ||
+		(obs.HeadCommitSHA != "" && current.HeadCommitSHA != obs.HeadCommitSHA) ||
+		current.Availability != nextAvail
+	if changed {
+		current.Dirty = obs.Dirty
+		if obs.HeadCommitSHA != "" {
+			current.HeadCommitSHA = obs.HeadCommitSHA
+		}
+		current.Availability = nextAvail
+		current.SyncedAt = s.now()
+		if updated, uerr := s.worktrees.UpsertWorktree(syncCtx, current, current.Version); uerr == nil {
+			current = updated
+			s.emit(EventWorktreeUpdated, updated)
+		}
+	}
+
+	if current.Role != projectstate.WorktreeChild || current.Availability != projectstate.WorktreeAvailable || current.ParentWorktreeID == "" {
+		return
+	}
+	childActive, _ := s.activeSessionFlags(current.ID, current.ParentWorktreeID)
+	if childActive {
+		return
+	}
+
+	if obs.Dirty {
+		if threadID != "" {
+			s.notifyThread(syncCtx, projectID, threadID, fmt.Sprintf(
+				"@%s left uncommitted changes in child worktree %s (%s). Future turns for @%s will stay in this child worktree until changes are committed and merged back into the integration branch.",
+				botID, current.CanonicalPath, current.BranchName, botID,
+			))
+		}
+		return
+	}
+
+	parent, perr := s.worktrees.GetWorktree(syncCtx, projectID, current.ParentWorktreeID)
+	if perr != nil || parent.Availability != projectstate.WorktreeAvailable {
+		return
+	}
+	ahead, aerr := s.git.CommitsAhead(syncCtx, parent.CanonicalPath, parent.BranchName, current.BranchName)
+	if aerr != nil || ahead <= 0 {
+		return
+	}
+
+	res, merr := s.MergeBackChildWorktree(syncCtx, MergeBackRequest{
+		ProjectID:        projectID,
+		ChildWorktreeID:  current.ID,
+		RepoRootOverride: repoOverride,
+	})
+	if merr != nil {
+		if !errors.Is(merr, domain.ErrMergeBackConflict) && threadID != "" {
+			s.notifyThread(syncCtx, projectID, threadID, fmt.Sprintf(
+				"Auto merge-back for @%s child worktree %s (%s) could not run yet: %s.",
+				botID, current.CanonicalPath, current.BranchName, merr.Error(),
+			))
+		}
+		return
+	}
+	if res.Merged && !res.AlreadyUpToDate && threadID != "" {
+		s.notifyThread(syncCtx, projectID, threadID, fmt.Sprintf(
+			"Merged @%s child branch %s (%d commit(s)) into integration branch %s.",
+			botID, current.BranchName, ahead, parent.BranchName,
+		))
+	}
 }
 
 // FenceWorktree verifies canonical path identity (macOS /var aliases), git
