@@ -1313,6 +1313,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         <ProjectMemoryInspectorView
                           transport={props.daemonTransport}
                           projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                          threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
                           worktreeId={
                             activeSelection.kind === 'thread'
                               ? activeWorktree?.worktree.ID || activeSelection.worktreeId
@@ -1437,6 +1438,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       <ProjectMemoryInspectorView
                         transport={props.daemonTransport}
                         projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
+                        threadId={activeSelection.kind === 'thread' ? activeSelection.threadId : undefined}
                         worktreeId={
                           activeSelection.kind === 'thread'
                             ? activeWorktree?.worktree.ID || activeSelection.worktreeId

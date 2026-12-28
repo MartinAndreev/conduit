@@ -20,6 +20,7 @@ import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { ConfirmDialog } from '@/shared/ui/confirm-dialog';
 import { Input } from '@/shared/ui/input';
+import { HintTooltip } from '@/shared/ui/tooltip';
 import { useSidebarState } from '@/features/workbench';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
@@ -489,26 +490,27 @@ export function Sidebar({
                                     {th.title}
                                   </span>
                                   {onArchiveThread && (
-                                    <span
-                                      role="button"
-                                      tabIndex={0}
-                                      aria-label={`Archive ${th.title}`}
-                                      title="Archive thread"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setPendingArchive({ projectId: pid, threadId: th.id, title: th.title });
-                                      }}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                          e.preventDefault();
+                                    <HintTooltip label="Archive thread & remove worktree" side="top">
+                                      <span
+                                        role="button"
+                                        tabIndex={0}
+                                        aria-label={`Archive ${th.title}`}
+                                        onClick={(e) => {
                                           e.stopPropagation();
                                           setPendingArchive({ projectId: pid, threadId: th.id, title: th.title });
-                                        }
-                                      }}
-                                      className="hidden group-hover:inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-amber-300"
-                                    >
-                                      <Archive className="h-3 w-3" />
-                                    </span>
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setPendingArchive({ projectId: pid, threadId: th.id, title: th.title });
+                                          }
+                                        }}
+                                        className="hidden group-hover:inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-amber-300"
+                                      >
+                                        <Archive className="h-3 w-3" />
+                                      </span>
+                                    </HintTooltip>
                                   )}
                                   {threadWorking && (
                                     <span
@@ -710,7 +712,8 @@ export function Sidebar({
           description={
             <>
               <span className="font-medium text-foreground">{pendingArchive.title}</span> will be hidden from the
-              sidebar and any active bot turns in this thread will be stopped.
+              sidebar, any active bot turns will be stopped, its git worktree(s) will be removed from disk (branches
+              are kept), and durable learnings will be extracted into Project Memory proposals.
             </>
           }
           confirmLabel="Archive"

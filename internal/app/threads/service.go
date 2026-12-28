@@ -437,7 +437,9 @@ func (s *Service) PromoteThread(ctx context.Context, req PromoteThreadRequest) (
 	return PromoteThreadResult{Decision: decision, Detail: detail}, nil
 }
 
-// ArchiveThread marks an active thread as archived.
+// ArchiveThread marks an active thread as archived, stops any running turns,
+// and cleans up the thread's git worktrees (children first, then integration)
+// while preserving git branches.
 func (s *Service) ArchiveThread(ctx context.Context, projectID, threadID string) (domain.Thread, error) {
 	if s.store == nil {
 		return domain.Thread{}, fmt.Errorf("%w: thread store is not configured", domain.ErrInvalidRequest)
@@ -446,9 +448,7 @@ func (s *Service) ArchiveThread(ctx context.Context, projectID, threadID string)
 	if err != nil {
 		return domain.Thread{}, err
 	}
-	if th.Status == domain.ThreadStatusArchived {
-		return th, nil
-	}
+	alreadyArchived := th.Status == domain.ThreadStatusArchived
 	var cancelFn func(context.Context, string, string)
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		cancelFn = s.cancelThreadTurns
@@ -457,16 +457,57 @@ func (s *Service) ArchiveThread(ctx context.Context, projectID, threadID string)
 	if cancelFn != nil {
 		cancelFn(ctx, th.ProjectID, th.ID)
 	}
-	now := s.now()
-	th.Status = domain.ThreadStatusArchived
-	th.ArchivedAt = &now
-	th.UpdatedAt = now
-	saved, err := s.store.UpdateThread(ctx, th, th.Version)
-	if err != nil {
-		return domain.Thread{}, err
+
+	saved := th
+	if !alreadyArchived {
+		now := s.now()
+		th.Status = domain.ThreadStatusArchived
+		th.ArchivedAt = &now
+		th.UpdatedAt = now
+		saved, err = s.store.UpdateThread(ctx, th, th.Version)
+		if err != nil {
+			return domain.Thread{}, err
+		}
 	}
-	s.emit(EventThreadArchived, saved)
+
+	s.cleanupArchivedThreadWorktrees(ctx, saved.ProjectID, saved.ID)
+	if refreshed, gerr := s.store.GetThread(ctx, saved.ProjectID, saved.ID); gerr == nil {
+		saved = refreshed
+	}
+	if !alreadyArchived {
+		s.emit(EventThreadArchived, saved)
+	}
 	return saved, nil
+}
+
+// cleanupArchivedThreadWorktrees removes all worktrees attached to an archived
+// thread (child worktrees first, then integration worktree), keeping local git
+// branches intact so open PRs and commit history remain untouched.
+func (s *Service) cleanupArchivedThreadWorktrees(ctx context.Context, projectID, threadID string) {
+	if s.worktrees == nil {
+		return
+	}
+	wts, err := s.worktrees.ListWorktrees(ctx, projectID, threadID)
+	if err != nil || len(wts) == 0 {
+		return
+	}
+	var children []projectstate.WorktreeCache
+	var parents []projectstate.WorktreeCache
+	for _, wt := range wts {
+		if wt.Role == projectstate.WorktreeChild {
+			children = append(children, wt)
+		} else {
+			parents = append(parents, wt)
+		}
+	}
+	for _, wt := range append(children, parents...) {
+		_, _ = s.DeleteWorktree(ctx, DeleteWorktreeRequest{
+			ProjectID:      projectID,
+			WorktreeID:     wt.ID,
+			HumanConfirmed: true,
+			DeleteBranch:   false,
+		})
+	}
 }
 
 // CheckPRMergeAllowed enforces spec 017's hard boundary that PR merge into the

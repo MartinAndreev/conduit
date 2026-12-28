@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -18,6 +21,7 @@ import (
 	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
 	appautomations "github.com/MartinAndreev/conduit/internal/app/automations"
 	appawake "github.com/MartinAndreev/conduit/internal/app/awake"
+	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
@@ -53,7 +57,12 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/githostinfra"
+	"github.com/MartinAndreev/conduit/internal/harnesses/registry"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
+	domainmemory "github.com/MartinAndreev/conduit/internal/memory"
+	"github.com/MartinAndreev/conduit/internal/memory/compose"
+	"github.com/MartinAndreev/conduit/internal/memory/proposals"
+	"github.com/MartinAndreev/conduit/internal/memory/records"
 	domainplugins "github.com/MartinAndreev/conduit/internal/plugins"
 	domainprojects "github.com/MartinAndreev/conduit/internal/projects"
 	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
@@ -163,6 +172,188 @@ func (a projectAutoApproveAdapter) CheckAutoApprove(projectID, botID, scopeKind,
 		return false, ""
 	}
 	return true, m.Rule.Pattern
+}
+
+type daemonMemoryDistillStore struct {
+	store    *turso.Store
+	projects catalogPathResolver
+	snapshot compose.SnapshotReader
+}
+
+func (d daemonMemoryDistillStore) ListProjectMemorySummaries(ctx context.Context, projectID string) ([]string, error) {
+	if d.store == nil || strings.TrimSpace(projectID) == "" {
+		return nil, nil
+	}
+	var out []string
+	if res, err := d.store.MemoryReader().SearchRecords(ctx, compose.SearchQuery{
+		ProjectID: projectID,
+		ScanLimit: 60,
+	}); err == nil {
+		for _, h := range res.Hits {
+			if !h.Candidate.ContentDeleted && strings.TrimSpace(h.Candidate.Version.Content) != "" {
+				out = append(out, h.Candidate.Version.Content)
+			}
+		}
+	}
+	propSvc := proposals.Service{Queue: d.store.ProposalQueue()}
+	if q, err := propSvc.ReviewQueue(ctx, proposals.QueueRequest{
+		ProjectID: projectID,
+		Limit:     40,
+	}); err == nil {
+		for _, e := range q.Entries {
+			if strings.TrimSpace(e.Item.Content) != "" {
+				out = append(out, e.Item.Content)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (d daemonMemoryDistillStore) RecordDistilledProposals(ctx context.Context, projectID, threadID, author string, items []appchat.MemoryDistillProposal) (int, int, error) {
+	if d.store == nil || len(items) == 0 {
+		return 0, 0, nil
+	}
+	repoRoot, ok, _ := d.projects.ProjectCanonicalPath(ctx, projectID)
+	baseCommit := "HEAD"
+	if ok && strings.TrimSpace(repoRoot) != "" {
+		gitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		if out, err := exec.CommandContext(gitCtx, "git", "-C", repoRoot, "rev-parse", "HEAD").Output(); err == nil {
+			if sha := strings.TrimSpace(string(out)); sha != "" {
+				baseCommit = sha
+			}
+		}
+		cancel()
+	}
+	var randBytes [6]byte
+	_, _ = rand.Read(randBytes[:])
+	attemptID := "distill-" + hex.EncodeToString(randBytes[:])
+	runID := "distill-" + strings.TrimSpace(threadID)
+	if runID == "distill-" {
+		runID = attemptID
+	}
+	recSvc := records.Service{Store: d.store.MemoryRecords(), Snapshot: d.snapshot}
+	now := time.Now().UTC()
+	created := 0
+	skipped := 0
+	for _, item := range items {
+		var sources []domainmemory.RecordSource
+		if fp := strings.TrimSpace(item.FilePath); fp != "" {
+			if d.snapshot != nil && ok && repoRoot != "" {
+				if obs, err := d.snapshot.ObserveFiles(ctx, compose.SnapshotRef(repoRoot), []string{fp}); err == nil && len(obs) == 1 && domainmemory.ValidBlobHash(obs[0].Hash) {
+					sources = append(sources, domainmemory.RecordSource{
+						Kind:     domainmemory.SourceFile,
+						Path:     fp,
+						BlobHash: obs[0].Hash,
+					})
+				} else {
+					sources = append(sources, domainmemory.RecordSource{
+						Kind: domainmemory.SourceSpec,
+						Ref:  fp,
+					})
+				}
+			} else {
+				sources = append(sources, domainmemory.RecordSource{
+					Kind: domainmemory.SourceSpec,
+					Ref:  fp,
+				})
+			}
+		}
+		res, err := recSvc.CreateRecord(ctx, records.CreateRequest{
+			Producer: domainmemory.ProducerAgentProposal,
+			Actor:    domainmemory.ActorSystem,
+			Author:   author,
+			Category: domainmemory.RecordCategory(item.Category),
+			Content:  item.Content,
+			Scope: domainmemory.Scope{
+				ProjectID:  projectID,
+				Visibility: domainmemory.VisibilityAttempt,
+				Origin:     domainmemory.OriginAttempt,
+				RunID:      runID,
+				AttemptID:  attemptID,
+				BaseCommit: baseCommit,
+			},
+			Sources: sources,
+			Now:     now,
+		})
+		if err != nil {
+			return created, skipped, err
+		}
+		if res.Kind == domainmemory.CreationAllowed {
+			created++
+		} else {
+			skipped++
+		}
+	}
+	return created, skipped, nil
+}
+
+type daemonMemoryAuditTrigger struct {
+	runner     appexec.Runner
+	bots       appbots.Service
+	loadConfig func(ctx context.Context) (configuration.Config, error)
+}
+
+func (t daemonMemoryAuditTrigger) TriggerMemoryAudit(ctx context.Context, projectID, workspaceDir string) (string, error) {
+	ref := appbots.ProjectRef{ProjectID: projectID, RepoRoot: workspaceDir}
+	var profile domainbots.EffectiveBotProfile
+	if p, err := t.bots.GetBot(ctx, "assistant", ref); err == nil && p.Enabled && p.Mapping.Kind == domainbots.MappingResolved {
+		profile = p
+	} else if listed, err := t.bots.ListBots(ctx, ref); err == nil {
+		for _, b := range listed {
+			if b.Enabled && b.Mapping.Kind == domainbots.MappingResolved {
+				profile = b
+				break
+			}
+		}
+	}
+	if profile.ID == "" || profile.Mapping.Kind != domainbots.MappingResolved {
+		return "", errors.New("no enabled bot with a resolved harness/model is configured for /audit-memory")
+	}
+	cfg := configuration.Config{}
+	if t.loadConfig != nil {
+		if loaded, err := t.loadConfig(ctx); err == nil {
+			cfg = loaded
+		}
+	}
+	prov, err := (registry.Factory{
+		Options: registry.Options{
+			ReadOnly: true,
+			Variant:  profile.Mapping.Target.Variant,
+		},
+	}).Resolve(profile.Mapping.Target.HarnessID, cfg)
+	if err != nil {
+		return "", fmt.Errorf("create harness for memory audit: %w", err)
+	}
+	auditCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	res, err := t.runner.RunMemoryAudit(auditCtx, prov, appexec.RunMemoryAuditRequest{
+		ProjectID:    projectID,
+		WorkspaceDir: workspaceDir,
+		Model: provider.ModelSelection{
+			ProviderID: profile.Mapping.Target.ProviderID,
+			ModelID:    profile.Mapping.Target.ModelID,
+			Variant:    profile.Mapping.Target.Variant,
+		},
+		Reviewer: string(profile.ID),
+	})
+	if err != nil {
+		return "", err
+	}
+	switch res.Kind {
+	case appexec.AuditEmpty:
+		return "Memory audit complete: no active project memory records to audit yet.", nil
+	case appexec.AuditCompleted:
+		return fmt.Sprintf(
+			"Memory audit complete (%d record(s) reviewed, %d suggestion(s) queued in Memory → Suggestions for human confirmation).",
+			len(res.Material.Items), len(res.Suggestions.Recorded),
+		), nil
+	default:
+		reason := strings.TrimSpace(res.Reason)
+		if reason == "" {
+			reason = string(res.Kind)
+		}
+		return fmt.Sprintf("Memory audit finished with status %s (%s).", res.Kind, reason), nil
+	}
 }
 
 func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
@@ -309,6 +500,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			var automationsSvc *appautomations.Service
 			var watchersSvc *appwatchers.Service
 			var awakeSvc *appawake.Service
+			var chatSvc *appchat.Service
 			dispatchAutomationAsync := func(ev domainautomations.Event) {
 				if automationsSvc == nil {
 					return
@@ -356,6 +548,28 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 						if job, ok := payload.(appresources.CleanupJobDTO); ok && job.ID != "" {
 							awakeSvc.SetWorkActive("cleanup:"+job.ID, false)
 						}
+					}
+				}
+				if kind == appthreads.EventThreadArchived && chatSvc != nil {
+					if archived, ok := payload.(domainthreads.Thread); ok && archived.ProjectID != "" && archived.ID != "" {
+						go func(pid, tid string) {
+							defer func() {
+								if r := recover(); r != nil {
+									slog.Error("thread memory distillation panicked", "project_id", pid, "thread_id", tid, "panic", r)
+								}
+							}()
+							dctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+							defer cancel()
+							if res, derr := chatSvc.ExtractThreadMemories(dctx, appchat.ExtractThreadMemoriesRequest{
+								ProjectID: pid,
+								ThreadID:  tid,
+								Trigger:   "archive",
+							}); derr != nil {
+								slog.Warn("auto memory distillation failed", "project_id", pid, "thread_id", tid, "error", derr)
+							} else if res.Created > 0 {
+								slog.Info("auto memory distillation extracted proposals", "project_id", pid, "thread_id", tid, "created", res.Created)
+							}
+						}(archived.ProjectID, archived.ID)
 					}
 				}
 				if automationsSvc == nil {
@@ -435,14 +649,25 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			chatRunner.WorktreeFencer = threadsSvc
 			chatExec.Runner = chatRunner
 			harnessInspector := &workspaceinfra.HarnessInspector{}
-			chatSvc := appchat.NewService(appchat.Service{
-				Store:          store.Chat(),
-				Blobs:          chatinfra.NewAttachmentStore(paths.DataDir),
-				Bots:           botsSvc,
-				Projects:       catalogPathResolver{catalog: projectsSvc},
-				Worktrees:      threadsSvc,
-				Executor:       chatExec,
-				ContextLimits:  harnessInspector,
+			memSnapshots := memoryinfra.NewWorkspaceSnapshots(nil)
+			chatSvc = appchat.NewService(appchat.Service{
+				Store:         store.Chat(),
+				Blobs:         chatinfra.NewAttachmentStore(paths.DataDir),
+				Bots:          botsSvc,
+				Projects:      catalogPathResolver{catalog: projectsSvc},
+				Worktrees:     threadsSvc,
+				Executor:      chatExec,
+				ContextLimits: harnessInspector,
+				MemoryAudit: daemonMemoryAuditTrigger{
+					runner:     chatRunner,
+					bots:       botsSvc,
+					loadConfig: chatExec.LoadConfig,
+				},
+				MemoryDistill: daemonMemoryDistillStore{
+					store:    store,
+					projects: catalogPathResolver{catalog: projectsSvc},
+					snapshot: memSnapshots,
+				},
 				ApprovalsStore: store.Approvals(),
 				DeferredStore:  store.Assistant(),
 				PublishLive:    publishLive,

@@ -6,12 +6,14 @@ import (
 	"strconv"
 	"strings"
 
+	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	"github.com/MartinAndreev/conduit/internal/app/workspace/commands"
 	"github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/memory"
 	"github.com/MartinAndreev/conduit/internal/memory/records"
+	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
 )
 
 type memorySourceInputDTO struct {
@@ -61,6 +63,11 @@ type previewMemoryBodyDTO struct {
 	ModelLimit        int64    `json:"model_limit" validate:"omitempty,gte=0,lte=2000000"`
 }
 
+type extractMemoryBodyDTO struct {
+	ThreadID       string `json:"thread_id" validate:"omitempty,max=256"`
+	ConversationID string `json:"conversation_id" validate:"omitempty,max=256"`
+}
+
 // memoryQueryController handles read-only Spec 012 Project Memory Inspector queries.
 type memoryQueryController struct {
 	server *Server
@@ -81,6 +88,7 @@ func registerMemoryControllers(s *Server, mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/projects/{projectId}/memory/preview", s.requireBearer(http.HandlerFunc(q.previewContext)))
 
 	mux.Handle("POST /api/v1/projects/{projectId}/memory", s.requireBearer(http.HandlerFunc(cmd.createRecord)))
+	mux.Handle("POST /api/v1/projects/{projectId}/memory/extract", s.requireBearer(http.HandlerFunc(cmd.extractMemories)))
 	mux.Handle("POST /api/v1/projects/{projectId}/memory/merge", s.requireBearer(http.HandlerFunc(cmd.mergeProposals)))
 	mux.Handle("POST /api/v1/projects/{projectId}/memory/{recordId}/approve", s.requireBearer(http.HandlerFunc(cmd.approveProposal)))
 	mux.Handle("POST /api/v1/projects/{projectId}/memory/{recordId}/reject", s.requireBearer(http.HandlerFunc(cmd.rejectProposal)))
@@ -443,4 +451,47 @@ func (c memoryCommandController) dismissSuggestion(w http.ResponseWriter, r *htt
 		"action":       res.Action,
 		"dismissal_id": res.DismissalID,
 	})
+}
+
+func (c memoryCommandController) extractMemories(w http.ResponseWriter, r *http.Request) {
+	chatSvc := c.server.service.Chat()
+	if chatSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "chat_unavailable", "chat service is not configured")
+		return
+	}
+	projectID := strings.TrimSpace(r.PathValue("projectId"))
+	var body extractMemoryBodyDTO
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeAndValidateJSONBody(r, &body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+	}
+	threadID := strings.TrimSpace(body.ThreadID)
+	convID := strings.TrimSpace(body.ConversationID)
+	if threadID == "" && convID == "" {
+		if threadsSvc := c.server.service.Threads(); threadsSvc != nil {
+			if listed, err := threadsSvc.ListThreads(r.Context(), domainthreads.ThreadFilter{
+				ProjectID: projectID,
+				Limit:     1,
+			}); err == nil && len(listed) > 0 {
+				threadID = listed[0].ID
+			}
+		}
+	}
+	if threadID == "" && convID == "" {
+		writeError(w, http.StatusBadRequest, "no_thread", "no threads found in this project to extract memories from")
+		return
+	}
+	res, err := chatSvc.ExtractThreadMemories(r.Context(), appchat.ExtractThreadMemoriesRequest{
+		ProjectID:      projectID,
+		ThreadID:       threadID,
+		ConversationID: convID,
+		Trigger:        "manual",
+	})
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
