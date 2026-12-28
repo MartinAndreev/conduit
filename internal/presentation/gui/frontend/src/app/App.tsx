@@ -40,8 +40,9 @@ export function App() {
   const { bootstrap, transport, bootError, refetchBootstrap } = useDaemonBootstrap();
   const client = useMemo(() => (transport ? createWorkbenchClient(transport) : null), [transport]);
   const chatDefaults = useChatDefaults(transport).data;
-  // The phone app has no editor and may not read plugins.
-  usePluginEditorSupport(bootstrap?.mode === 'remote' ? null : transport);
+  // The phone app has no editor, and may not read plugins or update Conduit.
+  const localTransport = bootstrap?.mode === 'remote' ? null : transport;
+  usePluginEditorSupport(localTransport);
 
   // Sync locale from daemon bootstrap once available.
   useEffect(() => {
@@ -291,6 +292,7 @@ export function App() {
     <TooltipProvider delayDuration={200}>
       <WorkbenchShell
         daemonTransport={transport}
+        updatesTransport={localTransport}
         chatDefaults={chatDefaults}
         machineName={bootstrap?.machine_name}
         locale={nav.locale}

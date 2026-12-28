@@ -1873,3 +1873,38 @@ export interface UpdateAwakePayload {
   mode?: AwakeMode;
   keep_screen_on?: boolean;
 }
+
+export type UpdatePhase = 'idle' | 'downloading' | 'verifying' | 'restarting' | 'failed';
+
+export interface UpdateProgressDTO {
+  phase: UpdatePhase;
+  downloaded: number;
+  total: number;
+  /** A code. The text is under `updates.problem.` in the translations. */
+  problem?: string;
+  detail?: string;
+}
+
+export interface UpdateOfferDTO {
+  version: string;
+  /** Markdown from the release page. Not trusted. */
+  notes: string;
+  page_url: string;
+  published_at: string;
+  size: number;
+  /** Why Conduit can't install it by itself: a code under `updates.manual.`. */
+  manual_reason?: string;
+}
+
+export interface UpdateStatusDTO {
+  current_version: string;
+  development: boolean;
+  automatic: boolean;
+  checking: boolean;
+  checked_at?: string;
+  check_problem?: string;
+  offer?: UpdateOfferDTO;
+  progress: UpdateProgressDTO;
+  running_turns: number;
+  open_terminals: number;
+}

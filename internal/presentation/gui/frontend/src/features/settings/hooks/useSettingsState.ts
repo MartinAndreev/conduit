@@ -120,7 +120,7 @@ export interface SettingsNavItem {
 }
 
 export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
-  { id: 'general', label: 'General', group: 'Core', keywords: 'language daemon workspaces editor diff open in links file browser hover popover' },
+  { id: 'general', label: 'General', group: 'Core', keywords: 'language daemon version update workspaces editor diff open in links file browser hover popover' },
   { id: 'plugins', label: 'Plugins', group: 'Core', keywords: 'plugin.json lsp extensions providers' },
   { id: 'agents', label: 'Agents & Harnesses', group: 'Agents', keywords: 'claude codex opencode antigravity cli protocol' },
   { id: 'accounts', label: 'AI Provider Accounts', group: 'Agents', keywords: 'usage quota credits oauth keychain api limits' },
