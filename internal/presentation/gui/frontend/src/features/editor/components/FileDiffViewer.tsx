@@ -21,12 +21,14 @@ import { HintTooltip } from '@/shared/ui/tooltip';
 import { highlightSingleLine } from '@/shared/lib/highlight';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
-import type { DiffLineDTO, FileContentDTO, FileDiffDTO } from '@/shared/api/types';
+import type { DiffLineDTO, FileContentDTO, FileDiffDTO, Locale } from '@/shared/api/types';
 import { useCodeEditor } from '../hooks/useCodeEditor';
 import { CodeMirrorEditor } from './CodeMirrorEditor';
 import { EditorTabBar } from './EditorTabBar';
+import { MissingServerNotice } from './MissingServerNotice';
 
 export interface FileDiffViewerProps {
+  locale?: Locale;
   mode: 'file' | 'diff';
   onChangeMode?: (mode: 'file' | 'diff') => void;
   file: FileContentDTO | null;
@@ -44,6 +46,7 @@ export interface FileDiffViewerProps {
 }
 
 export function FileDiffViewer({
+  locale = 'en',
   mode,
   onChangeMode,
   file,
@@ -552,6 +555,7 @@ export function FileDiffViewer({
           </div>
         ) : (
           <CodeMirrorEditor
+            locale={locale}
             filePath={state.filePath || file.path}
             language={file.language}
             value={state.draft}
@@ -568,6 +572,10 @@ export function FileDiffViewer({
           />
         )}
       </div>
+
+      {mode === 'file' && file?.preview === 'text' && state.missingServer && (
+        <MissingServerNotice locale={locale} server={state.missingServer} />
+      )}
 
       {/* Collapsible LSP Diagnostics Drawer */}
       {mode === 'file' && diagnosticsOpen && (

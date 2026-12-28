@@ -21,6 +21,7 @@ func DefaultProfiles() []lsp.Profile {
 			Command:     "gopls",
 			Args:        []string{"serve"},
 			RootMarkers: []string{"go.mod", "go.work"},
+			InstallHint: "go install golang.org/x/tools/gopls@latest",
 			Source:      "builtin",
 		},
 		{
@@ -31,6 +32,7 @@ func DefaultProfiles() []lsp.Profile {
 			Command:     "typescript-language-server",
 			Args:        []string{"--stdio"},
 			RootMarkers: []string{"tsconfig.json", "package.json"},
+			InstallHint: "npm install -g typescript-language-server typescript",
 			Source:      "builtin",
 		},
 		{
@@ -41,6 +43,7 @@ func DefaultProfiles() []lsp.Profile {
 			Command:     "pyright-langserver",
 			Args:        []string{"--stdio"},
 			RootMarkers: []string{"pyproject.toml", "requirements.txt"},
+			InstallHint: "npm install -g pyright",
 			Source:      "builtin",
 		},
 		{
@@ -50,6 +53,7 @@ func DefaultProfiles() []lsp.Profile {
 			Extensions:  []string{".rs"},
 			Command:     "rust-analyzer",
 			RootMarkers: []string{"Cargo.toml"},
+			InstallHint: "rustup component add rust-analyzer",
 			Source:      "builtin",
 		},
 		{
@@ -60,6 +64,7 @@ func DefaultProfiles() []lsp.Profile {
 			Command:     "intelephense",
 			Args:        []string{"--stdio"},
 			RootMarkers: []string{"composer.json", ".git"},
+			InstallHint: "npm install -g intelephense",
 			Source:      "builtin",
 		},
 	}
@@ -93,6 +98,24 @@ func MergeProfiles(base []lsp.Profile, overrides ...[]lsp.Profile) []lsp.Profile
 		out = append(out, byID[id])
 	}
 	return out
+}
+
+// ServerDecision tells whether the server for a file can be started, and why not.
+type ServerDecision struct {
+	Kind   lsp.ServerStatus
+	Reason string
+}
+
+// DecideServer checks the profile that matched a file.
+func DecideServer(profile lsp.Profile, matched bool) ServerDecision {
+	switch {
+	case !matched:
+		return ServerDecision{Kind: lsp.ServerNoProfile, Reason: "No LSP profile configured for this file extension"}
+	case !profile.Installed:
+		return ServerDecision{Kind: lsp.ServerNotInstalled, Reason: profile.Command + " is not installed on PATH"}
+	default:
+		return ServerDecision{Kind: lsp.ServerReady}
+	}
 }
 
 // DecideProfileForFile selects the matching LSP profile and canonical LSP

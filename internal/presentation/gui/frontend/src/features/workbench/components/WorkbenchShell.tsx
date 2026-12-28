@@ -1325,6 +1325,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         />
                       ) : (
                         <FileDiffViewer
+                          locale={props.locale}
                           mode={props.editorViewMode}
                           onChangeMode={props.onChangeEditorViewMode}
                           file={props.fileContent}
@@ -1404,6 +1405,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     )}
                     {centerTab === 'editor' && (
                       <FileDiffViewer
+                        locale={props.locale}
                         mode={props.editorViewMode}
                         onChangeMode={props.onChangeEditorViewMode}
                         file={props.fileContent}

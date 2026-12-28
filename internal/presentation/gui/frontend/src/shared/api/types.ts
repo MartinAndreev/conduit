@@ -1061,6 +1061,7 @@ export interface LSPProfileDTO {
   args?: string[];
   root_markers?: string[];
   source?: string;
+  install_hint?: string;
   installed: boolean;
   executable_path?: string;
   running?: boolean;
@@ -1103,6 +1104,8 @@ export interface LSPSyncResultDTO {
   profile_id?: string;
   server_name?: string;
   language_id?: string;
+  status: 'ready' | 'no_profile' | 'not_installed' | 'failed';
+  install_hint?: string;
   available: boolean;
   reason?: string;
   diagnostics: LSPDiagnosticDTO[];

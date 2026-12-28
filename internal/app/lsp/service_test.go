@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/app/workspace/queries"
+	domain "github.com/MartinAndreev/conduit/internal/lsp"
 	"github.com/MartinAndreev/conduit/internal/lspinfra"
 )
 
@@ -209,5 +210,37 @@ func main() {
 		if err := syscall.Kill(-pid, 0); !errors.Is(err, syscall.ESRCH) {
 			t.Fatalf("expected gopls process group -%d reaped (ESRCH), got %v", pid, err)
 		}
+	}
+}
+
+func TestSyncDocumentSaysHowToInstallAMissingServer(t *testing.T) {
+	home, wtDir := t.TempDir(), t.TempDir()
+	profiles := `{"profiles":[{"id":"zls","name":"Zig (zls)","language_ids":["zig"],"extensions":[".zig"],` +
+		`"command":"conduit-test-missing-zls","install_hint":"brew install zls"}]}`
+	if err := os.MkdirAll(filepath.Join(home, ".conduit"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".conduit", "lsp-profiles.json"), []byte(profiles), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(Config{
+		Roots:   queries.WorktreeRootResolver{Projects: staticRootResolver{path: wtDir}},
+		HomeDir: func() (string, error) { return home, nil },
+	})
+
+	missing, err := svc.SyncDocument(t.Context(), SyncRequest{ProjectID: "p", RelPath: "main.zig"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing.Status != domain.ServerNotInstalled || missing.ProfileID != "zls" || missing.InstallHint != "brew install zls" {
+		t.Fatalf("unexpected result for a missing server: %+v", missing)
+	}
+
+	unknown, err := svc.SyncDocument(t.Context(), SyncRequest{ProjectID: "p", RelPath: "notes.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknown.Status != domain.ServerNoProfile || unknown.InstallHint != "" {
+		t.Fatalf("unexpected result for a file without a server: %+v", unknown)
 	}
 }

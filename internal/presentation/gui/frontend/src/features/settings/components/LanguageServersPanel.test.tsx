@@ -31,6 +31,7 @@ describe('LanguageServersPanel', () => {
               language_ids: ['typescript'],
               extensions: ['.ts', '.tsx'],
               command: 'typescript-language-server',
+              install_hint: 'npm install -g typescript-language-server typescript',
               source: 'builtin',
               installed: false,
             },

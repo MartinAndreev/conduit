@@ -26,32 +26,13 @@ export interface LanguageServersPanelProps {
   mockProfiles?: LSPProfileDTO[];
 }
 
-interface InstallHint {
-  command: string;
-  alt?: string;
-}
-
-const BUILTIN_INSTALL_HINTS: Record<string, InstallHint> = {
-  gopls: {
-    command: 'go install golang.org/x/tools/gopls@latest',
-    alt: 'brew install gopls',
-  },
-  typescript: {
-    command: 'npm install -g typescript-language-server typescript',
-    alt: 'brew install typescript-language-server',
-  },
-  pyright: {
-    command: 'npm install -g pyright',
-    alt: 'brew install pyright',
-  },
-  'rust-analyzer': {
-    command: 'rustup component add rust-analyzer',
-    alt: 'brew install rust-analyzer',
-  },
-  intelephense: {
-    command: 'npm install -g intelephense',
-    alt: 'pnpm add -g intelephense',
-  },
+/** Another way to install a built-in server, next to its `install_hint`. */
+const ALTERNATIVE_INSTALL: Record<string, string> = {
+  gopls: 'brew install gopls',
+  typescript: 'brew install typescript-language-server',
+  pyright: 'brew install pyright',
+  'rust-analyzer': 'brew install rust-analyzer',
+  intelephense: 'pnpm add -g intelephense',
 };
 
 interface CustomLSPPreset {
@@ -519,7 +500,7 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
         </h3>
         <div className="divide-y divide-border/70 rounded-xl border border-border bg-card">
           {builtinProfiles.map((p) => {
-            const hint = BUILTIN_INSTALL_HINTS[p.id];
+            const alternative = ALTERNATIVE_INSTALL[p.id];
             return (
               <div key={p.id} className="space-y-2 px-4 py-3">
                 <div className="flex items-center justify-between gap-3">
@@ -554,12 +535,12 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
                   </div>
                 </div>
 
-                {!p.installed && hint && (
+                {!p.installed && p.install_hint && (
                   <div className="space-y-1 pl-5">
-                    <CopyCommandPill label="Install" command={hint.command} />
-                    {hint.alt && (
+                    <CopyCommandPill label="Install" command={p.install_hint} />
+                    {alternative && (
                       <div className="text-[10px] text-muted-foreground/80">
-                        Alternative: <code className="font-mono text-foreground/80">{hint.alt}</code> · then click{' '}
+                        Alternative: <code className="font-mono text-foreground/80">{alternative}</code> · then click{' '}
                         <span className="text-foreground/90">Rescan</span>
                       </div>
                     )}

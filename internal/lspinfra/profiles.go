@@ -122,6 +122,7 @@ func SaveUserProfiles(homeDir string, profiles []lsp.Profile) error {
 			Args:        args,
 			RootMarkers: p.RootMarkers,
 			InitOptions: p.InitOptions,
+			InstallHint: strings.TrimSpace(p.InstallHint),
 			Source:      "user",
 		})
 	}

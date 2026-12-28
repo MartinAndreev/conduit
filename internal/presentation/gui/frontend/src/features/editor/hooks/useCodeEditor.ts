@@ -8,6 +8,7 @@ import type {
   LSPHoverResultDTO,
   LSPLocationDTO,
   LSPSignatureHelpDTO,
+  LSPSyncResultDTO,
   SearchMatchDTO,
 } from '@/shared/api/types';
 import { createEditorQueries } from '../api/queries';
@@ -18,6 +19,12 @@ export interface TabBufferEntry {
   savedContent: string;
   dirty: boolean;
   diagnostics: LSPDiagnosticDTO[];
+}
+
+export interface MissingServer {
+  id: string;
+  name: string;
+  installHint: string;
 }
 
 export interface CodeEditorState {
@@ -32,6 +39,7 @@ export interface CodeEditorState {
   lspAvailable: boolean;
   lspServerName: string;
   lspReason: string;
+  missingServer: MissingServer | null;
   searchOpen: boolean;
   searchQuery: string;
   searchMatches: SearchMatchDTO[];
@@ -47,7 +55,14 @@ export type CodeEditorAction =
   | { type: 'set_draft'; content: string }
   | { type: 'mark_saved'; content: string }
   | { type: 'toggle_word_wrap' }
-  | { type: 'set_lsp_sync'; available: boolean; serverName: string; reason: string; diagnostics: LSPDiagnosticDTO[] }
+  | {
+      type: 'set_lsp_sync';
+      available: boolean;
+      serverName: string;
+      reason: string;
+      missingServer: MissingServer | null;
+      diagnostics: LSPDiagnosticDTO[];
+    }
   | { type: 'toggle_diagnostics' }
   | { type: 'toggle_search'; open?: boolean }
   | { type: 'set_search_query'; query: string }
@@ -68,6 +83,7 @@ export const initialCodeEditorState: CodeEditorState = {
   lspAvailable: false,
   lspServerName: '',
   lspReason: '',
+  missingServer: null,
   searchOpen: false,
   searchQuery: '',
   searchMatches: [],
@@ -105,6 +121,7 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
         lspAvailable: false,
         lspServerName: '',
         lspReason: '',
+        missingServer: null,
         statusMessage: null,
       };
     }
@@ -122,6 +139,7 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
           lspAvailable: false,
           lspServerName: '',
           lspReason: '',
+          missingServer: null,
           statusMessage: null,
           buffersByPath: nextBuffers,
         };
@@ -190,6 +208,7 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
         lspAvailable: action.available,
         lspServerName: action.serverName,
         lspReason: action.reason,
+        missingServer: action.missingServer,
         diagnostics: action.diagnostics,
         buffersByPath: nextBuffers,
       };
@@ -224,6 +243,21 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
     default:
       return state;
   }
+}
+
+function lspSyncAction(res: LSPSyncResultDTO): CodeEditorAction {
+  const serverName = res.server_name || res.profile_id || '';
+  return {
+    type: 'set_lsp_sync',
+    available: res.available,
+    serverName,
+    reason: res.reason || '',
+    missingServer:
+      res.status === 'not_installed'
+        ? { id: res.profile_id || serverName, name: serverName, installHint: res.install_hint || '' }
+        : null,
+    diagnostics: res.diagnostics ?? [],
+  };
 }
 
 export interface UseCodeEditorOptions {
@@ -275,13 +309,7 @@ export function useCodeEditor({
           saved: false,
         })
         .then((res) => {
-          dispatch({
-            type: 'set_lsp_sync',
-            available: res.available,
-            serverName: res.server_name || res.profile_id || '',
-            reason: res.reason || '',
-            diagnostics: res.diagnostics ?? [],
-          });
+          dispatch(lspSyncAction(res));
         })
         .catch(() => {
           // Ignore transient sync failures when LSP is unavailable.
@@ -310,13 +338,7 @@ export function useCodeEditor({
           saved: true,
         })
         .then((res) => {
-          dispatch({
-            type: 'set_lsp_sync',
-            available: res.available,
-            serverName: res.server_name || res.profile_id || '',
-            reason: res.reason || '',
-            diagnostics: res.diagnostics ?? [],
-          });
+          dispatch(lspSyncAction(res));
         })
         .catch(() => {});
       return saved;

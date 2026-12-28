@@ -169,3 +169,22 @@ describe('FileDiffViewer unsaved close confirmation', () => {
     });
   });
 });
+
+describe('FileDiffViewer missing language server', () => {
+  it('shows the notice with the install command from the daemon', async () => {
+    window.localStorage.clear();
+    const request = vi.fn().mockResolvedValue({
+      profile_id: 'intelephense',
+      server_name: 'PHP (Intelephense)',
+      status: 'not_installed',
+      install_hint: 'npm install -g intelephense',
+      available: false,
+      diagnostics: [],
+    });
+    renderViewer({
+      projectId: 'proj-1',
+      transport: { request } as unknown as React.ComponentProps<typeof FileDiffViewer>['transport'],
+    });
+    expect(await screen.findByText('npm install -g intelephense')).toBeInTheDocument();
+  });
+});

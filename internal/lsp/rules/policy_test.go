@@ -46,3 +46,37 @@ func TestDocumentURIContainment(t *testing.T) {
 		t.Fatal("expected stdlib URI to be marked external")
 	}
 }
+
+func TestDecideServer(t *testing.T) {
+	missing := lsp.Profile{ID: "zls", Command: "zls"}
+	installed := lsp.Profile{ID: "zls", Command: "zls", Installed: true}
+	cases := []struct {
+		name    string
+		profile lsp.Profile
+		matched bool
+		want    lsp.ServerStatus
+	}{
+		{"no profile", lsp.Profile{}, false, lsp.ServerNoProfile},
+		{"missing program", missing, true, lsp.ServerNotInstalled},
+		{"installed", installed, true, lsp.ServerReady},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := DecideServer(tc.profile, tc.matched)
+			if got.Kind != tc.want {
+				t.Fatalf("got %q, want %q", got.Kind, tc.want)
+			}
+			if (got.Reason == "") != (got.Kind == lsp.ServerReady) {
+				t.Fatalf("unexpected reason %q for %q", got.Reason, got.Kind)
+			}
+		})
+	}
+}
+
+func TestBuiltinProfilesSayHowToInstallThem(t *testing.T) {
+	for _, p := range DefaultProfiles() {
+		if p.InstallHint == "" {
+			t.Errorf("profile %q has no install hint", p.ID)
+		}
+	}
+}

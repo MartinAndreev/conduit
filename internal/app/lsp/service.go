@@ -208,20 +208,14 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 
 	profiles := lspinfra.LoadProfiles(s.home(), root)
 	profile, langID, matched := rules.DecideProfileForFileWithContent(req.RelPath, req.Content, profiles)
-	if !matched {
-		return domain.SyncResult{
-			Available:   false,
-			Reason:      "No LSP profile configured for this file extension",
-			Diagnostics: []domain.Diagnostic{},
-		}, nil
-	}
-	if !profile.Installed {
+	if server := rules.DecideServer(profile, matched); server.Kind != domain.ServerReady {
 		return domain.SyncResult{
 			ProfileID:   profile.ID,
 			ServerName:  profile.Name,
 			LanguageID:  langID,
-			Available:   false,
-			Reason:      fmt.Sprintf("%s is not installed on PATH", profile.Command),
+			Status:      server.Kind,
+			InstallHint: profile.InstallHint,
+			Reason:      server.Reason,
 			Diagnostics: []domain.Diagnostic{},
 		}, nil
 	}
@@ -232,7 +226,7 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 			ProfileID:   profile.ID,
 			ServerName:  profile.Name,
 			LanguageID:  langID,
-			Available:   false,
+			Status:      domain.ServerFailed,
 			Reason:      err.Error(),
 			Diagnostics: []domain.Diagnostic{},
 		}, nil
@@ -253,6 +247,7 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 		ProfileID:   profile.ID,
 		ServerName:  profile.Name,
 		LanguageID:  langID,
+		Status:      domain.ServerReady,
 		Available:   true,
 		Diagnostics: diags,
 	}, nil

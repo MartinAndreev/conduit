@@ -22,6 +22,7 @@ type Profile struct {
 	RootMarkers    []string       `json:"root_markers,omitempty"`
 	InitOptions    map[string]any `json:"init_options,omitempty"`
 	Source         string         `json:"source,omitempty"`
+	InstallHint    string         `json:"install_hint,omitempty"`
 	Installed      bool           `json:"installed"`
 	ExecutablePath string         `json:"executable_path,omitempty"`
 	Running        bool           `json:"running,omitempty"`
@@ -87,11 +88,23 @@ type SignatureHelpResult struct {
 	ActiveParameter int                  `json:"active_parameter"`
 }
 
+// ServerStatus tells whether a file has a language server.
+type ServerStatus string
+
+const (
+	ServerReady        ServerStatus = "ready"
+	ServerNoProfile    ServerStatus = "no_profile"
+	ServerNotInstalled ServerStatus = "not_installed"
+	ServerFailed       ServerStatus = "failed"
+)
+
 // SyncResult returns active server metadata plus current diagnostics for a file.
 type SyncResult struct {
 	ProfileID   string       `json:"profile_id,omitempty"`
 	ServerName  string       `json:"server_name,omitempty"`
 	LanguageID  string       `json:"language_id,omitempty"`
+	Status      ServerStatus `json:"status"`
+	InstallHint string       `json:"install_hint,omitempty"`
 	Available   bool         `json:"available"`
 	Reason      string       `json:"reason,omitempty"`
 	Diagnostics []Diagnostic `json:"diagnostics"`
