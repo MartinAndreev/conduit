@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "id": "__PLUGIN_ID__",
+  "name": "__PLUGIN_NAME__",
+  "version": "0.1.0",
+  "description": "A panel that draws its own page",
+  "execution": "sandboxed-ui",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "__PLUGIN_NAME__",
+        "icon": "palette",
+        "location": "center",
+        "kind": "html",
+        "entry": "index.html"
+      }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "id": "__PLUGIN_ID__",
+  "name": "__PLUGIN_NAME__",
+  "version": "0.1.0",
+  "description": "A panel with its own process",
+  "execution": "trusted-process",
+  "backend": {
+    "transport": "stdio_jsonrpc",
+    "command": "node",
+    "args": ["server.mjs"],
+    "methods": [{ "name": "system.info", "access": "read" }]
+  },
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "__PLUGIN_NAME__",
+        "icon": "server",
+        "location": "right",
+        "kind": "components",
+        "entry": "panel.tsx"
+      }
+    ]
+  }
+}

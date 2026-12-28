@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "id": "__PLUGIN_ID__",
+  "name": "__PLUGIN_NAME__",
+  "version": "0.1.0",
+  "description": "Colors .example files in the editor",
+  "execution": "data",
+  "contributes": {
+    "languages": [
+      {
+        "id": "example",
+        "name": "Example",
+        "extensions": [".example"],
+        "grammar": "syntaxes/example.tmLanguage.json",
+        "scope_name": "source.example",
+        "comments": { "line": "#" },
+        "brackets": [["{", "}"], ["[", "]"]]
+      }
+    ]
+  }
+}

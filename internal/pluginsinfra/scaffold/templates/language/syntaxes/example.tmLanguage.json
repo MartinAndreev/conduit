@@ -1,0 +1,20 @@
+{
+  "name": "Example",
+  "scopeName": "source.example",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#string" },
+    { "name": "constant.numeric.example", "match": "\\b\\d+(\\.\\d+)?\\b" },
+    { "name": "constant.language.example", "match": "\\b(true|false)\\b" },
+    { "name": "keyword.control.example", "match": "\\b(if|else|for|return)\\b" }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.example", "match": "#.*$" },
+    "string": {
+      "name": "string.quoted.double.example",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "name": "constant.character.escape.example", "match": "\\\\." }]
+    }
+  }
+}
