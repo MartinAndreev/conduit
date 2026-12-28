@@ -146,6 +146,7 @@ type WorkbenchModel struct {
 	reconnectDelay time.Duration
 	lastEventKind  string
 	spinner        spinner.Model
+	spinning       bool // a spinner tick is scheduled
 
 	// Read models hydrated exclusively from the daemon.
 	projects      []domaindaemon.CatalogEntryDTO
@@ -219,10 +220,24 @@ func (m *WorkbenchModel) Close() {
 // Init hydrates the initial daemon snapshot and opens the live WS event stream.
 func (m *WorkbenchModel) Init() tea.Cmd {
 	return tea.Batch(
-		m.spinner.Tick,
+		m.startSpinner(),
 		m.loadBootstrapCmd(),
 		connectEventStreamCmd(m.ctx, m.backend, m.lastCursor, m.instanceID),
 	)
+}
+
+// spinnerVisible reports whether the header or the chat input shows a spinner.
+func (m *WorkbenchModel) spinnerVisible() bool {
+	return m.sending || m.wsState == wsStateConnecting || m.wsState == wsStateReconnecting
+}
+
+// startSpinner resumes the tick loop unless it is already running.
+func (m *WorkbenchModel) startSpinner() tea.Cmd {
+	if m.spinning {
+		return nil
+	}
+	m.spinning = true
+	return m.spinner.Tick
 }
 
 func (m *WorkbenchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -233,6 +248,11 @@ func (m *WorkbenchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
+		// Every tick redraws the whole screen, so stop when no spinner is shown.
+		if !m.spinnerVisible() {
+			m.spinning = false
+			return m, nil
+		}
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		return m, cmd
@@ -424,14 +444,14 @@ func (m *WorkbenchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.wsState = wsStateReconnecting
 		delay := m.reconnectDelay
 		m.reconnectDelay = min(5*time.Second, m.reconnectDelay*2)
-		return m, scheduleReconnectCmd(delay)
+		return m, tea.Batch(scheduleReconnectCmd(delay), m.startSpinner())
 
 	case wsReconnectTickMsg:
 		if m.ctx.Err() != nil {
 			return m, nil
 		}
 		m.wsState = wsStateConnecting
-		return m, connectEventStreamCmd(m.ctx, m.backend, m.lastCursor, m.instanceID)
+		return m, tea.Batch(connectEventStreamCmd(m.ctx, m.backend, m.lastCursor, m.instanceID), m.startSpinner())
 
 	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
@@ -931,7 +951,7 @@ func (m *WorkbenchModel) sendMessageCmd(content string) tea.Cmd {
 	}
 	convID := m.conversation.ID
 	m.sending = true
-	return func() tea.Msg {
+	return tea.Batch(m.startSpinner(), func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 60*time.Second)
 		defer cancel()
 		res, err := m.backend.SendChatMessage(ctx, convID, appchat.SendMessageRequest{
@@ -939,7 +959,7 @@ func (m *WorkbenchModel) sendMessageCmd(content string) tea.Cmd {
 			Content:  content,
 		})
 		return messageSentMsg{result: res, err: err}
-	}
+	})
 }
 
 func (m *WorkbenchModel) resolveSelectedApprovalCmd(approve bool) tea.Cmd {
