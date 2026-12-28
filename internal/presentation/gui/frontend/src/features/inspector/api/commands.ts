@@ -1,6 +1,8 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CreateOrUpdatePRPayload,
+  GeneratePRDraftDTO,
+  GeneratePRDraftPayload,
   HumanMergeIntentDTO,
   HumanMergePRPayload,
   MergeIntentPayload,
@@ -52,6 +54,12 @@ export function createInspectorCommands(transport: DaemonTransport) {
       transport.request<PullRequestDetailDTO>(
         'POST',
         `/api/v1/projects/${encodeURIComponent(projectId)}/pull-requests`,
+        payload,
+      ),
+    generatePRDraft: (projectId: string, payload: GeneratePRDraftPayload) =>
+      transport.request<GeneratePRDraftDTO>(
+        'POST',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/pull-requests/generate-draft`,
         payload,
       ),
     replyPRComment: (projectId: string, number: number, payload: ReplyPRCommentPayload) =>

@@ -42,6 +42,7 @@ func (s *Server) registerChatRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/conversations/{conversationId}/stop", s.requireBearer(http.HandlerFunc(s.handleStopConversation)))
 	mux.Handle("POST /api/v1/conversations/{conversationId}/attachments", s.requireBearer(http.HandlerFunc(s.handleUploadAttachment)))
 	mux.Handle("POST /api/v1/conversations/{conversationId}/compact", s.requireBearer(http.HandlerFunc(s.handleCompactConversation)))
+	mux.Handle("POST /api/v1/conversations/{conversationId}/suggest-prompt", s.requireBearer(http.HandlerFunc(s.handleSuggestNextPrompt)))
 	mux.Handle("GET /api/v1/attachments/{attachmentId}", s.requireBearer(http.HandlerFunc(s.handleDownloadAttachment)))
 
 	mux.Handle("GET /api/v1/chat/slash-commands", s.requireBearer(http.HandlerFunc(s.handleListSlashCommands)))
@@ -538,6 +539,21 @@ func (s *Server) handleCompactConversation(w http.ResponseWriter, r *http.Reques
 		SummaryBotID:   body.SummaryBotID,
 		WorkspaceDir:   body.WorkspaceDir,
 		Announce:       announce,
+	})
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSuggestNextPrompt(w http.ResponseWriter, r *http.Request) {
+	c := s.requireChatService(w, false)
+	if c == nil {
+		return
+	}
+	res, err := c.SuggestNextPrompt(r.Context(), appchat.SuggestNextPromptRequest{
+		ConversationID: r.PathValue("conversationId"),
 	})
 	if err != nil {
 		writeChatError(w, err)

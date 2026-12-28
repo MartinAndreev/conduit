@@ -34,6 +34,7 @@ export interface PRMonitorUIState {
   targetBotHandle: string;
   form: PRFormDraft | null;
   formSubmitting: boolean;
+  formGenerating: boolean;
   expandedLogs: Record<string, boolean>;
   replyKey: string | null;
   replyTargetProjectId: string | null;
@@ -54,6 +55,7 @@ export type PRMonitorUIAction =
   | { type: 'close_form' }
   | { type: 'update_form'; patch: Partial<Pick<PRFormDraft, 'title' | 'body' | 'headBranch' | 'baseBranch' | 'draft'>> }
   | { type: 'set_form_submitting'; submitting: boolean }
+  | { type: 'set_form_generating'; generating: boolean }
   | { type: 'toggle_log'; key: string }
   | { type: 'open_reply'; key: string; targetProjectId: string }
   | { type: 'close_reply' }
@@ -75,6 +77,7 @@ function initialState(defaultBotHandle: string): PRMonitorUIState {
     targetBotHandle: defaultBotHandle,
     form: null,
     formSubmitting: false,
+    formGenerating: false,
     expandedLogs: {},
     replyKey: null,
     replyTargetProjectId: null,
@@ -100,11 +103,13 @@ export function prMonitorUIReducer(state: PRMonitorUIState, action: PRMonitorUIA
     case 'open_form':
       return { ...state, form: action.draft, actionError: null, actionNotice: null };
     case 'close_form':
-      return { ...state, form: null, formSubmitting: false };
+      return { ...state, form: null, formSubmitting: false, formGenerating: false };
     case 'update_form':
       return state.form ? { ...state, form: { ...state.form, ...action.patch } } : state;
     case 'set_form_submitting':
       return { ...state, formSubmitting: action.submitting };
+    case 'set_form_generating':
+      return { ...state, formGenerating: action.generating };
     case 'toggle_log':
       return {
         ...state,

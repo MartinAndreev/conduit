@@ -124,6 +124,30 @@ func (a prRemoteDetectorAdapter) PushBranch(ctx context.Context, repoRoot, branc
 	return a.inner.PushBranch(ctx, repoRoot, branch)
 }
 
+func (a prRemoteDetectorAdapter) PRDiffContext(ctx context.Context, repoRoot, baseBranch, headBranch string) (apppullrequests.PRDiffSummary, error) {
+	d, err := a.inner.PRDiffContext(ctx, repoRoot, baseBranch, headBranch)
+	if err != nil {
+		return apppullrequests.PRDiffSummary{}, err
+	}
+	return apppullrequests.PRDiffSummary{
+		BaseRef:    d.BaseRef,
+		HeadRef:    d.HeadRef,
+		Commits:    d.Commits,
+		DiffStat:   d.DiffStat,
+		DiffPatch:  d.DiffPatch,
+		StatusHint: d.StatusHint,
+	}, nil
+}
+
+type chatAssistantDraftGenerator struct {
+	chat *appchat.Service
+}
+
+func (g chatAssistantDraftGenerator) GenerateText(ctx context.Context, projectID, prompt string) (string, string, error) {
+	text, modelID, _, err := g.chat.RunAssistantPrompt(ctx, projectID, prompt, 45*time.Second)
+	return text, modelID, err
+}
+
 func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
 	return lock.Acquire(ctx, l.paths)
 }
@@ -633,11 +657,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}))
 			svc.SetPlugins(pluginsSvc)
 			prSvc := apppullrequests.NewService(apppullrequests.Config{
-				Projects:    terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
-				Remotes:     prRemoteDetectorAdapter{},
-				Plugins:     pluginsSvc,
-				Cache:       store.WorktreeCache(),
-				PublishLive: publishLive,
+				Projects:       terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				Remotes:        prRemoteDetectorAdapter{},
+				Plugins:        pluginsSvc,
+				Cache:          store.WorktreeCache(),
+				DraftGenerator: chatAssistantDraftGenerator{chat: chatSvc},
+				PublishLive:    publishLive,
 			})
 			execReg.Register(domainmcp.ToolPRComment, prSvc.PRCommentApprovalExecutor())
 			svc.SetPullRequests(prSvc)

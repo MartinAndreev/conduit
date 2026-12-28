@@ -543,3 +543,70 @@ func TestCreatePullRequestPushesHeadBranchBeforeAPICall(t *testing.T) {
 		t.Fatalf("provider.CreatePullRequest must not be called when PushBranch fails")
 	}
 }
+
+type fakeDraftRemotes struct {
+	fakeRemotes
+	diff apppr.PRDiffSummary
+}
+
+func (f fakeDraftRemotes) PRDiffContext(_ context.Context, _, _, _ string) (apppr.PRDiffSummary, error) {
+	return f.diff, nil
+}
+
+type fakeDraftGenerator struct {
+	lastPrompt string
+	reply      string
+	modelID    string
+	err        error
+}
+
+func (f *fakeDraftGenerator) GenerateText(_ context.Context, _ string, prompt string) (string, string, error) {
+	f.lastPrompt = prompt
+	return f.reply, f.modelID, f.err
+}
+
+func TestGeneratePRDraftUsesDiffContextRedactsSecretsAndParsesJSON(t *testing.T) {
+	ctx := context.Background()
+	gen := &fakeDraftGenerator{
+		reply:   "```json\n{\"title\":\"fix(bank): stop paid invoice rematch (DEVEURO-647)\",\"body\":\"## Summary\\n- Prevents rematching paid invoices.\"}\n```",
+		modelID: "claude-haiku-4-5",
+	}
+	remotes := fakeDraftRemotes{
+		fakeRemotes: fakeRemotes{
+			remote:     apppr.DetectedRemote{PluginID: "conduit.github", ProviderName: "github", Host: "github.com", Repo: "acme/app"},
+			branch:     "conduit/deveuro-647",
+			baseBranch: "dev",
+		},
+		diff: apppr.PRDiffSummary{
+			BaseRef:   "origin/dev",
+			HeadRef:   "conduit/deveuro-647",
+			Commits:   "bf242dca fix(bank): stop paid invoice rematch",
+			DiffStat:  "lib/Matcher.php | 20 +++++++---",
+			DiffPatch: "+token = \"ghp_1234567890abcdef1234567890abcdef1234\"",
+		},
+	}
+	svc := apppr.NewService(apppr.Config{
+		Projects:       fakeProjectRoot{root: "/tmp/repo"},
+		Remotes:        remotes,
+		Plugins:        fakePluginReg{provider: &fakeGitHost{}},
+		DraftGenerator: gen,
+	})
+
+	draft, err := svc.GeneratePRDraft(ctx, apppr.GeneratePRDraftRequest{
+		ProjectID: "proj_1",
+		HeadBranch: "conduit/deveuro-647",
+		BaseBranch: "dev",
+	})
+	if err != nil {
+		t.Fatalf("GeneratePRDraft: %v", err)
+	}
+	if draft.Title != "fix(bank): stop paid invoice rematch (DEVEURO-647)" {
+		t.Fatalf("Title = %q", draft.Title)
+	}
+	if !strings.Contains(draft.Body, "## Summary") || draft.ModelID != "claude-haiku-4-5" {
+		t.Fatalf("Body/ModelID = %+v", draft)
+	}
+	if strings.Contains(gen.lastPrompt, "ghp_1234567890") {
+		t.Fatalf("expected secret in diff patch to be redacted before sending to assistant")
+	}
+}

@@ -32,6 +32,7 @@ import { NewChatTabPopover } from './NewChatTabPopover';
 import { hasVisualDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
 import type { ActiveBotTurn, ObservedBotTask } from '../hooks/useBotTurnActivity';
+import { usePromptSuggestion } from '../hooks/usePromptSuggestion';
 import { BotTasksTray } from './BotTasksTray';
 import type { DaemonTransport } from '@/shared/api/http';
 import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
@@ -490,6 +491,19 @@ export function ChatPanel({
   }, [mode, activeDMBotId, activeSubChatId]);
 
   const virtualItems = virtualizer.getVirtualItems();
+
+  const resolvedConversationId =
+    conversationModel?.conversation_id ||
+    conversationContext?.conversation_id ||
+    messages[messages.length - 1]?.conversation_id ||
+    '';
+  const promptSuggestion = usePromptSuggestion({
+    transport,
+    conversationId: resolvedConversationId,
+    messages,
+    isGenerating: activeBots.length > 0,
+    disabled: isPaused,
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -994,6 +1008,8 @@ export function ChatPanel({
         onAttachFile={onAttachFile}
         onRemoveAttachment={onRemoveAttachment}
         onSend={handleSendFromComposer}
+        suggestedPrompt={promptSuggestion.suggestion}
+        onDismissSuggestion={promptSuggestion.dismiss}
         modelSwitcher={directModelSwitcher}
         transport={transport}
         contextWindow={

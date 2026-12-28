@@ -52,6 +52,8 @@ type BotTurnRequest struct {
 	DeltaHistoryContext string
 	ForceHistoryContext bool
 	DisablePooling      bool
+	DisableMCP          bool
+	DisableMemory       bool
 	Prompt              string
 	Parts          []provider.InputPart
 	ActiveSkills   []bots.SkillID

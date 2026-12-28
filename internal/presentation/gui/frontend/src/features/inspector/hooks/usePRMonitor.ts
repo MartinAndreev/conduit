@@ -4,6 +4,7 @@ import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
 import type {
   CreateOrUpdatePRPayload,
+  GeneratePRDraftPayload,
   HumanMergePRPayload,
   MergeIntentPayload,
   ReplyPRCommentPayload,
@@ -41,6 +42,11 @@ export function usePRMonitor(
     mutationFn: ({ targetProjectId, payload }: { targetProjectId: string; payload: CreateOrUpdatePRPayload }) =>
       commands!.createOrUpdatePR(targetProjectId, payload),
     onSuccess: (_data, vars) => invalidateForProject(vars.targetProjectId),
+  });
+
+  const generateDraft = useMutation({
+    mutationFn: ({ targetProjectId, payload }: { targetProjectId: string; payload: GeneratePRDraftPayload }) =>
+      commands!.generatePRDraft(targetProjectId, payload),
   });
 
   const replyComment = useMutation({
@@ -87,6 +93,7 @@ export function usePRMonitor(
     error: query.error instanceof Error ? query.error.message : null,
     refresh: () => void query.refetch(),
     createOrUpdate,
+    generateDraft,
     replyComment,
     prepareMergeIntent,
     mergePR,

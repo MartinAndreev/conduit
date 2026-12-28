@@ -831,6 +831,27 @@ export interface CreateOrUpdatePRPayload {
   draft: boolean;
 }
 
+export interface GeneratePRDraftPayload {
+  thread_id?: string;
+  worktree_id?: string;
+  head_branch?: string;
+  base_branch?: string;
+  current_title?: string;
+  current_body?: string;
+}
+
+export interface GeneratePRDraftDTO {
+  title: string;
+  body: string;
+  model_id?: string;
+}
+
+export interface SuggestNextPromptDTO {
+  suggestion: string;
+  bot_id?: string;
+  model_id?: string;
+}
+
 export interface ReplyPRCommentPayload {
   thread_id?: string;
   comment_id?: string;

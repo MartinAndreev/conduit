@@ -350,4 +350,55 @@ describe('PRMonitorPanel', () => {
     expect(screen.queryByRole('button', { name: /Confirm Merge/i })).not.toBeInTheDocument();
     expect(onCreateOrUpdate).not.toHaveBeenCalled();
   });
+
+  it('allows vertical resizing on PR description textarea and autofills title & body via Assistant button', async () => {
+    const onGeneratePRDraft = vi.fn().mockResolvedValue({
+      title: 'fix(bank): stop paid invoice rematch (DEVEURO-647)',
+      body: '## Summary\n- Stops rematching already paid invoices.',
+      model_id: 'claude-haiku-4-5',
+    });
+
+    const monitor: PRMonitorViewDTO = {
+      project_id: 'proj_1',
+      thread_id: 'thr_1',
+      active_branch: 'conduit/deveuro-647',
+      base_branch: 'dev',
+      auth_required: false,
+      synced_at: new Date().toISOString(),
+      remote: { plugin_id: 'conduit.github', provider_name: 'github', host: 'github.com', repo: 'acme/app' },
+      pull_requests: [],
+    };
+
+    render(
+      <PRMonitorPanel
+        projectId="proj_1"
+        threadId="thr_1"
+        monitor={monitor}
+        cachedPullRequests={[]}
+        bots={bots}
+        onCreateOrUpdatePR={vi.fn()}
+        onGeneratePRDraft={onGeneratePRDraft}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Create pull request/i }));
+
+    const bodyArea = screen.getByPlaceholderText(/Summary & verification notes/i);
+    expect(bodyArea.className).toContain('resize-y');
+
+    fireEvent.click(screen.getByRole('button', { name: /Autofill PR title and description with Assistant/i }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('fix(bank): stop paid invoice rematch (DEVEURO-647)')).toBeInTheDocument();
+    });
+    expect(screen.getByDisplayValue(/Stops rematching already paid invoices/)).toBeInTheDocument();
+    expect(onGeneratePRDraft).toHaveBeenCalledWith(
+      'proj_1',
+      expect.objectContaining({
+        thread_id: 'thr_1',
+        head_branch: 'conduit/deveuro-647',
+        base_branch: 'dev',
+      }),
+    );
+  });
 });

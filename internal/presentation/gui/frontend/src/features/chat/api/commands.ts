@@ -5,6 +5,7 @@ import type {
   ConversationDTO,
   ConversationModelViewDTO,
   ModelSelectionDTO,
+  SuggestNextPromptDTO,
   ThreadSettingsDTO,
   UpdateThreadSettingsPayload,
 } from '@/shared/api/types';
@@ -80,6 +81,12 @@ export function createChatCommands(transport: DaemonTransport) {
         'POST',
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/compact`,
         payload ?? {},
+      ),
+    suggestNextPrompt: (conversationId: string) =>
+      transport.request<SuggestNextPromptDTO>(
+        'POST',
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/suggest-prompt`,
+        {},
       ),
   };
 }
