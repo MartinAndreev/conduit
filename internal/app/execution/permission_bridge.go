@@ -31,14 +31,28 @@ type PermissionApprovals interface {
 	ExpireApproval(ctx context.Context, approvalID string) error
 }
 
+// AutoApproveChecker evaluates whether a harness permission request matches a
+// user-configured project/bot auto-approve pattern rule.
+type AutoApproveChecker interface {
+	CheckAutoApprove(projectID, botID, scopeKind, resource string) (matched bool, rulePattern string)
+}
+
+// AutoApproveAuditNotifier posts a compact durable audit notice to chat when a
+// harness permission request is automatically approved by a project rule.
+type AutoApproveAuditNotifier interface {
+	PublishApprovalCard(ctx context.Context, projectID, threadID, conversationID, content string) (string, string, error)
+}
+
 // PermissionBridge connects a live harness permission request to Conduit's
 // approval cards: it shows a card, waits for the human and answers the harness.
 type PermissionBridge struct {
-	Approvals   PermissionApprovals
-	WaitTimeout time.Duration
-	Redactor    redaction.Redactor
-	NewID       func(prefix string) (string, error)
-	Now         func() time.Time
+	Approvals           PermissionApprovals
+	AutoApprove         AutoApproveChecker
+	AutoApproveNotifier AutoApproveAuditNotifier
+	WaitTimeout         time.Duration
+	Redactor            redaction.Redactor
+	NewID               func(prefix string) (string, error)
+	Now                 func() time.Time
 
 	mu      sync.Mutex
 	waiters map[string]chan provider.PermissionDecision
@@ -120,6 +134,43 @@ func (b *PermissionBridge) HandlePermissionRequest(
 	if err != nil {
 		return err
 	}
+
+	// Evaluate per-project / per-bot pattern auto-approve rules before blocking
+	// on a human approval card.
+	if b.AutoApprove != nil && strings.TrimSpace(meta.ProjectID) != "" {
+		redactedResource := b.Redactor.Redact(strings.TrimSpace(ev.Scope.Resource)).Text
+		if matched, rulePattern := b.AutoApprove.CheckAutoApprove(
+			strings.TrimSpace(meta.ProjectID),
+			strings.TrimSpace(meta.BotID),
+			string(ev.Scope.Kind),
+			redactedResource,
+		); matched {
+			decision = provider.PermissionAllowOnce
+			if b.AutoApproveNotifier != nil && strings.TrimSpace(meta.ThreadID) != "" {
+				summary := domainapprovals.SanitizeInlineDisplay(
+					domainapprovals.HarnessPermissionSummary(string(ev.Scope.Kind), redactedResource),
+				)
+				notice := fmt.Sprintf(
+					"[Approval Auto-Approved: %s] %s (auto-approved by rule: %s | bot: @%s)",
+					approvalID,
+					summary,
+					domainapprovals.SanitizeInlineDisplay(rulePattern),
+					strings.TrimPrefix(strings.TrimSpace(meta.BotID), "@"),
+				)
+				notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), permissionResponseTimeout)
+				_, _, _ = b.AutoApproveNotifier.PublishApprovalCard(
+					notifyCtx,
+					strings.TrimSpace(meta.ProjectID),
+					strings.TrimSpace(meta.ThreadID),
+					strings.TrimSpace(meta.ConversationID),
+					notice,
+				)
+				cancel()
+			}
+			return nil
+		}
+	}
+
 	request, err := b.approvalRequest(approvalID, session, meta, ev)
 	if err != nil {
 		return err

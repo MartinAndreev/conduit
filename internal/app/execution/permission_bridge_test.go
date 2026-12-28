@@ -342,3 +342,31 @@ func TestWithdrawnRequestClosesItsCardDuringTheTurn(t *testing.T) {
 		t.Fatalf("a withdrawn request is not a refusal: %+v", res.DeniedPermissions)
 	}
 }
+
+type stubAutoApproveChecker struct {
+	match   bool
+	pattern string
+}
+
+func (s stubAutoApproveChecker) CheckAutoApprove(_, _, _, _ string) (bool, string) {
+	return s.match, s.pattern
+}
+
+func TestPermissionBridgeAutoApprovesMatchingRuleAndEmitsAuditNotice(t *testing.T) {
+	f := newPermissionFixture(t)
+	f.bridge.AutoApprove = stubAutoApproveChecker{match: true, pattern: "gh pr checks *"}
+	f.bridge.AutoApproveNotifier = f.cards
+
+	if err := f.bridge.HandlePermissionRequest(context.Background(), f.session, permissionMeta, commandRequest("gh pr checks 233")); err != nil {
+		t.Fatalf("HandlePermissionRequest: %v", err)
+	}
+	if got := f.session.answered(); len(got) != 1 || got[0] != provider.PermissionAllowOnce {
+		t.Fatalf("harness was told %v, want [allow_once]", got)
+	}
+	if len(f.list(domainapprovals.StatusPending)) != 0 {
+		t.Fatalf("expected no pending card for auto-approved request")
+	}
+	if len(f.cards.notices) != 1 || !strings.Contains(f.cards.notices[0].content, "[Approval Auto-Approved:") || !strings.Contains(f.cards.notices[0].content, "gh pr checks *") {
+		t.Fatalf("expected compact auto-approved audit notice, got %v", f.cards.notices)
+	}
+}

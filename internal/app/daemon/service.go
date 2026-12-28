@@ -203,6 +203,7 @@ type ChatService interface {
 	ReadAttachment(ctx context.Context, attachmentID string) (domainchat.Attachment, []byte, error)
 	ListSlashCommands(ctx context.Context, req appchat.SlashPaletteRequest) ([]domainchat.SlashCommandItem, error)
 	CompactConversation(ctx context.Context, req appchat.CompactRequest) (appchat.CompactResult, error)
+	SuggestNextPrompt(ctx context.Context, req appchat.SuggestNextPromptRequest) (appchat.SuggestNextPromptResult, error)
 	SendMessage(ctx context.Context, req appchat.SendMessageRequest) (appchat.SendMessageResult, error)
 	StopConversation(ctx context.Context, conversationID string) (int, error)
 	GetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)

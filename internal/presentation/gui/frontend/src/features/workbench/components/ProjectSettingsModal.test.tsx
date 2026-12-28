@@ -66,20 +66,29 @@ describe('ProjectSettingsModal', () => {
     // Toggle Frontend bot ON for this project
     fireEvent.click(screen.getByRole('checkbox', { name: /frontend/i }));
 
+    // Apply GitHub Read-Only auto-approve preset
+    fireEvent.click(screen.getByRole('button', { name: /GitHub Read-Only/i }));
+
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 
     await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith({
-        projectId: 'proj-conduit',
-        displayName: 'Conduit',
-        defaultBaseBranch: 'feature/go-migration',
-        setupCommand: '',
-        pmMappings: [
-          { provider: 'linear', team: 'CON', project_key: 'Go Rewrite' },
-          { provider: 'linear', team: 'KOM', project_key: undefined },
-        ],
-        selectedBotIds: ['backend', 'frontend'],
-      });
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: 'proj-conduit',
+          displayName: 'Conduit',
+          defaultBaseBranch: 'feature/go-migration',
+          setupCommand: '',
+          pmMappings: [
+            { provider: 'linear', team: 'CON', project_key: 'Go Rewrite' },
+            { provider: 'linear', team: 'KOM', project_key: undefined },
+          ],
+          selectedBotIds: ['backend', 'frontend'],
+          autoApproveRules: expect.arrayContaining([
+            expect.objectContaining({ kind: 'command', pattern: 'gh pr checks *' }),
+            expect.objectContaining({ kind: 'network', pattern: 'github.com' }),
+          ]),
+        }),
+      );
     });
     expect(onClose).toHaveBeenCalled();
   });

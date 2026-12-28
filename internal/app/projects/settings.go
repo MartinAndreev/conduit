@@ -151,3 +151,23 @@ func (s *SettingsStore) Upsert(cfg domain.ProjectSettings) (domain.ProjectSettin
 	})
 	return saved, err
 }
+
+// AddAutoApproveRule appends a single normalized auto-approve rule to a
+// project's settings without disturbing display name, git defaults, or PM mappings.
+func (s *SettingsStore) AddAutoApproveRule(projectID string, rule domain.AutoApproveRule) (domain.ProjectSettings, error) {
+	if s == nil {
+		return domain.ProjectSettings{}, errors.New("project settings store is nil")
+	}
+	pid := strings.TrimSpace(projectID)
+	if pid == "" {
+		return domain.ProjectSettings{}, errors.New("project_id is required")
+	}
+	normRules := domain.NormalizeAutoApproveRules([]domain.AutoApproveRule{rule})
+	if len(normRules) == 0 {
+		return domain.ProjectSettings{}, errors.New("invalid or overly broad auto-approve rule")
+	}
+	cur := s.Get(pid)
+	cur.ProjectID = pid
+	cur.AutoApproveRules = append(append([]domain.AutoApproveRule(nil), cur.AutoApproveRules...), normRules[0])
+	return s.Upsert(cur)
+}

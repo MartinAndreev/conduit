@@ -772,6 +772,11 @@ export function InspectorPanel({
                   ? (targetProjectId, payload) => prMonitor.createOrUpdate.mutateAsync({ targetProjectId, payload })
                   : undefined
               }
+              onGeneratePRDraft={
+                transport && projectId
+                  ? (targetProjectId, payload) => prMonitor.generateDraft.mutateAsync({ targetProjectId, payload })
+                  : undefined
+              }
               onReplyComment={
                 transport && projectId
                   ? (targetProjectId, number, payload) =>
