@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/MartinAndreev/conduit/internal/updates"
+	"github.com/MartinAndreev/conduit/internal/updates/rules"
 	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 	"github.com/MartinAndreev/conduit/internal/updatesinfra/updatestest"
 )
@@ -76,6 +78,9 @@ func TestLatestReleaseProblems(t *testing.T) {
 }
 
 func TestDownload(t *testing.T) {
+	if rules.AssetName("2.0.0", runtime.GOOS, runtime.GOARCH) == "" {
+		t.Skip("no release for this system")
+	}
 	content := []byte(strings.Repeat("conduit", 100_000))
 	sum := sha256.Sum256(content)
 	expected := hex.EncodeToString(sum[:])

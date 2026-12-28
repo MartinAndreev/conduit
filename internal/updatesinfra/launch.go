@@ -91,7 +91,8 @@ func OpenWindow(i updates.Installation) error {
 	if i.Kind == updates.InstallMacApp {
 		ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
 		defer cancel()
-		args := []string{}
+		// Without -n the system could show the window of another copy instead.
+		args := []string{"-n"}
 		// The system starts the app with the usual home folder, but the window finds
 		// the daemon through the one that the daemon has.
 		me, err := user.Current()
