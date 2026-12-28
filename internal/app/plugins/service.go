@@ -30,7 +30,9 @@ type Config struct {
 	UserPluginsDir string
 	// StatePath keeps the enabled choices and the approvals across daemon restarts
 	// (e.g. ~/.conduit/plugins-state.json). Never stores secrets.
-	StatePath   string
+	StatePath string
+	// StorageDir holds what panels save (e.g. ~/.conduit/plugin-data).
+	StorageDir  string
 	Credentials *appcredentials.Service
 	Launcher    process.Launcher
 	PublishLive func(kind string, payload any)
@@ -78,6 +80,11 @@ type Service struct {
 	stateWarning    string
 	warnings        []string
 	closing         bool
+	panelSessions   map[string]*panelSession
+
+	storage      *pluginsinfra.PluginStorage
+	panelBundles panelBundleCache
+	projectReads chan struct{}
 }
 
 // NewService constructs the service and reads the saved choices. It returns
@@ -108,6 +115,11 @@ func NewService(cfg Config) *Service {
 		builtinGitHosts: make(map[string]domain.GitHostProvider),
 		builtinPMs:      make(map[string]domain.PMProvider),
 		records:         make(map[string]pluginRecord),
+		panelSessions:   make(map[string]*panelSession),
+		projectReads:    make(chan struct{}, maxProjectReads),
+	}
+	if cfg.StorageDir != "" {
+		s.storage = pluginsinfra.NewPluginStorage(cfg.StorageDir)
 	}
 	s.loadState()
 	s.useDiscovered(ctx, pluginsinfra.BuiltinManifests(), nil, "")
@@ -195,6 +207,7 @@ func (s *Service) useDiscovered(ctx context.Context, discovered []pluginsinfra.D
 			toStop = append(toStop, mp.host)
 			delete(s.plugins, id)
 		}
+		s.endPanelsLocked()
 		s.warnings = warnings
 		return nil
 	})
@@ -317,6 +330,7 @@ func (s *Service) setWanted(pluginID string, enabled bool) (*pluginsinfra.Proces
 		record := s.records[pluginID]
 		record.Enabled = &enabled
 		s.records[pluginID] = record
+		s.endPanelsLocked()
 		host = mp.host
 		return nil
 	})

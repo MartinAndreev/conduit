@@ -585,6 +585,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			pluginsSvc := appplugins.NewService(appplugins.Config{
 				UserPluginsDir: filepath.Join(paths.DataDir, "plugins"),
 				StatePath:      filepath.Join(paths.DataDir, "plugins-state.json"),
+				StorageDir:     filepath.Join(paths.DataDir, "plugin-data"),
 				Credentials:    credsSvc,
 				// Plugins start in the background while the services that publishLive
 				// uses are still being created, so their events go straight to the bus.

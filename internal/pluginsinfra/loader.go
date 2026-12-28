@@ -32,9 +32,23 @@ type DiscoveredPlugin struct {
 // LoadPluginDir reads, hashes and validates one plugin folder. The warnings
 // are about a plugin that can still be used.
 func LoadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (DiscoveredPlugin, []string, error) {
+	item, _, warnings, err := loadPluginDir(ctx, dir, scope)
+	return item, warnings, err
+}
+
+// LoadPluginFiles is LoadPluginDir for callers that also use the files.
+func LoadPluginFiles(ctx context.Context, dir string, scope plugins.SourceScope) (DiscoveredPlugin, *PluginFiles, error) {
+	item, content, _, err := loadPluginDir(ctx, dir, scope)
+	if err != nil {
+		return DiscoveredPlugin{}, nil, err
+	}
+	return item, newPluginFiles(dir, content), nil
+}
+
+func loadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (DiscoveredPlugin, folderContent, []string, error) {
 	manifestPath := filepath.Join(dir, manifestName)
-	fail := func(err error) (DiscoveredPlugin, []string, error) {
-		return DiscoveredPlugin{}, nil, fmt.Errorf("plugin %s: %w", manifestPath, err)
+	fail := func(err error) (DiscoveredPlugin, folderContent, []string, error) {
+		return DiscoveredPlugin{}, folderContent{}, nil, fmt.Errorf("plugin %s: %w", manifestPath, err)
 	}
 	content, err := readFolder(ctx, dir, defaultFolderLimits)
 	if err != nil {
@@ -57,7 +71,7 @@ func LoadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (
 	if len(ignored) > 0 {
 		warnings = append(warnings, fmt.Sprintf("plugin %s: %s no longer do anything; use contributes with schema_version 2", manifestPath, strings.Join(ignored, ", ")))
 	}
-	return DiscoveredPlugin{Manifest: m, Source: scope, ManifestPath: manifestPath, BaseDir: dir, ContentHash: content.hash}, warnings, nil
+	return DiscoveredPlugin{Manifest: m, Source: scope, ManifestPath: manifestPath, BaseDir: dir, ContentHash: content.hash}, content, warnings, nil
 }
 
 func parseManifest(raw []byte) (plugins.Manifest, []string, error) {
