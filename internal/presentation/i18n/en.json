@@ -85,5 +85,7 @@
   "welcome.tagline": "Different harnesses. One shared workflow.",
   "welcome.title": "Bring your idea or project to life",
   "welcome.unavailable": "Add project · Open project · Settings\nUnavailable at this stage.",
-  "welcome.unknown": "Account and model access remain unverified."
+  "welcome.unknown": "Account and model access remain unverified.",
+  "interface.not_built.title": "The interface is not built",
+  "interface.not_built.body": "This copy of Conduit was built from source without its interface. Run these commands, then build Conduit again. scripts/start-gui does this for you."
 }

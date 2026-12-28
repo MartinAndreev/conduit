@@ -3,10 +3,7 @@ set -eu
 fail() { echo "$*" >&2; exit 1; }
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 command -v go >/dev/null 2>&1 || fail "Go is required. Install Go and add it to PATH."
-if [ ! -f "$repo_dir/internal/presentation/gui/views/dist/index.html" ]; then
-    command -v pnpm >/dev/null 2>&1 || fail "pnpm is required to build the React SPA."
-    (cd "$repo_dir/internal/presentation/gui/frontend" && pnpm install --frozen-lockfile && pnpm build)
-fi
+"$repo_dir/scripts/build-frontend.sh"
 tags=desktop,production
 case $(uname -s) in
     Darwin)

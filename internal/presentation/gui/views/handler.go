@@ -1,10 +1,14 @@
 // Package views serves the embedded React + shadcn/ui Workbench SPA built by
 // Vite into dist/. Business logic stays strictly in the Go daemon.
+//
+// dist/ is not in git. A binary built before the interface compiles and serves
+// a page that explains how to build it.
 package views
 
 import (
 	"embed"
 	"encoding/json"
+	"html"
 	"io/fs"
 	"net"
 	"net/http"
@@ -68,23 +72,28 @@ func WithBootstrapFunc(fn func() BootstrapConfig) Option {
 // reverse proxy for /api/v1/* to the local Conduit daemon (avoiding WKWebView
 // custom-scheme CORS/Origin:null issues).
 func Handler(locale i18n.Locale, opts ...Option) http.Handler {
+	sub, err := fs.Sub(distFS, "dist")
+	if err != nil {
+		panic("embedded gui dist missing: " + err.Error())
+	}
+	return newHandler(sub, locale, opts...)
+}
+
+func newHandler(dist fs.FS, locale i18n.Locale, opts ...Option) http.Handler {
 	cfg := handlerConfig{}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
-	sub, err := fs.Sub(distFS, "dist")
-	if err != nil {
-		panic("embedded gui dist missing: " + err.Error())
-	}
-	fileServer := http.FileServer(http.FS(sub))
-	indexBytes, err := fs.ReadFile(sub, "index.html")
-	if err != nil {
-		panic("embedded gui dist/index.html missing: " + err.Error())
-	}
-
 	normalizedLocale := i18n.Normalize(string(locale))
+	fileServer := http.FileServer(http.FS(dist))
+	indexStatus := http.StatusOK
+	indexBytes, err := fs.ReadFile(dist, "index.html")
+	if err != nil {
+		indexStatus = http.StatusServiceUnavailable
+		indexBytes = notBuiltPage(normalizedLocale)
+	}
 
 	resolveBoot := func() BootstrapConfig {
 		boot := BootstrapConfig{
@@ -131,11 +140,11 @@ func Handler(locale i18n.Locale, opts ...Option) http.Handler {
 
 		cleanPath := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if cleanPath == "" || cleanPath == "index.html" {
-			serveIndex(w, indexBytes)
+			serveIndex(w, indexStatus, indexBytes)
 			return
 		}
 
-		if info, statErr := fs.Stat(sub, cleanPath); statErr == nil && !info.IsDir() {
+		if info, statErr := fs.Stat(dist, cleanPath); statErr == nil && !info.IsDir() {
 			applyStaticHeaders(w, cleanPath)
 			fileServer.ServeHTTP(w, r)
 			return
@@ -146,7 +155,7 @@ func Handler(locale i18n.Locale, opts ...Option) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		serveIndex(w, indexBytes)
+		serveIndex(w, indexStatus, indexBytes)
 	})
 }
 
@@ -190,11 +199,21 @@ func proxyToDaemon(w http.ResponseWriter, r *http.Request, boot BootstrapConfig)
 	proxy.ServeHTTP(w, r)
 }
 
-func serveIndex(w http.ResponseWriter, indexBytes []byte) {
+func serveIndex(w http.ResponseWriter, status int, indexBytes []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	_, _ = w.Write(indexBytes)
+}
+
+func notBuiltPage(locale i18n.Locale) []byte {
+	title := html.EscapeString(i18n.T(locale, "interface.not_built.title"))
+	body := html.EscapeString(i18n.T(locale, "interface.not_built.body"))
+	return []byte(`<!doctype html><html lang="` + string(locale) + `"><head><meta charset="utf-8">` +
+		`<meta name="viewport" content="width=device-width, initial-scale=1"><title>` + title + `</title>` +
+		`<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:36rem;margin:20vh auto;padding:0 1.5rem}</style>` +
+		`</head><body><h1>` + title + `</h1><p>` + body + `</p>` +
+		`<pre>cd internal/presentation/gui/frontend` + "\n" + `pnpm install` + "\n" + `pnpm build</pre></body></html>`)
 }
 
 func applyStaticHeaders(w http.ResponseWriter, cleanPath string) {

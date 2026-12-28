@@ -15,6 +15,7 @@ $repoDir = Split-Path -Parent $PSScriptRoot
 $exitCode = 1
 Push-Location $repoDir
 try {
+    & "$PSScriptRoot/build-frontend.ps1"
     New-Item -ItemType Directory -Force -Path bin | Out-Null
     & go build -tags 'desktop,production' -o bin/conduit-gui.exe ./cmd/conduit-gui
     if ($LASTEXITCODE -eq 0) {

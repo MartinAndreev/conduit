@@ -46,6 +46,7 @@ declare global {
           RevealInFileManager?: (path: string) => Promise<void>;
           PickImageDataURL?: () => Promise<string>;
           PickDirectory?: () => Promise<string>;
+          AllowDesktopNotifications?: () => Promise<void>;
           SendDesktopNotification?: (
             title: string,
             subtitle: string,

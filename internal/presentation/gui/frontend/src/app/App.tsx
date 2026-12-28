@@ -21,6 +21,7 @@ import { useRemoteVoicePlayback } from '@/features/voice';
 import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
 import {
+  allowDesktopNotifications,
   classifyDaemonNotification,
   CONDUIT_PREFS_CHANGED_EVENT,
   dispatchDesktopNotification,
@@ -98,6 +99,12 @@ export function App() {
     };
   }, []);
 
+  // Ask at the start, so that the first notification is not lost behind the question.
+  useEffect(() => {
+    if (!window.go?.main?.App || notifyPrefsRef.current.notifyWhen === 'never') return;
+    allowDesktopNotifications().catch((err: unknown) => console.warn('Desktop notifications are off:', err));
+  }, []);
+
   const maybeNotify = useCallback(
     (
       category: DesktopNotificationCategory,
@@ -121,12 +128,12 @@ export function App() {
           if (now - ts > 15000) recentNotifyKeysRef.current.delete(k);
         }
       }
-      void dispatchDesktopNotification({
+      dispatchDesktopNotification({
         title,
         subtitle,
         body,
         playSound: prefs.notifySound,
-      });
+      }).catch((err: unknown) => console.warn('Desktop notification was not shown:', err));
     },
     [],
   );

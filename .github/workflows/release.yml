@@ -60,6 +60,7 @@ jobs:
         with:
           name: frontend-dist
           path: internal/presentation/gui/views/dist
+          if-no-files-found: error
           retention-days: 1
 
       - name: Setup Go
@@ -149,6 +150,7 @@ jobs:
             --arch "${{ matrix.arch }}" \
             --sign-identity "${SIGN_ID}" \
             --out-dir "${{ github.workspace }}/dist-release" \
+            --prebuilt-frontend \
             --dmg
           test "$(dist-release/conduit --version)" = "conduit ${{ steps.ver.outputs.clean }}"
           # Also publish standalone CLI/daemon tarball for headless/server usage

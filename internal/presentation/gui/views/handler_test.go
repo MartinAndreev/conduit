@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
 )
 
 func TestPWAManifestIconsAndCacheHeaders(t *testing.T) {
-	h := Handler(i18n.Locale("en"))
+	// Vite copies frontend/public into dist unchanged, so no build is needed here.
+	h := newHandler(os.DirFS("../frontend/public"), i18n.Locale("en"))
 
 	// Manifest returns application/manifest+json with Cache-Control: no-cache.
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/manifest.webmanifest", nil)
@@ -94,6 +97,46 @@ func TestPWAManifestIconsAndCacheHeaders(t *testing.T) {
 	h.ServeHTTP(missingRec, missingReq)
 	if missingRec.Code != http.StatusNotFound {
 		t.Fatalf("missing png status = %d, want 404", missingRec.Code)
+	}
+}
+
+func TestBuiltInterfaceServesIndexForClientRoutes(t *testing.T) {
+	h := newHandler(fstest.MapFS{
+		"index.html":    {Data: []byte("<div id=root></div>")},
+		"assets/app.js": {Data: []byte("app()")},
+	}, i18n.English)
+
+	for target, want := range map[string]string{
+		"/":              "<div id=root></div>",
+		"/threads/42":    "<div id=root></div>",
+		"/assets/app.js": "app()",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("GET %s = %d %q, want 200 %q", target, rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+func TestMissingInterfaceExplainsHowToBuildIt(t *testing.T) {
+	h := newHandler(fstest.MapFS{".gitkeep": {}}, i18n.Bulgarian)
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("index status = %d, want 503", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "pnpm build") || !strings.Contains(body, i18n.T(i18n.Bulgarian, "interface.not_built.title")) {
+		t.Fatalf("page does not explain the build: %s", body)
+	}
+
+	// The API keeps working without the interface.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bootstrap status = %d, want 200", rec.Code)
 	}
 }
 

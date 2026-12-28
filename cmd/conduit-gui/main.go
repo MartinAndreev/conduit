@@ -218,6 +218,12 @@ func (a *App) PickDirectory() (string, error) {
 	return pickNativeDirectory(a.ctx)
 }
 
+// AllowDesktopNotifications asks the user for permission when the system needs one
+// (macOS). It returns when the user answers.
+func (a *App) AllowDesktopNotifications() error {
+	return allowNativeNotifications(a.ctx)
+}
+
 // SendDesktopNotification dispatches a native OS notification banner (macOS
 // Notification Center, Linux notify-send, Windows toast).
 func (a *App) SendDesktopNotification(title, subtitle, body string, playSound bool) error {

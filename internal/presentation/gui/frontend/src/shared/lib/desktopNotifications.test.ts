@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  allowDesktopNotifications,
   classifyDaemonNotification,
   DEFAULT_DESKTOP_NOTIFICATION_PREFS,
+  dispatchDesktopNotification,
   shouldDispatchDesktopNotification,
 } from './desktopNotifications';
 
@@ -70,5 +72,46 @@ describe('desktopNotifications policy', () => {
     });
     expect(ciPass?.category).toBe('ci_failed');
     expect(ciPass?.title).toBe('PR #44 checks passed');
+  });
+});
+
+describe('sending', () => {
+  afterEach(() => {
+    delete window.go;
+    vi.unstubAllGlobals();
+  });
+
+  it('goes through the desktop app and passes on why it failed', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const allow = vi.fn().mockRejectedValue('macOS blocks notifications from Conduit.');
+    window.go = { main: { App: { SendDesktopNotification: send, AllowDesktopNotifications: allow } } };
+
+    await dispatchDesktopNotification({ title: 'Kyle', body: 'Done', playSound: false });
+    expect(send).toHaveBeenCalledWith('Kyle', '', 'Done', false);
+
+    await expect(allowDesktopNotifications()).rejects.toBe('macOS blocks notifications from Conduit.');
+    send.mockRejectedValue('no permission');
+    await expect(dispatchDesktopNotification({ title: 'Kyle', body: 'Done' })).rejects.toBe('no permission');
+  });
+
+  it('asks a browser once and says when it is blocked', async () => {
+    const shown = vi.fn();
+    class FakeNotification {
+      static permission = 'default';
+      static requestPermission = vi.fn(async () => (FakeNotification.permission = 'denied'));
+      constructor(...args: unknown[]) {
+        shown(...args);
+      }
+    }
+    vi.stubGlobal('Notification', FakeNotification);
+    await expect(allowDesktopNotifications()).rejects.toThrow('blocks notifications');
+    await expect(dispatchDesktopNotification({ title: 'Kyle', body: 'Done' })).rejects.toThrow('blocks notifications');
+    expect(shown).not.toHaveBeenCalled();
+
+    FakeNotification.permission = 'granted';
+    await allowDesktopNotifications();
+    expect(FakeNotification.requestPermission).toHaveBeenCalledTimes(1);
+    await dispatchDesktopNotification({ title: 'Kyle', subtitle: 'Thread', body: 'Done' });
+    expect(shown).toHaveBeenCalledWith('Kyle', expect.objectContaining({ body: 'Thread — Done' }));
   });
 });
