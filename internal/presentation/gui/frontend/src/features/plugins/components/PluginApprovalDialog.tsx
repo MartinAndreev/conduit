@@ -1,4 +1,4 @@
-import type { Locale, PluginApprovalChangeDTO, PluginRuntimeSnapshotDTO } from '@/shared/api/types';
+import type { Locale, PluginApprovalChangeDTO } from '@/shared/api/types';
 import { t } from '@/shared/lib/i18n';
 import { Button } from '@/shared/ui/button';
 import { Callout } from '@/shared/ui/callout';
@@ -13,14 +13,17 @@ import {
 } from '@/shared/ui/dialog';
 import { KeyValue } from '@/shared/ui/key-value';
 import { Spinner } from '@/shared/ui/spinner';
+import type { ReviewedPlugin } from '../model/installer';
 import { PluginAccessSummary } from './PluginAccessSummary';
 
 export interface PluginApprovalDialogProps {
   /** The plugin as it was read when the dialog opened. Its content hash is what gets approved. */
-  plugin: PluginRuntimeSnapshotDTO;
+  plugin: ReviewedPlugin;
   locale: Locale;
   /** The files changed after the dialog opened, so the list below is new. */
   filesChanged?: boolean;
+  /** The files are fetched but not in place, so the same step installs them. */
+  installing?: boolean;
   pending?: boolean;
   onApprove: () => void;
   onClose: () => void;
@@ -30,6 +33,7 @@ export function PluginApprovalDialog({
   plugin,
   locale,
   filesChanged = false,
+  installing = false,
   pending = false,
   onApprove,
   onClose,
@@ -38,20 +42,42 @@ export function PluginApprovalDialog({
   const { approval, access } = plugin;
   const { origin } = approval;
   const changes = approval.approved_version ? (approval.changes ?? []) : [];
+  const needsApproval = approval.kind === 'required';
   const folder = plugin.manifest_path?.replace(/[\\/]plugin\.json$/, '');
+
+  const facts = (
+    <KeyValue
+      items={[
+        { label: text('id'), value: plugin.id },
+        { label: text('version'), value: plugin.version },
+        {
+          label: text('origin'),
+          value: text(`origin.${origin.kind}`, { where: origin.repository ?? origin.path ?? '' }),
+        },
+        ...(origin.commit
+          ? [{ label: text('commit'), value: [origin.tag ?? origin.branch, origin.commit].filter(Boolean).join(', ') }]
+          : []),
+        ...(installing ? [] : [{ label: text('folder'), value: folder }]),
+      ]}
+    />
+  );
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent size="xl" dismissible={!pending} className="max-h-[85vh] overflow-hidden">
         <DialogHeader>
           <DialogTitle>
-            {text(approval.approved_version ? 'askAgainTitle' : 'askTitle', { name: plugin.name })}
+            {installing
+              ? text('installTitle', { name: plugin.name })
+              : text(approval.approved_version ? 'askAgainTitle' : 'askTitle', { name: plugin.name })}
           </DialogTitle>
           <DialogCloseButton label={text('close')} disabled={pending} />
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {filesChanged && <Callout tone="danger">{text('filesChanged')}</Callout>}
           <DialogDescription>{text(`reason.${approval.reason}`)}</DialogDescription>
+          {/* Whether to trust an author starts with where the files come from. */}
+          {installing && facts}
           {(access.processes?.length ?? 0) > 0 && (
             <Callout tone="warning" title={text('process.warningTitle')}>
               {text('process.warning')}
@@ -73,28 +99,18 @@ export function PluginApprovalDialog({
             </section>
           )}
           <PluginAccessSummary access={access} locale={locale} />
-          <KeyValue
-            items={[
-              { label: text('id'), value: plugin.id },
-              { label: text('version'), value: plugin.version },
-              {
-                label: text('origin'),
-                value: text(`origin.${origin.kind}`, { where: origin.repository ?? origin.path ?? '' }),
-              },
-              { label: text('folder'), value: folder },
-            ]}
-          />
+          {!installing && facts}
         </div>
         <DialogFooter className="border-t border-border px-5 py-3">
           <span className="flex-1 text-[11px] text-muted-foreground">
-            {text(plugin.enabled ? 'startsNow' : 'turnOnLater')}
+            {installing ? text('installStarts') : text(plugin.enabled ? 'startsNow' : 'turnOnLater')}
           </span>
           <Button size="sm" variant="ghost" onClick={onClose} disabled={pending}>
             {text('cancel')}
           </Button>
           <Button size="sm" onClick={onApprove} disabled={pending || !approval.content_hash}>
             {pending && <Spinner size="sm" />}
-            {text('allow')}
+            {installing ? text(needsApproval ? 'installAndAllow' : 'install.open') : text('allow')}
           </Button>
         </DialogFooter>
       </DialogContent>

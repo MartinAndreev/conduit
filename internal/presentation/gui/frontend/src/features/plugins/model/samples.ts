@@ -1,4 +1,4 @@
-import type { PluginRuntimeSnapshotDTO } from '@/shared/api/types';
+import type { PluginRuntimeSnapshotDTO, PluginStagedInstallDTO, PluginUpdateCheckDTO } from '@/shared/api/types';
 
 /** Example plugins for the stories and the tests. */
 export const databasePlugin: PluginRuntimeSnapshotDTO = {
@@ -130,3 +130,79 @@ export const samplePlugins: PluginRuntimeSnapshotDTO[] = [
   },
   databasePlugin,
 ];
+
+const commit = '1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d';
+const repository = 'https://example.com/database.git';
+
+export const stagedDatabase: PluginStagedInstallDTO = {
+  install_id: 'install_1',
+  expires_at: '2026-01-01T12:00:00Z',
+  preview: {
+    manifest: databasePlugin.manifest,
+    content_hash: 'sha256:aaa',
+    approval: { ...databasePlugin.approval, origin: { kind: 'git', repository, commit, tag: 'v1.1.0' } },
+    access: databasePlugin.access,
+  },
+};
+
+export const stagedGrammar: PluginStagedInstallDTO = {
+  ...stagedDatabase,
+  preview: {
+    manifest: { schema_version: 2, id: 'acme.zig', name: 'Zig', version: '0.1.0', execution: 'data', contributes: {} },
+    content_hash: 'sha256:ddd',
+    approval: { kind: 'not_required', reason: 'data_only', content_hash: 'sha256:ddd', origin: { kind: 'git', repository, commit, branch: 'main' } },
+    access: { level: 'data', languages: [{ id: 'zig', name: 'Zig', grammar: 'zig.json', scope_name: 'source.zig' }] },
+  },
+};
+
+export const gitDatabasePlugin: PluginRuntimeSnapshotDTO = {
+  ...databasePlugin,
+  enabled: true,
+  trusted: true,
+  state: 'running',
+  approval: { ...stagedDatabase.preview.approval, kind: 'approved', reason: 'unchanged', approved_version: '1.1.0' },
+};
+
+export const databaseUpdateCheck: PluginUpdateCheckDTO = {
+  plugin_id: databasePlugin.id,
+  state: 'available',
+  current: { commit, tag: 'v1.1.0' },
+  latest: { commit: 'f'.repeat(40), tag: 'v1.2.0' },
+};
+
+/** An update that asks for new rights, while the old version works. */
+export const waitingDatabasePlugin: PluginRuntimeSnapshotDTO = {
+  ...gitDatabasePlugin,
+  waiting_update: {
+    manifest: { ...databasePlugin.manifest, version: '1.2.0', permissions: ['files.read', 'chat.compose'] },
+    content_hash: 'sha256:eee',
+    approval: {
+      kind: 'required',
+      reason: 'permissions_added',
+      content_hash: 'sha256:eee',
+      origin: { kind: 'git', repository, commit: 'f'.repeat(40), tag: 'v1.2.0' },
+      approved_version: '1.1.0',
+      changes: [
+        { kind: 'version', from: '1.1.0', to: '1.2.0' },
+        { kind: 'permission', to: 'chat.compose' },
+      ],
+    },
+    access: { ...databasePlugin.access, permissions: ['files.read', 'chat.compose'] },
+  },
+};
+
+export const linkedDatabasePlugin: PluginRuntimeSnapshotDTO = {
+  ...gitDatabasePlugin,
+  source: 'dev',
+  manifest_path: '/home/me/work/database/plugin.json',
+  approval: { kind: 'approved', reason: 'development_folder', content_hash: 'sha256:aaa', origin: { kind: 'dev', path: '/home/me/work/database' } },
+  stderr_tail: ['listening'],
+  development: {
+    path: '/home/me/work/database',
+    reloaded_at: '2026-01-01T12:00:00Z',
+    problems: [
+      { file: 'panel.tsx', line: 12, column: 5, message: 'Expected ">" but found "{"' },
+      { file: 'plugin.json', message: 'the panel "main" has no title' },
+    ],
+  },
+};

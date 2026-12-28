@@ -1495,7 +1495,8 @@ export interface PluginApprovalDTO {
   changes?: PluginApprovalChangeDTO[];
   /** Identifies the files behind `access`. The trust call has to send it back. */
   content_hash?: string;
-  origin: { kind: 'manual' | 'git' | 'dev'; repository?: string; path?: string };
+  /** `tag` or `branch` is the name that led to `commit`. */
+  origin: { kind: 'manual' | 'git' | 'dev'; repository?: string; path?: string; commit?: string; tag?: string; branch?: string };
   approved_version?: string;
   approved_at?: string;
 }
@@ -1528,7 +1529,7 @@ export interface PluginRuntimeSnapshotDTO {
   version: string;
   description?: string;
   author?: string;
-  source: 'builtin' | 'user_dir' | 'workspace';
+  source: 'builtin' | 'user_dir' | 'workspace' | 'dev';
   manifest_path?: string;
   builtin: boolean;
   enabled: boolean;
@@ -1547,6 +1548,67 @@ export interface PluginRuntimeSnapshotDTO {
   started_at?: string;
   stderr_tail?: string[];
   manifest: PluginManifestDTO;
+  /** Asks for new rights. This version keeps working until a person allows it. */
+  waiting_update?: PluginInstallPreviewDTO;
+  /** Set for a linked folder. */
+  development?: PluginDevelopmentDTO;
+}
+
+export interface PluginInstallPreviewDTO {
+  manifest: PluginManifestDTO;
+  content_hash: string;
+  approval: PluginApprovalDTO;
+  access: PluginAccessDTO;
+}
+
+/** A fetched plugin that is not installed yet. */
+export interface PluginStagedInstallDTO {
+  install_id: string;
+  preview: PluginInstallPreviewDTO;
+  expires_at: string;
+}
+
+export interface PluginReleaseDTO {
+  commit: string;
+  tag?: string;
+  branch?: string;
+}
+
+export interface PluginUpdateCheckDTO {
+  plugin_id: string;
+  state: 'up_to_date' | 'available' | 'waiting' | 'failed';
+  current: PluginReleaseDTO;
+  latest?: PluginReleaseDTO;
+  code?: string;
+  detail?: string;
+}
+
+export interface PluginUpdateResultDTO {
+  state: 'up_to_date' | 'updated' | 'waiting';
+  plugin: PluginRuntimeSnapshotDTO;
+}
+
+/** Without `line` the mistake has no place in the file. */
+export interface PluginBuildProblemDTO {
+  file: string;
+  line?: number;
+  column?: number;
+  message: string;
+}
+
+export interface PluginDevelopmentDTO {
+  path: string;
+  problems?: PluginBuildProblemDTO[];
+  reloaded_at?: string;
+}
+
+export interface PluginLogsDTO {
+  plugin_id: string;
+  state?: PluginLifecycleState;
+  approval?: PluginApprovalDTO['kind'];
+  last_error?: string;
+  output: string[];
+  development?: PluginDevelopmentDTO;
 }
 
 export interface PluginsListResponseDTO {

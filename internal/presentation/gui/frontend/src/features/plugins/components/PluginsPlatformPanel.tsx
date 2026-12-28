@@ -34,10 +34,15 @@ import { ConfirmDialog } from '@/shared/ui/confirm-dialog';
 import { Input } from '@/shared/ui/input';
 import { Switch } from '@/shared/ui/switch';
 import { HintTooltip } from '@/shared/ui/tooltip';
+import { usePluginInstaller } from '../hooks/usePluginInstaller';
 import { usePluginsPlatform } from '../hooks/usePluginsPlatform';
 import { pluginContributions } from '../model/contributions';
 import { PluginAccessSummary } from './PluginAccessSummary';
 import { PluginApprovalDialog } from './PluginApprovalDialog';
+import { PluginBuildProblems } from './PluginDevelopmentLogs';
+import { PluginInstaller } from './PluginInstaller';
+import { PluginSourceDetails } from './PluginSourceDetails';
+import { PluginUpdateNote } from './PluginUpdateNote';
 
 export interface PluginsPlatformPanelProps {
   transport: DaemonTransport | null;
@@ -100,8 +105,15 @@ export function PluginsPlatformPanel({
     initialBackend,
   });
 
+  const installer = usePluginInstaller({ transport, locale });
+
   const showPluginsFirst = mode === 'plugins';
   const text = (key: string, values?: Record<string, string | number>) => t(locale, `plugins.${key}`, values);
+
+  const pluginSource = ({ source }: PluginRuntimeSnapshotDTO) => {
+    if (source === 'builtin') return text('partOfConduit');
+    return source === 'dev' ? text('dev') : source;
+  };
 
   const renderPluginsSection = () => (
     <section className="space-y-2.5">
@@ -127,6 +139,8 @@ export function PluginsPlatformPanel({
           )}
         </div>
       </div>
+
+      <PluginInstaller installer={installer} locale={locale} />
 
       {warnings.length > 0 && (
         <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 space-y-1">
@@ -184,7 +198,7 @@ export function PluginsPlatformPanel({
                     <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-muted-foreground/85">
                       <span>{plugin.id}</span>
                       <span>·</span>
-                      <span>{plugin.source === 'builtin' ? text('partOfConduit') : plugin.source}</span>
+                      <span>{pluginSource(plugin)}</span>
                       {plugin.pid ? (
                         <>
                           <span>·</span>
@@ -255,6 +269,18 @@ export function PluginsPlatformPanel({
                 </div>
               </div>
 
+              <PluginUpdateNote
+                plugin={plugin}
+                locale={locale}
+                check={installer.state.checks[plugin.id]}
+                disabled={!hasDaemon || busy || installer.busy}
+                updating={installer.isRunning('update', plugin.id)}
+                onUpdate={() => installer.update(plugin.id)}
+                onReview={() => installer.dispatch({ type: 'review_update', plugin })}
+                onDiscard={() => installer.dropUpdate(plugin.id)}
+              />
+              <PluginBuildProblems problems={plugin.development?.problems} locale={locale} />
+
               {plugin.last_error && (
                 <div className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 font-mono text-[10.5px] text-rose-200">
                   {plugin.last_error}
@@ -274,7 +300,14 @@ export function PluginsPlatformPanel({
                       {text('revoke')}
                     </Button>
                   )}
-                  {plugin.stderr_tail && plugin.stderr_tail.length > 0 && (
+                  <PluginSourceDetails
+                    plugin={plugin}
+                    transport={transport}
+                    locale={locale}
+                    disabled={!hasDaemon || busy || installer.busy}
+                    onRemove={() => installer.dispatch({ type: 'ask_remove', plugin })}
+                  />
+                  {!plugin.development && plugin.stderr_tail && plugin.stderr_tail.length > 0 && (
                     <div>
                       <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                         Redacted Process Output (tail)

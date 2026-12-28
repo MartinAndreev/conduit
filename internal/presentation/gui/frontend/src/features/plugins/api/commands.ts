@@ -4,6 +4,9 @@ import type {
   OAuthSessionViewDTO,
   PluginRuntimeSnapshotDTO,
   PluginsListResponseDTO,
+  PluginStagedInstallDTO,
+  PluginUpdateCheckDTO,
+  PluginUpdateResultDTO,
 } from '@/shared/api/types';
 
 export interface StartOAuthOptions {
@@ -12,6 +15,8 @@ export interface StartOAuthOptions {
   scope?: string;
   open_browser?: boolean;
 }
+
+const HUMAN = { 'X-Conduit-Actor': 'human' };
 
 export function createPluginsCommands(transport: DaemonTransport) {
   return {
@@ -44,6 +49,36 @@ export function createPluginsCommands(transport: DaemonTransport) {
       transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/restart`),
     healthCheckPlugin: (pluginId: string) =>
       transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/health`),
+    /** Fetches a plugin to look at. Nothing is installed yet. */
+    previewInstall: (address: string, version: string) =>
+      transport.request<PluginStagedInstallDTO>('POST', '/api/v1/plugins/install/preview', { address, version }),
+    /** Installs and allows the files that the user saw. */
+    installPlugin: ({ install_id, preview }: PluginStagedInstallDTO) =>
+      transport.request<PluginRuntimeSnapshotDTO>(
+        'POST',
+        '/api/v1/plugins/install',
+        { install_id, content_hash: preview.content_hash, approve: true },
+        HUMAN,
+      ),
+    cancelInstall: (installId: string) =>
+      transport.request<void>('POST', '/api/v1/plugins/install/cancel', { install_id: installId }),
+    checkPluginUpdates: () =>
+      transport.request<{ updates: PluginUpdateCheckDTO[] | null }>('POST', '/api/v1/plugins/updates/check', {}),
+    updatePlugin: (pluginId: string) =>
+      transport.request<PluginUpdateResultDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/update`, {}),
+    approvePluginUpdate: (pluginId: string, contentHash: string) =>
+      transport.request<PluginRuntimeSnapshotDTO>(
+        'POST',
+        `/api/v1/plugins/${encodeURIComponent(pluginId)}/update/approve`,
+        { content_hash: contentHash },
+        HUMAN,
+      ),
+    dropPluginUpdate: (pluginId: string) =>
+      transport.request<PluginRuntimeSnapshotDTO>('DELETE', `/api/v1/plugins/${encodeURIComponent(pluginId)}/update`),
+    linkPluginFolder: (path: string) =>
+      transport.request<PluginRuntimeSnapshotDTO>('POST', '/api/v1/plugins/development', { path }),
+    removePlugin: (pluginId: string, deleteData: boolean) =>
+      transport.request<void>('DELETE', `/api/v1/plugins/${encodeURIComponent(pluginId)}?delete_data=${deleteData}`),
     saveCredential: (provider: string, account: string, secret: string) =>
       transport.request<CredentialDescriptorDTO>(
         'PUT',
