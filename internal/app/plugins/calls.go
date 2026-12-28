@@ -92,8 +92,15 @@ func agentToolsLocked(mp *managedPlugin) []domain.AgentTool {
 func (s *Service) AgentTools() []domain.AgentTool {
 	var tools []domain.AgentTool
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
-		for _, mp := range s.plugins {
-			tools = append(tools, agentToolsLocked(mp)...)
+		for id, mp := range s.plugins {
+			names := map[string]string{}
+			for _, connection := range s.records[id].Connections {
+				names[connection.ID] = connection.Name
+			}
+			for _, tool := range agentToolsLocked(mp) {
+				tool.Connections = names
+				tools = append(tools, tool)
+			}
 		}
 		return nil
 	})

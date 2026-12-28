@@ -20,6 +20,9 @@ import (
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
 )
 
+// errMayBeSaved means that the file may still have a change that was taken back.
+var errMayBeSaved = errors.New("the old connection could not be saved again")
+
 var (
 	// ErrNoConnections reports a plugin that does not declare connections.
 	ErrNoConnections      = errors.New("plugin has no connections")
@@ -199,7 +202,7 @@ func (s *Service) putConnection(ctx context.Context, pluginID, id string, in Con
 	if err != nil {
 		obsolete = next
 	}
-	if next.SecretRef != state.current.SecretRef {
+	if next.SecretRef != state.current.SecretRef && !errors.Is(err, errMayBeSaved) {
 		// A leftover entry is only a warning: the connection itself is as it should be.
 		_ = s.forgetSecrets(ctx, pluginID, []domain.Connection{obsolete})
 	}
@@ -232,6 +235,25 @@ func mergeSecrets(spec domain.ConnectionsSpec, stored, entered map[string]string
 // Without next the connection goes away, without id it is a new one.
 func (s *Service) commitConnection(ctx context.Context, pluginID, id string, before domain.Connection, next *domain.Connection) (*pluginsinfra.ProcessHost, error) {
 	var state connectionState
+	if err := lockscope.WithMutexLock(&s.connectionsMu, func() error {
+		var err error
+		state, err = s.saveConnection(pluginID, id, before, next)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	change := pluginsinfra.ConnectionChange{OpenConnection: domain.OpenConnection{ID: id}, Removed: true}
+	if next != nil {
+		change = s.connectionChange(context.WithoutCancel(ctx), state.spec, *next)
+	}
+	change.Revision = state.revision
+	state.host.ApplyConnection(change)
+	return state.host, nil
+}
+
+// saveConnection changes the record and the file, or neither. connectionsMu is held.
+func (s *Service) saveConnection(pluginID, id string, before domain.Connection, next *domain.Connection) (connectionState, error) {
+	var state connectionState
 	var previous []domain.Connection
 	err := lockscope.WithMutexLock(&s.mu, func() error {
 		var err error
@@ -263,25 +285,30 @@ func (s *Service) commitConnection(ctx context.Context, pluginID, id string, bef
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return state, err
 	}
-	if err := s.saveState(); err != nil {
-		_ = lockscope.WithMutexLock(&s.mu, func() error {
-			if record := s.records[pluginID]; s.connectionRevision == state.revision {
-				record.Connections = previous
-				s.records[pluginID] = record
-			}
-			return nil
-		})
-		return nil, err
+	err = s.saveState()
+	if err == nil {
+		return state, nil
 	}
-	change := pluginsinfra.ConnectionChange{OpenConnection: domain.OpenConnection{ID: id}, Removed: true}
-	if next != nil {
-		change = s.connectionChange(context.WithoutCancel(ctx), state.spec, *next)
+	var saved bool
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		// Only a change of a connection grows the revision, and only one runs at a
+		// time. The plugin itself may have been removed meanwhile.
+		if record, ok := s.records[pluginID]; ok && s.connectionRevision == state.revision {
+			record.Connections = previous
+			s.records[pluginID] = record
+		}
+		// Something else may have saved the state between the change and here.
+		saved = s.savedRevision >= state.revision
+		s.connectionRevision++
+		return nil
+	})
+	if saved && s.saveState() != nil {
+		_ = lockscope.WithMutexLock(&s.mu, func() error { s.unsaved = true; return nil })
+		err = errors.Join(err, errMayBeSaved)
 	}
-	change.Revision = state.revision
-	state.host.ApplyConnection(change)
-	return state.host, nil
+	return state, err
 }
 
 // connectionChange prepares a stored connection for the process.

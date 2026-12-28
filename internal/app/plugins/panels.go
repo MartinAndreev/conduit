@@ -82,6 +82,9 @@ type panelSession struct {
 	running  int
 	budget   callBudget
 	backends map[string]context.CancelFunc
+	// stopped are calls that were cancelled before they arrived: each command is
+	// a request of its own, so they can change places on the way.
+	stopped []string
 }
 
 // OpenPanelRequest asks for a session. Root is the folder that the caller

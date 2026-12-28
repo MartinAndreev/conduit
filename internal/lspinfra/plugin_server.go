@@ -36,10 +36,14 @@ func scopeToPlugin(cmd *exec.Cmd, profile lsp.Profile) {
 	if profile.Plugin == nil {
 		return
 	}
+	cmd.Env = pluginServerEnv(os.Environ(), profile.Plugin.ID)
 	if pluginrules.ClassifyCommand(profile.Command).Kind == pluginrules.CommandInPlugin {
 		cmd.Dir = profile.Plugin.Dir
+		return
 	}
-	cmd.Env = pluginServerEnv(os.Environ(), profile.Plugin.ID)
+	// The server starts in the opened project. With "-m" Python would first look
+	// for the module there, and so run a file of the project.
+	cmd.Env = append(cmd.Env, "PYTHONSAFEPATH=1")
 }
 
 // pluginServerEnv leaves out secrets, because the approval doesn't mention any.

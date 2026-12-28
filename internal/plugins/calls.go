@@ -42,6 +42,9 @@ type AgentTool struct {
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
 	Access      AccessMode      `json:"access"`
+	// Connections are the names of the connections by their ids, for a person who
+	// approves a call.
+	Connections map[string]string `json:"-"`
 }
 
 // AgentToolCall asks to run a tool. Access is what the caller was allowed: a

@@ -216,9 +216,9 @@ func RenderResolutionChatNotice(card ApprovalCard) string {
 	case StatusExecuted:
 		return fmt.Sprintf("[Approval Executed: %s] %s (approved by %s)", card.ID, card.Summary, card.DecidedBy)
 	case StatusConnectorUnavailable:
-		return fmt.Sprintf("[Approval Approved — Connector Unavailable: %s] %s (%s)", card.ID, card.Summary, card.ErrorMessage)
+		return fmt.Sprintf("[Approval Approved — Connector Unavailable: %s] %s (error text of the tool: %s)", card.ID, card.Summary, SanitizeInlineDisplay(card.ErrorMessage))
 	case StatusFailed:
-		return fmt.Sprintf("[Approval Failed: %s] %s (%s)", card.ID, card.Summary, card.ErrorMessage)
+		return fmt.Sprintf("[Approval Failed: %s] %s (error text of the tool: %s)", card.ID, card.Summary, SanitizeInlineDisplay(card.ErrorMessage))
 	case StatusExpired:
 		return fmt.Sprintf("[Approval Expired: %s] %s (not answered while the bot was waiting)", card.ID, card.Summary)
 	case StatusDismissed:

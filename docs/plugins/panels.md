@@ -108,7 +108,7 @@ A failed command throws a `HostError` with a stable `code`:
 | `rate_limited` | too many calls |
 | `plugin_unavailable`, `plugin_crashed` | the process does not run |
 | `plugin_error` | your process answered with an error; `message` is its text |
-| `timeout`, `cancelled` | the call took too long, or your `signal` stopped it |
+| `timeout`, `cancelled` | the call took too long, or your `signal` stopped it. Work that had already started may still be done, so check after you stop a change |
 | `session_ended` | the plugin was turned off or changed |
 
 ## A panel with its own page

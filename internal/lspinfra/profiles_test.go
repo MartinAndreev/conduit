@@ -2,6 +2,7 @@ package lspinfra
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -112,5 +113,14 @@ func TestPluginServerProgram(t *testing.T) {
 	env := pluginServerEnv([]string{"JAVA_HOME=/java", "ANTHROPIC_API_KEY=x", "github_token=x"}, "acme.x")
 	if want := []string{"JAVA_HOME=/java", "CONDUIT_PLUGIN_ID=acme.x", "PYTHONDONTWRITEBYTECODE=1"}; !slices.Equal(env, want) {
 		t.Fatalf("env = %v", env)
+	}
+
+	// Python on the PATH starts in the project and must not take modules from there.
+	for command, want := range map[string]bool{"python3": true, "./bin/server": false} {
+		cmd := exec.Command("x")
+		scopeToPlugin(cmd, lsp.Profile{Command: command, Plugin: &lsp.PluginRef{ID: "acme.x", Dir: dir}})
+		if got := slices.Contains(cmd.Env, "PYTHONSAFEPATH=1"); got != want {
+			t.Errorf("%s: safe path = %v", command, got)
+		}
 	}
 }

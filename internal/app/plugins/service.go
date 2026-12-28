@@ -104,7 +104,12 @@ type Service struct {
 	editorState string
 	// connectionRevision grows with every change of a connection.
 	connectionRevision uint64
-	panelSessions      map[string]*panelSession
+	// savedRevision is the connectionRevision that is in the file.
+	savedRevision uint64
+	// connectionsMu keeps a change of a connection together with its save and its
+	// way back. It is taken before saveMu and mu.
+	connectionsMu sync.Mutex
+	panelSessions map[string]*panelSession
 
 	storage      *pluginsinfra.PluginStorage
 	panelBundles panelBundleCache

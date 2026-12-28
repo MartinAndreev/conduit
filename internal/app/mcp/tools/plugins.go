@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -81,11 +83,30 @@ func pluginToolEntry(ports Ports, tool plugins.AgentTool) ToolEntry {
 	entry.Spec.RequiredCapability = mcp.CapPluginWrite
 	entry.Spec.RequiresApproval = true
 	entry.Spec.Description += " It can change data, so a person has to approve every call."
-	entry.ApprovalSummary = fmt.Sprintf("Plugin %q (%s): run %q, which can change data", tool.PluginName, tool.PluginID, tool.Tool)
+	entry.ApprovalSummary = func(args json.RawMessage) string {
+		return fmt.Sprintf("Plugin %q (%s): run %q%s, which can change data", tool.PluginName, tool.PluginID, tool.Tool, onConnections(tool, args))
+	}
 	entry.ValidateApprovalArgs = func(rawArgs json.RawMessage) (json.RawMessage, string, error) {
 		return checkShownArgs(rawArgs, red)
 	}
 	return entry
+}
+
+// onConnections names the connections whose ids are in the arguments. An id says
+// nothing to the person who approves.
+func onConnections(tool plugins.AgentTool, rawArgs json.RawMessage) string {
+	var args map[string]any
+	_ = json.Unmarshal(rawArgs, &args)
+	var names []string
+	for _, key := range slices.Sorted(maps.Keys(args)) {
+		if id, ok := args[key].(string); ok && tool.Connections[id] != "" {
+			names = append(names, fmt.Sprintf("%q", tool.Connections[id]))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " on " + strings.Join(names, ", ")
 }
 
 type keepAll struct{}
@@ -121,6 +142,9 @@ func checkShownArgs(rawArgs json.RawMessage, red redaction.Redactor) (json.RawMe
 	return json.RawMessage(exact), "", nil
 }
 
+// blankRunes are letters, symbols and marks that fonts draw as nothing.
+const blankRunes = "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0"
+
 func hasInvisible(rawArgs json.RawMessage) bool {
 	var value any
 	_ = json.Unmarshal(rawArgs, &value)
@@ -131,7 +155,7 @@ func invisibleIn(value any) bool {
 	switch v := value.(type) {
 	case string:
 		return strings.ContainsFunc(v, func(r rune) bool {
-			return !strings.ContainsRune("\n\r\t", r) && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp))
+			return !strings.ContainsRune("\n\r\t", r) && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || strings.ContainsRune(blankRunes, r))
 		})
 	case []any:
 		for _, item := range v {

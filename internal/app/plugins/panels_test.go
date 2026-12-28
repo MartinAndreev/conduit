@@ -510,9 +510,12 @@ func TestPanelCallsItsBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPanelCode(t, <-cancelled, PanelCancelled)
-	if _, err := f.call(panel, "backend.cancel", `{"call_id":"unknown"}`); err != nil {
+	// The stop can overtake the call that it stops. Then the call must not start.
+	if _, err := f.call(panel, "backend.cancel", `{"call_id":"early"}`); err != nil {
 		t.Fatal(err)
 	}
+	_, err = f.call(panel, "backend.call", `{"method":"db.query","call_id":"early"}`)
+	wantPanelCode(t, err, PanelCancelled)
 
 	// Closing the panel also stops what it was waiting for.
 	open := wait("c2")

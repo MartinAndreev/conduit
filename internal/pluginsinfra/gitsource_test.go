@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/plugins/rules"
+	"github.com/MartinAndreev/conduit/internal/process"
 )
 
 type testRepo struct {
@@ -267,6 +269,55 @@ func TestCancelledFetchEnds(t *testing.T) {
 	started := time.Now()
 	if _, err := testSource(t).List(ctx, silent.URL+"/repo"); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 10*time.Second {
 		t.Fatalf("after %s: %v", time.Since(started), err)
+	}
+}
+
+// stuckProcess cannot be killed, and its pipes stay open.
+type stuckProcess struct {
+	process.Process
+	end chan struct{}
+}
+
+type stuckPipe struct{ end chan struct{} }
+
+func (p stuckPipe) Read([]byte) (int, error)    { <-p.end; return 0, io.EOF }
+func (p stuckPipe) Write(b []byte) (int, error) { return len(b), nil }
+func (p stuckPipe) Close() error                { return nil }
+
+func (p stuckProcess) Stdin() io.WriteCloser          { return stuckPipe{p.end} }
+func (p stuckProcess) Stdout() io.ReadCloser          { return stuckPipe{p.end} }
+func (p stuckProcess) Stderr() io.ReadCloser          { return stuckPipe{p.end} }
+func (p stuckProcess) KillTree() error                { return errors.New("not permitted") }
+func (p stuckProcess) Wait() process.Result           { <-p.end; return process.Result{} }
+func (p stuckProcess) RootExited() <-chan struct{}    { return p.end }
+func (p stuckProcess) RootResult() process.Result     { <-p.end; return process.Result{} }
+func (p stuckProcess) Finalize(context.Context) error { <-p.end; return nil }
+
+type stuckLauncher struct{ end chan struct{} }
+
+func (l stuckLauncher) Start(process.Spec) (process.Process, error) {
+	return stuckProcess{end: l.end}, nil
+}
+
+func TestGitThatCannotBeStoppedDoesNotBlock(t *testing.T) {
+	end := make(chan struct{})
+	defer close(end)
+	source := testSource(t)
+	source.Launcher = stuckLauncher{end}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := source.List(ctx, "https://example.com/repo")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errGitNotStopped) {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(gitReapTimeout + 5*time.Second):
+		t.Fatal("it waits for git without a limit")
 	}
 }
 

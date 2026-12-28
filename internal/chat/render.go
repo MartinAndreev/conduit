@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -32,11 +33,11 @@ type RenderHistoryRequest struct {
 // RenderedHistory is the bounded, boundary-marked conversation history block
 // injected into a bot's turn context.
 type RenderedHistory struct {
-	Text              string
-	IncludedMessages  int
-	HasCompaction     bool
-	CompactedThrough  int64
-	EstimatedTokens   int64
+	Text             string
+	IncludedMessages int
+	HasCompaction    bool
+	CompactedThrough int64
+	EstimatedTokens  int64
 }
 
 // RenderConversationContext builds a deterministic, marker-delimited history
@@ -149,7 +150,7 @@ func RenderConversationContext(req RenderHistoryRequest) (RenderedHistory, error
 		b.WriteString("\n## Recent Messages\n")
 		for _, m := range filtered {
 			authorLabel := formatAuthorLabel(m.AuthorKind, m.AuthorID)
-			fmt.Fprintf(&b, "[#%d %s]: %s\n", m.Sequence, sanitize(authorLabel), sanitize(strings.TrimSpace(m.Content)))
+			fmt.Fprintf(&b, "[#%d %s]: %s\n", m.Sequence, sanitize(authorLabel), indentHeaders(sanitize(strings.TrimSpace(m.Content))))
 			for _, att := range m.Attachments {
 				fmt.Fprintf(&b, "  - attachment: %s (%s, %d bytes)\n", sanitize(att.FileName), sanitize(att.MediaType), att.SizeBytes)
 			}
@@ -257,4 +258,12 @@ func formatAuthorLabel(kind AuthorKind, id string) string {
 		}
 		return "system:" + id
 	}
+}
+
+var headerRe = regexp.MustCompile(`(^|[\n\r\v\f\x{85}\x{2028}\x{2029}])([ \t]*\[#\d)`)
+
+// indentHeaders keeps a line in a message from looking like the start of another
+// message, for example one from a human.
+func indentHeaders(content string) string {
+	return headerRe.ReplaceAllString(content, "$1  \\$2")
 }

@@ -307,6 +307,7 @@ func TestPluginWriteToolWithoutAnApprovalNeverRuns(t *testing.T) {
 	for name, args := range map[string]string{
 		"a secret":             `{"sql":"SET TOKEN 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'"}`,
 		"invisible characters": `{"sql":"DROP \u202e TABLE"}`,
+		"blank letters":        `{"sql":"DROP \u3164 TABLE"}`,
 		"a list":               `["DROP TABLE a"]`,
 	} {
 		result, raw := coder.call(executeTool, args)

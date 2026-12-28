@@ -122,8 +122,9 @@ func (s *Service) saveState() error {
 	err := lockscope.WithMutexLock(&s.saveMu, func() error {
 		var raw []byte
 		var keepOld bool
+		var revision uint64
 		err := lockscope.WithMutexLock(&s.mu, func() error {
-			keepOld = s.stateUnreadable
+			keepOld, revision = s.stateUnreadable, s.connectionRevision
 			var err error
 			raw, err = json.MarshalIndent(stateFile{Version: stateVersion, Plugins: s.records}, "", "  ")
 			return err
@@ -140,7 +141,7 @@ func (s *Service) saveState() error {
 			return err
 		}
 		return lockscope.WithMutexLock(&s.mu, func() error {
-			s.stateUnreadable = false
+			s.stateUnreadable, s.savedRevision = false, revision
 			return nil
 		})
 	})

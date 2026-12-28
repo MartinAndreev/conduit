@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -21,6 +22,7 @@ const (
 	panelCallsPerSecond  = 50
 	panelCallBurst       = 200
 	maxCallIDLength      = 64
+	maxStoppedCalls      = 64
 )
 
 // callBudget refills with time and pays for the calls of one session.
@@ -237,6 +239,10 @@ func (s *Service) rememberBackendCall(session *panelSession, callID string, canc
 		if _, taken := session.backends[callID]; taken {
 			return panelError(PanelInvalidRequest, "call_id is already in use")
 		}
+		if i := slices.Index(session.stopped, callID); i >= 0 {
+			session.stopped = slices.Delete(session.stopped, i, i+1)
+			return panelError(PanelCancelled, "the call was cancelled")
+		}
 		session.backends[callID] = cancel
 		return nil
 	})
@@ -253,6 +259,12 @@ func (s *Service) cancelBackendForPanel(session *panelSession, callID string) er
 	return lockscope.WithMutexLock(&s.mu, func() error {
 		if cancel, ok := session.backends[callID]; ok {
 			cancel()
+			return nil
+		}
+		if callID != "" && len(callID) <= maxCallIDLength {
+			// A call that already ended also lands here, so only the last ones are kept.
+			session.stopped = append(session.stopped, callID)
+			session.stopped = session.stopped[max(0, len(session.stopped)-maxStoppedCalls):]
 		}
 		return nil
 	})

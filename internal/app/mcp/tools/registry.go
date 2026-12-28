@@ -150,9 +150,9 @@ type ToolEntry struct {
 	PortAvailable        func(Ports) bool
 	ValidateApprovalArgs func(rawArgs json.RawMessage) (actionArgs json.RawMessage, rationale string, err error)
 	Execute              func(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error)
-	// ApprovalSummary is the summary of the approval card, when the name of the
-	// tool does not say enough.
-	ApprovalSummary string
+	// ApprovalSummary makes the summary of the approval card, when the name of
+	// the tool does not say enough.
+	ApprovalSummary func(args json.RawMessage) string
 	// ForeignArgs marks arguments that a plugin defines: a project_id among them
 	// is not a project of Conduit.
 	ForeignArgs bool
@@ -312,8 +312,8 @@ func RequestApprovalForCall(ctx context.Context, ports Ports, lease mcp.SessionL
 	}
 	summary := ""
 	if ports.ApprovalTargetLookup != nil {
-		if entry, ok := ports.ApprovalTargetLookup(toolName); ok {
-			summary = entry.ApprovalSummary
+		if entry, ok := ports.ApprovalTargetLookup(toolName); ok && entry.ApprovalSummary != nil {
+			summary = entry.ApprovalSummary(rawArgs)
 		}
 	}
 	now := ports.now()

@@ -33,6 +33,7 @@ const (
 var (
 	errRepositoryTooLarge = errors.New("the repository is too large")
 	errGitTimeout         = errors.New("git took too long")
+	errGitNotStopped      = errors.New("git could not be stopped")
 )
 
 // GitSource reads plugins from Git repositories with the git of the system. It
@@ -300,34 +301,44 @@ func (w *gitWork) git(ctx context.Context, exchange func(stdin io.Writer, stdout
 	if err != nil {
 		return fmt.Errorf("start git: %w", err)
 	}
-	stop := context.AfterFunc(ctx, func() {
-		_ = proc.KillTree()
-		_ = proc.Stdout().Close()
-		_ = proc.Stderr().Close()
-	})
-	defer stop()
-	stderr := make(chan string, 1)
+	exited, result := process.ObserveRootExit(proc)
+	var exchangeErr error
+	var message string
+	exchanged, drained := make(chan struct{}), make(chan struct{})
 	go func() {
+		if exchange != nil {
+			exchangeErr = exchange(proc.Stdin(), proc.Stdout())
+		}
+		_ = proc.Stdin().Close()
+		close(exchanged)
+	}()
+	go func() {
+		defer close(drained)
 		raw, _ := io.ReadAll(io.LimitReader(proc.Stderr(), maxGitErrors))
 		_, _ = io.Copy(io.Discard, proc.Stderr())
-		stderr <- string(raw)
+		message = string(raw)
+		<-exchanged
+		_, _ = io.Copy(io.Discard, proc.Stdout())
 	}()
-
-	var exchangeErr error
-	if exchange != nil {
-		exchangeErr = exchange(proc.Stdin(), proc.Stdout())
+	select {
+	case <-exchanged:
+		if exchangeErr == nil {
+			select {
+			case <-exited:
+			case <-ctx.Done():
+			}
+		}
+	case <-ctx.Done():
 	}
-	_ = proc.Stdin().Close()
-	if exchangeErr != nil {
-		_ = proc.KillTree()
-	}
-	_, _ = io.Copy(io.Discard, proc.Stdout())
-	exited, result := process.ObserveRootExit(proc)
-	<-exited
-	_ = proc.KillTree()
-	message := <-stderr
-	_ = process.FinalizeWithin(proc, gitReapTimeout)
 
+	// The owner stays responsible for a git that does not end, so nobody waits for it without a limit.
+	owner := process.NewCleanupOwnerWithDrain(proc, drained)
+	owner.BeginCleanup()
+	limit, cancel := context.WithTimeout(context.Background(), gitReapTimeout)
+	defer cancel()
+	if state, err := owner.Await(limit); err != nil {
+		return errors.Join(ctx.Err(), errGitNotStopped, state.TreeTerminationErr)
+	}
 	switch code := result().ExitCode; {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -565,6 +576,8 @@ func gitError(ctx context.Context, err error) error {
 		return err
 	case errors.Is(err, errRepositoryTooLarge):
 		return &plugins.InstallError{Code: plugins.InstallTooLarge, Detail: err.Error(), Err: err}
+	case errors.Is(err, errGitNotStopped):
+		return &plugins.InstallError{Code: plugins.InstallFetchTimeout, Detail: errGitNotStopped.Error(), Err: err}
 	case errors.Is(context.Cause(ctx), errGitTimeout):
 		return &plugins.InstallError{Code: plugins.InstallFetchTimeout, Detail: errGitTimeout.Error(), Err: err}
 	case ctx.Err() != nil:

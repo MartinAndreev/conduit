@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
@@ -20,11 +22,14 @@ const databasePassword = "c0rrect-horse"
 // watchedStore is a keychain that remembers which entries it has.
 type watchedStore struct {
 	*credentialsinfra.MemoryStore
+	mu      sync.Mutex
 	entries map[string]string
 }
 
 func (s *watchedStore) Set(ctx context.Context, id, account, secret string) error {
 	err := s.MemoryStore.Set(ctx, id, account, secret)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err == nil {
 		s.entries[id] = secret
 	}
@@ -32,8 +37,17 @@ func (s *watchedStore) Set(ctx context.Context, id, account, secret string) erro
 }
 
 func (s *watchedStore) Delete(ctx context.Context, id string) error {
+	s.mu.Lock()
 	delete(s.entries, id)
+	s.mu.Unlock()
 	return s.MemoryStore.Delete(ctx, id)
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 type databaseFixture struct {
@@ -212,6 +226,97 @@ func TestFailedSaveKeepsTheOldConnection(t *testing.T) {
 	for _, secret := range f.store.entries {
 		if !strings.Contains(secret, databasePassword) {
 			t.Fatal("the old secret is gone")
+		}
+	}
+}
+
+// Another part of Conduit saves the state between a change of a connection and
+// the news that its own save failed, so the file has the change that is taken back.
+func TestAChangeThatIsTakenBackLeavesNoLostSecret(t *testing.T) {
+	ctx := context.Background()
+	f := newDatabaseFixture(t)
+	svc := f.open()
+	f.run(svc)
+	one, err := svc.CreateConnection(ctx, fakeDatabaseID, production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := svc.connection(fakeDatabaseID, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := state.current
+	next.Name, next.SecretRef = "New", "plugins/connection/new"
+
+	block := func() { t.Helper(); must(t, os.Remove(f.cfg.StatePath)); must(t, os.MkdirAll(filepath.Join(f.cfg.StatePath, "x"), 0o755)) }
+	block()
+	svc.mu.Lock()
+	svc.savedRevision = svc.connectionRevision + 1
+	svc.mu.Unlock()
+	if _, err := svc.saveConnection(fakeDatabaseID, one.ID, state.current, &next); !errors.Is(err, errMayBeSaved) {
+		t.Fatalf("the file may still name the new secret: %v", err)
+	}
+	if got, _ := svc.connection(fakeDatabaseID, one.ID); got.current.SecretRef != state.current.SecretRef {
+		t.Fatal("the change was not taken back")
+	}
+	must(t, os.RemoveAll(f.cfg.StatePath))
+	if err := svc.saveState(); err != nil {
+		t.Fatal(err)
+	}
+	records, err := readState(f.cfg.StatePath)
+	if err != nil || records[fakeDatabaseID].Connections[0].SecretRef != state.current.SecretRef {
+		t.Fatalf("the file names %q, %v", records[fakeDatabaseID].Connections[0].SecretRef, err)
+	}
+}
+
+func TestManyChangesWithFailingSavesKeepEverySecret(t *testing.T) {
+	ctx := context.Background()
+	f := newDatabaseFixture(t)
+	svc := f.open()
+	f.run(svc)
+	var ids []string
+	for _, name := range []string{"One", "Two"} {
+		in := production()
+		in.Name = name
+		created, err := svc.CreateConnection(ctx, fakeDatabaseID, in)
+		must(t, err)
+		ids = append(ids, created.ID)
+	}
+	stop, flipped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(flipped)
+		folder := filepath.Dir(f.cfg.StatePath)
+		defer os.Chmod(folder, 0o700)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = os.Chmod(folder, 0o500)
+				_ = os.Chmod(folder, 0o700)
+			}
+		}
+	}()
+	var changes sync.WaitGroup
+	for i, id := range ids {
+		changes.Go(func() {
+			for round := range 60 {
+				_, _ = svc.UpdateConnection(ctx, fakeDatabaseID, id, ConnectionInput{
+					Name: fmt.Sprintf("n%d", i), Fields: map[string]any{"host": "x"},
+					Secrets: map[string]string{"password": fmt.Sprintf("secret-%d-%d", i, round)},
+				})
+			}
+		})
+	}
+	changes.Wait()
+	close(stop)
+	<-flipped
+	must(t, svc.saveState())
+	records, err := readState(f.cfg.StatePath)
+	must(t, err)
+	for _, connection := range records[fakeDatabaseID].Connections {
+		if _, err := svc.connectionSecrets(ctx, connection); err != nil {
+			t.Errorf("connection %s names a secret that is gone: %v", connection.Name, err)
 		}
 	}
 }
