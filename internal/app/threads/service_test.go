@@ -662,3 +662,67 @@ func TestDirtyDeletionProtectionApprovalExecutorFencingAndRestartRecovery(t *tes
 		t.Fatal("conduit_pr_merge must never be registered in MCP tool registry")
 	}
 }
+
+func TestArchiveThreadRemovesWorktrees(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repoRoot := initGitRepo(t)
+	dbPath := filepath.Join(tmp, "conduit.db")
+	dataDir := filepath.Join(tmp, "data")
+
+	store, svc, _ := newTestThreadsService(t, dbPath, dataDir, "proj_arch", repoRoot)
+	defer store.Close()
+
+	detail, err := svc.CreateThread(ctx, appthreads.CreateThreadRequest{
+		ProjectID: "proj_arch",
+		Kind:      domain.ThreadKindTask,
+		Title:     "Archive Cleanup Test",
+	})
+	if err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	if len(detail.Worktrees) != 1 {
+		t.Fatalf("expected 1 integration worktree, got %d", len(detail.Worktrees))
+	}
+	intPath := detail.Worktrees[0].Worktree.CanonicalPath
+
+	child, err := svc.CreateChildWorktree(ctx, appthreads.CreateChildWorktreeRequest{
+		ProjectID: "proj_arch",
+		ThreadID:  detail.Thread.ID,
+		BotID:     "coder",
+		ChildSlug: "wip",
+	})
+	if err != nil {
+		t.Fatalf("CreateChildWorktree: %v", err)
+	}
+	childPath := child.Worktree.CanonicalPath
+
+	// Dirty the child worktree so archive must clean up dirty worktrees too.
+	if err := os.WriteFile(filepath.Join(childPath, "dirty.txt"), []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	archived, err := svc.ArchiveThread(ctx, "proj_arch", detail.Thread.ID)
+	if err != nil {
+		t.Fatalf("ArchiveThread: %v", err)
+	}
+	if archived.Status != domain.ThreadStatusArchived {
+		t.Fatalf("Status = %q, want archived", archived.Status)
+	}
+	if archived.IntegrationWorktreeID != "" {
+		t.Fatalf("expected IntegrationWorktreeID cleared, got %q", archived.IntegrationWorktreeID)
+	}
+	if _, statErr := os.Stat(childPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected child worktree removed from disk, stat=%v", statErr)
+	}
+	if _, statErr := os.Stat(intPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected integration worktree removed from disk, stat=%v", statErr)
+	}
+	remaining, err := svc.ListThreadWorktrees(ctx, "proj_arch", detail.Thread.ID)
+	if err != nil {
+		t.Fatalf("ListThreadWorktrees: %v", err)
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("expected 0 remaining worktrees after archive, got %d", len(remaining))
+	}
+}
