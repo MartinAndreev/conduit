@@ -218,9 +218,11 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	parts = append(parts, req.Parts...)
 
 	memMode := appexec.MemoryModeCompose
-	if req.ScopeKind == domainmcp.ScopeGlobalHome {
+	if req.DisableMemory || req.ScopeKind == domainmcp.ScopeGlobalHome {
 		memMode = appexec.MemoryModeNone
 	}
+	enableMCP := e.EnableMCP && !req.DisableMCP
+	recordProposals := !req.DisableMemory && req.ScopeKind != domainmcp.ScopeGlobalHome && strings.TrimSpace(req.Conversation.ProjectID) != ""
 
 	runRes, runErr := e.Runner.RunTurn(ctx, prov, appexec.RunTurnRequest{
 		ProjectID:          req.Conversation.ProjectID,
@@ -238,7 +240,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		Unattended:         req.Unattended,
 		Parts:              parts,
 		Memory:             appexec.MemoryOptions{Mode: memMode},
-		RecordProposals:    req.ScopeKind != domainmcp.ScopeGlobalHome && strings.TrimSpace(req.Conversation.ProjectID) != "",
+		RecordProposals:    recordProposals,
 		BaseCommit:         req.BaseCommit,
 		ThreadID:           baseThreadID(req.Conversation.ThreadID),
 		WorktreeID:         req.WorktreeID,
@@ -247,7 +249,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ScopeKind:          req.ScopeKind,
 		BotSkills:          req.ActiveSkills,
 		DeniedCapabilities: deniedCaps,
-		EnableMCP:          e.EnableMCP,
+		EnableMCP:          enableMCP,
 		PoolKey:            poolKeyPtr,
 		OnEvent:            observe,
 	})

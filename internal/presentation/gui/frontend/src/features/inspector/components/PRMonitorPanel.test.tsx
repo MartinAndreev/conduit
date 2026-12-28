@@ -350,4 +350,123 @@ describe('PRMonitorPanel', () => {
     expect(screen.queryByRole('button', { name: /Confirm Merge/i })).not.toBeInTheDocument();
     expect(onCreateOrUpdate).not.toHaveBeenCalled();
   });
+
+  it('allows vertical resizing on PR description textarea and autofills title & body via Assistant button', async () => {
+    const onGeneratePRDraft = vi.fn().mockResolvedValue({
+      title: 'fix(bank): stop paid invoice rematch (DEVEURO-647)',
+      body: '## Summary\n- Stops rematching already paid invoices.',
+      model_id: 'claude-haiku-4-5',
+    });
+
+    const monitor: PRMonitorViewDTO = {
+      project_id: 'proj_1',
+      thread_id: 'thr_1',
+      active_branch: 'conduit/deveuro-647',
+      base_branch: 'dev',
+      auth_required: false,
+      synced_at: new Date().toISOString(),
+      remote: { plugin_id: 'conduit.github', provider_name: 'github', host: 'github.com', repo: 'acme/app' },
+      pull_requests: [],
+    };
+
+    render(
+      <PRMonitorPanel
+        projectId="proj_1"
+        threadId="thr_1"
+        monitor={monitor}
+        cachedPullRequests={[]}
+        bots={bots}
+        onCreateOrUpdatePR={vi.fn()}
+        onGeneratePRDraft={onGeneratePRDraft}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Create pull request/i }));
+
+    const bodyArea = screen.getByPlaceholderText(/Summary & verification notes/i);
+    expect(bodyArea.className).toContain('resize-y');
+
+    fireEvent.click(screen.getByRole('button', { name: /Autofill PR title and description with Assistant/i }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('fix(bank): stop paid invoice rematch (DEVEURO-647)')).toBeInTheDocument();
+    });
+    expect(screen.getByDisplayValue(/Stops rematching already paid invoices/)).toBeInTheDocument();
+    expect(onGeneratePRDraft).toHaveBeenCalledWith(
+      'proj_1',
+      expect.objectContaining({
+        thread_id: 'thr_1',
+        head_branch: 'conduit/deveuro-647',
+        base_branch: 'dev',
+      }),
+    );
+  });
+
+  it('renders GitHub bot review comments with clean Markdown, severity badges, and collapsible details instead of raw HTML', () => {
+    const monitor: PRMonitorViewDTO = {
+      project_id: 'proj_1',
+      thread_id: 'thr_1',
+      active_branch: 'conduit/deveuro-647',
+      base_branch: 'dev',
+      auth_required: false,
+      synced_at: new Date().toISOString(),
+      remote: { plugin_id: 'conduit.github', provider_name: 'github', host: 'github.com', repo: 'acme/app' },
+      pull_requests: [
+        {
+          provider: 'github',
+          matches_branch: true,
+          unresolved_review_count: 1,
+          pr: {
+            id: '229',
+            number: 229,
+            repo: 'acme/app',
+            title: 'fix(bank): stop paid invoice rematch',
+            state: 'open',
+            draft: false,
+            head_branch: 'conduit/deveuro-647',
+            base_branch: 'dev',
+            has_conflicts: false,
+            url: 'https://github.com/acme/app/pull/229',
+          },
+          ci: { repo: 'acme/app', ref: 'abc', overall: 'passing', checks: [] },
+          comments: [
+            {
+              id: 'c_greptile',
+              author: 'greptile-apps[bot]',
+              path: 'lib/BankStatements/Email/Services/BankEmailProcessor.php',
+              line: 142,
+              created_at: new Date().toISOString(),
+              body: '<a href=""><img alt="P1" src="https://example.com/p1.svg" align="top"></a> **Confirmed invoices stay open**\n\nFor `ф-ра 123`, auto-close rejects.\n\n<details><summary>Prompt for AI</summary>Check line 142.</details>',
+            },
+          ],
+        },
+      ],
+    };
+
+    render(
+      <PRMonitorPanel
+        projectId="proj_1"
+        threadId="thr_1"
+        monitor={monitor}
+        cachedPullRequests={[]}
+        bots={bots}
+      />,
+    );
+
+    // PR title is a clickable external link to GitHub/GitLab.
+    const prLink = screen.getByRole('link', { name: 'fix(bank): stop paid invoice rematch' });
+    expect(prLink).toHaveAttribute('href', 'https://github.com/acme/app/pull/229');
+
+    // Raw HTML tags must not be displayed verbatim.
+    expect(screen.queryByText(/<img/i)).not.toBeInTheDocument();
+    expect(screen.getByText('P1')).toBeInTheDocument();
+    expect(screen.getByText('Confirmed invoices stay open')).toBeInTheDocument();
+    expect(screen.getByText('ф-ра 123')).toBeInTheDocument();
+    expect(screen.getByText('lib/BankStatements/Email/Services/BankEmailProcessor.php:142')).toBeInTheDocument();
+
+    // Collapsible details section expands on click.
+    expect(screen.queryByText('Check line 142.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Prompt for AI/i }));
+    expect(screen.getByText('Check line 142.')).toBeInTheDocument();
+  });
 });

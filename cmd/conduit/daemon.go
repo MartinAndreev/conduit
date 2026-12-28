@@ -55,6 +55,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/githostinfra"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	domainplugins "github.com/MartinAndreev/conduit/internal/plugins"
+	domainprojects "github.com/MartinAndreev/conduit/internal/projects"
 	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
 	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
@@ -122,6 +123,46 @@ func (a prRemoteDetectorAdapter) DefaultBaseBranch(ctx context.Context, repoRoot
 
 func (a prRemoteDetectorAdapter) PushBranch(ctx context.Context, repoRoot, branch string) error {
 	return a.inner.PushBranch(ctx, repoRoot, branch)
+}
+
+func (a prRemoteDetectorAdapter) PRDiffContext(ctx context.Context, repoRoot, baseBranch, headBranch string) (apppullrequests.PRDiffSummary, error) {
+	d, err := a.inner.PRDiffContext(ctx, repoRoot, baseBranch, headBranch)
+	if err != nil {
+		return apppullrequests.PRDiffSummary{}, err
+	}
+	return apppullrequests.PRDiffSummary{
+		BaseRef:    d.BaseRef,
+		HeadRef:    d.HeadRef,
+		Commits:    d.Commits,
+		DiffStat:   d.DiffStat,
+		DiffPatch:  d.DiffPatch,
+		StatusHint: d.StatusHint,
+	}, nil
+}
+
+type chatAssistantDraftGenerator struct {
+	chat *appchat.Service
+}
+
+func (g chatAssistantDraftGenerator) GenerateText(ctx context.Context, projectID, prompt string) (string, string, error) {
+	text, modelID, _, err := g.chat.RunAssistantPrompt(ctx, projectID, prompt, 45*time.Second)
+	return text, modelID, err
+}
+
+type projectAutoApproveAdapter struct {
+	store *projects.SettingsStore
+}
+
+func (a projectAutoApproveAdapter) CheckAutoApprove(projectID, botID, scopeKind, resource string) (bool, string) {
+	if a.store == nil {
+		return false, ""
+	}
+	cfg := a.store.Get(projectID)
+	m := domainprojects.MatchAutoApproveRule(cfg.AutoApproveRules, botID, scopeKind, resource)
+	if !m.Matched {
+		return false, ""
+	}
+	return true, m.Rule.Pattern
 }
 
 func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
@@ -633,11 +674,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}))
 			svc.SetPlugins(pluginsSvc)
 			prSvc := apppullrequests.NewService(apppullrequests.Config{
-				Projects:    terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
-				Remotes:     prRemoteDetectorAdapter{},
-				Plugins:     pluginsSvc,
-				Cache:       store.WorktreeCache(),
-				PublishLive: publishLive,
+				Projects:       terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				Remotes:        prRemoteDetectorAdapter{},
+				Plugins:        pluginsSvc,
+				Cache:          store.WorktreeCache(),
+				DraftGenerator: chatAssistantDraftGenerator{chat: chatSvc},
+				PublishLive:    publishLive,
 			})
 			execReg.Register(domainmcp.ToolPRComment, prSvc.PRCommentApprovalExecutor())
 			svc.SetPullRequests(prSvc)
@@ -655,6 +697,8 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			svc.SetVisuals(visualsSvc)
 			projectSettingsStore := projects.NewSettingsStore(filepath.Join(paths.DataDir, "project-settings.json"))
 			svc.SetProjectSettings(projectSettingsStore)
+			permBridge.AutoApprove = projectAutoApproveAdapter{store: projectSettingsStore}
+			permBridge.AutoApproveNotifier = chatSvc
 			kanbanSvc := appkanban.NewService(appkanban.Config{
 				Store:           store.Kanban(),
 				Projects:        projectsSvc,

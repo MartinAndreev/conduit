@@ -76,6 +76,7 @@ type prCommandController struct{ server *Server }
 
 func (c prCommandController) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests", c.server.requireBearer(http.HandlerFunc(c.createOrUpdate)))
+	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests/generate-draft", c.server.requireBearer(http.HandlerFunc(c.generateDraft)))
 	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests/{number}/comments", c.server.requireBearer(http.HandlerFunc(c.replyComment)))
 	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests/{number}/merge-intent", c.server.requireBearer(http.HandlerFunc(c.prepareMergeIntent)))
 	mux.Handle("POST /api/v1/projects/{projectId}/pull-requests/{number}/merge", c.server.requireBearer(http.HandlerFunc(c.mergeHumanOnly)))
@@ -123,6 +124,44 @@ func (c prCommandController) createOrUpdate(w http.ResponseWriter, r *http.Reque
 		status = http.StatusOK
 	}
 	writeJSON(w, status, detail)
+}
+
+type generatePRDraftCommand struct {
+	ThreadID     string `json:"thread_id" validate:"omitempty,max=256"`
+	WorktreeID   string `json:"worktree_id" validate:"omitempty,max=256"`
+	HeadBranch   string `json:"head_branch" validate:"omitempty,max=256"`
+	BaseBranch   string `json:"base_branch" validate:"omitempty,max=256"`
+	CurrentTitle string `json:"current_title" validate:"omitempty,max=512"`
+	CurrentBody  string `json:"current_body" validate:"omitempty,max=65536"`
+}
+
+func (c prCommandController) generateDraft(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.PullRequests()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "pull_requests_unavailable", appdaemon.ErrPullRequestsUnavailable.Error())
+		return
+	}
+	var cmd generatePRDraftCommand
+	if r.ContentLength != 0 {
+		if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+	}
+	draft, err := svc.GeneratePRDraft(r.Context(), apppr.GeneratePRDraftRequest{
+		ProjectID:    strings.TrimSpace(r.PathValue("projectId")),
+		ThreadID:     cmd.ThreadID,
+		WorktreeID:   cmd.WorktreeID,
+		HeadBranch:   cmd.HeadBranch,
+		BaseBranch:   cmd.BaseBranch,
+		CurrentTitle: cmd.CurrentTitle,
+		CurrentBody:  cmd.CurrentBody,
+	})
+	if err != nil {
+		writePRError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
 }
 
 type replyPRCommentCommand struct {

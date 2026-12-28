@@ -1,5 +1,6 @@
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
+  AutoApproveRuleDTO,
   CatalogEntryDTO,
   HealthStatus,
   ProjectSettingsDTO,
@@ -44,6 +45,12 @@ export function createWorkbenchEndpoints(transport: DaemonTransport) {
           'PUT',
           `/api/v1/projects/${encodeURIComponent(projectId)}/settings`,
           payload,
+        ),
+      addAutoApproveRule: (projectId: string, rule: AutoApproveRuleDTO) =>
+        transport.request<{ settings: ProjectSettingsDTO }>(
+          'POST',
+          `/api/v1/projects/${encodeURIComponent(projectId)}/auto-approve-rules`,
+          rule,
         ),
       createThread: (projectId: string, payload: { title: string; kind: 'free' | 'task' }) =>
         transport.request<{ thread: ThreadDTO }>(

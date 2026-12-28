@@ -36,4 +36,30 @@ describe('Composer autocomplete popover', () => {
     fireEvent.pointerDown(screen.getByText('Outside target'));
     expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull();
   });
+
+  it('shows ghost-text prompt suggestion, accepts it on Tab, and dismisses on Escape', () => {
+    const onDismiss = vi.fn();
+    render(
+      <TooltipProvider>
+        <Composer
+          bots={mockBots}
+          slashCommands={mockSlashCommands}
+          onSend={vi.fn()}
+          locale="en"
+          suggestedPrompt="@tester run integration tests"
+          onDismissSuggestion={onDismiss}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByText('@tester run integration tests')).toBeTruthy();
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(textarea, { key: 'Tab' });
+    expect(textarea.value).toBe('@tester run integration tests');
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
 });

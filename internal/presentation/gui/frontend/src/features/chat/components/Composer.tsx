@@ -22,6 +22,8 @@ export interface PendingAttachment {
 
 export interface ComposerProps {
   placeholder?: string;
+  suggestedPrompt?: string;
+  onDismissSuggestion?: () => void;
   bots: EffectiveBotProfile[];
   groups?: BotGroupDTO[];
   slashCommands: SlashCommandItem[];
@@ -114,6 +116,8 @@ function ComposerVoiceControls({
 
 export function Composer({
   placeholder,
+  suggestedPrompt = '',
+  onDismissSuggestion,
   bots,
   groups = [],
   slashCommands,
@@ -221,6 +225,24 @@ export function Composer({
     }
   };
 
+  const showGhostSuggestion = Boolean(
+    suggestedPrompt && text.length === 0 && !activePopover && !disabled && !isGenerating,
+  );
+
+  const acceptSuggestedPrompt = useCallback(() => {
+    if (!suggestedPrompt) return;
+    dispatch({ type: 'set_text', text: suggestedPrompt });
+    onDismissSuggestion?.();
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(suggestedPrompt.length, suggestedPrompt.length);
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+    });
+  }, [dispatch, onDismissSuggestion, suggestedPrompt]);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (activePopover && activeCount > 0) {
       if (e.key === 'ArrowDown') {
@@ -245,6 +267,19 @@ export function Composer({
         } else {
           insertSlash(slashCandidates[clampedIndex].command);
         }
+        return;
+      }
+    }
+
+    if (showGhostSuggestion) {
+      if (e.key === 'Tab' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        acceptSuggestedPrompt();
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onDismissSuggestion?.();
         return;
       }
     }
@@ -471,23 +506,50 @@ export function Composer({
           disabled && 'opacity-60',
         )}
       >
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          disabled={disabled}
-          value={text}
-          onChange={(e) => {
-            dispatch({ type: 'set_text', text: e.target.value });
-            const el = e.currentTarget;
-            el.style.height = 'auto';
-            el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-          }}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          placeholder={placeholder ?? 'Message @bot, @group, or type /...'}
-          style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
-          className="w-full min-h-[40px] md:min-h-[52px] max-h-[140px] resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none pointer-coarse:text-[16px]"
-        />
+        <div className="relative">
+          {showGhostSuggestion && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex items-start justify-between gap-2 px-3 pt-2 pb-1 overflow-hidden"
+            >
+              <span
+                style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
+                className="min-w-0 truncate leading-relaxed text-muted-foreground/55"
+              >
+                {suggestedPrompt}
+              </span>
+              <button
+                type="button"
+                tabIndex={-1}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  acceptSuggestedPrompt();
+                }}
+                aria-label="Accept suggested prompt"
+                className="pointer-events-auto shrink-0 mt-0.5 inline-flex items-center gap-1 rounded border border-border/70 bg-secondary/75 px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer transition-colors"
+              >
+                <span>Tab</span>
+              </button>
+            </div>
+          )}
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            disabled={disabled}
+            value={text}
+            onChange={(e) => {
+              dispatch({ type: 'set_text', text: e.target.value });
+              const el = e.currentTarget;
+              el.style.height = 'auto';
+              el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            placeholder={showGhostSuggestion ? '' : (placeholder ?? 'Message @bot, @group, or type /...')}
+            style={{ fontSize: 'var(--conduit-chat-font-size, 14px)' }}
+            className="w-full min-h-[40px] md:min-h-[52px] max-h-[140px] resize-none bg-transparent px-3 pt-2 pb-1 leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none pointer-coarse:text-[16px]"
+          />
+        </div>
 
         <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
           <div className="flex min-w-0 flex-1 items-center gap-0.5">

@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Sparkles,
   Terminal,
   XCircle,
 } from 'lucide-react';
@@ -38,6 +39,8 @@ import type {
   CICheckDTO,
   CreateOrUpdatePRPayload,
   EffectiveBotProfile,
+  GeneratePRDraftDTO,
+  GeneratePRDraftPayload,
   HumanMergeIntentDTO,
   HumanMergePRPayload,
   MergeIntentPayload,
@@ -54,6 +57,7 @@ import {
   usePRMonitorUIState,
   type MergeMethod,
 } from '../hooks/usePRMonitorUIState';
+import { PRCommentBody } from './PRCommentBody';
 
 export interface PRMonitorPanelProps {
   projectId?: string;
@@ -66,6 +70,7 @@ export interface PRMonitorPanelProps {
   bots?: EffectiveBotProfile[];
   onRefresh?: () => void;
   onCreateOrUpdatePR?: (targetProjectId: string, payload: CreateOrUpdatePRPayload) => Promise<unknown>;
+  onGeneratePRDraft?: (targetProjectId: string, payload: GeneratePRDraftPayload) => Promise<GeneratePRDraftDTO>;
   onReplyComment?: (targetProjectId: string, number: number, payload: ReplyPRCommentPayload) => Promise<unknown>;
   onPrepareMergeIntent?: (
     targetProjectId: string,
@@ -135,6 +140,7 @@ export function PRMonitorPanel({
   bots = [],
   onRefresh,
   onCreateOrUpdatePR,
+  onGeneratePRDraft,
   onReplyComment,
   onPrepareMergeIntent,
   onMergePRHuman,
@@ -185,6 +191,48 @@ export function PRMonitorPanel({
         draft: detail.pr.draft,
       },
     });
+  };
+
+  const handleGenerateDraft = async () => {
+    const form = state.form;
+    if (!onGeneratePRDraft || !form || state.formGenerating || state.formSubmitting) return;
+    if (form.targetProjectId !== resolvedProjectId) {
+      dispatch({ type: 'reset_context' });
+      return;
+    }
+    const capturedKey = contextKey;
+    dispatch({ type: 'set_form_generating', generating: true });
+    dispatch({ type: 'set_feedback', error: null, notice: null });
+    try {
+      const draft = await onGeneratePRDraft(form.targetProjectId, {
+        thread_id: form.targetThreadId,
+        worktree_id: form.targetWorktreeId,
+        head_branch: form.headBranch.trim() || undefined,
+        base_branch: form.baseBranch.trim() || undefined,
+        current_title: form.title.trim() || undefined,
+        current_body: form.body.trim() || undefined,
+      });
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({
+        type: 'update_form',
+        patch: {
+          ...(draft.title?.trim() ? { title: draft.title.trim() } : {}),
+          ...(draft.body?.trim() ? { body: draft.body.trim() } : {}),
+        },
+      });
+      dispatch({
+        type: 'set_feedback',
+        error: null,
+        notice: draft.model_id ? `Autofilled with Assistant (${draft.model_id})` : 'Autofilled with Assistant',
+      });
+    } catch (err) {
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'set_feedback', error: err instanceof Error ? err.message : String(err), notice: null });
+    } finally {
+      if (isCurrentContext(capturedKey)) {
+        dispatch({ type: 'set_form_generating', generating: false });
+      }
+    }
   };
 
   const handleSubmitForm = async (e: React.FormEvent) => {
@@ -450,18 +498,38 @@ export function PRMonitorPanel({
           onSubmit={handleSubmitForm}
           className="rounded-md border border-primary/40 bg-card p-2.5 space-y-2 text-[11px]"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-foreground">
               {state.form.number ? `Edit PR #${state.form.number}` : 'New Pull Request'}
             </span>
-            <label className="inline-flex items-center gap-1.5 text-[10.5px] text-muted-foreground cursor-pointer">
-              <Switch
-                checked={state.form.draft}
-                onCheckedChange={(draft) => dispatch({ type: 'update_form', patch: { draft } })}
-                aria-label="Draft PR"
-              />
-              <span>Draft</span>
-            </label>
+            <div className="flex items-center gap-2">
+              {onGeneratePRDraft && (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  className="h-6 w-6 text-violet-300 hover:bg-violet-500/15 hover:text-violet-200"
+                  disabled={state.formGenerating || state.formSubmitting}
+                  onClick={() => void handleGenerateDraft()}
+                  aria-label="Autofill PR title and description with Assistant"
+                  title="Autofill title & description with Assistant"
+                >
+                  {state.formGenerating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              )}
+              <label className="inline-flex items-center gap-1.5 text-[10.5px] text-muted-foreground cursor-pointer">
+                <Switch
+                  checked={state.form.draft}
+                  onCheckedChange={(draft) => dispatch({ type: 'update_form', patch: { draft } })}
+                  aria-label="Draft PR"
+                />
+                <span>Draft</span>
+              </label>
+            </div>
           </div>
           <Input
             value={state.form.title}
@@ -471,11 +539,11 @@ export function PRMonitorPanel({
             className="h-7 text-[11px]"
           />
           <Textarea
-            rows={3}
+            rows={8}
             value={state.form.body}
             onChange={(e) => dispatch({ type: 'update_form', patch: { body: e.target.value } })}
             placeholder="Summary & verification notes..."
-            className="text-[11px]"
+            className="min-h-[160px] max-h-[60vh] resize-y text-[11px] leading-relaxed"
           />
           <div className="grid grid-cols-2 gap-1.5">
             <Input
@@ -589,12 +657,14 @@ export function PRMonitorPanel({
                     )}
                     {pr.url && (
                       <Button
-                        size="icon-sm"
+                        size="sm"
                         variant="ghost"
+                        className="h-6 gap-1 px-1.5 text-[10px] text-sky-300 hover:bg-sky-500/15 hover:text-sky-200"
                         onClick={() => openExternalURL(pr.url!)}
                         aria-label={`Open PR #${pr.number} in browser`}
-                        title="Open in browser"
+                        title={`Open ${pr.url}`}
                       >
+                        <span>Open</span>
                         <ExternalLink className="h-3 w-3" />
                       </Button>
                     )}
@@ -603,7 +673,23 @@ export function PRMonitorPanel({
 
                 {/* Title & Branch */}
                 <div>
-                  <div className="text-xs font-semibold text-foreground leading-snug">{pr.title}</div>
+                  {pr.url ? (
+                    <a
+                      href={pr.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openExternalURL(pr.url!);
+                      }}
+                      title={`Open PR #${pr.number} in browser`}
+                      className="inline-flex items-start gap-1 text-xs font-semibold text-foreground leading-snug hover:text-sky-300 hover:underline cursor-pointer"
+                    >
+                      <span>{pr.title}</span>
+                    </a>
+                  ) : (
+                    <div className="text-xs font-semibold text-foreground leading-snug">{pr.title}</div>
+                  )}
                   <div className="mt-0.5 font-mono text-[10px] text-muted-foreground truncate">
                     {pr.head_branch} → {pr.base_branch}
                   </div>
@@ -663,7 +749,23 @@ export function PRMonitorPanel({
                                 ) : (
                                   <Clock className="h-3 w-3 shrink-0 text-amber-400" />
                                 )}
-                                <span className="truncate font-medium text-foreground/90">{chk.name}</span>
+                                {chk.details_url ? (
+                                  <a
+                                    href={chk.details_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      openExternalURL(chk.details_url!);
+                                    }}
+                                    title={`Open check: ${chk.name}`}
+                                    className="truncate font-medium text-foreground/90 hover:text-sky-300 hover:underline cursor-pointer"
+                                  >
+                                    {chk.name}
+                                  </a>
+                                ) : (
+                                  <span className="truncate font-medium text-foreground/90">{chk.name}</span>
+                                )}
                               </span>
                               <div className="flex items-center gap-1 shrink-0">
                                 {chk.log_excerpt && (
@@ -738,7 +840,7 @@ export function PRMonitorPanel({
                   ) : comments.length === 0 ? (
                     <div className="text-[10.5px] text-muted-foreground/75">No review comments yet</div>
                   ) : (
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    <div className="space-y-2">
                       {comments.map((cmt) => {
                         const replyId = cmt.discussion_id || cmt.id;
                         const key = `cmt:${prKey}:${cmt.id}`;
@@ -746,26 +848,27 @@ export function PRMonitorPanel({
                         return (
                           <div
                             key={cmt.id}
-                            className="rounded border border-border/60 bg-background/55 p-2 space-y-1 text-[10.5px]"
+                            className="rounded-md border border-border/70 bg-background/60 p-2.5 space-y-1.5 text-[11px]"
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-semibold text-foreground/95">@{cmt.author}</span>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-semibold text-foreground/95 truncate">@{cmt.author}</span>
                               {cmt.created_at && (
-                                <span className="text-[9.5px] text-muted-foreground">
+                                <span className="shrink-0 text-[9.5px] text-muted-foreground">
                                   {formatRelativeTime(cmt.created_at)}
                                 </span>
                               )}
                             </div>
                             {cmt.path && (
-                              <div className="font-mono text-[9.5px] text-sky-300/90 truncate">
+                              <div
+                                title={`${cmt.path}${cmt.line ? `:${cmt.line}` : ''}`}
+                                className="font-mono text-[9.5px] text-sky-300/90 break-all leading-snug"
+                              >
                                 {cmt.path}
                                 {cmt.line ? `:${cmt.line}` : ''}
                               </div>
                             )}
-                            <p className="text-foreground/85 whitespace-pre-wrap break-words leading-snug">
-                              {cmt.body}
-                            </p>
-                            <div className="flex items-center gap-2 pt-0.5">
+                            <PRCommentBody body={cmt.body} />
+                            <div className="flex items-center gap-2.5 pt-1 border-t border-border/40">
                               {onReplyComment && (
                                 <button
                                   type="button"
