@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ContextWindowPopover } from './ContextWindowPopover';
 import type { ConversationContextViewDTO } from '@/shared/api/types';
 
@@ -115,5 +115,40 @@ describe('ContextWindowPopover', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Compact all/i }));
     expect(onCompact).toHaveBeenCalledWith(undefined);
+  });
+
+  it('opens on hover without taking the cursor from the message box, and a click pins it', () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <>
+          <textarea aria-label="Message" />
+          <ContextWindowPopover context={null} />
+        </>,
+      );
+      const message = screen.getByLabelText('Message');
+      const trigger = screen.getByRole('button', { name: /Context window/i });
+      const popover = () => screen.queryByRole('dialog', { name: 'Context window usage' });
+      const settle = () => act(() => void vi.advanceTimersByTime(300));
+      message.focus();
+
+      fireEvent.mouseEnter(trigger);
+      expect(popover()).toBeInTheDocument();
+      expect(message).toHaveFocus();
+      fireEvent.mouseLeave(trigger);
+      settle();
+      expect(popover()).toBeNull();
+      expect(message).toHaveFocus();
+
+      fireEvent.mouseEnter(trigger);
+      fireEvent.click(trigger);
+      fireEvent.mouseLeave(trigger);
+      settle();
+      expect(popover()).toBeInTheDocument();
+      fireEvent.click(trigger);
+      expect(popover()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

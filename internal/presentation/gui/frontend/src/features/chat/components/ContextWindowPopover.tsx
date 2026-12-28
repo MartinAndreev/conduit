@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Loader2, Minimize2, Sparkles } from 'lucide-
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import { HarnessGlyph } from '@/features/usage';
 import { cn } from '@/shared/lib/utils';
 import type {
@@ -238,7 +239,6 @@ export function ContextWindowPopover({
     pinned: false,
     expandedBotId: null,
   });
-  const containerRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<number | null>(null);
 
   const cancelCloseTimer = () => {
@@ -259,27 +259,6 @@ export function ContextWindowPopover({
     return () => cancelCloseTimer();
   }, []);
 
-  useEffect(() => {
-    if (!state.open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (containerRef.current && target && !containerRef.current.contains(target)) {
-        dispatch({ type: 'close' });
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        dispatch({ type: 'close' });
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [state.open]);
-
   const bots: BotContextWindowDTO[] = context?.bots ?? [];
   const isGroupMulti = context?.mode === 'group' && bots.length > 1;
   const primaryBot = bots[0] ?? null;
@@ -292,48 +271,51 @@ export function ContextWindowPopover({
     : `Context window ${Math.round(peakPercent)}%`;
 
   return (
-    <div
-      ref={containerRef}
-      className="relative inline-flex items-center"
-      onMouseEnter={() => {
-        cancelCloseTimer();
-        dispatch({ type: 'hover_open' });
-      }}
-      onMouseLeave={scheduleHoverClose}
-    >
-      <button
-        type="button"
-        disabled={disabled}
-        aria-haspopup="dialog"
-        aria-expanded={state.open}
-        aria-label={ariaSummary}
-        onClick={() => dispatch({ type: 'toggle_pin' })}
-        className={cn(
-          'inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer select-none',
-          peakPercent >= 85
-            ? 'border-rose-500/45 bg-rose-500/10 text-rose-200 hover:bg-rose-500/15'
-            : peakPercent >= 65
-              ? 'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15'
-              : 'border-border/70 bg-secondary/50 text-muted-foreground hover:bg-accent/70 hover:text-foreground',
-          disabled && 'opacity-60 cursor-not-allowed',
-        )}
+    <Popover open={state.open} onOpenChange={(next) => !next && dispatch({ type: 'close' })}>
+      <div
+        className="inline-flex items-center"
+        onMouseEnter={() => {
+          cancelCloseTimer();
+          dispatch({ type: 'hover_open' });
+        }}
+        onMouseLeave={scheduleHoverClose}
       >
-        <ContextRing percent={peakPercent} spinning={isCompactingAny} />
-        {isGroupMulti && (
-          <span className="font-mono text-[10px] tabular-nums">
-            {Math.round(peakPercent)}%
-          </span>
-        )}
-      </button>
-
-      {state.open && (
-        <div
-          role="dialog"
-          aria-label="Context window usage"
+        <PopoverTrigger
+          disabled={disabled}
+          aria-label={ariaSummary}
+          onClick={(event) => {
+            event.preventDefault(); // A click pins what hovering has opened, instead of closing it.
+            dispatch({ type: 'toggle_pin' });
+          }}
           className={cn(
-            'fixed inset-x-3 bottom-[max(4.5rem,env(safe-area-inset-bottom))] z-50 rounded-xl border border-border bg-popover p-3.5 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-full sm:left-0 sm:mb-2 sm:z-30',
-            isGroupMulti ? 'sm:w-[368px] sm:max-w-[calc(100vw-2rem)]' : 'sm:w-[316px] sm:max-w-[calc(100vw-2rem)]',
+            'inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors cursor-pointer select-none',
+            peakPercent >= 85
+              ? 'border-rose-500/45 bg-rose-500/10 text-rose-200 hover:bg-rose-500/15'
+              : peakPercent >= 65
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15'
+                : 'border-border/70 bg-secondary/50 text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+            disabled && 'opacity-60 cursor-not-allowed',
           )}
+        >
+          <ContextRing percent={peakPercent} spinning={isCompactingAny} />
+          {isGroupMulti && (
+            <span className="font-mono text-[10px] tabular-nums">
+              {Math.round(peakPercent)}%
+            </span>
+          )}
+        </PopoverTrigger>
+
+        <PopoverContent
+          side="top"
+          sideOffset={8}
+          collisionPadding={12}
+          aria-label="Context window usage"
+          // Hovering must not take the cursor out of the message box.
+          onOpenAutoFocus={(event) => !state.pinned && event.preventDefault()}
+          className={cn(
+            'w-[calc(100vw-1.5rem)] rounded-xl p-3.5 shadow-2xl',
+            isGroupMulti ? 'sm:w-[368px]' : 'sm:w-[316px]',
+        )}
         >
           {isGroupMulti ? (
             <div className="space-y-2.5">
@@ -523,8 +505,8 @@ export function ContextWindowPopover({
               </div>
             </div>
           )}
-        </div>
-      )}
-    </div>
+        </PopoverContent>
+      </div>
+    </Popover>
   );
 }

@@ -1,4 +1,3 @@
-import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   BarChart3,
@@ -13,9 +12,9 @@ import {
   Shield,
   Sparkles,
   Table2,
-  X,
 } from 'lucide-react';
 import type { DaemonTransport } from '@/shared/api/http';
+import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import type { InlineVisualDTO, InlineVisualKind } from '../api/queries';
 import { useInlineVisual } from '../hooks/useInlineVisual';
@@ -163,59 +162,46 @@ export function InlineVisualCard({
         />
       )}
 
-      {/* Fullscreen Portal Modal (avoids clipping inside virtualized transform rows) */}
-      {fullscreen &&
-        visual &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={displayTitle}
-            className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/80 backdrop-blur-sm p-5"
-            onClick={() => setFullscreen(false)}
+      {fullscreen && visual && (
+        <Dialog open onOpenChange={setFullscreen}>
+          <DialogContent
+            size="auto"
+            aria-describedby={undefined}
+            overlayClassName="bg-black/80 backdrop-blur-sm"
+            className="h-[88vh] w-[92vw] max-w-6xl overflow-hidden border-border/80"
           >
-            <div
-              className="flex h-[88vh] w-[92vw] max-w-6xl flex-col overflow-hidden rounded-xl border border-border/80 bg-card shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex h-10 items-center justify-between gap-2 border-b border-border/70 bg-panel/80 px-3.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  {kindIcon(visual.kind)}
-                  <span className="truncate text-xs font-semibold text-foreground">{displayTitle}</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={copyHtml}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-                  >
-                    {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                    <span>{copied ? 'Copied' : 'Copy HTML'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFullscreen(false)}
-                    aria-label="Close fullscreen visual"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
+            <div className="flex h-10 items-center justify-between gap-2 border-b border-border/70 bg-panel/80 px-3.5">
+              <div className="flex items-center gap-2 min-w-0">
+                {kindIcon(visual.kind)}
+                <DialogTitle className="truncate text-xs">{displayTitle}</DialogTitle>
               </div>
-              <iframe
-                key={`fs-${visual.revision}-${reloadKey}`}
-                ref={fullscreenIframeRef}
-                aria-label={`${displayTitle} (fullscreen)`}
-                sandbox="allow-scripts"
-                referrerPolicy="no-referrer"
-                srcDoc={srcDoc}
-                className="block flex-1 w-full border-0 bg-background/50"
-              />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={copyHtml}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                >
+                  {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                  <span>{copied ? 'Copied' : 'Copy HTML'}</span>
+                </button>
+                <DialogCloseButton
+                  label="Close fullscreen visual"
+                  className="text-muted-foreground hover:text-foreground"
+                />
+              </div>
             </div>
-          </div>,
-          document.body,
-        )}
+            <iframe
+              key={`fs-${visual.revision}-${reloadKey}`}
+              ref={fullscreenIframeRef}
+              aria-label={`${displayTitle} (fullscreen)`}
+              sandbox="allow-scripts"
+              referrerPolicy="no-referrer"
+              srcDoc={srcDoc}
+              className="block flex-1 w-full border-0 bg-background/50"
+            />
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

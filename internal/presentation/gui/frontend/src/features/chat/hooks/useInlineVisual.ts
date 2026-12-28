@@ -166,18 +166,6 @@ export function useInlineVisual({ visualId, transport, initialVisual }: UseInlin
     return () => window.removeEventListener('message', handleMessage);
   }, [visual, channel]);
 
-  // Close fullscreen modal on Escape.
-  useEffect(() => {
-    if (!fullscreen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setFullscreen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fullscreen]);
-
   const reload = useCallback(() => {
     setReloadKey((k) => k + 1);
   }, []);

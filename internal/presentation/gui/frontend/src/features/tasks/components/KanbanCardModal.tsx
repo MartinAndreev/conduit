@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Loader2, Trash2, X } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import { SearchableSelect, type SearchableOption } from '@/shared/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
@@ -93,17 +93,6 @@ export function KanbanCardModal({
     }
   }, [open, mode, card, defaultProjectId, defaultStatus, projects]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting && !deleting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, submitting, deleting, onClose]);
-
   const assigneeOptions = useMemo<SearchableOption[]>(() => {
     const opts: SearchableOption[] = [
       { value: '', label: 'Unassigned', sublabel: 'No assignee' },
@@ -185,36 +174,18 @@ export function KanbanCardModal({
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !submitting && !deleting) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={mode === 'edit' ? 'Edit Kanban card' : 'Create Kanban card'}
-        className="w-full max-w-lg rounded-xl border border-border bg-panel text-foreground shadow-2xl overflow-visible"
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        size="lg"
+        dismissible={!submitting && !deleting}
+        closeOnOutsideClick={false}
+        aria-describedby={undefined}
+        className="bg-panel text-foreground"
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold">
-              {mode === 'edit' ? `Edit ${card?.key ?? 'Card'}` : 'New Kanban Card'}
-            </h2>
-          </div>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={onClose}
-            disabled={submitting || deleting}
-            aria-label="Close card modal"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          <DialogTitle>{mode === 'edit' ? `Edit ${card?.key ?? 'Card'}` : 'New Kanban Card'}</DialogTitle>
+          <DialogCloseButton label="Close card modal" disabled={submitting || deleting} />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4 text-xs">
@@ -408,8 +379,7 @@ export function KanbanCardModal({
             </div>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   );
 }

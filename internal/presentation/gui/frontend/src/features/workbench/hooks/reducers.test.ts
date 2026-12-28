@@ -135,7 +135,7 @@ describe('Workbench pure reducers', () => {
   it('handles usage popover toggling, display mode switching, and settings section/pref updates', () => {
     let usage = usagePopoverReducer(
       { open: false, selectedHarnessId: null, displayMode: 'used', filterOpen: false, hiddenHarnesses: [] },
-      { type: 'toggle_open' },
+      { type: 'set_open', open: true },
     );
     expect(usage.open).toBe(true);
     usage = usagePopoverReducer(usage, { type: 'toggle_display_mode' });
@@ -313,8 +313,8 @@ describe('Workbench pure reducers', () => {
     expect(state.drawerOpen).toBe(true);
     expect(state.drawerTab).toBe('network');
 
-    state = browserWorkspaceReducer(state, { type: 'open_context_menu', x: 120, y: 80 });
-    expect(state.contextMenu?.x).toBe(120);
+    state = browserWorkspaceReducer(state, { type: 'open_context_menu' });
+    expect(state.contextMenu).toEqual({ hit: null });
     state = browserWorkspaceReducer(state, {
       type: 'update_context_hit',
       hit: { link_url: 'https://github.com', tag_name: 'a', selector: 'a.nav-link' },

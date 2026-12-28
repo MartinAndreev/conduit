@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -29,6 +28,7 @@ import type {
   StartCleanupPayload,
 } from '@/shared/api/types';
 import { cn } from '@/shared/lib/utils';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import {
   cleanupCandidateKey,
   formatAgeDays,
@@ -96,7 +96,6 @@ export function ResourceMonitorPopover({
   onEvictSessionOverride,
   onStartCleanupOverride,
 }: ResourceMonitorPopoverProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
   const {
     state,
     dispatch,
@@ -120,24 +119,6 @@ export function ResourceMonitorPopover({
     initialOpen,
     initialTab,
   });
-
-  useEffect(() => {
-    if (!state.open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        dispatch({ type: 'set_open', open: false });
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dispatch({ type: 'set_open', open: false });
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [state.open, dispatch]);
 
   const activePTYCount = snapshot ? snapshot.active_pty_count : fallbackPTYCount;
   const totalRSS = snapshot?.total_rss_bytes ?? 0;
@@ -281,7 +262,7 @@ export function ResourceMonitorPopover({
   };
 
   return (
-    <div ref={containerRef} className="relative flex items-center gap-1.5">
+    <div className="flex items-center gap-1.5">
       {/* Background Bulk Cleanup Progress Pill (shown when running in background) */}
       {activeJob && activeJob.status === 'running' && !state.progressModalOpen && (
         <button
@@ -297,44 +278,43 @@ export function ResourceMonitorPopover({
         </button>
       )}
 
-      {/* Status Bar Trigger Pill */}
-      <button
-        type="button"
-        onClick={() => dispatch({ type: 'toggle_open' })}
-        aria-expanded={state.open}
-        aria-label="Resource Monitor and Active PTYs"
-        title="Resource Monitor & Active PTYs"
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-[10.5px] transition-colors cursor-pointer',
-          state.open
-            ? 'bg-accent text-foreground'
-            : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-        )}
-      >
-        <Activity className="h-3 w-3 text-emerald-400" />
-        <span className="hidden sm:inline">Resources</span>
-        {totalRSS > 0 && (
-          <span className="hidden md:inline text-[10px] text-foreground/85">{formatBytes(totalRSS)}</span>
-        )}
-        <span
+      <Popover open={state.open} onOpenChange={(open) => dispatch({ type: 'set_open', open })}>
+        {/* Status Bar Trigger Pill */}
+        <PopoverTrigger
+          aria-label="Resource Monitor and Active PTYs"
+          title="Resource Monitor & Active PTYs"
           className={cn(
-            'inline-flex items-center gap-0.5 rounded px-1 py-px text-[9.5px]',
-            activePTYCount > 0
-              ? 'bg-emerald-500/15 text-emerald-300'
-              : 'bg-secondary/80 text-muted-foreground',
+            'inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-[10.5px] transition-colors cursor-pointer',
+            state.open
+              ? 'bg-accent text-foreground'
+              : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
           )}
         >
-          <Terminal className="h-2.5 w-2.5" />
-          <span>{activePTYCount}</span>
-        </span>
-      </button>
+          <Activity className="h-3 w-3 text-emerald-400" />
+          <span className="hidden sm:inline">Resources</span>
+          {totalRSS > 0 && (
+            <span className="hidden md:inline text-[10px] text-foreground/85">{formatBytes(totalRSS)}</span>
+          )}
+          <span
+            className={cn(
+              'inline-flex items-center gap-0.5 rounded px-1 py-px text-[9.5px]',
+              activePTYCount > 0
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : 'bg-secondary/80 text-muted-foreground',
+            )}
+          >
+            <Terminal className="h-2.5 w-2.5" />
+            <span>{activePTYCount}</span>
+          </span>
+        </PopoverTrigger>
 
-      {/* Floating Resource Monitor & PTYs Popover */}
-      {state.open && (
-        <div
-          role="dialog"
+        {/* Floating Resource Monitor & PTYs Popover */}
+        <PopoverContent
+          side="top"
+          align="end"
+          sideOffset={12}
           aria-label="Resource Monitor"
-          className="absolute bottom-9 right-0 z-50 flex w-[470px] max-w-[calc(100vw-24px)] max-h-[520px] flex-col overflow-hidden rounded-xl border border-border bg-panel/98 text-foreground shadow-2xl backdrop-blur-md"
+          className="flex w-[470px] max-w-[calc(100vw-24px)] max-h-[min(520px,var(--radix-popover-content-available-height))] flex-col overflow-hidden rounded-xl bg-panel/98 text-foreground shadow-2xl backdrop-blur-md"
         >
           {/* Header with Tabs + Refresh */}
           <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
@@ -811,8 +791,8 @@ export function ResourceMonitorPopover({
               </div>
             )}
           </div>
-        </div>
-      )}
+        </PopoverContent>
+      </Popover>
 
       {/* Bulk Cleanup Progress Modal (with Run in background) */}
       <BulkCleanupProgressModal

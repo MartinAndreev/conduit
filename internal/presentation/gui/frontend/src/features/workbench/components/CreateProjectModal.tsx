@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -11,10 +10,10 @@ import {
   GitBranch,
   Loader2,
   Type,
-  X,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import { Switch } from '@/shared/ui/switch';
 import { cn } from '@/shared/lib/utils';
@@ -86,21 +85,6 @@ export function CreateProjectModal({
     setError(null);
     setCreatedNotice(null);
   }, [open, enabledBots]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        e.preventDefault();
-        onClose();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !submitting) {
-        e.preventDefault();
-        formRef.current?.requestSubmit();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, submitting, onClose]);
 
   if (!open) return null;
 
@@ -175,18 +159,19 @@ export function CreateProjectModal({
     void submitWith();
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Create project"
-        className="w-full max-w-[490px] rounded-2xl border border-border/90 bg-panel text-foreground shadow-2xl overflow-hidden"
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        size="auto"
+        dismissible={!submitting}
+        closeOnOutsideClick={false}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !submitting) {
+            e.preventDefault();
+            formRef.current?.requestSubmit();
+          }
+        }}
+        className="max-w-[490px] rounded-2xl border-border/90 bg-panel text-foreground"
       >
         {/* Header */}
         <div className="flex items-start justify-between px-5 pt-4 pb-3">
@@ -195,22 +180,17 @@ export function CreateProjectModal({
               <FolderGit2 className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-[15px] font-semibold tracking-tight leading-snug">Create project</h2>
-              <p className="text-[11px] text-muted-foreground">
+              <DialogTitle className="text-[15px] tracking-tight leading-snug">Create project</DialogTitle>
+              <DialogDescription className="text-[11px] leading-normal">
                 Add a local repository or folder and pick its active bots
-              </p>
+              </DialogDescription>
             </div>
           </div>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={onClose}
+          <DialogCloseButton
+            label="Close modal"
             disabled={submitting}
-            aria-label="Close modal"
             className="text-muted-foreground hover:text-foreground -mt-0.5 -mr-1"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          />
         </div>
 
         <form ref={formRef} onSubmit={handleSubmit} className="space-y-4 px-5 pb-4 text-xs">
@@ -511,8 +491,7 @@ export function CreateProjectModal({
             </div>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   );
 }

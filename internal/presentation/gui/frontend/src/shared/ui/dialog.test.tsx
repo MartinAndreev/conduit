@@ -2,7 +2,15 @@ import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './confirm-dialog';
-import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, type DialogContentProps } from './dialog';
+import {
+  Dialog,
+  DialogCloseButton,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  SidePanelContent,
+  type DialogContentProps,
+} from './dialog';
 
 // Opened from state, not from a DialogTrigger: this is how the app opens almost all dialogs.
 function Example(props: DialogContentProps) {
@@ -97,6 +105,41 @@ describe('Dialog', () => {
     escape();
     window.removeEventListener('keydown', behind);
     expect(behind).not.toHaveBeenCalled();
+  });
+});
+
+describe('SidePanelContent', () => {
+  function PanelExample() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Card</button>
+        <Dialog open={open} onOpenChange={setOpen} modal={false}>
+          <SidePanelContent>
+            <DialogTitle>Rename bot</DialogTitle>
+            <DialogCloseButton />
+          </SidePanelContent>
+        </Dialog>
+      </>
+    );
+  }
+
+  it('leaves the view beside it usable and closes on Escape', async () => {
+    render(<PanelExample />);
+    const card = screen.getByRole('button', { name: 'Card' });
+    card.focus();
+    fireEvent.click(card);
+    expect(dialog()).not.toHaveAttribute('aria-modal');
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.body.style.pointerEvents).not.toBe('none');
+    fireEvent.pointerDown(card); // Still reachable by role, so not hidden from screen readers.
+    fireEvent.click(screen.getByRole('button', { name: 'Card' }));
+    expect(dialog()).toBeInTheDocument();
+
+    escape();
+    expect(dialog()).toBeNull();
+    await waitFor(() => expect(card).toHaveFocus());
   });
 });
 

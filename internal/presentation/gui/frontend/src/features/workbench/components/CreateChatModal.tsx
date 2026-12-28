@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, Loader2, MessageSquarePlus, Users, X } from 'lucide-react';
+import { Check, Loader2, MessageSquarePlus, Users } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import { cn } from '@/shared/lib/utils';
 import {
@@ -57,15 +57,6 @@ export function CreateChatModal({
     setError(null);
   }, [open, projectId, eligibleBots]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, submitting, onClose]);
-
   if (!open) return null;
 
   const toggleBot = (botId: string) => {
@@ -98,19 +89,9 @@ export function CreateChatModal({
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={isGlobalGroup ? 'Create Group Chat' : 'Create Project Thread'}
-        className="w-full max-w-md rounded-xl border border-border bg-panel text-foreground shadow-2xl overflow-hidden"
-      >
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent dismissible={!submitting} closeOnOutsideClick={false} className="bg-panel text-foreground">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
             {isGlobalGroup ? (
@@ -119,19 +100,17 @@ export function CreateChatModal({
               <MessageSquarePlus className="h-4 w-4 text-violet-400" />
             )}
             <div>
-              <h2 className="text-sm font-semibold">
+              <DialogTitle>
                 {isGlobalGroup ? 'New Group Chat' : `New Thread — ${projectName || projectId}`}
-              </h2>
-              <p className="text-[10.5px] text-muted-foreground">
+              </DialogTitle>
+              <DialogDescription className="text-[10.5px] leading-normal">
                 {isGlobalGroup
                   ? 'Pick the bots you want in this shared chat room'
                   : 'Choose which project bots participate in this thread'}
-              </p>
+              </DialogDescription>
             </div>
           </div>
-          <Button size="icon-sm" variant="ghost" onClick={onClose} disabled={submitting} aria-label="Close modal">
-            <X className="h-4 w-4" />
-          </Button>
+          <DialogCloseButton label="Close modal" disabled={submitting} />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4 text-xs">
@@ -269,8 +248,7 @@ export function CreateChatModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -42,14 +42,34 @@ export interface DialogContentProps
   dismissible?: boolean;
   /** False for forms where a stray click would lose typed text. Escape still closes. */
   closeOnOutsideClick?: boolean;
+  overlayClassName?: string;
 }
 
-export function DialogContent({ side, ...props }: DialogContentProps) {
+export function DialogContent({ side, overlayClassName, ...props }: DialogContentProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className={overlayVariants({ side })}>
+      <DialogPrimitive.Overlay className={cn(overlayVariants({ side }), overlayClassName)}>
         <DialogPanel side={side} {...props} />
       </DialogPrimitive.Overlay>
+    </DialogPrimitive.Portal>
+  );
+}
+
+/**
+ * A panel beside a view that stays usable, like the story viewer next to the board.
+ * Needs `<Dialog modal={false}>`. Escape closes it; clicks and focus outside do not.
+ */
+export function SidePanelContent({ className, ...props }: Omit<DialogContentProps, 'side' | 'overlayClassName'>) {
+  return (
+    <DialogPrimitive.Portal>
+      <DialogPanel
+        side="right"
+        size="auto"
+        aria-modal={undefined}
+        closeOnOutsideClick={false}
+        className={cn('fixed inset-y-0 right-0 z-40 w-full border-l border-border', className)}
+        {...props}
+      />
     </DialogPrimitive.Portal>
   );
 }
@@ -65,7 +85,7 @@ function DialogPanel({
   onEscapeKeyDown,
   onInteractOutside,
   ...props
-}: DialogContentProps) {
+}: Omit<DialogContentProps, 'overlayClassName'>) {
   const [origin] = React.useState(getFocusOrigin);
   return (
     <DialogPrimitive.Content
@@ -122,10 +142,18 @@ export function DialogDescription({
   );
 }
 
-export function DialogCloseButton({ label = 'Close', className }: { label?: string; className?: string }) {
+export function DialogCloseButton({
+  label = 'Close',
+  className,
+  disabled,
+}: {
+  label?: string;
+  className?: string;
+  disabled?: boolean;
+}) {
   return (
     <DialogPrimitive.Close asChild>
-      <Button size="icon-sm" variant="ghost" aria-label={label} className={className}>
+      <Button size="icon-sm" variant="ghost" aria-label={label} className={className} disabled={disabled}>
         <X className="h-4 w-4" />
       </Button>
     </DialogPrimitive.Close>

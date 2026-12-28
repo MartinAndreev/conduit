@@ -31,8 +31,6 @@ export const VIEWPORT_PRESETS: Record<
 };
 
 export interface BrowserContextMenuState {
-  x: number;
-  y: number;
   hit: BrowserHitTestDTO | null;
 }
 
@@ -83,7 +81,7 @@ export type BrowserWorkspaceUIAction =
   | { type: 'set_stream_state'; state: BrowserWorkspaceUIState['streamState']; error?: string | null }
   | { type: 'receive_frame'; src: string; width: number; height: number }
   | { type: 'set_screenshot'; shot: BrowserScreenshotDTO | null }
-  | { type: 'open_context_menu'; x: number; y: number }
+  | { type: 'open_context_menu' }
   | { type: 'update_context_hit'; hit: BrowserHitTestDTO }
   | { type: 'close_context_menu' }
   | { type: 'toggle_more_menu'; open?: boolean }
@@ -170,10 +168,10 @@ export function browserWorkspaceReducer(
     case 'set_screenshot':
       return { ...state, lastScreenshot: action.shot };
     case 'open_context_menu':
-      return { ...state, contextMenu: { x: action.x, y: action.y, hit: null } };
+      return { ...state, contextMenu: { hit: null } };
     case 'update_context_hit':
       if (!state.contextMenu) return state;
-      return { ...state, contextMenu: { ...state.contextMenu, hit: action.hit } };
+      return { ...state, contextMenu: { hit: action.hit } };
     case 'close_context_menu':
       if (!state.contextMenu) return state;
       return { ...state, contextMenu: null };
