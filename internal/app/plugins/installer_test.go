@@ -221,7 +221,7 @@ func TestChosenVersions(t *testing.T) {
 		{version: "1.0.0", commit: first, tag: "v1.0.0"},
 		{version: "2.0.0-beta.1", commit: second, tag: "2.0.0-beta.1"},
 		{version: "feature/x", commit: second, branch: "feature/x"},
-		{version: second, commit: second},
+		{version: second, commit: second, tag: "2.0.0-beta.1"},
 		{version: "9.9.9", code: domain.InstallVersionNotFound},
 		{version: strings.Repeat("a", 40), code: domain.InstallVersionNotFound},
 		{version: "--upload-pack=touch x", code: domain.InstallInvalidVersion},
@@ -310,7 +310,7 @@ func TestEditorLetsGoBeforeFilesMove(t *testing.T) {
 	if result, err := svc.Update(ctx, toolID, ""); err != nil || result.State != domain.UpdateInstalled {
 		t.Fatalf("update = %+v, %v", result, err)
 	}
-	if err := svc.Remove(ctx, toolID, false); err != nil {
+	if err := svc.Remove(ctx, toolID, Removal{}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{`1 servers, file "one"`, `0 servers, file "one"`, `1 servers, file "two"`, `0 servers, file "two"`}
@@ -379,6 +379,97 @@ func TestUpdateWithNewRightsWaits(t *testing.T) {
 		t.Fatalf("dropped = %+v, %v", snap, err)
 	}
 	f.wantCleanArea()
+}
+
+// GitHub serves the commits of pull requests and forks from the address of the
+// main repository.
+func TestUpdateToACommitOfNobodyWaits(t *testing.T) {
+	ctx := context.Background()
+	f, svc := openInstaller(t)
+	repo := newToolRepo(t)
+	install(t, svc, repo.dir)
+	f.waitRunning(svc)
+	repo.git("config", "uploadpack.allowAnySHA1InWant", "true")
+	repo.git("checkout", "--quiet", "--detach")
+	repo.write("main.js", "foreign")
+	foreign := repo.release("")
+	repo.git("update-ref", "refs/pull/1/head", foreign)
+	repo.git("checkout", "--quiet", "main")
+
+	result, err := svc.Update(ctx, toolID, foreign)
+	if err != nil || result.State != domain.UpdateWaiting || !result.Plugin.Trusted {
+		t.Fatalf("update = %+v, %v", result, err)
+	}
+	if got := readFile(t, f.installed("main.js")); got != "one" {
+		t.Fatalf("the foreign code is in place: %q", got)
+	}
+	_ = svc.Shutdown(ctx)
+	svc = f.open()
+	f.waitRunning(svc)
+	waiting := toolOf(t, svc).WaitingUpdate
+	if waiting == nil || waiting.Approval.Reason != domain.ReasonUnnamedCommit || waiting.Approval.Origin.Commit != foreign {
+		t.Fatalf("after a restart: %+v", waiting)
+	}
+	snap, err := svc.ApproveUpdate(ctx, toolID, waiting.ContentHash)
+	if err != nil || !snap.Trusted || snap.Approval.Origin.Commit != foreign {
+		t.Fatalf("approved = %+v, %v", snap.Approval, err)
+	}
+	_ = svc.Shutdown(ctx)
+	if snap := toolOf(t, f.open()); !snap.Trusted {
+		t.Fatalf("the approved commit asks again: %+v", snap.Approval)
+	}
+}
+
+func TestInstalledCommitOfNobodyFromBeforeAsks(t *testing.T) {
+	ctx := context.Background()
+	f, svc := openInstaller(t)
+	install(t, svc, newToolRepo(t).dir)
+	f.waitRunning(svc)
+	if err := svc.changeRecord(toolID, func(r *pluginRecord) {
+		origin := *r.Origin
+		origin.Commit, origin.Tag = strings.Repeat("a", 40), ""
+		r.Origin = &origin
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.Shutdown(ctx)
+	if snap := toolOf(t, f.open()); snap.Trusted || snap.Approval.Reason != domain.ReasonUnnamedCommit {
+		t.Fatalf("approval = %+v", snap.Approval)
+	}
+}
+
+func TestMovedTagWaits(t *testing.T) {
+	ctx := context.Background()
+	f, svc := openInstaller(t)
+	repo := newToolRepo(t)
+	install(t, svc, repo.dir)
+	repo.write("main.js", "two")
+	before := repo.release("v1.1.0")
+	// This update needs no approval, so the approval still names v1.0.0.
+	if result, err := svc.Update(ctx, toolID, ""); err != nil || result.State != domain.UpdateInstalled {
+		t.Fatalf("update = %+v, %v", result, err)
+	}
+	_ = svc.Shutdown(ctx)
+	svc = f.open()
+	f.waitRunning(svc)
+	repo.git("tag", "-d", "v1.1.0")
+	repo.write("main.js", "moved")
+	after := repo.release("v1.1.0")
+
+	if checks := svc.CheckUpdates(ctx); checks[0].State != domain.UpdateAvailable || !checks[0].TagMoved {
+		t.Fatalf("checks = %+v", checks)
+	}
+	result, err := svc.Update(ctx, toolID, "")
+	if err != nil || result.State != domain.UpdateWaiting {
+		t.Fatalf("update = %+v, %v", result, err)
+	}
+	approval := result.Plugin.WaitingUpdate.Approval
+	if approval.Reason != domain.ReasonTagMoved || !slices.Contains(approval.Changes, domain.ApprovalChange{Kind: domain.ChangeTagMoved, From: before, To: after}) {
+		t.Fatalf("approval = %+v", approval)
+	}
+	if snap, err := svc.ApproveUpdate(ctx, toolID, approval.ContentHash); err != nil || !snap.Trusted {
+		t.Fatalf("approved = %+v, %v", snap.Approval, err)
+	}
 }
 
 func TestUpdateKeepsTheIDAndLocalEdits(t *testing.T) {
@@ -551,7 +642,7 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.Remove(ctx, toolID, false); err != nil {
+	if err := svc.Remove(ctx, toolID, Removal{}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -580,14 +671,14 @@ func TestRemove(t *testing.T) {
 	if _, err := svc.InstallStaged(ctx, staged.InstallID, staged.Preview.ContentHash, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Remove(ctx, toolID, true); err != nil {
+	if err := svc.Remove(ctx, toolID, Removal{DeleteData: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(data); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("data: %v", err)
 	}
-	wantCode(t, svc.Remove(ctx, "conduit.github", false), domain.InstallNotRemovable)
-	if err := svc.Remove(ctx, "acme.unknown", false); !errors.Is(err, ErrPluginNotFound) {
+	wantCode(t, svc.Remove(ctx, "conduit.github", Removal{}), domain.InstallNotRemovable)
+	if err := svc.Remove(ctx, "acme.unknown", Removal{}); !errors.Is(err, ErrPluginNotFound) {
 		t.Fatalf("unknown plugin: %v", err)
 	}
 }

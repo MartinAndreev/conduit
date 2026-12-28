@@ -41,7 +41,7 @@ func (s *Service) applyLocked(item pluginsinfra.DiscoveredPlugin) hostChange {
 		}
 		return hostChange{start: !existing.enabled || !existing.decision.MayRun()}
 	}
-	mp.host = s.newHost(item)
+	mp.host = s.newHostLocked(item)
 	change := hostChange{start: runs}
 	if known {
 		change.stop = existing.host
@@ -64,7 +64,8 @@ func (s *Service) stopReplaced(ctx context.Context, change hostChange) {
 	}
 }
 
-func (s *Service) newHost(item pluginsinfra.DiscoveredPlugin) *pluginsinfra.ProcessHost {
+// newHostLocked keeps what is known about the tools of an MCP server.
+func (s *Service) newHostLocked(item pluginsinfra.DiscoveredPlugin) *pluginsinfra.ProcessHost {
 	var resolveSecret pluginsinfra.SecretResolver
 	if s.creds != nil {
 		resolveSecret = func(ctx context.Context, provider string) (string, error) {
@@ -75,11 +76,17 @@ func (s *Service) newHost(item pluginsinfra.DiscoveredPlugin) *pluginsinfra.Proc
 			return resolved.Secret, nil
 		}
 	}
+	toolMemory := s.toolMemory[item.Manifest.ID]
+	if toolMemory == nil {
+		toolMemory = pluginsinfra.NewToolMemory()
+		s.toolMemory[item.Manifest.ID] = toolMemory
+	}
 	var host *pluginsinfra.ProcessHost
 	host = pluginsinfra.NewProcessHost(item.Manifest, pluginsinfra.HostOptions{
 		BaseDir:       item.BaseDir,
 		Launcher:      s.launcher,
 		ResolveSecret: resolveSecret,
+		ToolMemory:    toolMemory,
 		Now:           s.now,
 		OnCrash:       s.handleCrash,
 		OnChange:      func(pluginID, detail string) { s.emit("plugin.updated", pluginID, detail) },
@@ -180,13 +187,13 @@ func (s *Service) launch(ctx context.Context, pluginID string, start func(*plugi
 	return err
 }
 
-func (s *Service) startEnabled(ctx context.Context, pluginID string) (domain.RuntimeSnapshot, error) {
+func (s *Service) startEnabled(ctx context.Context, pluginID string, start func(*pluginsinfra.ProcessHost, context.Context) error) (domain.RuntimeSnapshot, error) {
 	snap, err := s.Get(pluginID)
 	if err != nil || !snap.Enabled || !snap.Trusted {
 		return snap, err
 	}
 	detail := "crashed"
-	if err := s.launch(ctx, pluginID, (*pluginsinfra.ProcessHost).Start); err == nil {
+	if err := s.launch(ctx, pluginID, start); err == nil {
 		detail = "started"
 	}
 	s.emit("plugin.updated", pluginID, detail)

@@ -148,16 +148,17 @@ func TestPluginCommandsWithADaemon(t *testing.T) {
 	gitIn(t, repo, "tag", "v0.1.0")
 
 	cli.want(0, []string{"No plugins are installed"}, "list")
-	cli.want(1, []string{"invalid_address"}, "install", "ext::sh -c id")
+	cli.want(2, []string{"install needs --yes"}, "install", repo)
+	cli.want(1, []string{"invalid_address"}, "install", "ext::sh -c id", "--yes")
 	cli.answer = "n\n"
 	cli.want(1, []string{"Install it?", "not installed"}, "install", repo)
 	cli.answer = ""
 	// Nobody is there to approve, so the plugin is installed but does not run.
-	cli.want(0, []string{"node server.mjs", "v0.1.0 (", "does not run yet", "Settings -> Plugins"}, "install", repo)
+	cli.want(0, []string{"node server.mjs", "v0.1.0 (", "does not run yet", "Settings -> Plugins"}, "install", repo, "--yes")
 	cli.want(0, []string{"acme.tool  0.1.0  needs approval", repo}, "list")
 	cli.want(0, []string{"up to date, v0.1.0"}, "update")
 	cli.want(0, []string{"needs approval"}, "logs", "acme.tool")
-	cli.want(1, []string{"already_installed"}, "install", repo)
+	cli.want(1, []string{"already_installed"}, "install", repo, "--yes")
 
 	manifest := filepath.Join(repo, "plugin.json")
 	raw, err := os.ReadFile(manifest)
@@ -176,6 +177,16 @@ func TestPluginCommandsWithADaemon(t *testing.T) {
 	cli.want(2, []string{"--yes"}, "remove", "acme.tool")
 	cli.want(0, []string{"Removed acme.tool"}, "remove", "acme.tool", "--yes", "--delete-data")
 	cli.want(1, []string{"not_found"}, "logs", "acme.tool")
+
+	gitIn(t, repo, "checkout", "--quiet", "--detach")
+	gitIn(t, repo, "commit", "--quiet", "--allow-empty", "-m", "from a fork")
+	foreign, err := os.ReadFile(filepath.Join(repo, ".git", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "checkout", "--quiet", "main")
+	cli.want(0, []string{"Warning: no tag or branch", "someone else"}, "install", repo, "--version", strings.TrimSpace(string(foreign)), "--yes")
+	cli.want(0, nil, "remove", "acme.tool", "--yes")
 
 	cli.want(0, []string{"now runs from", "Settings -> Plugins"}, "dev", repo, "--once")
 	cli.want(0, []string{"acme.tool  0.2.0  needs approval  development folder"}, "list")

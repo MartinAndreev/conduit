@@ -96,7 +96,7 @@ func TestLinkedFolderAfterRestartAndRemove(t *testing.T) {
 	if err != nil || logs.Development == nil || len(logs.Development.Problems) != 1 {
 		t.Fatalf("logs of a broken folder = %+v, %v", logs, err)
 	}
-	if err := svc.Remove(ctx, toolID, true); err != nil {
+	if err := svc.Remove(ctx, toolID, Removal{DeleteData: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "plugin.json")); err != nil {

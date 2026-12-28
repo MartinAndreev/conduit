@@ -53,6 +53,7 @@ export function PluginUpdateNote({ plugin, locale, check, disabled = false, upda
         }
       >
         {text('updates.available', { from: releaseLabel(check.current), to: releaseLabel(latest) })}
+        {check.tag_moved && <p className="mt-1">{text('risk.tagMoved', { tag: latest.tag ?? '' })}</p>}
       </Callout>
     );
   }

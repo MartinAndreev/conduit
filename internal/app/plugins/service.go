@@ -92,6 +92,7 @@ type Service struct {
 	builtinGitHosts map[string]domain.GitHostProvider
 	builtinPMs      map[string]domain.PMProvider
 	records         map[string]pluginRecord
+	toolMemory      map[string]*pluginsinfra.ToolMemory
 	staged          map[string]*stagedInstall
 	waiting         map[string]domain.InstallPreview
 	development     map[string]*developmentLink
@@ -153,6 +154,7 @@ func NewService(cfg Config) *Service {
 		builtinGitHosts: make(map[string]domain.GitHostProvider),
 		builtinPMs:      make(map[string]domain.PMProvider),
 		records:         make(map[string]pluginRecord),
+		toolMemory:      make(map[string]*pluginsinfra.ToolMemory),
 		panelSessions:   make(map[string]*panelSession),
 		projectReads:    make(chan struct{}, maxProjectReads),
 	}
@@ -275,6 +277,7 @@ func (s *Service) useDiscovered(ctx context.Context, discovered []pluginsinfra.D
 	}
 }
 
+// startDiscovered starts a plugin without an action of a person.
 func (s *Service) startDiscovered(ctx context.Context, pluginID string) {
 	var host *pluginsinfra.ProcessHost
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
@@ -286,7 +289,7 @@ func (s *Service) startDiscovered(ctx context.Context, pluginID string) {
 	switch {
 	case host == nil:
 	case host.HasOutOfProcessRuntime():
-		s.background(func(ctx context.Context) { _, _ = s.startEnabled(ctx, pluginID) })
+		s.background(func(ctx context.Context) { _, _ = s.startEnabled(ctx, pluginID, (*pluginsinfra.ProcessHost).Resume) })
 	default:
 		_ = host.Start(ctx)
 	}

@@ -127,6 +127,18 @@ export function reviewOf(preview: PluginInstallPreviewDTO, enabled = true): Revi
   return { id, name, version, enabled, approval: preview.approval, access: preview.access };
 }
 
+/** What the user has to know about a plugin before allowing it, besides the rights it lists. */
+export function approvalRisks({ approval, access }: Pick<ReviewedPlugin, 'approval' | 'access'>) {
+  const { origin, changes, kind } = approval;
+  return {
+    unnamedCommit: origin.kind === 'git' && Boolean(origin.commit) && !origin.tag && !origin.branch,
+    tagMoved: (changes ?? []).some((change) => change.kind === 'tag_moved'),
+    keychain: access.level === 'trusted-process',
+    development: origin.kind === 'dev' && (access.processes?.length ?? 0) > 0,
+    laterVersions: origin.kind === 'git' && kind === 'required',
+  };
+}
+
 /** The name of a version with its commit: "v1.2.0 (1a2b3c4d5e)" or "main (1a2b3c4d5e)". */
 export function releaseLabel({ tag, branch, commit }: Partial<PluginReleaseDTO>): string {
   const short = commit?.slice(0, 10) ?? '';

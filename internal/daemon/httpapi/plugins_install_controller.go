@@ -165,7 +165,8 @@ func (c pluginsInstallController) remove(svc *appplugins.Service, w http.Respons
 			return
 		}
 	}
-	if err := svc.Remove(r.Context(), r.PathValue("pluginId"), deleteData); err != nil {
+	how := appplugins.Removal{DeleteData: deleteData, ByHuman: c.server.isHumanRequest(r)}
+	if err := svc.Remove(r.Context(), r.PathValue("pluginId"), how); err != nil {
 		writePluginError(w, err)
 		return
 	}

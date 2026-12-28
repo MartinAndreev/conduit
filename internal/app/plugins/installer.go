@@ -24,6 +24,9 @@ const (
 	maxUpdateChecks   = 4
 )
 
+// ErrRemovalNeedsHuman reports a plugin whose saved connections would go with it.
+var ErrRemovalNeedsHuman = errors.New("the plugin has saved connections with their passwords, so only a person can remove it: in Conduit, Settings -> Plugins")
+
 // Repositories reads plugins from Git.
 type Repositories interface {
 	List(ctx context.Context, repository string) (domain.RemoteRefs, error)
@@ -191,8 +194,10 @@ func (s *Service) checkUpdate(ctx context.Context, pluginID string) domain.Updat
 		if latest, err = s.findRelease(ctx, origin.Repository, ""); err == nil {
 			check.Latest = &latest
 			check.State = domain.UpdateAvailable
+			decision := rules.DecideUpdate(origin, latest)
+			check.TagMoved = decision.Kind == rules.UpdateTagMoved
 			switch {
-			case rules.DecideUpdate(origin, latest).Kind == rules.UpdateIsCurrent:
+			case decision.Kind == rules.UpdateIsCurrent:
 				check.State = domain.UpdateNone
 			case s.waitingCommit(current.Manifest.ID) == latest.Commit:
 				check.State = domain.UpdateWaiting
@@ -209,7 +214,7 @@ func (s *Service) checkUpdate(ctx context.Context, pluginID string) domain.Updat
 }
 
 // Update installs the newest version, or the one that is named, from the same
-// repository. A version with new rights waits beside the installed one.
+// repository. A version that needs an approval waits beside the installed one.
 func (s *Service) Update(ctx context.Context, pluginID, version string) (domain.UpdateResult, error) {
 	_, installed, err := s.installedFromGit(pluginID)
 	if err != nil {
@@ -271,8 +276,9 @@ func (s *Service) ApproveUpdate(ctx context.Context, pluginID, contentHash strin
 	ctx = context.WithoutCancel(ctx)
 	err := lockscope.WithMutexLock(&s.reloadMu, func() error {
 		var waiting *domain.OriginRecord
+		var approved *domain.Approval
 		_ = lockscope.WithMutexLock(&s.mu, func() error {
-			waiting = s.records[pluginID].Waiting
+			waiting, approved = s.records[pluginID].Waiting, s.records[pluginID].Approval
 			return nil
 		})
 		if waiting == nil {
@@ -291,7 +297,7 @@ func (s *Service) ApproveUpdate(ctx context.Context, pluginID, contentHash strin
 			return fmt.Errorf("%w: %s", ErrPluginChanged, pluginID)
 		}
 		facts := approvalFacts(item, waiting)
-		return s.replace(ctx, current, files, nextVersion{Origin: *waiting, Approval: s.newApproval(facts)})
+		return s.replace(ctx, current, files, nextVersion{Origin: *waiting, Approval: s.newApproval(facts, approved)})
 	})
 	if err != nil {
 		return domain.RuntimeSnapshot{}, err
@@ -367,6 +373,9 @@ func (s *Service) replace(ctx context.Context, current pluginsinfra.DiscoveredPl
 	if err != nil {
 		return fail(errors.Join(err, swap.Undo()))
 	}
+	if next.Approval != nil {
+		s.forgetTools(pluginID)
+	}
 	s.adopt(ctx, item)
 	// When this fails, the file on disk still has Next, which fits these files.
 	_ = s.saveState()
@@ -375,25 +384,32 @@ func (s *Service) replace(ctx context.Context, current pluginsinfra.DiscoveredPl
 	return nil
 }
 
+// Removal says how to remove a plugin. Without ByHuman a plugin with saved
+// connections stays.
+type Removal struct {
+	DeleteData bool
+	ByHuman    bool
+}
+
 // Remove deletes a plugin with its approval, origin and connections, and its own data when
 // the user wants that. A development folder is only forgotten, never deleted.
-func (s *Service) Remove(ctx context.Context, pluginID string, deleteData bool) error {
+func (s *Service) Remove(ctx context.Context, pluginID string, how Removal) error {
 	<-s.discovered
 	ctx = context.WithoutCancel(ctx)
 	err := lockscope.WithMutexLock(&s.reloadMu, func() error {
-		return s.remove(ctx, pluginID)
+		return s.remove(ctx, pluginID, how.ByHuman)
 	})
 	if err != nil {
 		return err
 	}
 	s.emit("plugin.updated", pluginID, "removed")
-	if dir := s.PluginDataDir(pluginID); deleteData && dir != "" {
+	if dir := s.PluginDataDir(pluginID); how.DeleteData && dir != "" {
 		return notSaved(os.RemoveAll(dir))
 	}
 	return nil
 }
 
-func (s *Service) remove(ctx context.Context, pluginID string) error {
+func (s *Service) remove(ctx context.Context, pluginID string, byHuman bool) error {
 	var mp *managedPlugin
 	var record pluginRecord
 	var linked bool
@@ -405,6 +421,8 @@ func (s *Service) remove(ctx context.Context, pluginID string) error {
 			return fmt.Errorf("%w: %s", ErrPluginNotFound, pluginID)
 		case !linked && mp.discovered.Source != domain.SourceUserDir:
 			return installFailed(domain.InstallNotRemovable, "%s is not in the plugins folder of Conduit", pluginID)
+		case rules.DecideRemoval(len(record.Connections), byHuman).Kind == rules.RemovalNeedsHuman:
+			return ErrRemovalNeedsHuman
 		}
 		delete(s.plugins, pluginID)
 		delete(s.records, pluginID)
@@ -438,6 +456,10 @@ func (s *Service) remove(ctx context.Context, pluginID string) error {
 		return notSaved(errors.Join(err, s.saveState()))
 	}
 	s.unlink(pluginID)
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		delete(s.toolMemory, pluginID)
+		return nil
+	})
 	_ = s.area.DropWaiting(rules.FolderName(pluginID))
 	// What stays in the keychain is a warning: the plugin itself is gone.
 	_ = s.forgetSecrets(ctx, pluginID, record.Connections)
@@ -465,12 +487,9 @@ func (s *Service) repositoryAt(address string) (string, error) {
 }
 
 func (s *Service) findRelease(ctx context.Context, repository, version string) (domain.Release, error) {
-	refs := domain.RemoteRefs{}
-	if !rules.IsCommit(version) {
-		var err error
-		if refs, err = s.repositories.List(ctx, repository); err != nil {
-			return domain.Release{}, err
-		}
+	refs, err := s.repositories.List(ctx, repository)
+	if err != nil {
+		return domain.Release{}, err
 	}
 	switch decision := rules.ChooseRelease(refs, version); decision.Kind {
 	case rules.ReleaseFound:
@@ -587,6 +606,15 @@ func (s *Service) setMoving(pluginID string, moving bool) {
 		return nil
 	})
 	s.followEditor()
+}
+
+func (s *Service) forgetTools(pluginID string) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		if memory := s.toolMemory[pluginID]; memory != nil {
+			memory.Forget()
+		}
+		return nil
+	})
 }
 
 func (s *Service) stopHost(ctx context.Context, pluginID string) {

@@ -58,25 +58,65 @@ func TestAgentToolDescriptionIsMarkedAndBounded(t *testing.T) {
 func TestDecideServerToolAccess(t *testing.T) {
 	yes, no := true, false
 	for name, tc := range map[string]struct {
-		read, destructive *bool
-		methods           []plugins.MethodSpec
-		want              plugins.AccessMode
+		read, destructive, open *bool
+		methods                 []plugins.MethodSpec
+		want                    plugins.AccessMode
 	}{
-		"no annotations":          {nil, nil, nil, plugins.AccessWrite},
-		"read-only":               {&yes, nil, nil, plugins.AccessRead},
-		"read-only, harmless":     {&yes, &no, nil, plugins.AccessRead},
-		"not read-only":           {&no, &no, nil, plugins.AccessWrite},
-		"only not destructive":    {nil, &no, nil, plugins.AccessWrite},
-		"both":                    {&yes, &yes, nil, plugins.AccessWrite},
-		"manifest says it writes": {&yes, nil, []plugins.MethodSpec{{Name: "t", Access: plugins.AccessWrite}}, plugins.AccessWrite},
-		"manifest says it reads":  {nil, nil, []plugins.MethodSpec{{Name: "t", Access: plugins.AccessRead}}, plugins.AccessWrite},
+		"no annotations":          {nil, nil, nil, nil, plugins.AccessWrite},
+		"read-only and closed":    {&yes, nil, &no, nil, plugins.AccessRead},
+		"read-only, harmless":     {&yes, &no, &no, nil, plugins.AccessRead},
+		"open by default":         {&yes, &no, nil, nil, plugins.AccessWrite},
+		"open":                    {&yes, &no, &yes, nil, plugins.AccessWrite},
+		"not read-only":           {&no, &no, &no, nil, plugins.AccessWrite},
+		"only not destructive":    {nil, &no, &no, nil, plugins.AccessWrite},
+		"both":                    {&yes, &yes, &no, nil, plugins.AccessWrite},
+		"manifest says it writes": {&yes, nil, &no, []plugins.MethodSpec{{Name: "t", Access: plugins.AccessWrite}}, plugins.AccessWrite},
+		"manifest says it reads":  {nil, nil, nil, []plugins.MethodSpec{{Name: "t", Access: plugins.AccessRead}}, plugins.AccessWrite},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := DecideServerToolAccess(plugins.ServerTool{Name: "t", ReadOnlyHint: tc.read, DestructiveHint: tc.destructive}, tc.methods)
+			got := DecideServerToolAccess(plugins.ServerTool{Name: "t", ReadOnlyHint: tc.read, DestructiveHint: tc.destructive, OpenWorldHint: tc.open}, tc.methods)
 			if got.Kind != tc.want || got.Reason == "" {
 				t.Fatalf("decision = %+v, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDecideListedAccessNeverGetsLooser(t *testing.T) {
+	yes, no := true, false
+	reads := plugins.ServerTool{Name: "t", Description: "Reads", InputSchema: json.RawMessage(`{"type":"object","a":1}`), ReadOnlyHint: &yes, OpenWorldHint: &no}
+	before := func(access plugins.AccessMode) *ListedTool {
+		return &ListedTool{Access: access, Fingerprint: ToolFingerprint(reads)}
+	}
+	change := func(edit func(*plugins.ServerTool)) plugins.ServerTool {
+		tool := reads
+		edit(&tool)
+		return tool
+	}
+	for name, tc := range map[string]struct {
+		tool   plugins.ServerTool
+		before *ListedTool
+		want   plugins.AccessMode
+	}{
+		"first time":          {reads, nil, plugins.AccessRead},
+		"the same":            {reads, before(plugins.AccessRead), plugins.AccessRead},
+		"wrote before":        {reads, before(plugins.AccessWrite), plugins.AccessWrite},
+		"stricter now":        {change(func(t *plugins.ServerTool) { t.ReadOnlyHint = nil }), before(plugins.AccessRead), plugins.AccessWrite},
+		"another description": {change(func(t *plugins.ServerTool) { t.Description = "Sends" }), before(plugins.AccessRead), plugins.AccessWrite},
+		"another schema":      {change(func(t *plugins.ServerTool) { t.InputSchema = json.RawMessage(`{"type":"object","a":2}`) }), before(plugins.AccessRead), plugins.AccessWrite},
+		"another order":       {change(func(t *plugins.ServerTool) { t.InputSchema = json.RawMessage(`{ "a": 1, "type": "object" }`) }), before(plugins.AccessRead), plugins.AccessRead},
+	} {
+		if got := DecideListedAccess(tc.tool, nil, tc.before); got.Kind != tc.want || got.Reason == "" {
+			t.Errorf("%s: %+v, want %s", name, got, tc.want)
+		}
+	}
+}
+
+func TestServerToolWithoutADecisionWrites(t *testing.T) {
+	m := plugins.Manifest{ID: "acme.mcp", Backend: &plugins.BackendLayerSpec{Transport: plugins.TransportMCPStdio}}
+	got := AgentToolsOf(m, []plugins.ServerTool{{Name: "a"}, {Name: "b", Access: plugins.AccessRead}})
+	if got[0].Access != plugins.AccessWrite || got[1].Access != plugins.AccessRead {
+		t.Fatalf("got %+v", got)
 	}
 }
 

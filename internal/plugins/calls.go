@@ -78,4 +78,7 @@ type ServerTool struct {
 	InputSchema     json.RawMessage
 	ReadOnlyHint    *bool
 	DestructiveHint *bool
+	OpenWorldHint   *bool
+	// Access is the decision of Conduit about the tool. Empty counts as writing.
+	Access AccessMode
 }

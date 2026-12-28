@@ -92,7 +92,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 - `$/cancel` with `{ "id": … }` comes without an id when the caller no longer waits. Stop that work.
 - End when stdin closes.
 - A call takes at most 8 seconds, or the `timeout_ms` of the method, which is up to 600000.
-- Declare every method that a panel or a tool uses. `access` is `read` only when nothing can change.
+- Declare every method that a panel or a tool uses. `access` is `read` only when nothing can change. A method or a tool
+  that was `write` and becomes `read` in a new version needs a new approval.
 
 | Field of `backend` | |
 |---|---|
@@ -147,6 +148,26 @@ user first and shows the exact arguments, so keep them readable: one `sql` or `t
 }
 ```
 
-Agents get the tools that the server lists. A tool counts as reading only when the server marks it with `readOnlyHint`;
-all others ask the user. `contributes.tools` stays empty. A panel calls a tool of the server as a method that is in
-`backend.methods`.
+`declarative` is only for a server that is a program of its own. `node server.mjs`, `python -m …`, `npx -y …` and `docker run …`
+need `trusted-process`.
+
+Agents get the tools that the server lists. `contributes.tools` stays empty. A tool runs without a question to the user only
+when its annotations say all of this:
+
+| Annotation | |
+|---|---|
+| `readOnlyHint` | `true` |
+| `openWorldHint` | `false`. In MCP it is `true` when it is missing: the tool reaches the outside world, so it can carry data out |
+| `destructiveHint` | not `true` |
+
+All others count as writing and ask every time. So does a tool with `"access": "write"` in `backend.methods`.
+
+While the server runs, its tools can only get stricter:
+
+- A tool that counted as writing stays so, whatever `tools/list_changed` brings.
+- A tool that counted as reading counts as writing after its description or its schema changes.
+- A crash, an update or a saved file does not reset this. It starts anew when a person starts the plugin again or allows
+  a new version, and when Conduit restarts.
+
+A panel calls a tool of the server as a method that is in `backend.methods`. With `"access": "read"` the call is refused
+when the tool counts as writing, so declare such a method as `write`.

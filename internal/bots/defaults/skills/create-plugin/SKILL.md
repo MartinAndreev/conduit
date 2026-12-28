@@ -28,9 +28,12 @@ The `conduit` command has the documentation for the installed version. Trust it 
 5. **Check after every change:** `conduit plugin check <folder>`. Fix all mistakes and warnings.
 6. **Try it:** `conduit plugin dev <folder> --once` links it to the running Conduit. Then `conduit plugin logs <id>` shows
    its state and errors. It reloads when a file is saved. If the command cannot reach Conduit, ask the user to use
-   Settings → Plugins → Link a folder.
+   Settings → Plugins → Link a folder. Tell the user before they allow a linked plugin with a process: every later change
+   of the files, also yours, then runs with their rights without asking.
 7. **Hand over.** Only the user can allow a plugin, in Settings → Plugins → Review. Never try to do it for them. Say what
    the plugin may do, what has to be installed, what you checked, and what only they can see on the screen.
+8. **Remove the link when you are done:** `conduit plugin remove <id>`. The folder stays. With saved connections only the
+   user can do it, in Settings → Plugins. Ask first if they still use the plugin from the folder.
 
 For a process: declare changing methods as `write`, enforce read-only access inside the process, keep passwords in
 connections and never in files, answers or logs.

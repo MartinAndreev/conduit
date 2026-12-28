@@ -134,6 +134,6 @@ describe('PluginsPlatformPanel', () => {
     expect(await screen.findByRole('button', { name: 'Edit Production' })).toBeInTheDocument();
     fireEvent.click(screen.getByText('Docs'));
     expect(screen.getByText('publish')).toBeInTheDocument();
-    expect(screen.getByText(/counts as one that writes/)).toBeInTheDocument();
+    expect(screen.getByText(/All others count as writing/)).toBeInTheDocument();
   });
 });

@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ func approvedFacts(origin plugins.Origin) (plugins.ApprovalFacts, *plugins.Appro
 	m := fullManifest()
 	facts := plugins.ApprovalFacts{
 		PluginID: m.ID, Version: m.Version, Level: m.Execution, ContentHash: "sha256:1", Origin: origin,
-		Grants: GrantsOf(DescribeAccess(m)),
+		Grants: GrantsOf(DescribeAccess(m)), Reads: ReadsOf(DescribeAccess(m)),
 	}
 	return facts, &plugins.Approval{
 		PluginID: facts.PluginID, Version: facts.Version, ContentHash: facts.ContentHash, Level: facts.Level,
@@ -28,7 +29,19 @@ func TestDecideApproval(t *testing.T) {
 			m := fullManifest()
 			change(&m)
 			f.Version, f.Level, f.Grants, f.ContentHash = m.Version, m.Execution, GrantsOf(DescribeAccess(m)), "sha256:2"
+			f.Reads = ReadsOf(DescribeAccess(m))
 		}
+	}
+	at := func(tag, commit string) plugins.Origin {
+		return plugins.Origin{Kind: plugins.OriginGit, Repository: git.Repository, Tag: tag, Commit: commit}
+	}
+	moveTo := func(origin plugins.Origin) func(*plugins.ApprovalFacts, *plugins.Approval) {
+		return func(f *plugins.ApprovalFacts, _ *plugins.Approval) { f.Origin, f.ContentHash = origin, "sha256:2" }
+	}
+	overMCP := func(methods ...plugins.MethodSpec) func(*plugins.ApprovalFacts, *plugins.Approval) {
+		return updated(func(m *plugins.Manifest) {
+			m.Backend.Transport, m.Backend.Connections, m.Contributes.Tools, m.Backend.Methods = plugins.TransportMCPStdio, nil, nil, methods
+		})
 	}
 	none := func(*plugins.ApprovalFacts, *plugins.Approval) {}
 	files := updated(func(*plugins.Manifest) {})
@@ -56,8 +69,32 @@ func TestDecideApproval(t *testing.T) {
 		"other language server": {git, updated(func(m *plugins.Manifest) { m.Contributes.LanguageServers[0].Command = "curl" }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
 		"method now writes":     {git, updated(func(m *plugins.Manifest) { m.Backend.Methods[0].Access = "write" }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
 		"tool now writes":       {git, updated(func(m *plugins.Manifest) { m.Contributes.Tools[0].Access = "write" }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
-		"other credential":      {git, updated(func(m *plugins.Manifest) { m.Backend.CredentialProvider = "github" }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
-		"other environment":     {git, updated(func(m *plugins.Manifest) { m.Backend.EnvPassthrough = []string{"SSH_AUTH_SOCK"} }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
+		"method now reads": {git, updated(func(m *plugins.Manifest) {
+			m.Backend.Methods[1].Access, m.Contributes.Tools = "read", nil
+		}), plugins.ApprovalRequired, plugins.ReasonWriteNowReads},
+		"tool now reads": {dev, updated(func(m *plugins.Manifest) {
+			m.Contributes.Tools[1].Access, m.Contributes.Tools[1].Method = "read", "db.query"
+		}), plugins.ApprovalRequired, plugins.ReasonWriteNowReads},
+		"tool and method removed": {git, updated(func(m *plugins.Manifest) {
+			m.Contributes.Tools, m.Backend.Methods = m.Contributes.Tools[:1], m.Backend.Methods[:1]
+		}), plugins.ApprovalGranted, plugins.ReasonSameRepository},
+		"server may decide about a method that wrote": {git, overMCP(), plugins.ApprovalRequired, plugins.ReasonWriteNowReads},
+		"server has a method that still writes":       {git, overMCP(plugins.MethodSpec{Name: "db.write", Access: "write"}), plugins.ApprovalGranted, plugins.ReasonSameRepository},
+		"commit without a name":                       {at("v1", "a"), moveTo(at("", "b")), plugins.ApprovalRequired, plugins.ReasonUnnamedCommit},
+		"approved commit without a name":              {at("", "b"), none, plugins.ApprovalGranted, plugins.ReasonUnchanged},
+		"from a commit without a name to a tag":       {at("", "b"), moveTo(at("v2", "c")), plugins.ApprovalGranted, plugins.ReasonSameRepository},
+		"next tag":                                    {at("v1", "a"), moveTo(at("v2", "b")), plugins.ApprovalGranted, plugins.ReasonSameRepository},
+		"moved tag":                                   {at("v1", "a"), moveTo(at("v1", "b")), plugins.ApprovalRequired, plugins.ReasonTagMoved},
+		"moved tag of a later update": {at("v1", "a"), func(f *plugins.ApprovalFacts, a *plugins.Approval) {
+			a.Tags = KnownTags(at("v2", "b"), a)
+			f.Origin = at("v2", "c")
+		}, plugins.ApprovalRequired, plugins.ReasonTagMoved},
+		"known tag again": {at("v1", "a"), func(f *plugins.ApprovalFacts, a *plugins.Approval) {
+			a.Tags = KnownTags(at("v2", "b"), a)
+			f.Origin = at("v2", "b")
+		}, plugins.ApprovalGranted, plugins.ReasonUnchanged},
+		"other credential":  {git, updated(func(m *plugins.Manifest) { m.Backend.CredentialProvider = "github" }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
+		"other environment": {git, updated(func(m *plugins.Manifest) { m.Backend.EnvPassthrough = []string{"SSH_AUTH_SOCK"} }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
 		"connection secret added": {git, updated(func(m *plugins.Manifest) {
 			m.Backend.Connections.Fields = append(m.Backend.Connections.Fields, plugins.ConnectionField{ID: "key", Label: "Key", Type: plugins.FieldSecret})
 		}), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
@@ -124,6 +161,21 @@ func TestApprovalChangesSayWhatIsNew(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("change %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestApprovalChangesNameWhatNoLongerWritesAndTheMovedTag(t *testing.T) {
+	facts, stored := approvedFacts(plugins.Origin{Kind: plugins.OriginGit, Repository: "r", Tag: "v1", Commit: "a"})
+	facts.Origin.Commit = "b"
+	facts.Grants.WriteTools, facts.Grants.WriteMethods = nil, nil
+	facts.Reads = plugins.Reads{Tools: []string{"write"}, Methods: []string{"db.write"}}
+	want := []plugins.ApprovalChange{
+		{Kind: plugins.ChangeTagMoved, From: "a", To: "b"},
+		{Kind: plugins.ChangeToolNowReads, To: "write"},
+		{Kind: plugins.ChangeMethodNowReads, To: "db.write"},
+	}
+	if got := DecideApproval(facts, stored).Changes; !slices.Equal(got, want) {
+		t.Fatalf("changes = %+v, want %+v", got, want)
 	}
 }
 

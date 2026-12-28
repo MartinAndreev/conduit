@@ -41,9 +41,13 @@ Declare the lowest level that is enough. `conduit plugin check` says when it is 
 | `execution` | For | Conduit asks first |
 |---|---|---|
 | `data` | languages and colors, no code | no |
-| `declarative` | starts a program that the user already has, by name, for example a language server | yes |
+| `declarative` | starts a program that the user already has, by name, for example `gopls` or `zls` | yes |
 | `sandboxed-ui` | panels and viewers in isolation | yes |
 | `trusted-process` | runs its own process. This is **not** a sandbox: it can do everything the user can | yes |
+
+A program that runs other code needs `trusted-process`, also for a language server or an MCP server: interpreters
+(`node`, `python`, `java`, `dotnet`, …), shells and `env`, `go` and `cargo`, and package runners (`npx`, `uvx`, `docker`, …).
+For a package runner Conduit tells the user that code is downloaded at each start.
 
 ## Permissions
 

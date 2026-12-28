@@ -163,14 +163,14 @@ describe('removing', () => {
     let dialog = await openRemove('Database');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('Database is removed.')).toBeInTheDocument();
-    expect(request).toHaveBeenCalledWith('DELETE', '/api/v1/plugins/acme.database?delete_data=false');
+    expect(request).toHaveBeenCalledWith('DELETE', '/api/v1/plugins/acme.database?delete_data=false', undefined, HUMAN);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Remove Database' })).toBeEnabled());
     click('Remove Database');
     dialog = await screen.findByRole('dialog', { name: 'Remove Database?' });
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Also delete the data that the plugin saved' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(request).toHaveBeenCalledWith('DELETE', '/api/v1/plugins/acme.database?delete_data=true'));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('DELETE', '/api/v1/plugins/acme.database?delete_data=true', undefined, HUMAN));
   });
 
   it('is not offered for a part of Conduit', async () => {
@@ -206,7 +206,7 @@ describe('a linked folder', () => {
 
 it('is translated', async () => {
   renderPanel([waitingDatabasePlugin, { ...linkedDatabasePlugin, id: 'acme.other' }], () => ({}), 'bg');
-  await screen.findByText(/иска нови права/);
+  await screen.findByText(/чака одобрението ти/);
   click('Инсталирай');
   fireEvent.click(screen.getAllByText('Database')[0]);
   expect(document.body.textContent).not.toMatch(/plugins\.\w/);

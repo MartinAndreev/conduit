@@ -85,7 +85,7 @@ export function createPluginsCommands(transport: DaemonTransport) {
     linkPluginFolder: (path: string) =>
       transport.request<PluginRuntimeSnapshotDTO>('POST', '/api/v1/plugins/development', { path }),
     removePlugin: (pluginId: string, deleteData: boolean) =>
-      transport.request<void>('DELETE', `/api/v1/plugins/${encodeURIComponent(pluginId)}?delete_data=${deleteData}`),
+      transport.request<void>('DELETE', `/api/v1/plugins/${encodeURIComponent(pluginId)}?delete_data=${deleteData}`, undefined, HUMAN),
     createConnection: (pluginId: string, input: PluginConnectionInputDTO) =>
       transport.request<PluginConnectionDTO>('POST', connectionsPath(pluginId), input, HUMAN),
     updateConnection: (pluginId: string, connectionId: string, input: PluginConnectionInputDTO) =>
