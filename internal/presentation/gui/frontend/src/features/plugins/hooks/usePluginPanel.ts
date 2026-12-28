@@ -274,6 +274,8 @@ export function usePluginPanel(options: UsePluginPanelOptions) {
   }, [visible, draw]);
 
   const emit = useCallback((handler: string, ...args: unknown[]) => connection.current?.sendEvent(handler, args), []);
+  // With too many open questions the link does nothing; the user already sees one of them.
+  const openLink = useCallback((url: string) => void ask({ kind: 'link', url }).catch(() => {}), [ask]);
   const dismissProblem = useCallback(() => dispatch({ type: 'dismiss_problem' }), []);
   const crash = useCallback((error: Error) => {
     log.add('error', `The app could not draw the panel: ${error.message}`);
@@ -281,7 +283,7 @@ export function usePluginPanel(options: UsePluginPanelOptions) {
   }, [log]);
 
   return useMemo(
-    () => ({ state, usable, log, restart, onFrameLoad, emit, answer, dismissProblem, crash }),
-    [state, usable, log, restart, onFrameLoad, emit, answer, dismissProblem, crash],
+    () => ({ state, usable, log, restart, onFrameLoad, emit, openLink, answer, dismissProblem, crash }),
+    [state, usable, log, restart, onFrameLoad, emit, openLink, answer, dismissProblem, crash],
   );
 }

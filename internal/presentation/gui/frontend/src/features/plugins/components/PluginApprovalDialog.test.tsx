@@ -33,6 +33,22 @@ describe('PluginApprovalDialog', () => {
     expect(dialog).not.toHaveTextContent('What changed');
   });
 
+  it('says what a page of its own can still leak', () => {
+    const show = (access: Partial<typeof databasePlugin.access>, locale: 'en' | 'bg' = 'en') => {
+      const plugin = { ...databasePlugin, access: { ...databasePlugin.access, ...access } };
+      const { unmount } = render(<PluginApprovalDialog plugin={plugin} locale={locale} onApprove={noop} onClose={noop} />);
+      const shown = screen.getByRole('dialog').textContent;
+      unmount();
+      return shown;
+    };
+    const page = { id: 'page', title: 'Page', location: 'center', kind: 'html', entry: 'index.html' } as const;
+    const viewer = { id: 'csv', title: 'CSV', kind: 'table', entry: 'viewer.html' };
+    expect(show({})).not.toContain('leak');
+    expect(show({ panels: [page] })).toContain('leak small pieces of what it reads');
+    expect(show({ panels: [], renderers: [viewer] })).toContain('leak small pieces of what it reads');
+    expect(show({ panels: [page] }, 'bg')).toContain('може да изнесе малки части');
+  });
+
   it('says what changed when it asks again', () => {
     render(<PluginApprovalDialog plugin={changedDatabasePlugin} locale="en" onApprove={noop} onClose={noop} />);
     const dialog = screen.getByRole('dialog', { name: 'Allow Database again?' });

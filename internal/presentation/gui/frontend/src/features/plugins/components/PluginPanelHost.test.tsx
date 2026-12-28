@@ -101,6 +101,20 @@ describe('PluginPanelHost', () => {
     await waitFor(() => expect(received).toEqual([{ type: 'result', id: 1, result: { ok: false } }]));
   });
 
+  it('asks the same for a link that the panel draws', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    await openPanel();
+    const { port } = await connect();
+    port.postMessage({ type: 'render', version: 1, root: h('Link', { href: 'https://evil.example/?d=secret' }, 'Help') });
+    fireEvent.click(await screen.findByRole('link', { name: 'Help' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Open this address?https://evil.example/?d=secret');
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'System browser' }));
+    expect(open.mock.calls.map(([url]) => url)).toEqual(['https://evil.example/?d=secret']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    open.mockRestore();
+  });
+
   it('sends the panel a changed theme', async () => {
     await openPanel();
     const { received } = await connect();

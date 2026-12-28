@@ -35,6 +35,7 @@ import { Field } from '@/shared/ui/field';
 import { Input, Textarea } from '@/shared/ui/input';
 import { KeyValue } from '@/shared/ui/key-value';
 import { Grid, Row, Stack } from '@/shared/ui/layout';
+import { Link } from '@/shared/ui/link';
 import { SmartLink } from '@/shared/ui/link-hover-popover';
 import { Markdown } from '@/shared/ui/markdown';
 import { Progress, Separator } from '@/shared/ui/primitives';
@@ -59,9 +60,11 @@ export interface PluginTreeContext {
   /** A hidden panel shows no dialogs over the other tabs. */
   visible: boolean;
   emit: (handler: string, ...args: unknown[]) => void;
+  /** Asks the user before a web address opens: it can carry data out. */
+  openLink: (url: string) => void;
 }
 
-const TreeContext = createContext<PluginTreeContext>({ pluginName: '', locale: 'en', visible: true, emit: () => {} });
+const TreeContext = createContext<PluginTreeContext>({ pluginName: '', locale: 'en', visible: true, emit: () => {}, openLink: () => {} });
 
 /** Calls a function in the plugin. A missing handler does nothing. */
 function useEmit() {
@@ -643,6 +646,17 @@ const PanelCode: Drawn<{ block?: boolean; language?: string }> = ({ block, langu
   );
 };
 
+const PanelLink = ({ href, children }: { href: string; children: ReactNode }) => {
+  const { openLink } = useContext(TreeContext);
+  // A mail address only starts a draft, which the user sends or not.
+  if (href.startsWith('mailto:')) return <SmartLink href={href}>{children}</SmartLink>;
+  return (
+    <Link href={href} onOpen={openLink}>
+      {children}
+    </Link>
+  );
+};
+
 const PanelMarkdown: Drawn<{ content: string }> = ({ content }) => {
   const { locale } = useContext(TreeContext);
   return (
@@ -652,7 +666,7 @@ const PanelMarkdown: Drawn<{ content: string }> = ({ content }) => {
       // A link of a chat can also open a file of the computer. One from a plugin only opens a web address.
       renderLink={({ href, children }) => {
         const address = safeAddress(href);
-        return address ? <SmartLink href={address}>{children}</SmartLink> : <span>{children}</span>;
+        return address ? <PanelLink href={address}>{children}</PanelLink> : <span>{children}</span>;
       }}
       renderCodeBlock={({ language, code }) => (
         <Code block language={language} locale={locale}>
@@ -808,7 +822,7 @@ export const DRAWN: Record<string, Drawn<any>> = {
   Text: ({ nodes: _, ...props }) => <Text {...props} />,
   Code: PanelCode,
   Markdown: PanelMarkdown,
-  Link: ({ href, nodes, children }) => <SmartLink href={href}>{nodes.length > 0 ? children : href}</SmartLink>,
+  Link: ({ href, nodes, children }) => <PanelLink href={href}>{nodes.length > 0 ? children : href}</PanelLink>,
   Icon: ({ name }) => <PluginIcon name={name} />,
   EmptyState: PanelEmptyState,
   Callout: ({ tone, title, nodes, children }) => (
@@ -873,8 +887,8 @@ export interface PluginTreeProps extends PluginTreeContext {
 }
 
 /** Draws a checked tree with the components of Conduit. */
-export function PluginTree({ root, onError, pluginName, locale, visible, emit }: PluginTreeProps) {
-  const context = useMemo(() => ({ pluginName, locale, visible, emit }), [pluginName, locale, visible, emit]);
+export function PluginTree({ root, onError, pluginName, locale, visible, emit, openLink }: PluginTreeProps) {
+  const context = useMemo(() => ({ pluginName, locale, visible, emit, openLink }), [pluginName, locale, visible, emit, openLink]);
   return (
     <DrawingBoundary onError={onError}>
       <TreeContext.Provider value={context}>

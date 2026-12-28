@@ -23,7 +23,7 @@ export interface PluginPanelHostProps extends UsePluginPanelOptions {
 /** One panel or renderer of a plugin, with everything that can happen to it. */
 export function PluginPanelHost({ onOpenSettings, fallback, ...options }: PluginPanelHostProps) {
   const { plugin, target, locale, visible } = options;
-  const { state, usable, log, restart, onFrameLoad, emit, answer, dismissProblem, crash } = usePluginPanel(options);
+  const { state, usable, log, restart, onFrameLoad, emit, openLink, answer, dismissProblem, crash } = usePluginPanel(options);
   const [logOpen, setLogOpen] = useState(false);
   const { frame, tree, problem } = state;
 
@@ -103,6 +103,7 @@ export function PluginPanelHost({ onOpenSettings, fallback, ...options }: Plugin
             locale={locale}
             visible={visible}
             emit={emit}
+            openLink={openLink}
             onError={crash}
           />
         )}

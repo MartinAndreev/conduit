@@ -40,6 +40,7 @@ export function PluginApprovalDialog({
 }: PluginApprovalDialogProps) {
   const text = (key: string, values?: Record<string, string>) => t(locale, `plugins.${key}`, values);
   const { approval, access } = plugin;
+  const ownPage = (access.renderers?.length ?? 0) > 0 || access.panels?.some((panel) => panel.kind === 'html');
   const { origin } = approval;
   const changes = approval.approved_version ? (approval.changes ?? []) : [];
   const needsApproval = approval.kind === 'required';
@@ -84,7 +85,7 @@ export function PluginApprovalDialog({
             </Callout>
           )}
           {(access.panels?.length ?? 0) + (access.renderers?.length ?? 0) > 0 && (
-            <Callout>{text('panel.note')}</Callout>
+            <Callout>{text('panel.note')} {ownPage && text('panel.leak')}</Callout>
           )}
           {changes.length > 0 && (
             <section className="text-[11px]">
