@@ -20,12 +20,28 @@ export const Separator = React.forwardRef<
 ));
 Separator.displayName = SeparatorPrimitive.Root.displayName;
 
+const progressTone = {
+  default: 'bg-primary',
+  success: 'bg-success',
+  warning: 'bg-warning',
+  danger: 'bg-destructive',
+};
+
 export interface ProgressProps extends React.HTMLAttributes<HTMLDivElement> {
   value: number;
+  tone?: keyof typeof progressTone;
+  size?: 'sm' | 'md';
   indicatorClassName?: string;
 }
 
-export function Progress({ value, className, indicatorClassName, ...props }: ProgressProps) {
+export function Progress({
+  value,
+  tone = 'default',
+  size = 'sm',
+  className,
+  indicatorClassName,
+  ...props
+}: ProgressProps) {
   const clamped = Math.max(0, Math.min(100, value));
   return (
     <div
@@ -33,11 +49,15 @@ export function Progress({ value, className, indicatorClassName, ...props }: Pro
       aria-valuenow={clamped}
       aria-valuemin={0}
       aria-valuemax={100}
-      className={cn('relative h-1.5 w-full overflow-hidden rounded-full bg-secondary', className)}
+      className={cn(
+        'relative w-full overflow-hidden rounded-full bg-secondary',
+        size === 'md' ? 'h-2.5' : 'h-1.5',
+        className,
+      )}
       {...props}
     >
       <div
-        className={cn('h-full rounded-full bg-primary transition-all duration-200', indicatorClassName)}
+        className={cn('h-full rounded-full transition-all duration-200', progressTone[tone], indicatorClassName)}
         style={{ width: `${clamped}%` }}
       />
     </div>
