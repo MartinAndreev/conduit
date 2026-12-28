@@ -103,6 +103,8 @@ type Options struct {
 	Info               ServerInfo
 	MaxLineBytes       int
 	MaxConcurrentCalls int
+	// ToolsChanged makes the server tell its client that the tools changed.
+	ToolsChanged <-chan struct{}
 }
 
 // Server serves MCP JSON-RPC 2.0 over one authenticated bidirectional stream.
@@ -111,6 +113,7 @@ type Server struct {
 	info               ServerInfo
 	maxLineBytes       int
 	maxConcurrentCalls int
+	toolsChanged       <-chan struct{}
 }
 
 // NewServer constructs a protocol Server delegating tool listing and calls to handler.
@@ -135,6 +138,7 @@ func NewServer(handler Handler, opts Options) *Server {
 		info:               info,
 		maxLineBytes:       maxLine,
 		maxConcurrentCalls: maxConc,
+		toolsChanged:       opts.ToolsChanged,
 	}
 }
 
@@ -143,6 +147,11 @@ type rpcEnvelope struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcNotification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
 }
 
 type rpcResponse struct {
@@ -160,8 +169,8 @@ func (s *Server) ServeConn(ctx context.Context, rw io.ReadWriter) error {
 	defer connCancel()
 
 	var writeMu sync.Mutex
-	writeResp := func(resp rpcResponse) error {
-		encoded, err := json.Marshal(resp)
+	writeMessage := func(message any) error {
+		encoded, err := json.Marshal(message)
 		if err != nil {
 			return err
 		}
@@ -171,6 +180,8 @@ func (s *Server) ServeConn(ctx context.Context, rw io.ReadWriter) error {
 			return err
 		})
 	}
+
+	writeResp := func(resp rpcResponse) error { return writeMessage(resp) }
 
 	var inflightMu sync.Mutex
 	inflight := make(map[string]context.CancelFunc)
@@ -209,6 +220,26 @@ func (s *Server) ServeConn(ctx context.Context, rw io.ReadWriter) error {
 		connCancel()
 		wg.Wait()
 	}()
+
+	initialized := make(chan struct{})
+	var initializedOnce sync.Once
+	if s.toolsChanged != nil {
+		wg.Go(func() {
+			select {
+			case <-initialized:
+			case <-connCtx.Done():
+				return
+			}
+			for {
+				select {
+				case <-s.toolsChanged:
+					_ = writeMessage(rpcNotification{JSONRPC: "2.0", Method: "notifications/tools/list_changed"})
+				case <-connCtx.Done():
+					return
+				}
+			}
+		})
+	}
 
 	reader := bufio.NewReaderSize(rw, 16*1024)
 	for {
@@ -253,6 +284,9 @@ func (s *Server) ServeConn(ctx context.Context, rw io.ReadWriter) error {
 
 		// JSON-RPC notification (no id): never send a response.
 		if len(env.ID) == 0 {
+			if env.Method == "notifications/initialized" {
+				initializedOnce.Do(func() { close(initialized) })
+			}
 			if env.Method == "notifications/cancelled" {
 				if key, ok := extractCancelledRequestKey(env.Params); ok {
 					cancelByID(key)
@@ -356,11 +390,18 @@ func (s *Server) handleInitialize(params json.RawMessage, id json.RawMessage) rp
 		Result: map[string]any{
 			"protocolVersion": negotiated,
 			"capabilities": map[string]any{
-				"tools": map[string]any{},
+				"tools": toolsCapability(s.toolsChanged != nil),
 			},
 			"serverInfo": s.info,
 		},
 	}
+}
+
+func toolsCapability(listChanged bool) map[string]any {
+	if listChanged {
+		return map[string]any{"listChanged": true}
+	}
+	return map[string]any{}
 }
 
 // negotiateProtocolVersion follows MCP version negotiation: honor an explicitly

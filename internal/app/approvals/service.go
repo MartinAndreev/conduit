@@ -111,6 +111,9 @@ func (s *Service) RequestApproval(ctx context.Context, req domainmcp.ApprovalReq
 	red := s.redactor()
 	redRationale := red.Redact(strings.TrimSpace(req.AgentRationale))
 	summary := domain.BuildOwnerCardSummary(req.ToolName, req.CanonicalArgsJSON)
+	if owner := domain.SanitizeInlineDisplay(req.OwnerSummary); owner != "" {
+		summary = domain.TruncateUTF8Bytes(owner, domain.MaxSummaryBytes)
+	}
 
 	dec := rules.DecideApprovalCreation(rules.ApprovalCreationFacts{
 		ProjectID:         strings.TrimSpace(req.ProjectID),

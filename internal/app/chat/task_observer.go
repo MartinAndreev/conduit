@@ -128,6 +128,10 @@ func (o *botTaskObserver) OnCommandCompleted(ev provider.CommandCompletedEvent) 
 func classifyToolTask(rawName, rawArgs string) (kind, title, detail string, tracked bool) {
 	name := strings.TrimSpace(rawName)
 	lower := strings.ToLower(name)
+	// A plugin chooses the end of its tool names, so they say nothing here.
+	if strings.Contains(lower, "plugin__") || strings.Contains(lower, "pluginx__") {
+		return "", "", "", false
+	}
 	// Strip MCP prefix when present (e.g. "mcp__conduit__conduit_watch").
 	if idx := strings.LastIndex(lower, "__"); idx >= 0 {
 		lower = lower[idx+2:]

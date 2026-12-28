@@ -203,6 +203,7 @@ var writeGateCapabilities = []mcprules.Capability{
 	mcprules.CapChatDeferTask,
 	mcprules.CapPRComment,
 	mcprules.CapPMWrite,
+	mcprules.CapPluginWrite,
 	mcprules.CapWorktreeDelete,
 	mcprules.CapScheduleWrite,
 }

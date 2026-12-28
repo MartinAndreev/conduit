@@ -55,6 +55,32 @@ func TestRolePoliciesNeverIncludePRMergeAndCoverAllRoles(t *testing.T) {
 	}
 }
 
+func TestPluginToolsByRole(t *testing.T) {
+	for role, writes := range map[Role]bool{
+		RoleArchitect: false, RoleReviewer: false, RoleCoder: true, RoleTester: true, RoleAssistant: true,
+	} {
+		policy, _ := RolePolicy(role)
+		decide := func(capability Capability) CallDecisionKind {
+			return DecideMCPCall(MCPCallFacts{
+				Now: time.Unix(1, 0), LeaseExpiresAt: time.Unix(2, 0), LeaseFound: true,
+				Tool:      ToolSpec{Name: "plugin__acme__x", RequiredCapability: capability, Scope: ToolScopeProject},
+				LeaseRole: role, LeaseScopeKind: ScopeProjectThread, LeaseProjectID: "p",
+				LeaseAllowedCapabilities: policy.Allowed, LeaseApprovalRequiredCapabilities: policy.ApprovalRequired,
+			}).Kind
+		}
+		want := CallCapabilityDenied
+		if writes {
+			want = CallApprovalRequired
+		}
+		if got := decide(CapPluginRead); got != CallAllowed {
+			t.Errorf("%s reading: %s", role, got)
+		}
+		if got := decide(CapPluginWrite); got != want {
+			t.Errorf("%s writing: %s, want %s", role, got, want)
+		}
+	}
+}
+
 func TestDecideMCPCallMatrixAndPrecedence(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	baseLease := func(role Role) MCPCallFacts {

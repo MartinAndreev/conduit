@@ -592,11 +592,17 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				AllowLocalRepositories: buildinfo.IsDevelopment(),
 				// Plugins start in the background while the services that publishLive
 				// uses are still being created, so their events go straight to the bus.
-				PublishLive:    func(kind string, payload any) { _, _ = svc.Bus().Publish(kind, payload) },
+				PublishLive: func(kind string, payload any) {
+					_, _ = svc.Bus().Publish(kind, payload)
+					if concreteMCPRT != nil {
+						concreteMCPRT.ToolsChanged()
+					}
+				},
 				OnEditorChange: lspSvc.FollowPlugins,
 				AutoRestart:    true,
 			})
 			lspSvc.UsePlugins(pluginsSvc)
+			execReg.RegisterFamily(pluginsSvc.WriteToolNames, pluginsSvc.ToolApprovalExecutor())
 			pluginsSvc.RegisterBuiltinGitHost("conduit.github", githostinfra.NewGitHubProvider(githostinfra.ProviderOptions{
 				ResolveToken: func(ctx context.Context) (string, error) {
 					resolved, rerr := credsSvc.ResolveSecret(ctx, "github")
@@ -964,7 +970,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}, publishLive, 3*time.Second)
 			fsWatcher.Start()
 			svc.RegisterCloser(fsWatcher)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, voiceSvc, pmSvc, watchersSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, voiceSvc, pmSvc, watchersSvc, pluginsSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,

@@ -77,6 +77,8 @@ const (
 	CapWorktreeDelete     = rules.CapWorktreeDelete
 	CapScheduleWrite      = rules.CapScheduleWrite
 	CapVoiceSpeak         = rules.CapVoiceSpeak
+	CapPluginRead         = rules.CapPluginRead
+	CapPluginWrite        = rules.CapPluginWrite
 	CapPRMerge            = rules.CapPRMerge
 
 	ToolSearchMemory       = rules.ToolSearchMemory
@@ -213,8 +215,11 @@ type ApprovalRequest struct {
 	CanonicalArgsJSON string
 	BindingHash       string
 	AgentRationale    string
-	CreatedAt         time.Time
-	ExpiresAt         time.Time
+	// OwnerSummary replaces the generated summary of the card. It must not have
+	// text of the agent.
+	OwnerSummary string
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
 }
 
 // ApprovalPending is returned when an approval-gated action is queued for

@@ -13,6 +13,7 @@ import (
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
+	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
 	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
@@ -173,6 +174,7 @@ func wireDaemonMCPStorePorts(
 	voiceSvc *appvoice.Service,
 	pmSvc *apppm.Service,
 	watchersSvc *appwatchers.Service,
+	pluginsSvc *appplugins.Service,
 ) {
 	if rt == nil || store == nil {
 		return
@@ -230,6 +232,9 @@ func wireDaemonMCPStorePorts(
 		}
 		if watchersSvc != nil {
 			p.Watchers = watchersSvc
+		}
+		if pluginsSvc != nil {
+			p.Plugins = pluginsSvc
 		}
 	})
 }
