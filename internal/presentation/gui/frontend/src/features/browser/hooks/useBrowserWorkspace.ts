@@ -20,6 +20,8 @@ import type { NormalizedCropRect } from '../lib/annotationPacket';
 export type BrowserDrawerTab = 'console' | 'network';
 export type BrowserViewportPreset = 'responsive' | 'desktop' | 'tablet' | 'mobile';
 
+export const DRAWER_HEIGHT = { initial: 224, min: 130, max: 520 };
+
 export const VIEWPORT_PRESETS: Record<
   BrowserViewportPreset,
   { label: string; width?: number; height?: number }
@@ -95,7 +97,7 @@ export const initialBrowserWorkspaceUIState: BrowserWorkspaceUIState = {
   urlFocused: false,
   drawerOpen: false,
   drawerTab: 'console',
-  drawerHeight: 220,
+  drawerHeight: DRAWER_HEIGHT.initial,
   selectedNetworkSeq: null,
   annotateMode: false,
   annotationDraft: null,
@@ -141,7 +143,7 @@ export function browserWorkspaceReducer(
     case 'set_drawer_tab':
       return { ...state, drawerTab: action.tab, drawerOpen: true };
     case 'set_drawer_height':
-      return { ...state, drawerHeight: Math.max(130, Math.min(520, Math.round(action.height))) };
+      return { ...state, drawerHeight: Math.max(DRAWER_HEIGHT.min, Math.min(DRAWER_HEIGHT.max, Math.round(action.height))) };
     case 'select_network_seq':
       return { ...state, selectedNetworkSeq: action.seq };
     case 'set_annotate_mode':
@@ -360,12 +362,12 @@ function readPersistedDrawerHeight(): number {
     const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(DRAWER_HEIGHT_STORAGE_KEY) : null;
     const parsed = raw ? Number(raw) : NaN;
     if (Number.isFinite(parsed)) {
-      return Math.max(130, Math.min(520, Math.round(parsed)));
+      return Math.max(DRAWER_HEIGHT.min, Math.min(DRAWER_HEIGHT.max, Math.round(parsed)));
     }
   } catch {
     // Ignore storage quota / privacy restrictions.
   }
-  return 224;
+  return DRAWER_HEIGHT.initial;
 }
 
 export function useBrowserWorkspace({

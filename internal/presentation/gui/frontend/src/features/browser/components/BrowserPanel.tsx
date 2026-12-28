@@ -44,6 +44,9 @@ import {
 import { Input } from '@/shared/ui/input';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { Callout } from '@/shared/ui/callout';
+import { Card } from '@/shared/ui/card';
+import { KeyValue } from '@/shared/ui/key-value';
+import { SplitHandle } from '@/shared/ui/split';
 import { Spinner } from '@/shared/ui/spinner';
 import { openExternalURL } from '@/shared/lib/openExternal';
 import { cn } from '@/shared/lib/utils';
@@ -56,6 +59,7 @@ import type {
   EffectiveBotProfile,
 } from '@/shared/api/types';
 import {
+  DRAWER_HEIGHT,
   useBrowserWorkspace,
   VIEWPORT_PRESETS,
   type BrowserNavigationRequest,
@@ -335,22 +339,6 @@ export function BrowserPanel({
   const networkCount = logs?.network.length ?? 0;
   const selectedNetworkEntry =
     logs?.network.find((n) => n.seq === state.selectedNetworkSeq) ?? null;
-
-  const startDrawerResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startHeight = state.drawerHeight;
-    const onMove = (ev: MouseEvent) => {
-      const delta = startY - ev.clientY;
-      dispatch({ type: 'set_drawer_height', height: startHeight + delta });
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
 
   return (
     <div
@@ -998,16 +986,19 @@ export function BrowserPanel({
           style={{ height: `${state.drawerHeight}px` }}
           className="flex min-h-[130px] shrink-0 flex-col overflow-hidden border-t border-border bg-panel/95 select-text"
         >
-          {/* Draggable vertical resize handle */}
-          <div
-            role="separator"
-            aria-orientation="horizontal"
+          <SplitHandle
             aria-label="Resize DevTools drawer"
-            onMouseDown={startDrawerResize}
-            className="flex h-2 shrink-0 cursor-ns-resize items-center justify-center bg-rail/60 hover:bg-primary/25 transition-colors"
+            direction="column"
+            pane="second"
+            size={state.drawerHeight}
+            min={DRAWER_HEIGHT.min}
+            max={DRAWER_HEIGHT.max}
+            defaultSize={DRAWER_HEIGHT.initial}
+            onSizeChange={(height) => dispatch({ type: 'set_drawer_height', height })}
+            className="h-2 bg-rail/60"
           >
             <div className="h-0.5 w-10 rounded-full bg-border" />
-          </div>
+          </SplitHandle>
 
           <div className="flex items-center justify-between border-b border-border/70 px-2.5 py-1 text-[11px]">
             <div className="flex items-center gap-1">
@@ -1177,16 +1168,16 @@ export function BrowserPanel({
                         <div className="text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
                           Headers (Redacted)
                         </div>
-                        <div className="space-y-0.5 rounded border border-border/60 bg-card/60 p-1.5">
-                          {Object.entries(selectedNetworkEntry.headers).map(([k, v]) => (
-                            <div key={k} className="break-all">
-                              <span className="text-violet-300">{k}:</span>{' '}
-                              <span className={cn(v === '[REDACTED]' ? 'text-amber-300' : 'text-foreground/85')}>
-                                {v}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                        <Card variant="inset" padding="sm">
+                          <KeyValue
+                            className="text-[10.5px]"
+                            items={Object.entries(selectedNetworkEntry.headers).map(([label, value]) =>
+                              value === '[REDACTED]'
+                                ? { label, value: <span className="text-warning">{value}</span> }
+                                : { label, value, copyText: value },
+                            )}
+                          />
+                        </Card>
                       </div>
                     ) : (
                       <div className="text-muted-foreground/75">No captured headers for this resource.</div>

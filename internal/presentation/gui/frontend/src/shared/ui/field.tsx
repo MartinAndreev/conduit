@@ -4,7 +4,7 @@ import { FieldContext } from './field-context';
 
 export interface FieldProps {
   label: ReactNode;
-  /** One Input, Textarea, SelectTrigger, SearchableSelect or RadioGroup; it finds its label by itself. */
+  /** One Input, Textarea, SelectTrigger, SearchableSelect, RadioGroup or CodeEditor; it finds its label by itself. */
   children: ReactNode;
   hint?: ReactNode;
   error?: ReactNode;
@@ -44,7 +44,13 @@ export function Field({ label, children, hint, error, optional, action, group = 
             {labelText}
           </span>
         ) : (
-          <label id={labelId} htmlFor={controlId} className={labelClass}>
+          <label
+            id={labelId}
+            htmlFor={controlId}
+            // A code editor is not a form element, so the browser does not focus it by itself.
+            onClick={(event) => !event.currentTarget.control && document.getElementById(controlId)?.focus()}
+            className={labelClass}
+          >
             {labelText}
           </label>
         )}
