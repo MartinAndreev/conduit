@@ -1,7 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/shared/ui/tooltip';
+import { daemonKeys } from '@/shared/api/keys';
+import { createFakePanelTransport, panelsPlugin } from '@/shared/test/fake-panels';
 import { WorkbenchShell } from './WorkbenchShell';
 import {
   mockApprovals,
@@ -38,7 +40,7 @@ import {
 
 function renderShell(overrides: Partial<React.ComponentProps<typeof WorkbenchShell>> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
     <TooltipProvider>
       <WorkbenchShell
@@ -98,6 +100,7 @@ function renderShell(overrides: Partial<React.ComponentProps<typeof WorkbenchShe
     </TooltipProvider>
     </QueryClientProvider>,
   );
+  return { ...view, client: qc };
 }
 
 describe('WorkbenchShell 4-zone & responsive layout', () => {
@@ -265,5 +268,51 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
       artifacts: [],
     });
     expect(screen.getByText('No shared artifacts')).toBeInTheDocument();
+  });
+});
+
+describe('panels of plugins in the shell', () => {
+  it('adds tabs, and keeps a hidden panel running in the same frame', async () => {
+    const { transport, requests } = createFakePanelTransport({ plugins: [panelsPlugin] });
+    renderShell({ daemonTransport: transport });
+    fireEvent.click(await screen.findByRole('button', { name: 'Tables' }));
+    const frame = await waitFor(() => {
+      const found = document.querySelector('iframe[title="Tables"]');
+      expect(found).not.toBeNull();
+      return found;
+    });
+    const layer = frame!.closest('.fixed');
+    expect(layer).not.toHaveStyle({ visibility: 'hidden' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Group Chat' }));
+    expect(layer).toHaveStyle({ visibility: 'hidden' });
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tables' }));
+    expect(document.querySelector('iframe[title="Tables"]')).toBe(frame);
+    expect(layer).not.toHaveStyle({ visibility: 'hidden' });
+    expect(requests.filter((r) => r.path.endsWith('/panel-sessions')).map((r) => r.body)).toEqual([
+      { panel_id: 'database', project_id: 'proj_conduit', worktree_id: 'wt_int_1' },
+    ]);
+
+    fireEvent.click(within(screen.getByLabelText('Right Inspector')).getByRole('button', { name: 'Actions' }));
+    await waitFor(() => expect(document.querySelector('iframe[title="Actions"]')).not.toBeNull());
+  });
+
+  it('follows a plugin that is turned off or removed', async () => {
+    const plugins = [panelsPlugin];
+    const { transport } = createFakePanelTransport({ plugins });
+    const { client } = renderShell({ daemonTransport: transport, initialCenterTab: 'plugin:acme.database/database' });
+    await screen.findByRole('button', { name: '3D' });
+
+    plugins[0] = { ...panelsPlugin, enabled: false };
+    await act(() => client.invalidateQueries({ queryKey: daemonKeys.plugins() }));
+    expect(await screen.findByText('Database is turned off')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '3D' })).toBeNull();
+    expect(document.querySelector('iframe[title="Tables"]')).toBeNull();
+
+    plugins.length = 0;
+    await act(() => client.invalidateQueries({ queryKey: daemonKeys.plugins() }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Tables' })).toBeNull());
+    expect(screen.queryByText('Database is turned off')).toBeNull();
   });
 });

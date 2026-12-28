@@ -1,0 +1,190 @@
+<!doctype html>
+<!-- Stands for the frame page that the daemon serves. `?scene=` chooses what it does. -->
+<html>
+  <body style="margin: 0; overflow: hidden">
+    <script>
+      const scene = new URLSearchParams(location.search).get('scene');
+      const h = (type, props = {}, ...children) => ({ type, props, children });
+      let port;
+      let version = 0;
+      let handlers = {};
+      const calls = new Map();
+      const on = (name, fn) => ((handlers[name] = fn), { $handler: name });
+      const call = (command, params) =>
+        new Promise((resolve, reject) => {
+          const id = calls.size + 1;
+          calls.set(id, { resolve, reject });
+          port.postMessage({ type: 'call', id, command, params });
+        });
+
+      const names = ['orders', 'customers', 'products', 'invoices', 'sessions'];
+      const rows = Array.from({ length: 2000 }, (_, i) => ({
+        id: String(i + 1),
+        name: `${names[i % 5]}_${String(i + 1).padStart(4, '0')}`,
+        size: (i * 7919) % 5000,
+        state: i % 7 === 0 ? 'locked' : 'open',
+      }));
+      const state = { query: '', selected: [], sort: { column: 'name', direction: 'asc' }, table: 'orders', count: 0, open: false };
+
+      const scenes = {
+        database() {
+          const { column, direction } = state.sort;
+          const found = rows
+            .filter((row) => row.name.includes(state.query))
+            .sort((a, b) => (a[column] > b[column] ? 1 : -1) * (direction === 'asc' ? 1 : -1));
+          return h(
+            'Split',
+            { initialRatio: 0.28, minRatio: 0.15 },
+            h('Tree', {
+              nodes: [
+                {
+                  id: 'public',
+                  label: 'public',
+                  icon: 'database',
+                  children: names.map((name, i) => ({ id: name, label: name, icon: 'table', badge: String(i * 120 + 8) })),
+                },
+              ],
+              expanded: ['public'],
+              selected: state.table,
+              onSelect: on('table', (id) => (state.table = id)),
+            }),
+            h(
+              'Stack',
+              { gap: 'sm' },
+              h(
+                'Row',
+                { gap: 'sm' },
+                h('Input', { value: state.query, placeholder: 'Filter', onChange: on('query', (value) => (state.query = value)) }),
+                h('Button', { tone: 'primary', icon: 'play', onClick: on('run', () => state.count++) }, 'Run'),
+                h('Button', { tone: 'danger', onClick: on('drop', () => (state.open = true)) }, 'Drop'),
+              ),
+              h('Text', { tone: 'muted', size: 'xs' }, `${found.length} rows, run ${state.count} times`),
+              h('Table', {
+                columns: [
+                  { id: 'name', header: 'Name', sortable: true, mono: true },
+                  { id: 'size', header: 'Size', align: 'end', sortable: true, width: 90 },
+                  { id: 'state', header: 'State', width: 90 },
+                ],
+                rows: found.map((row) => ({
+                  id: row.id,
+                  cells: { name: row.name, size: row.size, state: row.state },
+                })),
+                sort: state.sort,
+                onSort: on('sort', (sort) => (state.sort = sort)),
+                selection: 'multiple',
+                selected: state.selected,
+                onSelect: on('select', (ids) => (state.selected = ids)),
+                height: 360,
+              }),
+              h('ConfirmDialog', {
+                open: state.open,
+                title: `Drop ${state.table}?`,
+                description: 'All rows are deleted.',
+                confirmLabel: 'Drop',
+                danger: true,
+                onConfirm: on('confirm', () => (state.open = false)),
+                onCancel: on('cancel', () => (state.open = false)),
+              }),
+            ),
+          );
+        },
+        actions() {
+          const run = (name, command, params) =>
+            h('Button', { onClick: on(name, () => call(command, params).then((r) => { state.answer = JSON.stringify(r); }, (e) => { state.answer = e.message; }).then(draw)) }, name);
+          return h(
+            'Stack',
+            {},
+            h('Row', { wrap: true },
+              run('compose', 'chat.compose', { text: 'Look at the orders table.' }),
+              run('link', 'openExternal', { url: 'https://example.com/docs?q=1' }),
+              run('toast', 'ui.toast', { text: 'Saved', tone: 'success' }),
+              run('confirm', 'ui.confirm', { title: 'Delete the cache?', text: 'It is built again later.', danger: true }),
+              h('Button', { onClick: on('break', () => { throw new Error('Cannot read the table'); }) }, 'break'),
+              h('Button', { onClick: on('hang', () => port.postMessage({ type: 'unresponsive' })) }, 'hang'),
+            ),
+            h('Text', { tone: 'muted' }, state.answer || 'No answer yet'),
+            h('Marquee', {}, 'An unknown component, only for the developer log'),
+          );
+        },
+      };
+
+      function draw() {
+        handlers = {};
+        port.postMessage({ type: 'render', version: ++version, root: scenes[scene]() });
+      }
+
+      function start(message, given) {
+        port = given;
+        port.onmessage = ({ data }) => {
+          if (data.type === 'result') {
+            const waiting = calls.get(data.id);
+            if (data.error) waiting.reject(new Error(data.error.message));
+            else waiting.resolve(data.result);
+          }
+          if (data.type === 'theme') showTheme(data.theme);
+          if (data.type !== 'event') return;
+          // Like a worker, the answer comes some time after the event.
+          setTimeout(() => {
+            try {
+              handlers[data.handler]?.(...data.args);
+              draw();
+            } catch (error) {
+              port.postMessage({ type: 'error', message: error.message, stack: `Error: ${error.message}\n    at panel.tsx:42:11` });
+            }
+          }, 60);
+        };
+        if (scene === 'silent') return;
+        port.postMessage({ type: 'ready' });
+        port.postMessage({ type: 'log', level: 'info', text: `started with the locale ${message.locale}` });
+        if (scene === 'fails') {
+          port.postMessage({ type: 'error', message: 'db is not defined', stack: 'ReferenceError: db is not defined\n    at panel.tsx:12:3' });
+        } else if (scene === 'cube') {
+          showTheme(message.theme);
+          cube(message.input);
+        } else draw();
+      }
+
+      function showTheme(theme) {
+        for (const [name, value] of Object.entries(theme.vars)) document.body.style.setProperty(name, value);
+        document.body.style.background = 'var(--background)';
+        document.body.style.color = 'var(--foreground)';
+      }
+
+      /** Any picture will do: it shows that the page runs, and that it keeps running behind another tab. */
+      function cube(input) {
+        const size = input ? (input.content.byteLength ?? input.content.length) : 0;
+        document.body.insertAdjacentHTML('beforeend', '<div style="font: 12px sans-serif; padding: 10px"></div><canvas width="300" height="180"></canvas>');
+        document.querySelector('div').textContent = input ? `${input.name}, ${size} bytes` : 'No file';
+        const canvas = document.querySelector('canvas');
+        const context = canvas.getContext('2d');
+        let turn = 0;
+        (function frame() {
+          turn += 0.01;
+          context.clearRect(0, 0, 300, 180);
+          context.strokeStyle = getComputedStyle(document.body).getPropertyValue('--primary') || 'violet';
+          context.lineWidth = 2;
+          const points = [];
+          for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+            const a = x * Math.cos(turn) - z * Math.sin(turn);
+            const b = x * Math.sin(turn) + z * Math.cos(turn);
+            points.push([150 + (a * 160) / (4 + b), 90 + (y * 160) / (4 + b), x, y, z]);
+          }
+          for (const p of points) for (const q of points) {
+            if (Math.abs(p[2] - q[2]) + Math.abs(p[3] - q[3]) + Math.abs(p[4] - q[4]) !== 2) continue;
+            context.beginPath();
+            context.moveTo(p[0], p[1]);
+            context.lineTo(q[0], q[1]);
+            context.stroke();
+          }
+          requestAnimationFrame(frame);
+        })();
+        port.postMessage({ type: 'resize', height: 236 });
+      }
+
+      addEventListener('message', (event) => {
+        if (port || event.source !== parent || event.data?.type !== 'init') return;
+        start(event.data, event.ports[0]);
+      });
+    </script>
+  </body>
+</html>

@@ -12,9 +12,12 @@ export type RailSection =
   | 'remote'
   | 'settings';
 
-export type CenterTab = 'chat' | 'editor' | 'notes' | 'memory' | 'browser' | 'terminal';
+/** A tab that a plugin adds. */
+export type PluginTabId = `plugin:${string}`;
 
-export type InspectorTab = 'files' | 'changes' | 'todo' | 'notes' | 'pr';
+export type CenterTab = 'chat' | 'editor' | 'notes' | 'memory' | 'browser' | 'terminal' | PluginTabId;
+
+export type InspectorTab = 'files' | 'changes' | 'todo' | 'notes' | 'pr' | PluginTabId;
 
 export interface DaemonBootstrapConfig {
   http_url: string;

@@ -1,7 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { PluginWorkbench } from '@/features/plugins';
 import type { DaemonTransport } from '@/shared/api/http';
+import type { PluginRuntimeSnapshotDTO } from '@/shared/api/types';
+import { LinkActionsProvider } from '@/shared/lib/linkActions';
+import { createFakePanelTransport, panelsPlugin } from '@/shared/test/fake-panels';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import { ChatMarkdown } from './ChatMarkdown';
 
@@ -13,6 +17,48 @@ function renderWithProviders(ui: React.ReactElement) {
     </QueryClientProvider>,
   );
 }
+
+describe('files in a message', () => {
+  const message = 'Done.\n\n::conduit-file{path="/repo/parts/gear.stl" title="Gear" kind="model3d"}\n\nBye.';
+  const { transport } = createFakePanelTransport();
+  const show = (plugins: PluginRuntimeSnapshotDTO[], content = message) => {
+    const onOpenFileInEditor = vi.fn();
+    renderWithProviders(
+      <LinkActionsProvider value={{ workspaceRoots: ['/repo'], onOpenFileInEditor }}>
+        <PluginWorkbench plugins={plugins} transport={transport} locale="en" projectId="p1" maxOpen={2}>
+          <ChatMarkdown content={content} transport={transport} />
+        </PluginWorkbench>
+      </LinkActionsProvider>,
+    );
+    return onOpenFileInEditor;
+  };
+
+  it('opens a file of the project in the viewer of a plugin', async () => {
+    const onOpenFileInEditor = show([panelsPlugin]);
+    expect(await screen.findByTitle('3D view')).toBeInTheDocument();
+    expect(screen.getByText('Done.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open in the editor' }));
+    expect(onOpenFileInEditor).toHaveBeenCalledWith('parts/gear.stl');
+  });
+
+  it('shows the name and a button when no plugin can show the file', () => {
+    show([]);
+    expect(screen.getByText('Gear')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open in the editor' })).toBeInTheDocument();
+    expect(document.querySelector('iframe')).toBeNull();
+  });
+
+  it('says which plugin could show it', () => {
+    show([{ ...panelsPlugin, enabled: false }]);
+    expect(screen.getByText(/Database can show this file/)).toBeInTheDocument();
+  });
+
+  it('opens nothing outside of the project', () => {
+    show([panelsPlugin], '::conduit-file{path="/etc/gear.stl"}\n::conduit-file{path="../gear.stl"}');
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.querySelector('iframe')).toBeNull();
+  });
+});
 
 describe('ChatMarkdown', () => {
   it('renders headings, bold, inline code, blockquotes, lists, mentions, and fenced code blocks', () => {

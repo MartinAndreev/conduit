@@ -17,7 +17,8 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@panelui/*": ["../../../plugins/panelui/*"]
     }
   },
   "include": ["src", ".storybook"]

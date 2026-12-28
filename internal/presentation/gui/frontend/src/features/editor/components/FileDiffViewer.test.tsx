@@ -188,3 +188,30 @@ describe('FileDiffViewer missing language server', () => {
     expect(await screen.findByText('npm install -g intelephense')).toBeInTheDocument();
   });
 });
+
+describe('FileDiffViewer with viewers of plugins', () => {
+  const viewersFor = () => [{ id: 'v', title: '3D view', render: ({ fallback }: { fallback?: React.ReactNode }) => <div>drawn {fallback}</div> }];
+
+  it('opens the file in the viewer and can show it as text', () => {
+    renderViewer({ viewersFor });
+    expect(screen.getByText('drawn')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Mock Code Editor')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    expect(screen.getByLabelText('Mock Code Editor')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '3D view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show as text' }));
+    expect(screen.getByLabelText('Mock Code Editor')).toBeInTheDocument();
+  });
+
+  it('goes to the text for a line', () => {
+    renderViewer({ viewersFor, jumpRequest: { path: 'app.php', line: 1, nonce: 1 } });
+    expect(screen.getByLabelText('Mock Code Editor')).toBeInTheDocument();
+  });
+
+  it('shows a binary file too, without a text view', () => {
+    const file = { name: 'a.stl', path: 'a.stl', language: '', preview: 'binary' as const, size_bytes: 1, line_count: 0, mod_time: '' };
+    renderViewer({ viewersFor, file });
+    expect(screen.getByText('drawn')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text' })).toBeNull();
+  });
+});

@@ -5,6 +5,7 @@ import { Badge } from '@/shared/ui/badge';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { useComposerState } from '@/features/chat';
 import { useVoiceDictation } from '@/features/voice';
+import { onComposeRequest, takeComposeRequest } from '../lib/composeRequest';
 import { ModelSwitcherPopover, type ModelSwitcherPopoverProps } from './ModelSwitcherPopover';
 import { ContextWindowPopover, type ContextWindowPopoverProps } from './ContextWindowPopover';
 import type { DaemonTransport } from '@/shared/api/http';
@@ -154,6 +155,27 @@ export function Composer({
     },
     [dispatch],
   );
+
+  useEffect(() => {
+    const take = () => {
+      const added = takeComposeRequest();
+      if (added === null) return;
+      const next = textRef.current.trim() ? `${textRef.current.trimEnd()}\n\n${added}` : added;
+      textRef.current = next;
+      dispatch({ type: 'set_text', text: next });
+      // After the text is in the field, so that its height is right.
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+      });
+    };
+    take();
+    return onComposeRequest(take);
+  }, [dispatch]);
 
   // Detect active `@` mention token or leading `/` slash command token.
   const mentionMatch = !popoverDismissed ? text.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/) : null;

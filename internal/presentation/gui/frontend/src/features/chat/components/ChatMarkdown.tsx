@@ -2,7 +2,14 @@ import { Children, useMemo, type ReactNode } from 'react';
 import type { DaemonTransport } from '@/shared/api/http';
 import { SmartLink } from '@/shared/ui/link-hover-popover';
 import { Markdown } from '@/shared/ui/markdown';
-import { MAX_VISUALS_PER_MESSAGE, parseVisualDirectiveLine } from '../lib/visualShell';
+import {
+  MAX_FILES_PER_MESSAGE,
+  MAX_VISUALS_PER_MESSAGE,
+  parseFileDirectiveLine,
+  parseVisualDirectiveLine,
+  type FileDirective,
+} from '../lib/visualShell';
+import { ProjectFileCard } from './ChatFileCard';
 import { InlineVisualCard } from './InlineVisualCard';
 
 const MENTION_RE = /((?:^|(?<=[\s([{"'„«]))@[a-zA-Z0-9_-]+)/g;
@@ -39,14 +46,16 @@ function safeUrlTransform(url: string): string {
 
 type Segment =
   | { kind: 'markdown'; text: string }
-  | { kind: 'visual'; id: string; title: string };
+  | { kind: 'visual'; id: string; title: string }
+  | { kind: 'file'; file: FileDirective };
 
-function splitVisualSegments(markdown: string): Segment[] {
+function splitSegments(markdown: string): Segment[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const segments: Segment[] = [];
   let buffer: string[] = [];
   let inFence = false;
   let visualCount = 0;
+  let fileCount = 0;
 
   const flush = () => {
     const joined = buffer.join('\n').trim();
@@ -68,6 +77,15 @@ function splitVisualSegments(markdown: string): Segment[] {
         flush();
         visualCount++;
         segments.push({ kind: 'visual', id: directive.id, title: directive.title });
+        continue;
+      }
+    }
+    if (!inFence && fileCount < MAX_FILES_PER_MESSAGE) {
+      const file = parseFileDirectiveLine(line);
+      if (file) {
+        flush();
+        fileCount++;
+        segments.push({ kind: 'file', file });
         continue;
       }
     }
@@ -93,7 +111,7 @@ export function ChatMarkdown({
   content: string;
   transport?: DaemonTransport | null;
 }) {
-  const segments = useMemo(() => splitVisualSegments(content), [content]);
+  const segments = useMemo(() => splitSegments(content), [content]);
   if (segments.length === 0) return null;
 
   return (
@@ -109,6 +127,8 @@ export function ChatMarkdown({
             fallbackTitle={seg.title}
             transport={transport}
           />
+        ) : seg.kind === 'file' ? (
+          <ProjectFileCard key={`f-${idx}-${seg.file.path}`} file={seg.file} />
         ) : (
           <Markdown
             key={`md-${idx}`}

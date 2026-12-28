@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,6 +19,7 @@ import { Button } from '@/shared/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { highlightSingleLine } from '@/shared/lib/highlight';
+import { t } from '@/shared/lib/i18n';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
 import type { DiffLineDTO, FileContentDTO, FileDiffDTO, Locale } from '@/shared/api/types';
@@ -27,7 +28,20 @@ import { CodeMirrorEditor } from './CodeMirrorEditor';
 import { EditorTabBar } from './EditorTabBar';
 import { MissingServerNotice } from './MissingServerNotice';
 
+/** Another way to show a file, like the 3D view of a plugin. */
+export interface FileViewer {
+  id: string;
+  title: string;
+  /** `fallback` is a button that shows the file in another way. */
+  render: (options: { fallback?: ReactNode }) => ReactNode;
+}
+
+const TEXT_VIEW = 'text';
+const NO_VIEWERS = () => [];
+
 export interface FileDiffViewerProps {
+  /** The first viewer opens the file, and a text file can also be shown as text. */
+  viewersFor?: (file: FileContentDTO) => FileViewer[];
   locale?: Locale;
   mode: 'file' | 'diff';
   onChangeMode?: (mode: 'file' | 'diff') => void;
@@ -46,6 +60,7 @@ export interface FileDiffViewerProps {
 }
 
 export function FileDiffViewer({
+  viewersFor = NO_VIEWERS,
   locale = 'en',
   mode,
   onChangeMode,
@@ -69,6 +84,8 @@ export function FileDiffViewer({
     | null
   >(null);
   const [savingBeforeClose, setSavingBeforeClose] = useState(false);
+  const [viewByPath, setViewByPath] = useState<Record<string, string>>({});
+  const showView = (path: string, view: string) => setViewByPath((current) => ({ ...current, [path]: view }));
   const {
     state,
     dispatch,
@@ -107,6 +124,12 @@ export function FileDiffViewer({
     statusMessage,
   } = state;
   const activePath = mode === 'diff' ? diff?.path : file?.path;
+  const viewers = file && file.preview !== 'not_file' ? viewersFor(file) : [];
+  const wantedView = file ? viewByPath[file.path] : undefined;
+  const viewer =
+    wantedView === TEXT_VIEW && file?.preview === 'text'
+      ? undefined
+      : (viewers.find((item) => item.id === wantedView) ?? viewers[0]);
   const errorCount = diagnostics.filter((d) => d.severity === 1).length;
   const warnCount = diagnostics.filter((d) => d.severity === 2).length;
 
@@ -124,6 +147,12 @@ export function FileDiffViewer({
       col: jumpRequest.col,
     });
   }, [dispatch, jumpRequest]);
+
+  // A line can be shown only in the text.
+  const jumpPath = state.jumpTarget && (state.jumpTarget.path ?? state.filePath);
+  useEffect(() => {
+    if (jumpPath) showView(jumpPath, TEXT_VIEW);
+  }, [jumpPath, state.jumpTarget]);
 
   useEffect(() => {
     if (!hasAnyDirtyBuffer || typeof window === 'undefined') return;
@@ -284,7 +313,7 @@ export function FileDiffViewer({
               )}
             </div>
           )}
-          {mode === 'file' && file && (
+          {mode === 'file' && file && !viewer && (
             <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">
               {file.language} · {file.line_count}L
             </Badge>
@@ -316,7 +345,32 @@ export function FileDiffViewer({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {mode === 'file' && file && file.preview === 'text' && (
+          {mode === 'file' && file && viewers.length + Number(file.preview === 'text') > 1 && (
+            <div className="inline-flex rounded border border-border bg-background/70 p-0.5 text-[10.5px]">
+              {[
+                ...viewers,
+                ...(file.preview === 'text' ? [{ id: TEXT_VIEW, title: t(locale, 'plugins.file.asText') }] : []),
+              ].map(({ id, title }) => {
+                const active = id === (viewer?.id ?? TEXT_VIEW);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => showView(file.path, id)}
+                    className={cn(
+                      'max-w-32 cursor-pointer truncate rounded px-2 py-0.5',
+                      active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {title}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {mode === 'file' && file && file.preview === 'text' && !viewer && (
             <HintTooltip label="Save file (⌘S)">
               <Button
                 size="sm"
@@ -388,7 +442,7 @@ export function FileDiffViewer({
             </div>
           )}
 
-          {(file || diff) && (
+          {(file || diff) && !(mode === 'file' && viewer) && (
             <HintTooltip label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}>
               <button
                 type="button"
@@ -549,6 +603,16 @@ export function FileDiffViewer({
           <div className="p-8 text-center font-sans text-xs text-muted-foreground">
             Click any file in the <span className="text-foreground">Files</span> inspector to open it in the CodeMirror 6 editor.
           </div>
+        ) : viewer ? (
+          <div className="h-full font-sans">
+            {viewer.render({
+              fallback: file.preview === 'text' && (
+                <Button size="sm" variant="outline" onClick={() => showView(file.path, TEXT_VIEW)}>
+                  {t(locale, 'plugins.file.showAsText')}
+                </Button>
+              ),
+            })}
+          </div>
         ) : file.preview !== 'text' ? (
           <div className="p-6 font-sans text-xs text-muted-foreground">
             Preview unavailable ({file.preview}): {file.reason}
@@ -573,7 +637,7 @@ export function FileDiffViewer({
         )}
       </div>
 
-      {mode === 'file' && file?.preview === 'text' && state.missingServer && (
+      {mode === 'file' && file?.preview === 'text' && !viewer && state.missingServer && (
         <MissingServerNotice locale={locale} server={state.missingServer} />
       )}
 

@@ -8,4 +8,4 @@ export {
 } from './hooks/useCodeEditor';
 export { CodeMirrorEditor, type CodeMirrorEditorProps } from './components/CodeMirrorEditor';
 export { EditorTabBar, type EditorTabBarProps } from './components/EditorTabBar';
-export { FileDiffViewer, type FileDiffViewerProps } from './components/FileDiffViewer';
+export { FileDiffViewer, type FileDiffViewerProps, type FileViewer } from './components/FileDiffViewer';
