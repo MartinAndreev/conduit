@@ -387,6 +387,18 @@ export function ChatPanel({
     prevLastIdRef.current = lastRowKey;
   }, [firstMsgId, lastRowKey, rows.length, totalSize, scrollToBottom]);
 
+  // The tasks tray and the composer change the height left for the timeline;
+  // keep the last message in view when that happens.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
+    });
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+
   const handleSendFromComposer = useCallback(
     (content: string) => {
       stickToBottomRef.current = true;
@@ -943,6 +955,7 @@ export function ChatPanel({
         <BotTasksTray
           tasks={activeTasks}
           bots={bots}
+          working={activeBots.length > 0}
           onClearCompleted={onClearCompletedTasks}
         />
       )}
