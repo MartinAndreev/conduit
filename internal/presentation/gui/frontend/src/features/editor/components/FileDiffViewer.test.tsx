@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { setPluginLanguages } from '../plugins/registry';
+import { getUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import { FileDiffViewer } from './FileDiffViewer';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
@@ -192,6 +193,29 @@ describe('FileDiffViewer unsaved close confirmation', () => {
       );
       expect(onCloseFileTab).toHaveBeenCalledWith('app.php');
     });
+  });
+});
+
+describe('FileDiffViewer drafts and updates', () => {
+  it('tells the window about unsaved files until they are gone', async () => {
+    const tellWindow = vi.fn(async () => {});
+    window.go = { main: { App: { SetUnsavedFiles: tellWindow } } };
+    try {
+      const { unmount } = renderViewer();
+      expect(getUnsavedFiles()).toEqual([]);
+      fireEvent.change(screen.getByLabelText('Mock Code Editor'), { target: { value: '<?php echo 2;' } });
+      await waitFor(() => expect(getUnsavedFiles()).toEqual(['app.php']));
+      expect(tellWindow).toHaveBeenLastCalledWith(true);
+      fireEvent.change(screen.getByLabelText('Mock Code Editor'), { target: { value: '<?php echo 1;' } });
+      await waitFor(() => expect(tellWindow).toHaveBeenLastCalledWith(false));
+      fireEvent.change(screen.getByLabelText('Mock Code Editor'), { target: { value: '<?php echo 3;' } });
+      await waitFor(() => expect(tellWindow).toHaveBeenLastCalledWith(true));
+      unmount();
+      expect(tellWindow).toHaveBeenLastCalledWith(false);
+      expect(getUnsavedFiles()).toEqual([]);
+    } finally {
+      delete window.go;
+    }
   });
 });
 

@@ -72,6 +72,7 @@ func TestUpdatesController(t *testing.T) {
 
 	for _, actor := range []string{"", "agent", "bot"} {
 		send(actor, http.MethodPost, "/install", `{"version":"2.0.0"}`, http.StatusForbidden, "human_approval_required")
+		send(actor, http.MethodPost, "/restart", `{"version":"2.0.0"}`, http.StatusForbidden, "human_approval_required")
 		send(actor, http.MethodPut, "/settings", `{"automatic":false}`, http.StatusForbidden, "human_approval_required")
 	}
 	if !updatesSvc.Status().Automatic {
@@ -79,6 +80,7 @@ func TestUpdatesController(t *testing.T) {
 	}
 
 	send("human", http.MethodPost, "/install", `{"version":"2.0.0"}`, http.StatusConflict, "update_manual_only")
+	send("human", http.MethodPost, "/restart", `{"version":"2.0.0"}`, http.StatusConflict, "update_not_ready")
 	send("human", http.MethodPost, "/install", `{}`, http.StatusBadRequest, "invalid_request")
 	send("human", http.MethodPut, "/settings", `{}`, http.StatusBadRequest, "invalid_request")
 	send("human", http.MethodPut, "/settings", `{"automatic":false}`, http.StatusOK, `"automatic":false`)

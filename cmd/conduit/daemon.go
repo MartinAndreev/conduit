@@ -79,6 +79,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
+	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
 )
@@ -463,6 +464,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		MCPRuntime: mcpRT,
 		ListenAddr: *listenAddr,
 		OnLockAcquired: func(lockCtx context.Context) error {
+			if recoverErr := recoverUpdate(lockCtx, paths.DataDir); recoverErr != nil {
+				return recoverErr
+			}
 			// Open conduit.db strictly AFTER acquiring the single-writer lock
 			// so a second daemon never touches the database and DataDir exists.
 			store, openErr := turso.Open(lockCtx, filepath.Join(paths.DataDir, "conduit.db"))
@@ -1239,10 +1243,18 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "conduit daemon is already running for %s\n", paths.DataDir)
 			return 1
 		}
+		if errors.Is(err, errOtherVersionInstalled) {
+			if mcpRT != nil {
+				_ = mcpRT.Shutdown(context.Background())
+			}
+			slog.Info("an update was undone or finished, the installed version starts instead")
+			err = updatesinfra.RunInstead(updatesinfra.RunningInstallation(), append([]string{"daemon"}, args...))
+		}
 		fmt.Fprintf(stderr, "start daemon: %v\n", err)
 		return 1
 	}
 
+	confirmUpdate(paths.DataDir)
 	fmt.Fprintf(stdout, "conduit daemon ready instance=%s http=%s\n", info.InstanceID, info.HTTPURL)
 
 	select {

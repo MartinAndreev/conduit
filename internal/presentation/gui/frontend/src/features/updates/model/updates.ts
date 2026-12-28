@@ -19,11 +19,12 @@ export function shortVersion(version: string | undefined, development = false): 
 }
 
 /** What the footer shows beside the version. */
-export type UpdateNotice = 'none' | 'checking' | 'available' | 'updating' | 'failed';
+export type UpdateNotice = 'none' | 'checking' | 'available' | 'updating' | 'ready' | 'failed';
 
 export function updateNotice(status: UpdateStatusDTO | undefined): UpdateNotice {
   if (!status) return 'none';
   if (isUpdating(status.progress)) return 'updating';
+  if (status.progress.phase === 'ready') return 'ready';
   if (status.progress.phase === 'failed') return 'failed';
   if (status.offer) return 'available';
   return status.checking ? 'checking' : 'none';

@@ -57,6 +57,12 @@ export function UpdateIndicator({ transport, version, locale }: UpdateIndicatorP
               <span className="tabular-nums">{progressText(status.progress, locale)}</span>
             </>
           )}
+          {notice === 'ready' && (
+            <>
+              <ArrowUpCircle aria-hidden className="h-3 w-3" />
+              <span className="font-medium">{t(locale, 'updates.restartToUpdate')}</span>
+            </>
+          )}
           {notice === 'failed' && (
             <>
               <AlertCircle aria-hidden className="h-3 w-3" />

@@ -13,6 +13,7 @@ import { Markdown } from '@/shared/ui/markdown';
 import { Spinner } from '@/shared/ui/spinner';
 import { t } from '@/shared/lib/i18n';
 import { openExternalURL } from '@/shared/lib/openExternal';
+import { useUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import type { DaemonTransport } from '@/shared/api/http';
 import type { Locale, UpdateStatusDTO } from '@/shared/api/types';
 import { useUpdates } from '../hooks/useUpdates';
@@ -45,12 +46,14 @@ function UpdateDialogBody({
   locale: Locale;
   onClose: () => void;
 }) {
-  const { status, check, install } = useUpdates(transport, true);
+  const { status, check, install, restart } = useUpdates(transport, true);
   const text = (key: string, values?: Record<string, string | number>) => t(locale, `updates.${key}`, values);
   const offer = status?.offer;
   const updating = isUpdating(status?.progress);
   const checking = check.isPending || Boolean(status?.checking);
   const failed = status?.progress.phase === 'failed';
+  const ready = status?.progress.phase === 'ready';
+  const unsavedFiles = useUnsavedFiles();
 
   return (
     <>
@@ -65,7 +68,7 @@ function UpdateDialogBody({
             : text('current', { version: shortVersion(status?.current_version, status?.development) })}
         </DialogDescription>
         {failed && status && <FailedNote progress={status.progress} locale={locale} />}
-        {install.isError && <Callout tone="danger">{text('startFailed')}</Callout>}
+        {(install.isError || restart.isError) && <Callout tone="danger">{text('startFailed')}</Callout>}
         {!offer && !checking && status?.check_problem && (
           <Callout tone="warning">{text(`problem.${status.check_problem}`)}</Callout>
         )}
@@ -82,16 +85,23 @@ function UpdateDialogBody({
           </section>
         )}
         {status && updating && <UpdateProgress progress={status.progress} locale={locale} />}
-        {status && offer && !updating && <BeforeUpdate status={status} locale={locale} />}
+        {status && ready && <BeforeRestart status={status} unsavedFiles={unsavedFiles} locale={locale} />}
+        {offer && !updating && !ready && <BeforeDownload reason={offer.manual_reason} locale={locale} />}
       </div>
       <DialogFooter className="flex-wrap border-t border-border px-5 py-3">
         <Button variant="ghost" onClick={onClose}>
           {text(offer && !updating ? 'later' : 'close')}
         </Button>
-        {offer?.manual_reason && !updating && (
+        {offer?.manual_reason && !updating && !ready && (
           <Button onClick={() => openExternalURL(offer.page_url)}>{text('openPage')}</Button>
         )}
-        {offer && !offer.manual_reason && !updating && (
+        {offer && ready && (
+          <Button onClick={() => restart.mutate(offer.version)} disabled={restart.isPending || unsavedFiles.length > 0}>
+            {restart.isPending && <Spinner />}
+            {text('restart')}
+          </Button>
+        )}
+        {offer && !offer.manual_reason && !updating && !ready && (
           <Button onClick={() => install.mutate(offer.version)} disabled={install.isPending}>
             {install.isPending && <Spinner />}
             {text(failed ? 'retry' : 'install')}
@@ -118,14 +128,35 @@ function FailedNote({ progress, locale }: { progress: UpdateStatusDTO['progress'
   );
 }
 
-/** Why Conduit can't do it, or what stops when it does. */
-function BeforeUpdate({ status, locale }: { status: UpdateStatusDTO; locale: Locale }) {
-  const reason = status.offer?.manual_reason;
+/** Why Conduit can't do it, or that nothing stops yet. */
+function BeforeDownload({ reason, locale }: { reason?: string; locale: Locale }) {
   if (reason) {
     return <Callout title={t(locale, 'updates.manual')}>{t(locale, `updates.manual.${reason}`)}</Callout>;
   }
+  return <p className="text-[11px] text-muted-foreground">{t(locale, 'updates.downloadHint')}</p>;
+}
+
+/** What stops, and what has to be saved first. */
+function BeforeRestart({
+  status,
+  unsavedFiles,
+  locale,
+}: {
+  status: UpdateStatusDTO;
+  unsavedFiles: string[];
+  locale: Locale;
+}) {
   return (
     <>
+      {unsavedFiles.length > 0 && (
+        <Callout tone="danger" title={t(locale, 'updates.unsaved')}>
+          <ul className="break-all font-mono">
+            {unsavedFiles.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+        </Callout>
+      )}
       {(status.running_turns > 0 || status.open_terminals > 0) && (
         <Callout tone="warning" title={t(locale, 'updates.willStop')}>
           <ul>

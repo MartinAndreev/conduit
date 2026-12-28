@@ -89,8 +89,10 @@ const (
 	PhaseIdle        Phase = "idle"
 	PhaseDownloading Phase = "downloading"
 	PhaseVerifying   Phase = "verifying"
-	PhaseRestarting  Phase = "restarting"
-	PhaseFailed      Phase = "failed"
+	// PhaseReady waits for a person, because the restart ends all work.
+	PhaseReady      Phase = "ready"
+	PhaseRestarting Phase = "restarting"
+	PhaseFailed     Phase = "failed"
 )
 
 // Problem names why a check or an update failed. Clients have a text for each.
@@ -109,6 +111,7 @@ const (
 	ProblemDiskFull     Problem = "disk_full"
 	ProblemBusy         Problem = "busy"
 	ProblemWindowOpen   Problem = "window_open"
+	ProblemUnsavedFiles Problem = "unsaved_files"
 	ProblemNotStarted   Problem = "not_started"
 	ProblemInterrupted  Problem = "interrupted"
 	ProblemInternal     Problem = "internal"
@@ -144,6 +147,8 @@ var (
 	ErrManualOnly = errors.New("this copy of Conduit can't replace itself")
 	// ErrNotOffered reports a version that is not the one on offer.
 	ErrNotOffered = errors.New("this version is not on offer")
+	// ErrNotReady reports a restart into a version that is not downloaded.
+	ErrNotReady = errors.New("this version is not ready to be installed")
 	// ErrInProgress reports a second update while one runs.
 	ErrInProgress = errors.New("an update is already running")
 )

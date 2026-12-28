@@ -38,6 +38,7 @@ export const updateSamples = {
   withAgents: { ...available, running_turns: 3, open_terminals: 2 },
   downloading: { ...available, progress: { phase: 'downloading', downloaded: 17_800_000, total: 42_000_000 } },
   verifying: { ...available, progress: { phase: 'verifying', downloaded: 0, total: 0 } },
+  ready: { ...available, running_turns: 3, open_terminals: 2, progress: { phase: 'ready', downloaded: 0, total: 0 } },
   restarting: { ...available, progress: { phase: 'restarting', downloaded: 0, total: 0 } },
   failedAfterRestart: { ...failed, offer: undefined, progress: { ...failed.progress, problem: 'not_started', detail: undefined } },
   offline: { ...upToDate, check_problem: 'offline' },

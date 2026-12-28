@@ -23,6 +23,7 @@ describe('updates model', () => {
     expect(updateNotice(updateSamples.offline)).toBe('none');
     expect(updateNotice(updateSamples.checking)).toBe('checking');
     expect(updateNotice({ ...updateSamples.available, checking: true })).toBe('available');
+    expect(updateNotice(updateSamples.ready)).toBe('ready');
     expect(updateNotice(updateSamples.restarting)).toBe('updating');
     expect(updateNotice(updateSamples.failed)).toBe('failed');
   });
@@ -30,7 +31,7 @@ describe('updates model', () => {
   // The codes come from internal/updates/types.go.
   it('has a text in both languages for every reason', () => {
     const problems =
-      'offline rate_limited unavailable too_large checksum bad_package wrong_program signature not_writable disk_full busy window_open not_started interrupted internal';
+      'offline rate_limited unavailable too_large checksum bad_package wrong_program signature not_writable disk_full busy window_open unsaved_files not_started interrupted internal';
     const manual =
       'source_build cli_only unknown_layout translocated disk_image not_writable no_package no_desktop';
     const keys = [

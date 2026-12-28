@@ -60,6 +60,7 @@ declare global {
             playSound: boolean,
           ) => Promise<void>;
           ToggleMaximise?: () => Promise<void>;
+          SetUnsavedFiles?: (unsaved: boolean) => Promise<void>;
         };
       };
     };

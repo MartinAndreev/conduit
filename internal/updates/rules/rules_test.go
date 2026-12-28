@@ -172,23 +172,48 @@ func TestDecideRecovery(t *testing.T) {
 	old, fresh, broken := FileFacts{Installed: FileOld, StagedIntact: true}, FileFacts{Installed: FileNew}, FileFacts{Installed: FileBroken}
 	waiting := FileFacts{Installed: FileBroken, StagedIntact: true}
 	lost := FileFacts{Installed: FileOld}
+	files := func(all ...FileFacts) []FileFacts { return all }
 	for name, tc := range map[string]struct {
-		files   []FileFacts
+		facts   RecoveryFacts
 		want    RecoveryKind
 		updated bool
 	}{
-		"nothing changed":          {[]FileFacts{old, old}, RecoveryDiscard, false},
-		"nothing changed, no new":  {[]FileFacts{lost, old}, RecoveryDiscard, false},
-		"all changed":              {[]FileFacts{fresh, fresh}, RecoveryDiscard, true},
-		"half":                     {[]FileFacts{fresh, old}, RecoveryFinish, true},
-		"moved away":               {[]FileFacts{waiting, old}, RecoveryFinish, true},
-		"half, the rest is lost":   {[]FileFacts{fresh, lost}, RecoveryUndo, false},
-		"moved away and lost":      {[]FileFacts{broken, old}, RecoveryUndo, false},
-		"the app as the only file": {[]FileFacts{fresh}, RecoveryDiscard, true},
+		"prepared":                {RecoveryFacts{Phase: SwapPrepared, Files: files(old)}, RecoveryDiscard, false},
+		"nothing changed":         {RecoveryFacts{Phase: SwapReplacing, Files: files(old, old)}, RecoveryDiscard, false},
+		"nothing changed, no new": {RecoveryFacts{Phase: SwapReplacing, Files: files(lost, old)}, RecoveryDiscard, false},
+		"all changed":             {RecoveryFacts{Phase: SwapReplacing, Files: files(fresh, fresh)}, RecoveryFinish, true},
+		"half":                    {RecoveryFacts{Phase: SwapReplacing, Files: files(fresh, old)}, RecoveryFinish, true},
+		"moved away":              {RecoveryFacts{Phase: SwapReplacing, Files: files(waiting, old)}, RecoveryFinish, true},
+		"half, the rest is lost":  {RecoveryFacts{Phase: SwapReplacing, Files: files(fresh, lost)}, RecoveryUndo, false},
+		"moved away and lost":     {RecoveryFacts{Phase: SwapReplacing, Files: files(broken, old)}, RecoveryUndo, false},
+
+		"not confirmed, the daemon starts": {RecoveryFacts{Phase: SwapReplaced, Files: files(fresh), DaemonStarts: true}, RecoveryTry, true},
+		"not confirmed, a window":          {RecoveryFacts{Phase: SwapReplaced, Files: files(fresh)}, RecoveryWait, false},
+		"it failed once":                   {RecoveryFacts{Phase: SwapReplaced, Files: files(fresh), Tried: true, DaemonStarts: true}, RecoveryGoBack, false},
+		"it failed once, a window":         {RecoveryFacts{Phase: SwapReplaced, Files: files(fresh), Tried: true}, RecoveryGoBack, false},
+		"it came up":                       {RecoveryFacts{Phase: SwapReplaced, Files: files(fresh), Started: true, Tried: true, DaemonStarts: true}, RecoveryDiscard, true},
+		"the old one by hand":              {RecoveryFacts{Phase: SwapReplaced, Files: files(old), DaemonStarts: true}, RecoveryGoBack, false},
+		"another one by hand":              {RecoveryFacts{Phase: SwapReplaced, Files: files(broken), Tried: true, DaemonStarts: true}, RecoveryTry, true},
+
+		"on the way back":       {RecoveryFacts{Phase: SwapRestoring, Files: files(fresh), Started: true}, RecoveryGoBack, false},
+		"a phase of the future": {RecoveryFacts{Phase: "folding", Files: files(fresh), DaemonStarts: true}, RecoveryWait, false},
 	} {
-		if got := DecideRecovery(tc.files); got.Kind != tc.want || got.Updated != tc.updated {
+		if got := DecideRecovery(tc.facts); got.Kind != tc.want || got.Updated != tc.updated || got.Reason == "" {
 			t.Errorf("%s: got %+v", name, got)
 		}
+	}
+}
+
+func TestDecideLeftovers(t *testing.T) {
+	for phase, want := range map[SwapPhase]LeftoversKind{
+		SwapPrepared: LeftoversDelete, SwapReplacing: LeftoversNeeded, SwapReplaced: LeftoversNeeded, SwapRestoring: LeftoversNeeded, "folding": LeftoversNeeded,
+	} {
+		if got := DecideLeftovers(true, phase); got.Kind != want {
+			t.Errorf("%s: got %+v", phase, got)
+		}
+	}
+	if got := DecideLeftovers(false, ""); got.Kind != LeftoversDelete {
+		t.Errorf("no journal: got %+v", got)
 	}
 }
 
