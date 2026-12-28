@@ -1,17 +1,13 @@
 package pluginsinfra
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	credrules "github.com/MartinAndreev/conduit/internal/credentials/rules"
@@ -23,9 +19,10 @@ import (
 
 const (
 	maxStderrTailLines = 40
-	defaultCallTimeout = 8 * time.Second
+	maxStderrLineBytes = 512 << 10
 	defaultStopGrace   = 1200 * time.Millisecond
-	maxRPCScannerBytes = 4 * 1024 * 1024
+	// An MCP server ends when its stdin closes. It gets this long before a signal.
+	stdinCloseGrace = 2 * time.Second
 )
 
 // SecretResolver resolves a credential for an isolated plugin child process.
@@ -41,25 +38,6 @@ var ErrStartNotAllowed = errors.New("plugin process may not start")
 // CrashCallback is invoked asynchronously when an isolated plugin exits unexpectedly.
 type CrashCallback func(pluginID string, exitCode int, lastErr string)
 
-type rpcRequest struct {
-	JSONRPC string `json:"jsonrpc"`
-	ID      int64  `json:"id"`
-	Method  string `json:"method"`
-	Params  any    `json:"params,omitempty"`
-}
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-type rpcResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      int64           `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
 // ProcessHost runs a single plugin backend inside an isolated child OS process
 // using `internal/process` and communicates over newline-delimited JSON-RPC 2.0.
 // Any crash, malformed output, oversized frame, or hang inside the child
@@ -71,14 +49,16 @@ type ProcessHost struct {
 	resolveSecret SecretResolver
 	mayStart      StartGuard
 	onCrash       CrashCallback
+	onChange      func(pluginID, detail string)
 	extraEnv      []string
 	now           func() time.Time
+
+	loadConnections ConnectionLoader
 
 	mu               sync.Mutex
 	generation       uint64
 	proc             process.Process
-	stdin            io.WriteCloser
-	writeMu          sync.Mutex
+	conn             *rpcConn
 	stopping         bool
 	state            plugins.LifecycleState
 	pid              int
@@ -90,11 +70,9 @@ type ProcessHost struct {
 	lastHealthy      *time.Time
 	startedAt        *time.Time
 	stderrTail       []string
-	secrets          []string
-
-	nextID  atomic.Int64
-	pendMu  sync.Mutex
-	pending map[int64]chan rpcResponse
+	secrets          *redactor
+	tools            []plugins.ServerTool
+	connections      map[string]*hostConnection
 }
 
 // HostOptions configures a ProcessHost instance.
@@ -105,8 +83,12 @@ type HostOptions struct {
 	// MayStart is required for a plugin with a process: without it nothing starts.
 	MayStart StartGuard
 	OnCrash  CrashCallback
-	ExtraEnv []string
-	Now      func() time.Time
+	// OnChange reports a change that no call to the host waits for.
+	OnChange func(pluginID, detail string)
+	// LoadConnections is called after every start, once the process runs.
+	LoadConnections ConnectionLoader
+	ExtraEnv        []string
+	Now             func() time.Time
 }
 
 // NewProcessHost constructs an isolated process host for manifest.
@@ -126,10 +108,13 @@ func NewProcessHost(manifest plugins.Manifest, opts HostOptions) *ProcessHost {
 		resolveSecret: opts.ResolveSecret,
 		mayStart:      opts.MayStart,
 		onCrash:       opts.OnCrash,
+		onChange:      opts.OnChange,
 		extraEnv:      append([]string(nil), opts.ExtraEnv...),
 		now:           nowFn,
 		state:         plugins.StateStopped,
-		pending:       make(map[int64]chan rpcResponse),
+		secrets:       newRedactor(nil),
+
+		loadConnections: opts.LoadConnections,
 	}
 }
 
@@ -208,6 +193,20 @@ func (h *ProcessHost) Start(ctx context.Context) error {
 	}
 
 	now := h.now()
+	secrets := newRedactor(injectedSecrets)
+	conn := newRPCConn(proc.Stdin())
+	conn.notice = func(line string) { h.appendStderr(secrets, line) }
+	state := plugins.StateRunning
+	toolsChanged := make(chan struct{}, 1)
+	if h.isMCP() {
+		state = plugins.StateStarting
+		newMCPConn(conn, func() {
+			select {
+			case toolsChanged <- struct{}{}:
+			default:
+			}
+		})
+	}
 	var cancelledWhileStarting bool
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		if h.stopping || h.generation != myGen {
@@ -215,11 +214,12 @@ func (h *ProcessHost) Start(ctx context.Context) error {
 			return nil
 		}
 		h.proc = proc
-		h.stdin = proc.Stdin()
+		h.conn = conn
 		h.pid = proc.PID()
-		h.state = plugins.StateRunning
+		h.state = state
 		h.startedAt = &now
-		h.secrets = injectedSecrets
+		h.secrets = secrets
+		h.connections = map[string]*hostConnection{}
 		return nil
 	})
 	if cancelledWhileStarting {
@@ -228,9 +228,15 @@ func (h *ProcessHost) Start(ctx context.Context) error {
 		return errors.New("plugin stopped during startup")
 	}
 
-	go h.readStdout(proc, myGen)
-	go h.readStderr(proc)
+	go conn.write()
+	go h.readStdout(conn, proc)
+	go h.readStderr(proc, secrets)
 	go h.watchExit(proc, myGen)
+	if h.isMCP() {
+		go h.serveMCP(conn, toolsChanged)
+	} else {
+		go h.openConnections(conn)
+	}
 	return nil
 }
 
@@ -255,43 +261,71 @@ func (h *ProcessHost) checkMayStart(ctx context.Context, gen uint64) error {
 // Stop terminates the isolated plugin process tree cleanly (including any
 // orphan descendants holding pipes open) and finalizes it.
 func (h *ProcessHost) Stop(ctx context.Context) error {
-	var proc process.Process
-	var stdin io.WriteCloser
+	var stopped stoppedProcess
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		h.generation++
-		proc = h.proc
-		stdin = h.stdin
+		stopped = h.detachLocked()
 		h.stopping = true
-		h.proc = nil
-		h.stdin = nil
-		h.pid = 0
 		h.state = plugins.StateStopped
 		return nil
 	})
+	return h.terminate(ctx, stopped, fmt.Errorf("%w: it was stopped", plugins.ErrPluginNotRunning))
+}
 
-	h.failAllPending(errors.New("plugin stopped"))
+type stoppedProcess struct {
+	proc process.Process
+	conn *rpcConn
+}
 
-	if stdin != nil {
-		_ = stdin.Close()
+// detachLocked takes the process away from the host, so that nothing that the
+// process still does counts any more.
+func (h *ProcessHost) detachLocked() stoppedProcess {
+	stopped := stoppedProcess{proc: h.proc, conn: h.conn}
+	h.generation++
+	h.proc = nil
+	h.conn = nil
+	h.pid = 0
+	h.tools = nil
+	h.connections = nil
+	return stopped
+}
+
+func (h *ProcessHost) terminate(ctx context.Context, stopped stoppedProcess, reason error) error {
+	if stopped.conn != nil {
+		stopped.conn.fail(reason)
+		_ = stopped.conn.stdin.Close()
 	}
+	proc := stopped.proc
 	if proc == nil {
 		return nil
 	}
-
-	_ = proc.Interrupt()
 	exited, _ := process.ObserveRootExit(proc)
-	grace := time.NewTimer(defaultStopGrace)
-	defer grace.Stop()
+	waitExit := func(limit time.Duration) {
+		grace := time.NewTimer(limit)
+		defer grace.Stop()
+		select {
+		case <-exited:
+		case <-grace.C:
+		case <-ctx.Done():
+		}
+	}
+	if h.isMCP() {
+		waitExit(stdinCloseGrace)
+	}
 	select {
 	case <-exited:
-		// Root exited, but descendants may still hold stdio pipes or run in the process group.
-		_ = proc.KillTree()
-	case <-grace.C:
-		_ = proc.KillTree()
-	case <-ctx.Done():
-		_ = proc.KillTree()
+	default:
+		_ = proc.Interrupt()
+		waitExit(defaultStopGrace)
 	}
+	// Descendants may still hold the pipes or run in the process group.
+	_ = proc.KillTree()
 	return process.Finalize(ctx, proc)
+}
+
+func (h *ProcessHost) changed(detail string) {
+	if h.onChange != nil {
+		h.onChange(h.manifest.ID, detail)
+	}
 }
 
 // Restart stops any running process, increments restart count, resets the
@@ -329,114 +363,6 @@ func (h *ProcessHost) AutoRestartCount() int {
 		return nil
 	})
 	return n
-}
-
-// Call invokes a JSON-RPC 2.0 method on the isolated plugin child process.
-func (h *ProcessHost) Call(ctx context.Context, method string, params any, resultOut any) error {
-	var proc process.Process
-	var stdin io.WriteCloser
-	var state plugins.LifecycleState
-	var secrets []string
-	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		proc = h.proc
-		stdin = h.stdin
-		state = h.state
-		secrets = append([]string(nil), h.secrets...)
-		return nil
-	})
-
-	if proc == nil || stdin == nil || state != plugins.StateRunning {
-		return fmt.Errorf("%w: %s (state=%s)", plugins.ErrPluginNotRunning, h.manifest.ID, state)
-	}
-
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultCallTimeout)
-		defer cancel()
-	}
-
-	id := h.nextID.Add(1)
-	respCh := make(chan rpcResponse, 1)
-	_ = lockscope.WithMutexLock(&h.pendMu, func() error {
-		h.pending[id] = respCh
-		return nil
-	})
-	defer func() {
-		_ = lockscope.WithMutexLock(&h.pendMu, func() error {
-			delete(h.pending, id)
-			return nil
-		})
-	}()
-
-	payload, err := json.Marshal(rpcRequest{
-		JSONRPC: "2.0",
-		ID:      id,
-		Method:  method,
-		Params:  params,
-	})
-	if err != nil {
-		return credrules.SanitizeError(err, secrets...)
-	}
-	payload = append(payload, '\n')
-
-	var writeErr error
-	_ = lockscope.WithMutexLock(&h.writeMu, func() error {
-		_, writeErr = stdin.Write(payload)
-		return nil
-	})
-	if writeErr != nil {
-		return fmt.Errorf("%w: write %s: %w", plugins.ErrPluginCrashed, method, credrules.SanitizeError(writeErr, secrets...))
-	}
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case resp, ok := <-respCh:
-		if !ok {
-			return fmt.Errorf("%w: %s disconnected during %s", plugins.ErrPluginCrashed, h.manifest.ID, method)
-		}
-		if resp.Error != nil {
-			msg := credrules.RedactSecrets(resp.Error.Message, secrets...)
-			if resp.Error.Code == -32099 {
-				return fmt.Errorf("%w: %s", plugins.ErrPluginCrashed, msg)
-			}
-			return fmt.Errorf("plugin rpc %s (%d): %s", method, resp.Error.Code, msg)
-		}
-		if resultOut != nil && len(resp.Result) > 0 {
-			if err := json.Unmarshal(resp.Result, resultOut); err != nil {
-				return fmt.Errorf("decode plugin rpc %s response: %w", method, credrules.SanitizeError(err, secrets...))
-			}
-		}
-		return nil
-	}
-}
-
-// HealthCheck pings an active out-of-process plugin and records round-trip latency.
-// For built-in descriptor-only plugins without a spawned process, it returns ErrPluginNotRunning
-// instead of faking a green 0ms health ping.
-func (h *ProcessHost) HealthCheck(ctx context.Context) (time.Duration, error) {
-	if !h.HasOutOfProcessRuntime() {
-		return 0, fmt.Errorf("%w: %s is a declarative built-in descriptor (no out-of-process RPC runtime)", plugins.ErrPluginNotRunning, h.manifest.ID)
-	}
-	timeout := 3 * time.Second
-	if h.manifest.Backend.HealthTimeoutMS > 0 {
-		timeout = time.Duration(h.manifest.Backend.HealthTimeoutMS) * time.Millisecond
-	}
-	hctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	start := time.Now()
-	var out map[string]any
-	if err := h.Call(hctx, "health.ping", map[string]any{}, &out); err != nil {
-		return 0, err
-	}
-	elapsed := time.Since(start)
-	now := h.now()
-	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		h.lastHealthMS = elapsed.Milliseconds()
-		h.lastHealthy = &now
-		return nil
-	})
-	return elapsed, nil
 }
 
 // RuntimeStatus returns the safe redacted runtime status of this host.
@@ -506,64 +432,38 @@ func (h *ProcessHost) buildScopedEnv(ctx context.Context) ([]string, []string) {
 	return env, secrets
 }
 
-func (h *ProcessHost) readStdout(proc process.Process, gen uint64) {
-	scanner := bufio.NewScanner(proc.Stdout())
-	scanner.Buffer(make([]byte, 0, 64*1024), maxRPCScannerBytes)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var resp rpcResponse
-		if err := json.Unmarshal([]byte(line), &resp); err != nil {
-			h.appendStderr("[protocol] malformed json-rpc output ignored")
-			continue
-		}
-		var ch chan rpcResponse
-		var ok bool
-		_ = lockscope.WithMutexLock(&h.pendMu, func() error {
-			ch, ok = h.pending[resp.ID]
-			if ok {
-				delete(h.pending, resp.ID)
-			}
-			return nil
-		})
-		if ok {
-			ch <- resp
-			close(ch)
-		}
+func (h *ProcessHost) readStdout(conn *rpcConn, proc process.Process) {
+	err := conn.read(proc.Stdout())
+	if err == nil || errors.Is(err, os.ErrClosed) {
+		return
 	}
-	if scanErr := scanner.Err(); scanErr != nil {
-		// e.g., RPC response exceeded maxRPCScannerBytes (4MB): degrade/fail cleanly
-		// and terminate the stuck child so it never masquerades as healthy.
-		var secrets []string
-		_ = lockscope.WithMutexLock(&h.mu, func() error {
-			if h.proc == proc && h.generation == gen && !h.stopping {
-				secrets = append([]string(nil), h.secrets...)
-				h.state = plugins.StateDegraded
-				h.lastError = credrules.RedactSecrets("stdout protocol error: "+scanErr.Error(), secrets...)
-			}
-			return nil
-		})
-		h.failAllPending(fmt.Errorf("%w: stdout protocol error: %w", plugins.ErrPluginCrashed, credrules.SanitizeError(scanErr, secrets...)))
-		_ = proc.KillTree()
-	}
-}
-
-func (h *ProcessHost) readStderr(proc process.Process) {
-	scanner := bufio.NewScanner(proc.Stderr())
-	scanner.Buffer(make([]byte, 0, 16*1024), 512*1024)
-	for scanner.Scan() {
-		h.appendStderr(scanner.Text())
-	}
-}
-
-func (h *ProcessHost) appendStderr(line string) {
+	// The output can no longer be split into messages, so the process is useless.
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		clean := credrules.RedactSecrets(strings.TrimSpace(line), h.secrets...)
-		if clean == "" {
-			return nil
+		if h.conn == conn {
+			h.state = plugins.StateDegraded
+			h.lastError = h.secrets.text("stdout protocol error: " + err.Error())
 		}
+		return nil
+	})
+	conn.fail(fmt.Errorf("%w: stdout protocol error: %w", plugins.ErrPluginCrashed, err))
+	_ = proc.KillTree()
+}
+
+func (h *ProcessHost) readStderr(proc process.Process, secrets *redactor) {
+	_ = readLines(proc.Stderr(), maxStderrLineBytes, func(line []byte, tooLong *envelopeScanner) {
+		if tooLong != nil {
+			line = []byte("[a very long line was left out]")
+		}
+		h.appendStderr(secrets, string(line))
+	})
+}
+
+func (h *ProcessHost) appendStderr(secrets *redactor, line string) {
+	clean := truncate(secrets.text(strings.TrimSpace(line)), maxErrorChars)
+	if clean == "" {
+		return
+	}
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		h.stderrTail = append(h.stderrTail, clean)
 		if len(h.stderrTail) > maxStderrTailLines {
 			h.stderrTail = h.stderrTail[len(h.stderrTail)-maxStderrTailLines:]
@@ -582,6 +482,7 @@ func (h *ProcessHost) watchExit(proc process.Process, gen uint64) {
 	_ = process.FinalizeWithin(proc, 500*time.Millisecond)
 
 	var (
+		conn      *rpcConn
 		isCurrent bool
 		wasStop   bool
 		onCrash   CrashCallback
@@ -595,10 +496,12 @@ func (h *ProcessHost) watchExit(proc process.Process, gen uint64) {
 		}
 		isCurrent = true
 		wasStop = h.stopping
-		secrets := append([]string(nil), h.secrets...)
+		conn = h.conn
 		h.proc = nil
-		h.stdin = nil
+		h.conn = nil
 		h.pid = 0
+		h.tools = nil
+		h.connections = nil
 		exitCode = res.ExitCode
 		h.lastExitCode = &exitCode
 
@@ -608,11 +511,11 @@ func (h *ProcessHost) watchExit(proc process.Process, gen uint64) {
 			if len(h.stderrTail) > 0 {
 				crashMsg = fmt.Sprintf("plugin exited unexpectedly (code=%d): %s", exitCode, h.stderrTail[len(h.stderrTail)-1])
 			} else if res.Err != nil {
-				crashMsg = fmt.Sprintf("plugin exited unexpectedly (code=%d): %s", exitCode, credrules.RedactSecrets(res.Err.Error(), secrets...))
+				crashMsg = fmt.Sprintf("plugin exited unexpectedly (code=%d): %s", exitCode, res.Err)
 			} else {
 				crashMsg = fmt.Sprintf("plugin exited unexpectedly (code=%d)", exitCode)
 			}
-			h.lastError = credrules.RedactSecrets(crashMsg, secrets...)
+			h.lastError = h.secrets.text(crashMsg)
 		} else {
 			h.state = plugins.StateStopped
 		}
@@ -622,27 +525,12 @@ func (h *ProcessHost) watchExit(proc process.Process, gen uint64) {
 		return nil
 	})
 
+	if isCurrent && conn != nil {
+		conn.fail(fmt.Errorf("%w: %s", plugins.ErrPluginCrashed, finalErr))
+	}
 	if isCurrent && !wasStop {
-		h.failAllPending(fmt.Errorf("%w: %s", plugins.ErrPluginCrashed, finalErr))
 		if onCrash != nil {
 			go onCrash(pluginID, exitCode, finalErr)
 		}
-	}
-}
-
-func (h *ProcessHost) failAllPending(err error) {
-	var pending map[int64]chan rpcResponse
-	_ = lockscope.WithMutexLock(&h.pendMu, func() error {
-		pending = h.pending
-		h.pending = make(map[int64]chan rpcResponse)
-		return nil
-	})
-	for id, ch := range pending {
-		ch <- rpcResponse{
-			JSONRPC: "2.0",
-			ID:      id,
-			Error:   &rpcError{Code: -32099, Message: err.Error()},
-		}
-		close(ch)
 	}
 }

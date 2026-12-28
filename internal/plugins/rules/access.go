@@ -44,6 +44,8 @@ func DescribeAccess(m plugins.Manifest) plugins.AccessSummary {
 		}
 		out.Environment = b.EnvPassthrough
 		out.Methods = b.Methods
+		out.Connections = b.Connections
+		out.ToolsFromServer = b.Transport == plugins.TransportMCPStdio
 	}
 	for _, server := range m.Contributes.LanguageServers {
 		out.Processes = append(out.Processes, plugins.ProcessAccess{
@@ -80,7 +82,15 @@ func GrantsOf(access plugins.AccessSummary) plugins.Grants {
 			out.WriteMethods = append(out.WriteMethods, method.Name)
 		}
 	}
-	for _, list := range []*[]string{&out.Permissions, &out.Processes, &out.Credentials, &out.Environment, &out.WriteTools, &out.WriteMethods} {
+	if access.Connections != nil {
+		for _, field := range access.Connections.Fields {
+			if field.Type == plugins.FieldSecret {
+				out.ConnectionSecrets = append(out.ConnectionSecrets, field.Label+" ("+field.ID+")")
+			}
+		}
+		out.WriteConnections = access.Connections.AllowWriteToggle
+	}
+	for _, list := range []*[]string{&out.ConnectionSecrets, &out.Permissions, &out.Processes, &out.Credentials, &out.Environment, &out.WriteTools, &out.WriteMethods} {
 		slices.Sort(*list)
 		*list = slices.Compact(*list)
 	}

@@ -81,6 +81,10 @@ func (s *Service) newHost(item pluginsinfra.DiscoveredPlugin) *pluginsinfra.Proc
 		ResolveSecret: resolveSecret,
 		Now:           s.now,
 		OnCrash:       s.handleCrash,
+		OnChange:      func(pluginID, detail string) { s.emit("plugin.updated", pluginID, detail) },
+		LoadConnections: func(ctx context.Context, apply func(pluginsinfra.ConnectionChange)) {
+			s.loadConnections(ctx, item.Manifest.ID, apply)
+		},
 		MayStart: func(ctx context.Context) error {
 			return s.checkStart(ctx, item.Manifest.ID, host)
 		},

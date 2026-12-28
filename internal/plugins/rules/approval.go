@@ -117,7 +117,16 @@ func grantChanges(current, stored plugins.Grants) []plugins.ApprovalChange {
 	compare(plugins.ChangeEnvironment, stored.Environment, current.Environment)
 	compare(plugins.ChangeWriteTool, stored.WriteTools, current.WriteTools)
 	compare(plugins.ChangeWriteMethod, stored.WriteMethods, current.WriteMethods)
+	compare(plugins.ChangeConnectionSecret, stored.ConnectionSecrets, current.ConnectionSecrets)
+	compare(plugins.ChangeWriteConnections, writeConnections(stored), writeConnections(current))
 	return out
+}
+
+func writeConnections(g plugins.Grants) []string {
+	if g.WriteConnections {
+		return []string{string(plugins.AccessWrite)}
+	}
+	return nil
 }
 
 func describeOrigin(o plugins.Origin) string {

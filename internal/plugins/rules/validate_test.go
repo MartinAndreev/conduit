@@ -20,6 +20,13 @@ func fullManifest() plugins.Manifest {
 			CredentialProvider: "database", CredentialEnvVar: "DATABASE_SECRET",
 			EnvPassthrough: []string{"PGHOST"}, MaxRestarts: 3,
 			Methods: []plugins.MethodSpec{{Name: "db.query", Access: "read"}, {Name: "db.write", Access: "write"}},
+			Connections: &plugins.ConnectionsSpec{AllowWriteToggle: true, Fields: []plugins.ConnectionField{
+				{ID: "host", Label: "Host", Type: plugins.FieldText, Required: true, Default: "localhost"},
+				{ID: "port", Label: "Port", Type: plugins.FieldNumber, Default: 5432.0},
+				{ID: "tls", Label: "TLS", Type: plugins.FieldBoolean, Default: true},
+				{ID: "kind", Label: "Kind", Type: plugins.FieldSelect, Options: []plugins.ConnectionOption{{Value: "pg", Label: "PostgreSQL"}}, Default: "pg"},
+				{ID: "password", Label: "Password", Type: plugins.FieldSecret, Required: true},
+			}},
 		},
 		Contributes: plugins.Contributions{
 			Languages: []plugins.LanguageSpec{{
@@ -93,6 +100,24 @@ func TestValidateManifestRejects(t *testing.T) {
 		"tool without method":    {func(m *plugins.Manifest) { m.Contributes.Tools[0].Method = "db.drop" }, "backend.methods"},
 		"tool hides a write":     {func(m *plugins.Manifest) { m.Contributes.Tools[1].Access = "read" }, "only reads"},
 		"tool schema":            {func(m *plugins.Manifest) { m.Contributes.Tools[0].InputSchema = json.RawMessage(`[]`) }, "JSON object"},
+		"connections over MCP": {func(m *plugins.Manifest) {
+			m.Backend.Transport, m.Contributes.Tools = plugins.TransportMCPStdio, nil
+		}, "stdio_jsonrpc"},
+		"tools of an MCP server":   {func(m *plugins.Manifest) { m.Backend.Transport, m.Backend.Connections = plugins.TransportMCPStdio, nil }, "lists its own tools"},
+		"connection without field": {func(m *plugins.Manifest) { m.Backend.Connections.Fields = nil }, "1 to 32 fields"},
+		"connection field id":      {func(m *plugins.Manifest) { m.Backend.Connections.Fields[0].ID = "Host Name" }, "field id"},
+		"connection field twice":   {func(m *plugins.Manifest) { m.Backend.Connections.Fields[1].ID = "host" }, "duplicate connection field"},
+		"connection field label":   {func(m *plugins.Manifest) { m.Backend.Connections.Fields[0].Label = "" }, "label"},
+		"connection field type":    {func(m *plugins.Manifest) { m.Backend.Connections.Fields[0].Type = "file" }, "unknown type"},
+		"select without options":   {func(m *plugins.Manifest) { m.Backend.Connections.Fields[3].Options = nil }, "only a select has options"},
+		"text with options": {func(m *plugins.Manifest) {
+			m.Backend.Connections.Fields[0].Options = m.Backend.Connections.Fields[3].Options
+		}, "only a select has options"},
+		"default of another type":    {func(m *plugins.Manifest) { m.Backend.Connections.Fields[1].Default = "5432" }, "must be a number"},
+		"default not an option":      {func(m *plugins.Manifest) { m.Backend.Connections.Fields[3].Default = "mysql" }, "one of the options"},
+		"secret in the manifest":     {func(m *plugins.Manifest) { m.Backend.Connections.Fields[4].Default = "hunter22" }, "a secret has no default"},
+		"method of Conduit":          {func(m *plugins.Manifest) { m.Backend.Methods[0].Name = "connections.open" }, "only by Conduit"},
+		"credential of a connection": {func(m *plugins.Manifest) { m.Backend.CredentialProvider = "Plugin-Connection.abc" }, "reserved"},
 		"data with permissions": {func(m *plugins.Manifest) {
 			m.Execution, m.Backend = plugins.LevelData, nil
 			m.Contributes = plugins.Contributions{Languages: m.Contributes.Languages}

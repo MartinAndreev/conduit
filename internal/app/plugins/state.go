@@ -23,6 +23,8 @@ type pluginRecord struct {
 	Next *nextVersion `json:"next,omitempty"`
 	// Waiting is an update that waits for the approval of a human.
 	Waiting *domain.OriginRecord `json:"waiting,omitempty"`
+
+	Connections []domain.Connection `json:"connections,omitempty"`
 }
 
 // nextVersion becomes true when its files are in place.

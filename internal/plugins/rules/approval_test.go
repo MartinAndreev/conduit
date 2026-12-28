@@ -58,8 +58,18 @@ func TestDecideApproval(t *testing.T) {
 		"tool now writes":       {git, updated(func(m *plugins.Manifest) { m.Contributes.Tools[0].Access = "write" }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
 		"other credential":      {git, updated(func(m *plugins.Manifest) { m.Backend.CredentialProvider = "github" }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
 		"other environment":     {git, updated(func(m *plugins.Manifest) { m.Backend.EnvPassthrough = []string{"SSH_AUTH_SOCK"} }), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
-		"no hash":               {dev, func(f *plugins.ApprovalFacts, _ *plugins.Approval) { f.ContentHash = "" }, plugins.ApprovalRequired, plugins.ReasonContentUnknown},
-		"other plugin":          {manual, func(_ *plugins.ApprovalFacts, a *plugins.Approval) { a.PluginID = "x" }, plugins.ApprovalRequired, plugins.ReasonNeverApproved},
+		"connection secret added": {git, updated(func(m *plugins.Manifest) {
+			m.Backend.Connections.Fields = append(m.Backend.Connections.Fields, plugins.ConnectionField{ID: "key", Label: "Key", Type: plugins.FieldSecret})
+		}), plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
+		"connection field added": {git, updated(func(m *plugins.Manifest) {
+			m.Backend.Connections.Fields = append(m.Backend.Connections.Fields, plugins.ConnectionField{ID: "schema", Label: "Schema", Type: plugins.FieldText})
+		}), plugins.ApprovalGranted, plugins.ReasonSameRepository},
+		"connections can now write": {git, func(f *plugins.ApprovalFacts, a *plugins.Approval) {
+			a.Grants.WriteConnections = false
+			f.ContentHash = "sha256:2"
+		}, plugins.ApprovalRequired, plugins.ReasonPermissionsAdded},
+		"no hash":      {dev, func(f *plugins.ApprovalFacts, _ *plugins.Approval) { f.ContentHash = "" }, plugins.ApprovalRequired, plugins.ReasonContentUnknown},
+		"other plugin": {manual, func(_ *plugins.ApprovalFacts, a *plugins.Approval) { a.PluginID = "x" }, plugins.ApprovalRequired, plugins.ReasonNeverApproved},
 		"revoked": {manual, func(_ *plugins.ApprovalFacts, a *plugins.Approval) {
 			a.Withdrawn = &plugins.Withdrawal{Reason: plugins.ReasonRevoked}
 		}, plugins.ApprovalRequired, plugins.ReasonRevoked},

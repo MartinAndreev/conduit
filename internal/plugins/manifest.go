@@ -76,6 +76,7 @@ type BackendLayerSpec struct {
 	HealthTimeoutMS    int                  `json:"health_timeout_ms,omitempty"`
 	MaxRestarts        int                  `json:"max_restarts,omitempty"`
 	Methods            []MethodSpec         `json:"methods,omitempty"`
+	Connections        *ConnectionsSpec     `json:"connections,omitempty"`
 }
 
 // CredentialVariable is the environment variable that carries the credential.
@@ -239,6 +240,10 @@ type RuntimeSnapshot struct {
 	LastHealthyAt *time.Time     `json:"last_healthy_at,omitempty"`
 	StartedAt     *time.Time     `json:"started_at,omitempty"`
 	StderrTail    []string       `json:"stderr_tail,omitempty"`
+	// AgentTools are the tools that agents have from this plugin right now.
+	AgentTools []AgentTool `json:"agent_tools,omitempty"`
+	// WritableConnections are the names of the connections that can change data.
+	WritableConnections []string `json:"writable_connections,omitempty"`
 	Manifest      Manifest       `json:"manifest"`
 	// WaitingUpdate asks for new rights. This version works until a human allows it.
 	WaitingUpdate *InstallPreview `json:"waiting_update,omitempty"`

@@ -102,6 +102,8 @@ type Service struct {
 	closing         bool
 	// editorState is what followEditor saw last.
 	editorState string
+	// connectionRevision grows with every change of a connection.
+	connectionRevision uint64
 }
 
 // NewService constructs the service and reads the saved choices. It returns
@@ -542,9 +544,12 @@ func (s *Service) snapshotLocked(mp *managedPlugin) domain.RuntimeSnapshot {
 		LastHealthyAt: healthyAt,
 		StartedAt:     startedAt,
 		StderrTail:    stderrTail,
-		Manifest:      m,
 		WaitingUpdate: s.waitingLocked(m.ID),
 		Development:   s.developmentLocked(m.ID),
+		AgentTools:    agentToolsLocked(mp),
+
+		WritableConnections: writableConnections(m, record.Connections),
+		Manifest:            m,
 	}
 }
 

@@ -153,6 +153,9 @@ func validateBackend(m plugins.Manifest) error {
 	if b.CredentialProvider != "" && !providerIDRe.MatchString(b.CredentialProvider) {
 		return fmt.Errorf("invalid credential_provider %q", b.CredentialProvider)
 	}
+	if strings.HasPrefix(strings.ToLower(b.CredentialProvider), ConnectionSecretPrefix) {
+		return fmt.Errorf("credential_provider %q is reserved for connections", b.CredentialProvider)
+	}
 	if b.CredentialEnvVar != "" && !envVarRe.MatchString(b.CredentialEnvVar) {
 		return fmt.Errorf("invalid credential_env_var %q", b.CredentialEnvVar)
 	}
@@ -165,7 +168,10 @@ func validateBackend(m plugins.Manifest) error {
 	if b.MaxRestarts < 0 || b.MaxRestarts > 20 {
 		return fmt.Errorf("max_restarts %d out of bounds (0..20)", b.MaxRestarts)
 	}
-	return validateMethods(b.Methods)
+	if err := validateMethods(b.Methods); err != nil {
+		return err
+	}
+	return validateConnections(b)
 }
 
 func validateEnvPassthrough(keys []string) error {
@@ -199,6 +205,9 @@ func validateMethods(methods []plugins.MethodSpec) error {
 	for _, method := range methods {
 		if !methodNameRe.MatchString(method.Name) {
 			return fmt.Errorf("invalid method name %q", method.Name)
+		}
+		if strings.HasPrefix(method.Name, connectionMethodPrefix) {
+			return fmt.Errorf("method %q: names that start with %q are called only by Conduit", method.Name, connectionMethodPrefix)
 		}
 		if !slices.Contains(validAccessModes, method.Access) {
 			return fmt.Errorf("method %q needs access \"read\" or \"write\"", method.Name)
@@ -370,6 +379,9 @@ func validateRenderers(renderers []plugins.RendererSpec) error {
 func validateTools(tools []plugins.ToolSpec, backend *plugins.BackendLayerSpec) error {
 	if len(tools) > maxTools {
 		return fmt.Errorf("more than %d tools", maxTools)
+	}
+	if len(tools) > 0 && backend != nil && backend.Transport == plugins.TransportMCPStdio {
+		return errors.New("an MCP server lists its own tools, so tools must be empty with transport \"mcp_stdio\"")
 	}
 	methods := map[string]plugins.AccessMode{}
 	if backend != nil {

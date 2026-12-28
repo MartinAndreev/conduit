@@ -38,6 +38,9 @@ type Grants struct {
 	WriteMethods []string `json:"write_methods,omitempty"`
 	Credentials  []string `json:"credentials,omitempty"`
 	Environment  []string `json:"environment,omitempty"`
+	// ConnectionSecrets are the secrets that the user gives for each connection.
+	ConnectionSecrets []string `json:"connection_secrets,omitempty"`
+	WriteConnections  bool     `json:"write_connections,omitempty"`
 }
 
 // ApprovalFacts describe the plugin as it is on disk now.
@@ -111,6 +114,9 @@ const (
 	ChangeCredential  ApprovalChangeKind = "credential"
 	ChangeEnvironment ApprovalChangeKind = "environment"
 	ChangeFiles       ApprovalChangeKind = "files"
+
+	ChangeConnectionSecret ApprovalChangeKind = "connection_secret"
+	ChangeWriteConnections ApprovalChangeKind = "write_connections"
 )
 
 // ApprovalChange is one difference from the last approval. A right that was
@@ -184,6 +190,9 @@ type AccessSummary struct {
 	Panels      []PanelSpec        `json:"panels,omitempty"`
 	Renderers   []RendererSpec     `json:"renderers,omitempty"`
 	Languages   []LanguageSpec     `json:"languages,omitempty"`
+	Connections *ConnectionsSpec   `json:"connections,omitempty"`
+	// ToolsFromServer: an MCP server names its tools only after it starts.
+	ToolsFromServer bool `json:"tools_from_server,omitempty"`
 }
 
 // InstallPreview is what an installer shows or checks before it puts a new

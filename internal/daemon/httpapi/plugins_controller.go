@@ -18,6 +18,7 @@ func registerPluginControllers(s *Server, mux *http.ServeMux) {
 	(pluginsQueryController{server: s}).register(mux)
 	(pluginsCommandController{server: s}).register(mux)
 	(pluginsInstallController{server: s}).register(mux)
+	(pluginConnectionsController{server: s}).register(mux)
 	(credentialsQueryController{server: s}).register(mux)
 	(credentialsCommandController{server: s}).register(mux)
 }
