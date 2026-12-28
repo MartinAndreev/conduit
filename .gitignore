@@ -8,3 +8,7 @@ internal/presentation/gui/frontend/.storybook/storybook.lock
 .idea/
 *.test
 coverage.out
+/website/node_modules/
+/website/dist/
+/website/.astro/
+__pycache__/

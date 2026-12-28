@@ -1,0 +1,46 @@
+---
+import { inProgress, planned, shipped, shippedCount } from "../data/roadmap";
+import SiteLayout from "../layouts/SiteLayout.astro";
+---
+
+<SiteLayout title="Roadmap: Conduit" description="What Conduit can do today, what is being built and what comes next.">
+  <div class="page">
+    <header class="page-intro">
+      <h1>Roadmap</h1>
+      <p>
+        The move from a terminal-only tool to a desktop app with its own background process is done.
+        This is what it brought, and what comes next.
+      </p>
+    </header>
+
+    <div class="road">
+      <div class="road-now">
+        <section class="road-progress" data-roadmap="in-progress">
+          <h2>In progress</h2>
+          <ul class="items">
+            {inProgress.map((item) => <li><strong>{item.title}</strong><span>{item.detail}</span></li>)}
+          </ul>
+        </section>
+        <section class="road-planned" data-roadmap="planned">
+          <h2>Planned</h2>
+          <ul class="items">
+            {planned.map((item) => <li><strong>{item.title}</strong><span>{item.detail}</span></li>)}
+          </ul>
+        </section>
+      </div>
+
+      <section class="road-shipped" data-roadmap="done">
+        <h2>Done ({shippedCount})</h2>
+        {shipped.map((area) => (
+          <section class="road-area">
+            <h3>{area.title}</h3>
+            <ul class="items">
+              {area.items.map((item) => <li><strong>{item.title}</strong><span>{item.detail}</span></li>)}
+            </ul>
+          </section>
+        ))}
+        <p class="note">Done means finished in the source code. The first published desktop build is still to come. Order and scope of planned work can change.</p>
+      </section>
+    </div>
+  </div>
+</SiteLayout>

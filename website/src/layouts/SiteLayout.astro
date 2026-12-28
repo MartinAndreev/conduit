@@ -1,0 +1,60 @@
+---
+import "@fontsource-variable/funnel-display/wght.css";
+import "@fontsource-variable/funnel-sans/wght.css";
+import "../styles/global.css";
+import Header from "../components/Header.astro";
+import Footer from "../components/Footer.astro";
+
+interface Props {
+  readonly title: string;
+  readonly description: string;
+  readonly type?: "website" | "article";
+}
+
+const { title, description, type = "website" } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const absolute = (path: string) => (Astro.site ? new URL(path, Astro.site).toString() : undefined);
+const canonicalUrl = absolute(Astro.url.pathname);
+const socialImage = absolute(`${base}social.png`);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#f3f1fa" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content={type} />
+    {canonicalUrl && <meta property="og:url" content={canonicalUrl} />}
+    {canonicalUrl && <link rel="canonical" href={canonicalUrl} />}
+    {socialImage && <meta property="og:image" content={socialImage} />}
+    {socialImage && <meta name="twitter:card" content="summary_large_image" />}
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+    <script is:inline>
+      document.documentElement.classList.add("js");
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Skip to content</a>
+    <Header />
+    <main id="content"><slot /></main>
+    <Footer />
+    <script>
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            entry.target.classList.add("in-view");
+            observer.unobserve(entry.target);
+          }
+        },
+        { threshold: 0.35 },
+      );
+      document.querySelectorAll("[data-reveal]").forEach((element) => observer.observe(element));
+    </script>
+  </body>
+</html>

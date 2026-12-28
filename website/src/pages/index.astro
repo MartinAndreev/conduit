@@ -1,0 +1,221 @@
+---
+import { Image } from "astro:assets";
+import automations from "../assets/app/automations.png";
+import board from "../assets/app/board.png";
+import mobile from "../assets/app/mobile.png";
+import talk from "../assets/app/talk.png";
+import Clip from "../components/Clip.astro";
+import Resources from "../components/Resources.astro";
+import ThreadGraph from "../components/ThreadGraph.astro";
+import Workbench from "../components/Workbench.astro";
+import { harnesses, platforms, serviceGroups } from "../data/support";
+import { releasesUrl } from "../data/site";
+import SiteLayout from "../layouts/SiteLayout.astro";
+
+const base = import.meta.env.BASE_URL;
+---
+
+<SiteLayout
+  title="Conduit: your coding agents on one team"
+  description="A desktop app and terminal UI that run Codex, Claude Code, OpenCode, Antigravity and fx side by side, each in its own git worktree."
+>
+  <section class="hero">
+    <div class="hero-text">
+      <h1>Your coding agents, on one team</h1>
+      <p>
+        Conduit is a desktop app and a terminal UI for running several coding agents on the same project.
+        They split the work, talk in one thread and stay in their own git worktrees. You review and merge.
+      </p>
+      <div class="actions">
+        <a class="button" href="#install">Install Conduit</a>
+        <a class="text-link" href="#harnesses">See what it works with</a>
+      </div>
+    </div>
+    <div class="hero-stage">
+      <svg class="arcs" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="arc-top" x1="28" y1="28" x2="96" y2="54" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#c084fc" /><stop offset="1" stop-color="#9333ea" />
+          </linearGradient>
+          <linearGradient id="arc-bottom" x1="32" y1="74" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#38bdf8" /><stop offset="1" stop-color="#06b6d4" />
+          </linearGradient>
+        </defs>
+        <path pathLength="1" d="M 31 53 A 35 35 0 0 1 92 43" stroke="url(#arc-top)" />
+        <path pathLength="1" d="M 97 75 A 35 35 0 0 1 36 85" stroke="url(#arc-bottom)" />
+      </svg>
+      <Clip name="run" width={1920} height={1200} label="Recording: a ticket is split between two bots, reviewed, tested in the browser and moved to In Review after approval." />
+    </div>
+  </section>
+
+  <section id="harnesses" class="band split">
+    <div class="intro">
+      <h2>Works directly with five harnesses</h2>
+      <p>
+        Conduit starts the command-line tool you already use, with the account you are already signed in to.
+        Give each bot the harness and model that suit its job.
+      </p>
+    </div>
+    <div>
+      <table class="harness-table">
+        <thead><tr><th scope="col">Harness</th><th scope="col">How Conduit talks to it</th><th scope="col">Read-only runs</th></tr></thead>
+        <tbody>
+          {harnesses.map((harness) => (
+            <tr>
+              <th scope="row">{harness.name}</th>
+              <td>{harness.connection}<code>{harness.command}</code></td>
+              <td>{harness.readOnly ? "Yes" : "Not yet"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p class="note">Grok Build and Cursor are <a href={`${base}roadmap/`}>next on the roadmap</a>.</p>
+    </div>
+  </section>
+
+  <section class="band split">
+    <div class="intro">
+      <h2>From a ticket to a pull request</h2>
+      <p>A thread keeps the task, the conversation, the branches and the review in one place.</p>
+    </div>
+    <ThreadGraph />
+  </section>
+
+  <section class="band">
+    <div class="intro wide">
+      <h2>Everything a thread needs is in the window</h2>
+    </div>
+    <Workbench />
+  </section>
+
+  <section id="tools" class="band">
+    <div class="intro wide">
+      <h2>Agents that ask each other, not just you</h2>
+      <p>
+        Every bot gets Conduit's own tools over MCP, whichever harness it runs on. A Codex bot can ask a Claude bot
+        a question in the thread and continue with the answer.
+      </p>
+    </div>
+    <Image class="shot" src={talk} alt="The architect bot asks the backend bot a question and answers with a diagram inside the chat." widths={[960, 1440, 2160]} sizes="(max-width: 720px) 960px, min(1240px, 94vw)" quality={86} style="--focus:62%" />
+    <dl class="tools">
+      <div><dt>Talk</dt><dd>Ask another bot, remind it, or leave a handover for the next one.</dd></div>
+      <div><dt>Remember</dt><dd>Search the project memory, suggest new entries and keep a memory of their own.</dd></div>
+      <div><dt>Show</dt><dd>Put charts, diagrams, tables and mockups straight in the chat.</dd></div>
+      <div><dt>Track</dt><dd>Update the task list and record which checks passed.</dd></div>
+      <div><dt>Wait</dt><dd>Set a timer or watch CI, then wake up and continue.</dd></div>
+      <div><dt>Look</dt><dd>Use the shared browser and read the shared terminals.</dd></div>
+    </dl>
+  </section>
+
+  <section id="limits" class="band split">
+    <div class="intro">
+      <h2>Limits are on from the start</h2>
+      <p>Conduit starts each agent with the limits that its harness supports, and gives each bot only the tools its role needs. A reviewer cannot run terminal commands through Conduit.</p>
+      <p>Charts and mockups from bots run in an isolated frame. Bots and skills that come with a repository stay off until you trust them.</p>
+    </div>
+    <table class="limits-table">
+      <thead><tr><th scope="col">Harness</th><th scope="col">What limits it</th></tr></thead>
+      <tbody>
+        {harnesses.map((harness) => <tr><th scope="row">{harness.name}</th><td>{harness.limits}</td></tr>)}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="services" class="band">
+    <div class="intro wide">
+      <h2>Your boards, next to the work</h2>
+      <p>Cards from every tracker land on one board. Start a thread from a card and its progress shows up there.</p>
+    </div>
+    <Image class="shot" src={board} alt="A board with cards from Linear, Jira, ClickUp, Spec Kit and local cards in four columns." widths={[960, 1440, 2160]} sizes="(max-width: 720px) 960px, min(1240px, 94vw)" quality={86} style="--focus:14%" />
+    <div class="services">
+      <table>
+        <thead><tr><th scope="col">Service</th><th scope="col">What you can do</th><th scope="col">Sign-in</th></tr></thead>
+        {serviceGroups.map((group) => (
+          <tbody>
+            <tr><th scope="rowgroup" colspan="3" class="group">{group.title}</th></tr>
+            {group.services.map((service) => (
+              <tr><th scope="row">{service.name}</th><td>{service.does}</td><td>{service.signIn}</td></tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+      <p class="note">* Browser sign-in for GitHub and GitLab needs your own OAuth client ID. Tokens are kept in the keychain of your operating system.</p>
+    </div>
+  </section>
+
+  <section class="band split">
+    <div class="intro">
+      <h2>Work that starts without you</h2>
+      <p>Schedule a bot by the clock, or let an event start it: a finished task, failed CI, a review comment or a card that moved.</p>
+      <p>A schedule can be read-only, or it can write in a separate worktree. If your laptop was asleep, you decide whether the missed run still happens.</p>
+    </div>
+    <Image class="shot" src={automations} alt="Four scheduled tasks with their bot, time, last result and next run." widths={[960, 1440, 2160]} sizes="(max-width: 720px) 960px, 800px" quality={86} style="--focus:12%" />
+  </section>
+
+  <section id="tui" class="night">
+    <div class="night-inner">
+      <div class="intro wide">
+        <h2>Prefer the terminal? Same threads.</h2>
+        <p>
+          <code>conduit</code> opens a lightweight terminal UI on the same background process. Start in the app,
+          approve from a terminal over SSH, and nothing gets out of sync.
+        </p>
+      </div>
+      <Clip name="tui" width={1238} height={694} label="Recording: the terminal UI with projects, a group chat, tasks, status and an approval." />
+      <dl class="keys">
+        <div><dt><kbd>i</kbd></dt><dd>write a message</dd></div>
+        <div><dt><kbd>y</kbd> <kbd>x</kbd></dt><dd>approve or dismiss</dd></div>
+        <div><dt><kbd>d</kbd></dt><dd>switch to a direct chat</dd></div>
+        <div><dt><kbd>p</kbd></dt><dd>pause the thread</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>all keys</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="band split phone">
+    <div class="intro">
+      <h2>Leave the desk. Keep the thread.</h2>
+      <p>Scan a QR code and Conduit opens on your phone as an installable web app. Read the feed, answer a bot or approve the step it is waiting on.</p>
+      <p>Connect over Tailscale, your own Wi-Fi or a Cloudflare Tunnel. The code and the agents stay on your computer.</p>
+    </div>
+    <Image class="phone-shot" src={mobile} alt="The phone view with bots, one approval waiting and a list of threads." widths={[390, 780, 1170]} sizes="340px" quality={88} />
+  </section>
+
+  <section id="resources" class="band">
+    <div class="intro wide">
+      <h2>Rewritten in Go. A third of the memory per terminal.</h2>
+      <p>
+        The earlier version ran its own code on a single JavaScript thread. Now bots, terminals and the API run in
+        parallel on all processor cores, so one busy agent does not hold up the others.
+      </p>
+      <p>It also starts sooner and takes half the space. The desktop app uses the web view your system already has, so it does not ship its own copy of Chromium.</p>
+    </div>
+    <Resources />
+  </section>
+
+  <section id="install" class="band split">
+    <div class="intro">
+      <h2>Install</h2>
+      <p>
+        The desktop version has no published build yet. Until the first one appears
+        on the <a href={releasesUrl}>releases page</a>, you can run it from source. The builds listed there up to v0.7.0
+        are the earlier terminal-only Conduit.
+      </p>
+    </div>
+    <div>
+      <pre><code>{`git clone https://github.com/MartinAndreev/conduit.git
+cd conduit
+./scripts/start-gui.sh    # desktop app
+./scripts/start-tui.sh    # terminal UI`}</code></pre>
+      <p>You need Go 1.26 and, for the desktop app, Node with pnpm. The <a href={`${base}docs/#install`}>install guide</a> covers Windows and Linux.</p>
+      <table class="platform-table">
+        <caption>Builds planned for each release</caption>
+        <tbody>
+          {platforms.map((platform) => (
+            <tr><th scope="row">{platform.name}</th><td>{platform.detail}</td><td>{platform.files}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</SiteLayout>

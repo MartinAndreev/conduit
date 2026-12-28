@@ -1,0 +1,31 @@
+---
+import { getCollection, render, type CollectionEntry } from "astro:content";
+import SiteLayout from "../../layouts/SiteLayout.astro";
+import { formatReleaseDate, getPublishedReleases } from "../../lib/releases";
+
+export async function getStaticPaths() {
+  const entries = getPublishedReleases(await getCollection("releases"));
+  return entries.map((entry) => ({ params: { slug: entry.id }, props: { entry } }));
+}
+
+interface Props {
+  readonly entry: CollectionEntry<"releases">;
+}
+
+const { entry } = Astro.props;
+const { Content } = await render(entry);
+const base = import.meta.env.BASE_URL;
+---
+
+<SiteLayout title={`${entry.data.title}`} description={entry.data.description} type="article">
+  <article class="page">
+    <header class="page-intro">
+      <p>
+        <a href={`${base}releases/`}>Releases</a>, <time datetime={entry.data.publishedAt.toISOString()}>{formatReleaseDate(entry.data.publishedAt)}</time>
+      </p>
+      <h1>{entry.data.title}</h1>
+      <p>These notes describe the earlier, terminal-only Conduit.</p>
+    </header>
+    <div class="article prose"><Content /></div>
+  </article>
+</SiteLayout>

@@ -1,0 +1,21 @@
+---
+import { navigation, repositoryUrl } from "../data/site";
+
+const base = import.meta.env.BASE_URL;
+const current = Astro.url.pathname;
+const isCurrent = (path: string) => current.startsWith(`${base}${path}`);
+---
+
+<header class="site-header">
+  <a class="brand" href={base} aria-current={current === base ? "page" : undefined}>
+    <img src={`${base}favicon.svg`} alt="" width="36" height="36" />
+    Conduit
+  </a>
+  <button class="menu-button" type="button" popovertarget="site-menu">Menu</button>
+  <nav id="site-menu" popover aria-label="Main">
+    {navigation.map((item) => (
+      <a href={`${base}${item.path}`} aria-current={isCurrent(item.path) ? "page" : undefined}>{item.label}</a>
+    ))}
+    <a href={repositoryUrl}>GitHub</a>
+  </nav>
+</header>

@@ -1,0 +1,51 @@
+---
+/** A muted, looping screen recording. It waits until it is on screen and stays still for reduced motion. */
+interface Props {
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+  readonly label: string;
+}
+
+const { name, width, height, label } = Astro.props;
+const base = import.meta.env.BASE_URL;
+---
+
+<div class="clip" data-clip>
+  <video
+    class="shot"
+    src={`${base}media/${name}.mp4`}
+    poster={`${base}media/${name}.webp`}
+    width={width}
+    height={height}
+    aria-label={label}
+    muted
+    loop
+    playsinline
+    preload="metadata"></video>
+  <button type="button" class="clip-toggle" hidden>Play</button>
+</div>
+
+<script>
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  for (const clip of document.querySelectorAll<HTMLElement>("[data-clip]")) {
+    const video = clip.querySelector("video")!;
+    const toggle = clip.querySelector("button")!;
+    let wanted = !still;
+
+    const sync = () => { toggle.textContent = video.paused ? "Play" : "Pause"; };
+    video.addEventListener("play", sync);
+    video.addEventListener("pause", sync);
+    toggle.hidden = false;
+    toggle.addEventListener("click", () => {
+      wanted = video.paused;
+      if (wanted) void video.play();
+      else video.pause();
+    });
+    new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && wanted) void video.play().catch(sync);
+      else video.pause();
+    }, { threshold: 0.25 }).observe(video);
+  }
+</script>
