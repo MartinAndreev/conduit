@@ -4,6 +4,9 @@
 /node_modules/
 internal/presentation/gui/frontend/node_modules/
 internal/presentation/gui/frontend/storybook-static/
+# Built from frontend/. The empty .gitkeep comes from frontend/public/ and lets go:embed compile.
+internal/presentation/gui/views/dist/*
+!internal/presentation/gui/views/dist/.gitkeep
 internal/presentation/gui/frontend/tsconfig.tsbuildinfo
 internal/presentation/gui/frontend/.storybook/storybook.lock
 .DS_Store

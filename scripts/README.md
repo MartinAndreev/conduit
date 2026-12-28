@@ -23,12 +23,19 @@ arguments containing spaces. All arguments are forwarded to the application.
 Use `--help` or `--version` for safe TUI checks, and `--help` for GUI; these exit
 before startup. `--fixture ready` uses synthetic startup data.
 
-Go is required for both launchers. On macOS/Linux, GUI additionally requires a C
+Go is required for both launchers. GUI also requires Node.js and pnpm: it runs
+`build-frontend.sh` (`build-frontend.ps1` on Windows), which installs the frontend
+packages and builds the interface when its source is newer than the last build.
+Pass `--force` (`-Force`) to that script to build it every time. The TUI launcher
+does not build it, so the web app for phones needs `build-frontend` first.
+
+On macOS/Linux, GUI additionally requires a C
 compiler and native desktop dependencies: Xcode command line tools on macOS, or
 GTK3/WebKitGTK development packages plus pkg-config on Linux. Windows requires
 the Microsoft Edge WebView2 runtime. Windows GUI builds do not
 require a C compiler; Wails reports unavailable WebView2 at launch. The scripts
-check Go and the macOS/Linux build dependencies and do not install anything.
+check Go, pnpm and the macOS/Linux build dependencies and do not install any of
+them.
 
 The macOS GUI launcher preserves an explicit `SDKROOT`. Otherwise it prefers an
 installed macOS 26.5 SDK to avoid the observed SDK 27/linker TAPI mismatch, then

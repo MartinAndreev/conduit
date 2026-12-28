@@ -6,7 +6,7 @@ VERSION="${CONDUIT_VERSION:-0.0.0-dev}"
 ARCH="${CONDUIT_ARCH:-$(uname -m)}"
 SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:--}"
 CREATE_DMG="false"
-BUILD_FRONTEND="false"
+FRONTEND_MODE="if-changed"
 OUT_DIR="${ROOT_DIR}/bin"
 
 while [[ $# -gt 0 ]]; do
@@ -32,7 +32,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --build-frontend)
-      BUILD_FRONTEND="true"
+      FRONTEND_MODE="always"
+      shift
+      ;;
+    --prebuilt-frontend)
+      FRONTEND_MODE="prebuilt"
       shift
       ;;
     *)
@@ -51,10 +55,16 @@ case "${ARCH}" in
     ;;
 esac
 
-if [[ "${BUILD_FRONTEND}" == "true" ]]; then
-  echo "Building frontend bundle..."
-  (cd "${ROOT_DIR}/internal/presentation/gui/frontend" && pnpm build)
-fi
+case "${FRONTEND_MODE}" in
+  if-changed) "${ROOT_DIR}/scripts/build-frontend.sh" ;;
+  always)     "${ROOT_DIR}/scripts/build-frontend.sh" --force ;;
+  prebuilt)
+    if [[ ! -f "${ROOT_DIR}/internal/presentation/gui/views/dist/index.html" ]]; then
+      echo "--prebuilt-frontend: internal/presentation/gui/views/dist has no index.html" >&2
+      exit 1
+    fi
+    ;;
+esac
 
 APP_DIR="${OUT_DIR}/Conduit.app"
 CONTENTS_DIR="${APP_DIR}/Contents"

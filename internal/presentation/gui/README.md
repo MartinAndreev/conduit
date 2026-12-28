@@ -15,7 +15,13 @@ pnpm storybook         # Interactive UI kit & component audit on http://localhos
 pnpm build-storybook   # Static Storybook verification build
 ```
 
+`views/dist/` is not in git. `scripts/build-frontend.sh` (`build-frontend.ps1` on Windows) builds it when the
+source is newer, and the desktop launcher and `scripts/package-macos-app.sh` call it. Go compiles without it, but
+the app then shows a page that explains how to build the interface.
+
 ## Native Wails Desktop Build
+
+Build the interface first.
 
 ```sh
 go build -tags desktop,production -o bin/conduit-gui ./cmd/conduit-gui

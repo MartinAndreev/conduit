@@ -58,6 +58,7 @@ harness, installed and signed in. If macOS blocks the app, run `xattr -cr /Appli
 
 You need Go 1.26 or newer. The desktop app also needs:
 
+- **All systems:** Node 22 and pnpm, to build the interface
 - **macOS:** Xcode command line tools
 - **Linux:** a C compiler, pkg-config, and the GTK 3 and WebKitGTK development packages
 - **Windows:** the Microsoft Edge WebView2 runtime
@@ -70,6 +71,9 @@ cd conduit
 ```
 
 On Windows, use `.\scripts\start-gui.ps1` and `.\scripts\start-tui.ps1`.
+
+The desktop script builds the interface on the first start and after its source changes. The terminal UI does
+not need it. To open the web app on your phone from a terminal UI build, run `./scripts/build-frontend.sh` first.
 
 Then open a project folder, create a thread and mention a bot, for example `@coder`. The
 [docs](https://martinandreev.github.io/conduit/docs/) cover the rest.
