@@ -1,5 +1,6 @@
 export const repositoryUrl = "https://github.com/MartinAndreev/conduit";
 export const releasesUrl = `${repositoryUrl}/releases`;
+export const licenseUrl = `${repositoryUrl}/blob/main/LICENSE.md`;
 
 export const navigation = [
   { label: "Docs", path: "docs/" },

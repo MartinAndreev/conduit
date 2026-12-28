@@ -1,5 +1,5 @@
 ---
-import { navigation, releasesUrl, repositoryUrl } from "../data/site";
+import { licenseUrl, navigation, releasesUrl, repositoryUrl } from "../data/site";
 
 const base = import.meta.env.BASE_URL;
 ---
@@ -10,5 +10,6 @@ const base = import.meta.env.BASE_URL;
     {navigation.map((item) => <a href={`${base}${item.path}`}>{item.label}</a>)}
     <a href={releasesUrl}>Downloads</a>
     <a href={repositoryUrl}>GitHub</a>
+    <a href={licenseUrl}>License</a>
   </nav>
 </footer>

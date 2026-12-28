@@ -100,3 +100,12 @@ The original TypeScript checkout remains the read-only investigation reference.
 The rewrite will improve screens, workflow, orchestration and agent feedback.
 Separate observed legacy behavior, invariants to preserve and proposed changes.
 Do not begin product implementation until the relevant task group is assigned.
+
+## License
+
+Conduit is source-available under the [Functional Source License 1.1, MIT Future License](LICENSE.md)
+(`FSL-1.1-MIT`). You may use, change and share it, including at work, but not offer it to others in a
+commercial product or service that competes with Conduit. Each version becomes available under the MIT
+license two years after its release.
+
+Versions up to and including v0.7.0 were released under the MIT license and stay under it.
