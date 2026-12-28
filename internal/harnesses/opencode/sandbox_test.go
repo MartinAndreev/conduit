@@ -253,3 +253,33 @@ func TestDanglingConduitSymlinkIsUnresolved(t *testing.T) {
 		})
 	}
 }
+
+func TestServerLaunchGivesBackOnlyItsOwnWorktree(t *testing.T) {
+	host := withSymlinks(fakeSandboxHost("darwin", true, "/Users/u", nil), map[string]string{
+		"/Users/u/.conduit":             "/data/conduit",
+		"/Users/u/.conduit/worktrees/w": "/data/conduit/worktrees/w",
+	}, nil)
+	runtime := provider.MCPServerConfig{Name: "conduit", Command: "conduit", RuntimeRoot: "/data/conduit/worktrees/w/mcp", SessionDir: "/data/conduit/worktrees/w/mcp/s1"}
+	launch, err := planServerLaunchWithMCP("opencode", "/Users/u/.conduit/worktrees/w", "pw", host.sandboxFacts(), []provider.MCPServerConfig{runtime}, host.evalSymlinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last matching rule wins, so the order is part of the contract.
+	want := seatbeltProfile("/Users/u/.conduit", "/data/conduit") +
+		"(allow file-read-metadata (literal \"/data/conduit/worktrees\"))\n" +
+		"(allow file-read-metadata (literal \"/data/conduit\"))\n" +
+		"(allow file-read* file-write* (subpath \"/data/conduit/worktrees/w\"))\n" +
+		"(deny file-read* file-write* (subpath \"/data/conduit/worktrees/w/mcp\"))\n" +
+		"(allow file-read* file-write* (subpath \"/data/conduit/worktrees/w/mcp/s1\"))\n"
+	if launch.spec.Args[1] != want {
+		t.Fatalf("profile =\n%s\nwant\n%s", launch.spec.Args[1], want)
+	}
+	outside := planServerLaunch("opencode", "/work", "pw", host.sandboxFacts())
+	inside, err := planServerLaunchWithMCP("opencode", "/Users/u/.conduit/worktrees/w", "pw", host.sandboxFacts(), nil, host.evalSymlinks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inside.configHash == outside.configHash {
+		t.Fatal("a launch with an exception must not keep the hash of one without it")
+	}
+}

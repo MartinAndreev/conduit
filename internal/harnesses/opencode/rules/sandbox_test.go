@@ -1,6 +1,9 @@
 package rules
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestDecideSandbox(t *testing.T) {
 	ready := SandboxFacts{Darwin: true, SandboxExecFound: true, HomeResolved: true, ProtectedPath: "/Users/u/.conduit"}
@@ -43,6 +46,31 @@ func TestDecideSandbox(t *testing.T) {
 			decision := DecideSandbox(tt.facts)
 			if decision.Kind != tt.want || decision.Reason == "" || decision.Applied() != (tt.want == SandboxApply) {
 				t.Fatalf("decision = %#v, want %s", decision, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecideWorkspaceException(t *testing.T) {
+	const protected = "/Users/u/.conduit"
+	tests := []struct {
+		name, workspace string
+		want            WorkspaceExceptionKind
+		parents         []string
+	}{
+		{"worktree", protected + "/worktrees/demo/fix", WorkspaceInside, []string{protected + "/worktrees/demo", protected + "/worktrees", protected}},
+		{"project elsewhere", "/Users/u/code/demo", WorkspaceOutside, nil},
+		{"similar name", protected + "-old/demo", WorkspaceOutside, nil},
+		{"home folder above", "/Users/u", WorkspaceOutside, nil},
+		{"protected directory itself", protected + "/", WorkspaceNotExcepted, nil},
+		{"climbs back to it", protected + "/worktrees/..", WorkspaceNotExcepted, nil},
+		{"quote in path", protected + `/worktrees/a"b`, WorkspaceNotExcepted, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			decision := DecideWorkspaceException(WorkspaceExceptionFacts{ProtectedPath: protected, Workspace: tt.workspace})
+			if decision.Kind != tt.want || decision.Reason == "" || !slices.Equal(decision.Parents, tt.parents) {
+				t.Fatalf("decision = %+v", decision)
 			}
 		})
 	}

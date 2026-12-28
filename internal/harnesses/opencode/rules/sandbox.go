@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"path"
 	"strings"
 	"unicode"
 )
@@ -89,4 +90,50 @@ func admissibleProfilePath(path string) bool {
 		return false
 	}
 	return !strings.ContainsFunc(path, unicode.IsControl)
+}
+
+// WorkspaceExceptionFacts describe a workspace that may lie inside a protected
+// directory, as Conduit's own worktrees do. Both paths are symlink-resolved.
+type WorkspaceExceptionFacts struct {
+	ProtectedPath string
+	Workspace     string
+}
+
+type WorkspaceExceptionKind string
+
+const (
+	// WorkspaceOutside needs no exception.
+	WorkspaceOutside WorkspaceExceptionKind = "outside"
+	// WorkspaceInside allows the workspace itself and nothing beside it.
+	WorkspaceInside WorkspaceExceptionKind = "inside"
+	// WorkspaceNotExcepted keeps the whole protected directory denied.
+	WorkspaceNotExcepted WorkspaceExceptionKind = "not_excepted"
+)
+
+type WorkspaceExceptionDecision struct {
+	Kind   WorkspaceExceptionKind
+	Reason string
+	// Parents are the directories from the protected one down to the workspace.
+	// Only their metadata is needed, to resolve the workspace path.
+	Parents []string
+}
+
+// DecideWorkspaceException answers whether the agent gets its own workspace
+// back from a denied directory. The protected directory itself is never a
+// workspace to give back.
+func DecideWorkspaceException(f WorkspaceExceptionFacts) WorkspaceExceptionDecision {
+	workspace, protected := path.Clean(f.Workspace), path.Clean(f.ProtectedPath)
+	switch {
+	case workspace == protected:
+		return WorkspaceExceptionDecision{Kind: WorkspaceNotExcepted, Reason: "the workspace is the protected directory itself"}
+	case !strings.HasPrefix(workspace, protected+"/"):
+		return WorkspaceExceptionDecision{Kind: WorkspaceOutside, Reason: "the workspace is outside the protected directory"}
+	case !admissibleProfilePath(workspace):
+		return WorkspaceExceptionDecision{Kind: WorkspaceNotExcepted, Reason: "the workspace path cannot be embedded in a Seatbelt profile"}
+	}
+	decision := WorkspaceExceptionDecision{Kind: WorkspaceInside, Reason: "the workspace is inside the protected directory"}
+	for parent := path.Dir(workspace); len(parent) >= len(protected); parent = path.Dir(parent) {
+		decision.Parents = append(decision.Parents, parent)
+	}
+	return decision
 }
