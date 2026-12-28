@@ -17,7 +17,10 @@ import { autocompletion, type CompletionContext, type CompletionResult } from '@
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
 import { search, searchKeymap } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { resolveLanguageExtension } from '../plugins/registry';
+import { LanguageSlot } from '@/shared/lib/code-languages';
+import { resolveEditorLanguage } from '../plugins/registry';
+import { useEditorLanguage } from '../hooks/useEditorLanguage';
+import { LanguageProblemNotice } from './LanguageProblemNotice';
 import { buildDocCardDOM, buildSignatureHelpDOM } from '../lib/lspDocRenderer';
 import { createConduitSearchPanel } from '../lib/searchPanel';
 import type {
@@ -26,9 +29,11 @@ import type {
   LSPHoverResultDTO,
   LSPLocationDTO,
   LSPSignatureHelpDTO,
+  Locale,
 } from '@/shared/api/types';
 
 export interface CodeMirrorEditorProps {
+  locale?: Locale;
   filePath: string;
   language?: string;
   value: string;
@@ -529,6 +534,7 @@ function findEnclosingCallOpenParen(doc: Text, pos: number): number | null {
 }
 
 export function CodeMirrorEditor({
+  locale = 'en',
   filePath,
   language,
   value,
@@ -546,6 +552,7 @@ export function CodeMirrorEditor({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const wrapCompRef = useRef(new Compartment());
+  const languageSlotRef = useRef(new LanguageSlot());
 
   const callbacksRef = useRef({
     onChange,
@@ -696,7 +703,7 @@ export function CodeMirrorEditor({
         search({ top: true, createPanel: createConduitSearchPanel }),
         signatureHelpField,
         wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
-        ...resolveLanguageExtension(language, filePath),
+        languageSlotRef.current.start(resolveEditorLanguage(language, filePath)),
         autocompletion({
           override: [lspCompletionSource],
           icons: true,
@@ -798,6 +805,8 @@ export function CodeMirrorEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filePath, language]);
 
+  const { problem, languageName, dismissProblem } = useEditorLanguage(viewRef, languageSlotRef, filePath, language);
+
   // Keep external value reloads in sync without clobbering user typing.
   useEffect(() => {
     const view = viewRef.current;
@@ -861,6 +870,16 @@ export function CodeMirrorEditor({
   }, [filePath, jumpTarget]);
 
   return (
-    <div ref={hostRef} aria-label="CodeMirror editor" className="h-full w-full overflow-hidden" />
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      <div ref={hostRef} aria-label="CodeMirror editor" className="min-h-0 flex-1 overflow-hidden" />
+      {problem && (
+        <LanguageProblemNotice
+          locale={locale}
+          languageName={languageName}
+          problem={problem}
+          onDismiss={dismissProblem}
+        />
+      )}
+    </div>
   );
 }
