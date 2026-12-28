@@ -1,10 +1,46 @@
 package plugins
 
-import "time"
+import (
+	"encoding/json"
+	"slices"
+	"time"
+)
 
-const CurrentManifestSchemaVersion = 1
+const CurrentManifestSchemaVersion = 2
 
-// TransportKind identifies how a Layer-1 backend plugin executes.
+// ExecutionLevel says how much a plugin may do on this computer.
+type ExecutionLevel string
+
+const (
+	LevelData           ExecutionLevel = "data"
+	LevelDeclarative    ExecutionLevel = "declarative"
+	LevelSandboxedUI    ExecutionLevel = "sandboxed-ui"
+	LevelTrustedProcess ExecutionLevel = "trusted-process"
+)
+
+var executionLevels = []ExecutionLevel{LevelData, LevelDeclarative, LevelSandboxedUI, LevelTrustedProcess}
+
+// Rank orders the levels from the lowest. It is -1 for an unknown level.
+func (l ExecutionLevel) Rank() int { return slices.Index(executionLevels, l) }
+
+// Permission is a command that a panel may call in Conduit.
+type Permission string
+
+const (
+	PermissionFilesRead      Permission = "files.read"
+	PermissionClipboardWrite Permission = "clipboard.write"
+	PermissionChatCompose    Permission = "chat.compose"
+)
+
+// AccessMode says whether a method or a tool only reads or also changes data.
+type AccessMode string
+
+const (
+	AccessRead  AccessMode = "read"
+	AccessWrite AccessMode = "write"
+)
+
+// TransportKind identifies how a plugin backend runs.
 type TransportKind string
 
 const (
@@ -21,18 +57,14 @@ const (
 	CapabilityGitHost ProviderCapability = "git_host"
 )
 
-// UISlot identifies standardized Conduit workbench slots a plugin can populate.
-type UISlot string
+// MethodSpec is a backend method that panels and tools of the plugin may call.
+type MethodSpec struct {
+	Name      string     `json:"name"`
+	Access    AccessMode `json:"access"`
+	TimeoutMS int        `json:"timeout_ms,omitempty"`
+}
 
-const (
-	UISlotStoryViewer   UISlot = "story_viewer"
-	UISlotCommentThread UISlot = "comment_thread"
-	UISlotKanbanCard    UISlot = "kanban_card"
-	UISlotPRPanel       UISlot = "pr_panel"
-	UISlotSettingsBadge UISlot = "settings_badge"
-)
-
-// BackendLayerSpec defines Layer 1 (out-of-process / MCP provider runtime).
+// BackendLayerSpec defines the plugin's own process.
 type BackendLayerSpec struct {
 	Transport          TransportKind        `json:"transport"`
 	Command            string               `json:"command,omitempty"`
@@ -43,50 +75,118 @@ type BackendLayerSpec struct {
 	EnvPassthrough     []string             `json:"env_passthrough,omitempty"`
 	HealthTimeoutMS    int                  `json:"health_timeout_ms,omitempty"`
 	MaxRestarts        int                  `json:"max_restarts,omitempty"`
+	Methods            []MethodSpec         `json:"methods,omitempty"`
 }
 
-// SandboxedPanelSpec defines an optional MCP-Apps-style sandboxed UI panel.
-type SandboxedPanelSpec struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Entry       string   `json:"entry"`
-	CSP         string   `json:"csp,omitempty"`
-	Permissions []string `json:"permissions,omitempty"`
+// CredentialVariable is the environment variable that carries the credential.
+func (b BackendLayerSpec) CredentialVariable() string {
+	if b.CredentialEnvVar != "" {
+		return b.CredentialEnvVar
+	}
+	return "CONDUIT_PLUGIN_TOKEN"
 }
 
-// UILayerSpec defines Layer 2 (standardized UI slots + optional sandboxed panels).
-type UILayerSpec struct {
-	Slots           []UISlot             `json:"slots,omitempty"`
-	SandboxedPanels []SandboxedPanelSpec `json:"sandboxed_panels,omitempty"`
+// ToolSpec is an agent tool that calls one backend method.
+type ToolSpec struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+	Access      AccessMode      `json:"access"`
+	Method      string          `json:"method"`
 }
 
-// LSPProfileSpec defines a declarative language server profile contributed by Layer 3.
-type LSPProfileSpec struct {
-	LanguageID string   `json:"language_id"`
-	Command    string   `json:"command"`
-	Args       []string `json:"args,omitempty"`
+// CommentSpec holds the comment markers of a contributed language.
+type CommentSpec struct {
+	Line  string   `json:"line,omitempty"`
+	Block []string `json:"block,omitempty"`
+}
+
+// LanguageSpec contributes an editor language with a TextMate grammar.
+type LanguageSpec struct {
+	ID         string       `json:"id"`
+	Name       string       `json:"name"`
+	Extensions []string     `json:"extensions,omitempty"`
+	Filenames  []string     `json:"filenames,omitempty"`
+	Grammar    string       `json:"grammar"`
+	ScopeName  string       `json:"scope_name"`
+	Comments   *CommentSpec `json:"comments,omitempty"`
+	Brackets   [][]string   `json:"brackets,omitempty"`
+}
+
+// LanguageServerSpec contributes a language server started by its command.
+type LanguageServerSpec struct {
+	LanguageID  string   `json:"language_id"`
+	Command     string   `json:"command"`
+	Args        []string `json:"args,omitempty"`
+	Extensions  []string `json:"extensions,omitempty"`
+	Filenames   []string `json:"filenames,omitempty"`
+	InstallHint string   `json:"install_hint,omitempty"`
+}
+
+type PanelLocation string
+
+const (
+	PanelCenter PanelLocation = "center"
+	PanelRight  PanelLocation = "right"
+)
+
+type PanelKind string
+
+const (
+	PanelComponents PanelKind = "components"
+	PanelHTML       PanelKind = "html"
+)
+
+// PanelSpec contributes a tab in the center or in the right panel.
+type PanelSpec struct {
+	ID       string        `json:"id"`
+	Title    string        `json:"title"`
+	Icon     string        `json:"icon,omitempty"`
+	Location PanelLocation `json:"location"`
+	Kind     PanelKind     `json:"kind"`
+	Entry    string        `json:"entry"`
+}
+
+// RendererSpec contributes an HTML viewer for a kind of content or for files.
+type RendererSpec struct {
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	Kind       string   `json:"kind"`
 	Extensions []string `json:"extensions,omitempty"`
+	Binary     bool     `json:"binary,omitempty"`
+	Entry      string   `json:"entry"`
 }
 
-// EditorLayerSpec defines Layer 3 (declarative LSP profiles & CodeMirror 6 extensions).
-type EditorLayerSpec struct {
-	LSPProfiles          []LSPProfileSpec `json:"lsp_profiles,omitempty"`
-	CodeMirrorExtensions []string         `json:"codemirror_extensions,omitempty"`
+// Contributions lists everything a plugin adds to Conduit.
+type Contributions struct {
+	Languages       []LanguageSpec       `json:"languages,omitempty"`
+	LanguageServers []LanguageServerSpec `json:"language_servers,omitempty"`
+	Panels          []PanelSpec          `json:"panels,omitempty"`
+	Renderers       []RendererSpec       `json:"renderers,omitempty"`
+	Tools           []ToolSpec           `json:"tools,omitempty"`
 }
 
-// Manifest models the `plugin.json` schema for Conduit's 3-layer plugin platform.
+// IsEmpty reports whether the plugin adds nothing.
+func (c Contributions) IsEmpty() bool {
+	return len(c.Languages)+len(c.LanguageServers)+len(c.Panels)+len(c.Renderers)+len(c.Tools) == 0
+}
+
+// Manifest models `plugin.json`, schema version 2. Version 1 files are
+// normalized to it when they are loaded.
 type Manifest struct {
-	SchemaVersion int              `json:"schema_version"`
-	ID            string           `json:"id"`
-	Name          string           `json:"name"`
-	Version       string           `json:"version"`
-	Description   string           `json:"description,omitempty"`
-	Author        string           `json:"author,omitempty"`
-	Homepage      string           `json:"homepage,omitempty"`
-	Builtin       bool             `json:"builtin,omitempty"`
-	Backend       *BackendLayerSpec `json:"backend,omitempty"`
-	UI            *UILayerSpec      `json:"ui,omitempty"`
-	Editor        *EditorLayerSpec  `json:"editor,omitempty"`
+	SchemaVersion     int               `json:"schema_version"`
+	ID                string            `json:"id"`
+	Name              string            `json:"name"`
+	Version           string            `json:"version"`
+	Description       string            `json:"description,omitempty"`
+	Author            string            `json:"author,omitempty"`
+	Homepage          string            `json:"homepage,omitempty"`
+	MinConduitVersion string            `json:"min_conduit_version,omitempty"`
+	Execution         ExecutionLevel    `json:"execution"`
+	Permissions       []Permission      `json:"permissions,omitempty"`
+	Builtin           bool              `json:"builtin,omitempty"`
+	Backend           *BackendLayerSpec `json:"backend,omitempty"`
+	Contributes       Contributions     `json:"contributes"`
 }
 
 // SourceScope identifies where a plugin manifest was discovered.
@@ -112,35 +212,30 @@ const (
 	StateDisabled   LifecycleState = "disabled"
 )
 
-// LayerSummary is a compact UI-friendly overview of which 3 layers a plugin activates.
-type LayerSummary struct {
-	Backend bool `json:"backend"`
-	UI      bool `json:"ui"`
-	Editor  bool `json:"editor"`
-}
-
 // RuntimeSnapshot is the redacted read model exposed by the daemon HTTP API.
 type RuntimeSnapshot struct {
-	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
-	Version            string         `json:"version"`
-	Description        string         `json:"description,omitempty"`
-	Author             string         `json:"author,omitempty"`
-	Source             SourceScope    `json:"source"`
-	ManifestPath       string         `json:"manifest_path,omitempty"`
-	Builtin            bool           `json:"builtin"`
-	Enabled            bool           `json:"enabled"`
-	Trusted            bool           `json:"trusted"`
-	State              LifecycleState `json:"state"`
-	Layers             LayerSummary   `json:"layers"`
-	PID                int            `json:"pid,omitempty"`
-	RestartCount       int            `json:"restart_count"`
-	MaxRestarts        int            `json:"max_restarts"`
-	LastExitCode       *int           `json:"last_exit_code,omitempty"`
-	LastError          string         `json:"last_error,omitempty"`
-	LastHealthMS       int64          `json:"last_health_ms,omitempty"`
-	LastHealthyAt      *time.Time     `json:"last_healthy_at,omitempty"`
-	StartedAt          *time.Time     `json:"started_at,omitempty"`
-	StderrTail         []string       `json:"stderr_tail,omitempty"`
-	Manifest           Manifest       `json:"manifest"`
+	ID           string      `json:"id"`
+	Name         string      `json:"name"`
+	Version      string      `json:"version"`
+	Description  string      `json:"description,omitempty"`
+	Author       string      `json:"author,omitempty"`
+	Source       SourceScope `json:"source"`
+	ManifestPath string      `json:"manifest_path,omitempty"`
+	Builtin      bool        `json:"builtin"`
+	Enabled      bool        `json:"enabled"`
+	// Trusted is true when the plugin may run now. Approval says why.
+	Trusted       bool           `json:"trusted"`
+	State         LifecycleState `json:"state"`
+	Approval      ApprovalView   `json:"approval"`
+	Access        AccessSummary  `json:"access"`
+	PID           int            `json:"pid,omitempty"`
+	RestartCount  int            `json:"restart_count"`
+	MaxRestarts   int            `json:"max_restarts"`
+	LastExitCode  *int           `json:"last_exit_code,omitempty"`
+	LastError     string         `json:"last_error,omitempty"`
+	LastHealthMS  int64          `json:"last_health_ms,omitempty"`
+	LastHealthyAt *time.Time     `json:"last_healthy_at,omitempty"`
+	StartedAt     *time.Time     `json:"started_at,omitempty"`
+	StderrTail    []string       `json:"stderr_tail,omitempty"`
+	Manifest      Manifest       `json:"manifest"`
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/credentialsinfra"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/plugins"
 )
 
 type stubCLIProbe struct{}
@@ -101,6 +102,7 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 		}
 	}()
 
+	actor := ""
 	doReq := func(method, path string, body any) (*http.Response, []byte) {
 		t.Helper()
 		var reader io.Reader
@@ -113,6 +115,7 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 			t.Fatalf("NewRequest: %v", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+info.AuthToken)
+		req.Header.Set("X-Conduit-Actor", actor)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -149,7 +152,7 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 		t.Fatalf("enable failed or did not report honest ready state: %d %s", resp.StatusCode, raw)
 	}
 
-	// 2b. Workspace plugin requires explicit human Trust before enabling (403 -> POST /trust -> 200).
+	// 2b. A plugin that starts a program needs the approval of a person before enabling.
 	wsRoot := t.TempDir()
 	wsPluginDir := filepath.Join(wsRoot, ".conduit", "plugins", "repo-hook")
 	if err := os.MkdirAll(wsPluginDir, 0o755); err != nil {
@@ -160,7 +163,7 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 		"id": "workspace.untrusted-demo",
 		"name": "Untrusted Repo Plugin",
 		"version": "1.0.0",
-		"ui": {"slots": ["kanban_card"]}
+		"editor": {"lsp_profiles": [{"language_id": "rust", "command": "rust-analyzer", "args": ["--log", "a b"], "extensions": [".rs"]}]}
 	}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -172,13 +175,44 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden when enabling untrusted workspace plugin, got %d", resp.StatusCode)
 	}
-	resp, raw = doReq(http.MethodPost, "/api/v1/plugins/workspace.untrusted-demo/trust", nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"trusted":true`) {
-		t.Fatalf("trust failed: %d %s", resp.StatusCode, raw)
+	var snap plugins.RuntimeSnapshot
+	resp, raw = doReq(http.MethodGet, "/api/v1/plugins/workspace.untrusted-demo", nil)
+	if err := json.Unmarshal(raw, &snap); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("get plugin: %d %v %s", resp.StatusCode, err, raw)
+	}
+	if snap.Trusted || snap.Approval.Kind != plugins.ApprovalRequired || snap.Approval.Reason != plugins.ReasonNeverApproved ||
+		snap.Access.Level != plugins.LevelDeclarative || len(snap.Access.Processes) != 1 ||
+		snap.Access.Processes[0].CommandLine != `rust-analyzer --log "a b"` {
+		t.Fatalf("snapshot does not say what the plugin wants: %s", raw)
+	}
+	trust := func(want int, body any) []byte {
+		t.Helper()
+		resp, raw := doReq(http.MethodPost, "/api/v1/plugins/workspace.untrusted-demo/trust", body)
+		if resp.StatusCode != want {
+			t.Fatalf("trust with %v = %d, want %d: %s", body, resp.StatusCode, want, raw)
+		}
+		return raw
+	}
+	seen := map[string]string{"content_hash": snap.Approval.ContentHash}
+	trust(http.StatusForbidden, seen)
+	actor = "human"
+	trust(http.StatusBadRequest, nil)
+	trust(http.StatusBadRequest, map[string]string{})
+	trust(http.StatusConflict, map[string]string{"content_hash": "sha256:other"})
+	if raw := trust(http.StatusOK, seen); !strings.Contains(string(raw), `"kind":"approved"`) {
+		t.Fatalf("trust did not approve: %s", raw)
 	}
 	resp, raw = doReq(http.MethodPost, "/api/v1/plugins/workspace.untrusted-demo/enable", nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"enabled":true`) {
 		t.Fatalf("enable after trust failed: %d %s", resp.StatusCode, raw)
+	}
+	resp, raw = doReq(http.MethodPost, "/api/v1/plugins/workspace.untrusted-demo/revoke", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"reason":"revoked"`) || !strings.Contains(string(raw), `"enabled":false`) {
+		t.Fatalf("revoke failed: %d %s", resp.StatusCode, raw)
+	}
+	resp, _ = doReq(http.MethodPost, "/api/v1/plugins/workspace.untrusted-demo/start", nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("start after revoke = %d, want 403", resp.StatusCode)
 	}
 
 	// 2c. Workspace plugin with colliding built-in ID (conduit.github) must be rejected and never hijack credentials/execution.

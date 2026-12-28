@@ -90,7 +90,7 @@ func TestOutOfProcessContractsCrashRecoveryAndRedaction(t *testing.T) {
 	crashCh := make(chan int, 2)
 
 	manifest := plugins.Manifest{
-		SchemaVersion: 1,
+		SchemaVersion: plugins.CurrentManifestSchemaVersion,
 		ID:            "test.dual-provider",
 		Name:          "Test Dual Provider",
 		Version:       "1.0.0",
@@ -106,6 +106,7 @@ func TestOutOfProcessContractsCrashRecoveryAndRedaction(t *testing.T) {
 	}
 
 	host := NewProcessHost(manifest, HostOptions{
+		MayStart: func(context.Context) error { return nil },
 		ExtraEnv: []string{"CONDUIT_TEST_HELPER_PLUGIN=1"},
 		ResolveSecret: func(_ context.Context, provider string) (string, error) {
 			if provider == "linear" {

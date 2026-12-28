@@ -17,6 +17,7 @@ import (
 	credrules "github.com/MartinAndreev/conduit/internal/credentials/rules"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/plugins/rules"
 	"github.com/MartinAndreev/conduit/internal/process"
 )
 
@@ -29,6 +30,13 @@ const (
 
 // SecretResolver resolves a credential for an isolated plugin child process.
 type SecretResolver func(ctx context.Context, provider string) (string, error)
+
+// StartGuard decides, right before the process starts, whether it still may.
+type StartGuard func(ctx context.Context) error
+
+// ErrStartNotAllowed reports a process that did not start because its guard
+// refused or because it has none.
+var ErrStartNotAllowed = errors.New("plugin process may not start")
 
 // CrashCallback is invoked asynchronously when an isolated plugin exits unexpectedly.
 type CrashCallback func(pluginID string, exitCode int, lastErr string)
@@ -52,7 +60,7 @@ type rpcResponse struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
-// ProcessHost runs a single Layer-1 plugin inside an isolated child OS process
+// ProcessHost runs a single plugin backend inside an isolated child OS process
 // using `internal/process` and communicates over newline-delimited JSON-RPC 2.0.
 // Any crash, malformed output, oversized frame, or hang inside the child
 // process is isolated and never affects the daemon.
@@ -61,6 +69,7 @@ type ProcessHost struct {
 	baseDir       string
 	launcher      process.Launcher
 	resolveSecret SecretResolver
+	mayStart      StartGuard
 	onCrash       CrashCallback
 	extraEnv      []string
 	now           func() time.Time
@@ -93,9 +102,11 @@ type HostOptions struct {
 	BaseDir       string
 	Launcher      process.Launcher
 	ResolveSecret SecretResolver
-	OnCrash       CrashCallback
-	ExtraEnv      []string
-	Now           func() time.Time
+	// MayStart is required for a plugin with a process: without it nothing starts.
+	MayStart StartGuard
+	OnCrash  CrashCallback
+	ExtraEnv []string
+	Now      func() time.Time
 }
 
 // NewProcessHost constructs an isolated process host for manifest.
@@ -113,6 +124,7 @@ func NewProcessHost(manifest plugins.Manifest, opts HostOptions) *ProcessHost {
 		baseDir:       opts.BaseDir,
 		launcher:      launcher,
 		resolveSecret: opts.ResolveSecret,
+		mayStart:      opts.MayStart,
 		onCrash:       opts.OnCrash,
 		extraEnv:      append([]string(nil), opts.ExtraEnv...),
 		now:           nowFn,
@@ -167,11 +179,15 @@ func (h *ProcessHost) Start(ctx context.Context) error {
 	}
 
 	cmdPath := h.manifest.Backend.Command
-	if !filepath.IsAbs(cmdPath) && strings.Contains(cmdPath, string(filepath.Separator)) && h.baseDir != "" {
-		cmdPath = filepath.Join(h.baseDir, cmdPath)
+	if command := rules.ClassifyCommand(cmdPath); command.Kind == rules.CommandInPlugin {
+		cmdPath = filepath.Join(h.baseDir, filepath.FromSlash(command.File))
 	}
 
 	env, injectedSecrets := h.buildScopedEnv(ctx)
+	// Reading the secret can wait for the user, so the check comes after it.
+	if err := h.checkMayStart(ctx, myGen); err != nil {
+		return err
+	}
 	proc, startErr := h.launcher.Start(process.Spec{
 		Path:       cmdPath,
 		Args:       append([]string(nil), h.manifest.Backend.Args...),
@@ -216,6 +232,24 @@ func (h *ProcessHost) Start(ctx context.Context) error {
 	go h.readStderr(proc)
 	go h.watchExit(proc, myGen)
 	return nil
+}
+
+func (h *ProcessHost) checkMayStart(ctx context.Context, gen uint64) error {
+	err := ErrStartNotAllowed
+	if h.mayStart != nil {
+		err = h.mayStart(ctx)
+	}
+	return lockscope.WithMutexLock(&h.mu, func() error {
+		if h.stopping || h.generation != gen {
+			return errors.Join(errors.New("plugin stopped during startup"), err)
+		}
+		if err != nil {
+			h.state = plugins.StateStopped
+			h.lastError = err.Error()
+			return fmt.Errorf("start plugin %s: %w", h.manifest.ID, err)
+		}
+		return nil
+	})
 }
 
 // Stop terminates the isolated plugin process tree cleanly (including any
@@ -458,16 +492,14 @@ func (h *ProcessHost) buildScopedEnv(ctx context.Context) ([]string, []string) {
 		}
 	}
 	env = append(env, "CONDUIT_PLUGIN_ID="+h.manifest.ID)
+	// Python would write __pycache__ in the plugin folder and so change its hash.
+	env = append(env, "PYTHONDONTWRITEBYTECODE=1")
 	env = append(env, h.extraEnv...)
 
 	var secrets []string
 	if h.manifest.Backend != nil && h.manifest.Backend.CredentialProvider != "" && h.resolveSecret != nil {
 		if secret, err := h.resolveSecret(ctx, h.manifest.Backend.CredentialProvider); err == nil && secret != "" {
-			envKey := h.manifest.Backend.CredentialEnvVar
-			if envKey == "" {
-				envKey = "CONDUIT_PLUGIN_TOKEN"
-			}
-			env = append(env, envKey+"="+secret)
+			env = append(env, h.manifest.Backend.CredentialVariable()+"="+secret)
 			secrets = append(secrets, secret)
 		}
 	}

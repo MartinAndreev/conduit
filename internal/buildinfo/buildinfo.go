@@ -1,7 +1,10 @@
 // Package buildinfo reports which Conduit build is running.
 package buildinfo
 
-import "runtime/debug"
+import (
+	"runtime/debug"
+	"strings"
+)
 
 const developmentVersion = "0.0.0-dev"
 
@@ -21,6 +24,9 @@ func Version() string {
 	}
 	return fromSettings(info.Settings)
 }
+
+// IsDevelopment reports whether this build is not a release.
+func IsDevelopment() bool { return strings.HasPrefix(Version(), developmentVersion) }
 
 func fromSettings(settings []debug.BuildSetting) string {
 	var revision, dirty string

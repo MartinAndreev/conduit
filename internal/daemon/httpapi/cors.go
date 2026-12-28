@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/MartinAndreev/conduit/internal/plugins"
 )
 
 // withCORS wraps the API router so Wails WKWebView (wails://wails.localhost /
@@ -54,4 +56,14 @@ func (s *Server) isAllowedOrigin(rawOrigin string) bool {
 		}
 	}
 	return false
+}
+
+// isHumanRequest accepts a request that the interface sent for an action of the
+// user, from one of our own pages.
+func (s *Server) isHumanRequest(r *http.Request) bool {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !s.isAllowedOrigin(origin) {
+		return false
+	}
+	actor := plugins.ActorType(strings.ToLower(strings.TrimSpace(r.Header.Get("X-Conduit-Actor"))))
+	return actor == plugins.ActorHuman
 }

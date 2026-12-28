@@ -213,7 +213,7 @@ func (c prCommandController) prepareMergeIntent(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusServiceUnavailable, "pull_requests_unavailable", appdaemon.ErrPullRequestsUnavailable.Error())
 		return
 	}
-	if !c.checkHumanOriginAndActor(r) {
+	if !c.server.isHumanRequest(r) {
 		writeError(w, http.StatusForbidden, "human_merge_required", plugins.ErrHumanMergeRequired.Error())
 		return
 	}
@@ -262,7 +262,7 @@ func (c prCommandController) mergeHumanOnly(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusServiceUnavailable, "pull_requests_unavailable", appdaemon.ErrPullRequestsUnavailable.Error())
 		return
 	}
-	if !c.checkHumanOriginAndActor(r) {
+	if !c.server.isHumanRequest(r) {
 		writeError(w, http.StatusForbidden, "human_merge_required", plugins.ErrHumanMergeRequired.Error())
 		return
 	}
@@ -299,14 +299,6 @@ func (c prCommandController) mergeHumanOnly(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-func (c prCommandController) checkHumanOriginAndActor(r *http.Request) bool {
-	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !c.server.isAllowedOrigin(origin) {
-		return false
-	}
-	actorHeader := plugins.ActorType(strings.ToLower(strings.TrimSpace(r.Header.Get("X-Conduit-Actor"))))
-	return actorHeader == plugins.ActorHuman
 }
 
 func writePRError(w http.ResponseWriter, err error) {
