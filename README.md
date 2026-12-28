@@ -1,105 +1,115 @@
-# Conduit — Go rewrite A
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png" />
+    <img src="assets/banner-light.png" alt="Conduit. Your coding agents, on one team." width="860" />
+  </picture>
+</p>
 
-Fresh Go scaffold on `go-rewrite-a`, based on TypeScript baseline
-`5d6615e8319b0d069503a38e14ae86f73fd3d1ea` (Conduit v0.7.0).
-Git history is preserved. The old application, website, specifications, build
-pipelines and runtime dependencies have been removed from this checkout.
+<p align="center">
+  <a href="https://martinandreev.github.io/conduit/">Website</a> ·
+  <a href="https://martinandreev.github.io/conduit/docs/">Docs</a> ·
+  <a href="https://martinandreev.github.io/conduit/roadmap/">Roadmap</a> ·
+  <a href="https://github.com/MartinAndreev/conduit/releases">Releases</a>
+</p>
 
-This is not a working replacement for Conduit yet. The CLI exposes help/version
-bootstrap behavior. Internal Codex/OpenCode harness adapters and local Turso
-persistence are implemented and tested, but are not wired into a runnable
-application workflow. Application orchestration and UI remain unimplemented.
+Conduit is a desktop app and a terminal UI for working with several coding agents at once. You give each
+agent a role, put them in one chat, and they work on your repository in parallel, each in its own Git
+worktree. You read the diffs, answer what needs your approval, and press merge.
+
+It runs on your computer and starts the agent programs you already have, with the accounts they are signed
+in to.
+
+![A Conduit thread: four bots split a feature, review it and ask for approval. Demo data.](website/src/assets/app/chat.png)
+
+## What it does
+
+- **Bots with roles.** An assistant, architect, coder, reviewer and tester are included. Each has its own
+  harness, model, skills and memory. Edit them or add your own.
+- **One chat for the team.** Mention a bot to give it work. Bots also ask each other questions and hand work
+  over, even when they run on different harnesses.
+- **A worktree for each bot.** Changes stay apart until you merge them back into the thread's branch.
+- **The whole job in one window.** Editor, diffs, shared terminals, a browser the bots can use, notes and
+  project memory.
+- **Your board.** Issues, pull requests, CI logs and review comments sit next to the threads that work on them.
+- **Work that starts without you.** Run a bot on a schedule or when something happens, such as failed CI.
+- **From your phone.** Pair the web app over Tailscale, local Wi-Fi or a Cloudflare Tunnel.
+
+Bots can never merge a pull request. That button is only for people.
+
+## What it works with
+
+| Kind | Supported |
+| --- | --- |
+| **Harnesses** | Codex, Claude Code, OpenCode, Antigravity, fx |
+| **Issue trackers** | Linear, Jira, ClickUp, GitHub Spec Kit |
+| **Code hosts** | GitHub, GitLab |
+| **Systems** | macOS, Windows, Linux |
+
+Each harness limits its agent in a different way, and fx has no sandbox yet.
+[See what each one limits](https://martinandreev.github.io/conduit/docs/#limits).
+
+## Get started
+
+There is no published build of the desktop version yet, so for now you run it from source. The
+[releases](https://github.com/MartinAndreev/conduit/releases) up to v0.7.0 are the earlier, terminal-only Conduit.
+
+You need Git, Go 1.26 or newer, and at least one harness, installed and signed in.
+The desktop app also needs:
+
+- **macOS:** Xcode command line tools
+- **Linux:** a C compiler, pkg-config, and the GTK 3 and WebKitGTK development packages
+- **Windows:** the Microsoft Edge WebView2 runtime
+
+```sh
+git clone https://github.com/MartinAndreev/conduit.git
+cd conduit
+./scripts/start-gui.sh    # desktop app
+./scripts/start-tui.sh    # terminal UI
+```
+
+On Windows, use `.\scripts\start-gui.ps1` and `.\scripts\start-tui.ps1`.
+
+Then open a project folder, create a thread and mention a bot, for example `@coder`. The
+[docs](https://martinandreev.github.io/conduit/docs/) cover the rest.
 
 ## Development
 
-Use Go 1.26 or newer with a current patch release.
-See the [official downloads](https://go.dev/dl/).
+Conduit is a Go daemon with three clients: the desktop app (Wails and React), the web app for phones and the
+terminal UI.
+
+| Path | What is there |
+| --- | --- |
+| `cmd/` | The `conduit` command and the desktop app |
+| `internal/` | Domain, application and infrastructure code |
+| `internal/presentation/gui/frontend/` | React interface |
+| `internal/tui/` | Terminal UI |
+| `website/` | The project website |
+| `specs/` | Specifications and contracts |
+
+You need Node and pnpm to change the React interface, and for the commit check.
 
 ```sh
-go run ./cmd/conduit --help
-go run ./cmd/conduit --version
-go build -o bin/conduit ./cmd/conduit
-go vet ./...
-go test ./...
+./scripts/go.sh vet ./...
+./scripts/go.sh test ./...
+
+cd internal/presentation/gui/frontend
+pnpm install
+pnpm test
 ```
 
-The module keeps the existing repository identity:
-`github.com/MartinAndreev/conduit`. Introduce internal packages only when an
-approved implementation slice needs them.
+`scripts/go.sh` runs Go with a macOS toolchain that links correctly. On other systems it is the same as `go`.
 
-The consumer-owned [harness provider contract](internal/sessions/provider/README.md)
-defines typed session, control, capability, event, and error boundaries. Concrete
-[harness adapters](specs/001-harness-storage/harnesses.md) implement verified
-protocol slices with explicit unsupported capabilities. The
-[storage adapter](specs/001-harness-storage/storage.md) uses local Turso and
-Jet-generated table types; its initial schema bootstrap is not a complete
-migration runner, legacy importer, or remote database integration.
-
-The [Steer DDD pilot](specs/002-steer-ddd/spec.md) separates correction rules from
-adapter procedures, with focused effect steps and shared mutex scopes. The
-[walkthrough](specs/002-steer-ddd/walkthrough.md) explains the code and review
-hotspots. Start with [AGENTS.md](AGENTS.md) for task-specific agent instructions
-and project skills.
-
-Tests use fake harness transports and temporary local databases; passing them
-does not establish behavior of every live model/harness version. On the current
-development host, ordinary storage-test linking is blocked by a macOS SDK/linker
-mismatch. `CGO_ENABLED=0 go test ./...` exercises the full suite, including local
-Turso operations, without that link path. This is an environment workaround,
-not a change to the system toolchain.
-
-## Collaboration
-
-### Branch naming
-
-Use one of the following prefixes for new branches, followed by a short lowercase kebab-case description:
-
-| Prefix | Purpose | Example |
-| --- | --- | --- |
-| `feature/` | Add new application functionality. | `feature/application-startup` |
-| `fix/` | Correct a defect in existing functionality. | `fix/startup-config-validation` |
-| `hotfix/` | Deliver an urgent correction to a released version. | `hotfix/config-data-loss` |
-| `refactor/` | Restructure code while preserving intended behavior. | `refactor/startup-procedures` |
-| `docs/` | Change documentation, specifications, or design references. | `docs/startup-contract` |
-| `test/` | Add or improve tests without changing application behavior. | `test/concurrent-initialization` |
-| `chore/` | Maintain dependencies, tooling, or repository configuration. | `chore/update-go-toolchain` |
-| `ci/` | Change continuous integration or automated delivery workflows. | `ci/windows-startup-checks` |
-| `perf/` | Improve runtime performance or resource consumption. | `perf/harness-discovery` |
-| `build/` | Change compilation, bundling, or packaging. | `build/desktop-assets` |
-| `release/` | Prepare and stabilize a specific release. | `release/0.2.0` |
-
-Choose the prefix matching the branch's primary purpose. Supporting tests and documentation for a feature belong on that feature branch. Do not invent another prefix without agreement.
-
-Do not use `codex/` as the default prefix. Follow any exact branch name explicitly requested by the user. This convention applies to future branches; it does not implicitly rename existing branches.
-
-Branch prefixes and commit-message types are separate conventions. Commit messages
-must still use the types allowed by the commit-message lint configuration below.
-
-## Commit-message lint
-
-The original Conventional Commits configuration remains. Allowed types are
-`feat`, `fix`, `refactor`, `test`, `docs`, and `chore`.
+Commit messages follow Conventional Commits with the types `feat`, `fix`, `refactor`, `test`, `docs` and
+`chore`. Turn on the check once:
 
 ```sh
 pnpm install --frozen-lockfile
 git config core.hooksPath .husky
 ```
 
-The commit hook runs commitlint directly; Husky itself is not required.
-Node and pnpm are development dependencies for this retained tooling only;
-the Go executable does not require them. The previous TypeScript pre-commit,
-pre-push and lifecycle hooks have been removed.
-
-## Planning
-
-The initial migration guide is in the sibling directory
-[`conduit-re-write-specs`](../conduit-re-write-specs/README.md).
-It currently lives outside this Git repository; commits here do not version it.
-The original TypeScript checkout remains the read-only investigation reference.
-
-The rewrite will improve screens, workflow, orchestration and agent feedback.
-Separate observed legacy behavior, invariants to preserve and proposed changes.
-Do not begin product implementation until the relevant task group is assigned.
+Read next: [AGENTS.md](AGENTS.md) for the rules that people and agents follow here,
+[branch names](.agents/instructions/collaboration.md#branch-naming),
+[launch scripts](scripts/README.md) and [releasing](docs/RELEASE.md).
 
 ## License
 

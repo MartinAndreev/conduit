@@ -1,4 +1,4 @@
-// Regenerates every screenshot and clip in src/assets/app and public/media.
+// Regenerates every screenshot and clip in src/assets/app and public/media, and the README banner in assets/.
 //
 //   pnpm capture            all shots
 //   pnpm capture chat tui   only the named ones
@@ -231,6 +231,30 @@ scenes.social = async () => {
   await sharp(await page.screenshot()).png({ palette: true, quality: 95 }).toFile(join(site, "public/social.png"));
   await page.close();
   console.log("saved social");
+};
+
+scenes.banner = async () => {
+  const assets = join(repo, "assets");
+  mkdirSync(assets, { recursive: true });
+  const data = (path, type) => `data:${type};base64,${readFileSync(join(site, path)).toString("base64")}`;
+  for (const [theme, paper, ink] of [["light", "#f3f1fa", "#161226"], ["dark", "#161b2a", "#eceef3"]]) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 360 }, deviceScaleFactor: 2 });
+    await page.setContent(`<style>
+      @font-face { font-family: Funnel; font-weight: 300 800; src: url(${data("node_modules/@fontsource-variable/funnel-display/files/funnel-display-latin-wght-normal.woff2", "font/woff2")}); }
+      body { margin: 0; background: transparent; }
+      div { height: 360px; overflow: hidden; position: relative; border-radius: 28px; background: ${paper}; color: ${ink}; font: 600 64px/1.02 Funnel; letter-spacing: -0.035em; }
+      p { position: absolute; left: 64px; top: 56px; margin: 0; display: flex; align-items: center; gap: 18px; font-size: 40px; letter-spacing: -0.02em; }
+      h1 { position: absolute; left: 64px; bottom: 56px; margin: 0; width: 600px; font: inherit; text-wrap: balance; }
+      svg { position: absolute; width: 760px; right: -40px; top: -200px; }
+    </style>
+    <div><svg viewBox="0 0 128 128" fill="none" stroke-width="10" stroke-linecap="round"><path d="M 31 53 A 35 35 0 0 1 92 43" stroke="#9333ea"/><path d="M 97 75 A 35 35 0 0 1 36 85" stroke="#12b8dc"/><circle cx="64" cy="64" r="14" fill="#7c3aed"/></svg>
+    <p><img width="64" src="${data("public/favicon.svg", "image/svg+xml")}">Conduit</p><h1>Your coding agents, on one team</h1></div>`);
+    await page.evaluate(() => document.fonts.ready);
+    await sleep(200);
+    await sharp(await page.screenshot({ omitBackground: true })).png({ palette: true, quality: 95 }).toFile(join(assets, `banner-${theme}.png`));
+    await page.close();
+  }
+  console.log("saved banner");
 };
 
 scenes.tui = async () => {
