@@ -559,10 +559,18 @@ func (g *GitHubProvider) doRaw(ctx context.Context, method, path string, body an
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var ghErr struct {
-			Message string `json:"message"`
+			Message string            `json:"message"`
+			Errors  []json.RawMessage `json:"errors"`
 		}
 		_ = json.Unmarshal(raw, &ghErr)
 		msg := strings.TrimSpace(ghErr.Message)
+		if details := formatGitHubErrorDetails(ghErr.Errors); details != "" {
+			if msg != "" {
+				msg = fmt.Sprintf("%s (%s)", msg, details)
+			} else {
+				msg = details
+			}
+		}
 		if msg == "" {
 			msg = strings.TrimSpace(string(raw))
 		}
@@ -570,6 +578,45 @@ func (g *GitHubProvider) doRaw(ctx context.Context, method, path string, body an
 		return nil, fmt.Errorf("github api %s %s failed (%d): %s", method, path, resp.StatusCode, msg)
 	}
 	return raw, nil
+}
+
+func formatGitHubErrorDetails(rawErrors []json.RawMessage) string {
+	if len(rawErrors) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(rawErrors))
+	for _, item := range rawErrors {
+		var obj struct {
+			Resource string `json:"resource"`
+			Field    string `json:"field"`
+			Code     string `json:"code"`
+			Message  string `json:"message"`
+		}
+		if err := json.Unmarshal(item, &obj); err == nil {
+			detail := strings.TrimSpace(obj.Message)
+			if detail == "" {
+				switch {
+				case obj.Field != "" && obj.Code != "":
+					detail = obj.Field + ": " + obj.Code
+				case obj.Field != "":
+					detail = obj.Field
+				case obj.Code != "":
+					detail = obj.Code
+				}
+			} else if obj.Field != "" && !strings.Contains(strings.ToLower(detail), strings.ToLower(obj.Field)) {
+				detail = obj.Field + ": " + detail
+			}
+			if detail != "" {
+				parts = append(parts, detail)
+			}
+			continue
+		}
+		var plain string
+		if err := json.Unmarshal(item, &plain); err == nil && strings.TrimSpace(plain) != "" {
+			parts = append(parts, strings.TrimSpace(plain))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 func (g *GitHubProvider) redactTail(raw string) string {

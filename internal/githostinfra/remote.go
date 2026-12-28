@@ -95,26 +95,70 @@ func (GitRemoteDetector) DetectRemote(ctx context.Context, repoRoot string) (Rem
 	if strings.TrimSpace(repoRoot) == "" {
 		return RemoteInfo{}, fmt.Errorf("empty repo root")
 	}
-	raw, err := runGit(ctx, repoRoot, "remote", "get-url", "origin")
-	if err != nil || strings.TrimSpace(raw) == "" {
-		remotesRaw, rerr := runGit(ctx, repoRoot, "remote")
-		if rerr != nil {
-			return RemoteInfo{}, fmt.Errorf("inspect git remotes: %w", rerr)
-		}
-		lines := strings.Fields(remotesRaw)
-		if len(lines) == 0 {
-			return RemoteInfo{}, fmt.Errorf("no git remotes configured")
-		}
-		raw, err = runGit(ctx, repoRoot, "remote", "get-url", lines[0])
-		if err != nil {
-			return RemoteInfo{}, fmt.Errorf("read git remote %q: %w", lines[0], err)
-		}
+	remoteName, raw, err := resolveGitRemote(ctx, repoRoot)
+	if err != nil {
+		return RemoteInfo{}, err
 	}
 	info, ok := ParseRemoteURL(raw)
 	if !ok {
-		return RemoteInfo{}, fmt.Errorf("unsupported git hosting remote %q (supported hosts: github.com, gitlab.com)", sanitizeRemoteURL(raw))
+		return RemoteInfo{}, fmt.Errorf("unsupported git hosting remote %q (%s) (supported hosts: github.com, gitlab.com)", sanitizeRemoteURL(raw), remoteName)
 	}
 	return info, nil
+}
+
+// PushBranch ensures a local branch is pushed to the detected Git remote
+// (preferring origin) before creating a pull/merge request. If the branch does
+// not exist locally (e.g. a remote-only head ref), it returns nil so the
+// hosting provider can validate it directly.
+func (GitRemoteDetector) PushBranch(ctx context.Context, repoRoot, branch string) error {
+	repoRoot = strings.TrimSpace(repoRoot)
+	branch = strings.TrimSpace(branch)
+	if repoRoot == "" || branch == "" {
+		return fmt.Errorf("repo root and branch are required to push")
+	}
+	if strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("invalid branch name %q", branch)
+	}
+	localRef := "refs/heads/" + branch
+	if _, err := runGit(ctx, repoRoot, "show-ref", "--verify", "--quiet", localRef); err != nil {
+		// Branch is not a local ref (may already exist only on the remote).
+		return nil
+	}
+	remoteName, _, err := resolveGitRemote(ctx, repoRoot)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "git", "push", "-u", remoteName, localRef+":"+localRef)
+	cmd.Dir = repoRoot
+	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("git push %s %s failed: %s", remoteName, branch, msg)
+	}
+	return nil
+}
+
+func resolveGitRemote(ctx context.Context, repoRoot string) (name string, rawURL string, err error) {
+	if raw, rerr := runGit(ctx, repoRoot, "remote", "get-url", "origin"); rerr == nil && strings.TrimSpace(raw) != "" {
+		return "origin", strings.TrimSpace(raw), nil
+	}
+	remotesRaw, rerr := runGit(ctx, repoRoot, "remote")
+	if rerr != nil {
+		return "", "", fmt.Errorf("inspect git remotes: %w", rerr)
+	}
+	lines := strings.Fields(remotesRaw)
+	if len(lines) == 0 {
+		return "", "", fmt.Errorf("no git remotes configured")
+	}
+	raw, err := runGit(ctx, repoRoot, "remote", "get-url", lines[0])
+	if err != nil {
+		return "", "", fmt.Errorf("read git remote %q: %w", lines[0], err)
+	}
+	return lines[0], strings.TrimSpace(raw), nil
 }
 
 // CurrentBranch returns the active branch name in repoRoot.

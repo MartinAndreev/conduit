@@ -120,6 +120,10 @@ func (a prRemoteDetectorAdapter) DefaultBaseBranch(ctx context.Context, repoRoot
 	return a.inner.DefaultBaseBranch(ctx, repoRoot)
 }
 
+func (a prRemoteDetectorAdapter) PushBranch(ctx context.Context, repoRoot, branch string) error {
+	return a.inner.PushBranch(ctx, repoRoot, branch)
+}
+
 func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
 	return lock.Acquire(ctx, l.paths)
 }
