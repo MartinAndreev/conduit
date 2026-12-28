@@ -426,6 +426,7 @@ describe('PRMonitorPanel', () => {
             head_branch: 'conduit/deveuro-647',
             base_branch: 'dev',
             has_conflicts: false,
+            url: 'https://github.com/acme/app/pull/229',
           },
           ci: { repo: 'acme/app', ref: 'abc', overall: 'passing', checks: [] },
           comments: [
@@ -451,6 +452,10 @@ describe('PRMonitorPanel', () => {
         bots={bots}
       />,
     );
+
+    // PR title is a clickable external link to GitHub/GitLab.
+    const prLink = screen.getByRole('link', { name: 'fix(bank): stop paid invoice rematch' });
+    expect(prLink).toHaveAttribute('href', 'https://github.com/acme/app/pull/229');
 
     // Raw HTML tags must not be displayed verbatim.
     expect(screen.queryByText(/<img/i)).not.toBeInTheDocument();
