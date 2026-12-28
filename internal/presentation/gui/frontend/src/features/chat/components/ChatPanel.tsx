@@ -31,13 +31,13 @@ import { ChatMembersPopover } from './ChatMembersPopover';
 import { NewChatTabPopover } from './NewChatTabPopover';
 import { hasVisualDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
+import { buildMergedApprovalTimeline, type MergedApprovalEntry } from '../lib/approvalTimeline';
+import { ApprovalTimelineRow } from './ApprovalTimelineRow';
 import type { ActiveBotTurn, ObservedBotTask } from '../hooks/useBotTurnActivity';
 import { usePromptSuggestion } from '../hooks/usePromptSuggestion';
 import { BotTasksTray } from './BotTasksTray';
 import type { DaemonTransport } from '@/shared/api/http';
-import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
-import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
 import { t } from '@/shared/lib/i18n';
 import {
   isBotEnabledForProject,
@@ -153,7 +153,7 @@ const BOT_ACCENTS: Record<string, string> = {
 
 type TimelineRow =
   | { kind: 'message'; key: string; msg: ChatMessageDTO }
-  | { kind: 'approval'; key: string; card: ApprovalCardDTO }
+  | { kind: 'approval_entry'; key: string; entry: MergedApprovalEntry }
   | { kind: 'bot_activity'; key: string; turn: ActiveBotTurn };
 
 export function ChatPanel({
@@ -264,11 +264,6 @@ export function ChatPanel({
   );
   const isPaused = threadSettings?.paused ?? false;
 
-  const pendingApprovals = useMemo(
-    () => approvals.filter((a) => a.status === 'pending'),
-    [approvals],
-  );
-
   // Tick every second while any bot is active so the live activity bubble shows elapsed time.
   useEffect(() => {
     if (activeBots.length === 0) return;
@@ -278,14 +273,7 @@ export function ChatPanel({
   }, [activeBots.length]);
 
   const rows = useMemo<TimelineRow[]>(() => {
-    const out: TimelineRow[] = messages.map((msg) => ({
-      kind: 'message',
-      key: `msg:${msg.id}`,
-      msg,
-    }));
-    for (const card of pendingApprovals) {
-      out.push({ kind: 'approval', key: `apr:${card.id}`, card });
-    }
+    const out: TimelineRow[] = buildMergedApprovalTimeline(messages, approvals);
     for (const turn of activeBots) {
       // Defensive guard: hide stale activity bubble if a reply from this bot
       // already arrived after turn.startedAt.
@@ -300,7 +288,7 @@ export function ChatPanel({
       }
     }
     return out;
-  }, [messages, pendingApprovals, activeBots]);
+  }, [messages, approvals, activeBots]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -912,52 +900,12 @@ export function ChatPanel({
                       );
                     })()
                   ) : (
-                    <div className="max-w-2xl rounded-lg border border-amber-500/35 bg-amber-500/[0.06] p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <ShieldCheck className="h-4 w-4 text-amber-400" />
-                          <span className="text-xs font-semibold text-amber-100">Approval Required</span>
-                          <Badge variant="warning" className="font-mono text-[10px]">
-                            {approvalLabel(row.card)}
-                          </Badge>
-                        </div>
-                        <span className="font-mono text-[10px] text-muted-foreground">@{row.card.bot_id}</span>
-                      </div>
-                      <p className="text-xs text-foreground/95 [overflow-wrap:anywhere]">{row.card.summary}</p>
-                      {!isHarnessPermission(row.card) && row.card.canonical_args_json && (
-                        <pre className="max-h-48 overflow-auto rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-foreground/85 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                          {formatApprovalArgsForDisplay(row.card.canonical_args_json)}
-                        </pre>
-                      )}
-                      {row.card.agent_rationale && (
-                        <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
-                          {row.card.agent_rationale}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <Button
-                          size="sm"
-                          variant="success"
-                          onClick={() => onApproveCard?.(row.card.id)}
-                          className="h-11 flex-1 text-xs sm:h-7 sm:flex-none"
-                        >
-                          <Check className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-                          <span>{t(locale, 'action.approve')}</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => onDismissCard?.(row.card.id)}
-                          className="h-11 flex-1 text-xs sm:h-7 sm:flex-none"
-                        >
-                          <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-                          <span>{t(locale, 'action.dismiss')}</span>
-                        </Button>
-                        <span className="hidden sm:inline ml-auto font-mono text-[9.5px] text-muted-foreground/70">
-                          {row.card.binding_hash.slice(0, 16)}
-                        </span>
-                      </div>
-                    </div>
+                    <ApprovalTimelineRow
+                      entry={row.entry}
+                      locale={locale}
+                      onApprove={onApproveCard}
+                      onDismiss={onDismissCard}
+                    />
                   )}
                 </div>
               );
