@@ -22,14 +22,21 @@ import (
 
 const (
 	manifestName     = "plugin.json"
+	modulesFolder    = "node_modules"
 	maxManifestBytes = 256 << 10
 	maxFolderDepth   = 32
 )
+
+// ErrNoManifest reports a folder without a plugin.json.
+var ErrNoManifest = errors.New(manifestName + " must be a regular file")
 
 // folderLimits bound the work of reading a folder that a plugin controls.
 type folderLimits struct {
 	entries int
 	bytes   int64
+	// skipModules leaves out node_modules, for the folder of an author. Only a
+	// development folder may do that: a change there asks for no approval anyway.
+	skipModules bool
 }
 
 var defaultFolderLimits = folderLimits{entries: 20_000, bytes: 256 << 20}
@@ -69,7 +76,7 @@ func readFolder(ctx context.Context, dir string, limits folderLimits) (folderCon
 		return folderContent{}, err
 	}
 	if reader.out.manifest == nil {
-		return folderContent{}, fmt.Errorf("%s must be a regular file", manifestName)
+		return folderContent{}, ErrNoManifest
 	}
 	reader.out.hash = hashLines(reader.lines)
 	return reader.out, nil
@@ -106,7 +113,8 @@ func (r *folderReader) readDir(ctx context.Context, dir string, depth int) error
 	for {
 		entries, readErr := handle.ReadDir(256)
 		for _, entry := range entries {
-			if dir == "." && entry.Name() == ".git" || entry.Name() == ".DS_Store" && entry.Type().IsRegular() {
+			if dir == "." && entry.Name() == ".git" || entry.Name() == ".DS_Store" && entry.Type().IsRegular() ||
+				r.limits.skipModules && entry.Name() == modulesFolder {
 				continue
 			}
 			if err := r.readEntry(ctx, path.Join(dir, entry.Name()), depth); err != nil {

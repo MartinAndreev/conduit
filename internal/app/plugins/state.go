@@ -18,6 +18,17 @@ type pluginRecord struct {
 	Enabled  *bool                `json:"enabled,omitempty"`
 	Approval *domain.Approval     `json:"approval,omitempty"`
 	Origin   *domain.OriginRecord `json:"origin,omitempty"`
+	// Next is written before an update moves the files, so that after a crash
+	// the record fits both the old files and the new ones.
+	Next *nextVersion `json:"next,omitempty"`
+	// Waiting is an update that waits for the approval of a human.
+	Waiting *domain.OriginRecord `json:"waiting,omitempty"`
+}
+
+// nextVersion becomes true when its files are in place.
+type nextVersion struct {
+	Origin   domain.OriginRecord `json:"origin"`
+	Approval *domain.Approval    `json:"approval,omitempty"`
 }
 
 type stateFile struct {
@@ -137,8 +148,9 @@ func (s *Service) saveState() error {
 	return nil
 }
 
-// saveWithdrawals saves approvals that a check took away. If that fails, the
-// next check takes them away again, so it is only worth a warning.
+// saveWithdrawals saves approvals that a check took away, and updates that it
+// found in place. If that fails, the
+// next check does the same again, so it is only worth a warning.
 func (s *Service) saveWithdrawals() {
 	var unsaved bool
 	_ = lockscope.WithMutexLock(&s.mu, func() error {

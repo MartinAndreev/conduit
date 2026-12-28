@@ -30,7 +30,14 @@ type Config struct {
 	UserPluginsDir string
 	// StatePath keeps the enabled choices and the approvals across daemon restarts
 	// (e.g. ~/.conduit/plugins-state.json). Never stores secrets.
-	StatePath   string
+	StatePath string
+	// DataDir has one folder for the own data of each plugin (see PluginDataDir).
+	DataDir string
+	// Repositories is the installer's access to git. Nil uses the system git.
+	Repositories Repositories
+	// AllowLocalRepositories accepts a folder as the address of a repository.
+	AllowLocalRepositories bool
+
 	Credentials *appcredentials.Service
 	Launcher    process.Launcher
 	PublishLive func(kind string, payload any)
@@ -60,6 +67,12 @@ type Service struct {
 	autoRestart    bool
 	now            func() time.Time
 
+	area         pluginsinfra.InstallArea
+	repositories Repositories
+	allowLocal   bool
+	dataDir      string
+	devInterval  time.Duration
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
@@ -68,6 +81,7 @@ type Service struct {
 
 	// reloadMu keeps the scan and the use of its result together. saveMu orders
 	// writes of the state file. Both are taken before mu.
+	// The installer holds reloadMu while it moves folders, so no scan runs then.
 	reloadMu sync.Mutex
 	saveMu   sync.Mutex
 
@@ -76,6 +90,9 @@ type Service struct {
 	builtinGitHosts map[string]domain.GitHostProvider
 	builtinPMs      map[string]domain.PMProvider
 	records         map[string]pluginRecord
+	staged          map[string]*stagedInstall
+	waiting         map[string]domain.InstallPreview
+	development     map[string]*developmentLink
 	unsaved         bool
 	stateUnreadable bool
 	stateWarning    string
@@ -107,6 +124,14 @@ func NewService(cfg Config) *Service {
 		onEditorChange:  cfg.OnEditorChange,
 		autoRestart:     cfg.AutoRestart,
 		now:             nowFn,
+		area:            pluginsinfra.InstallArea{PluginsDir: cfg.UserPluginsDir},
+		repositories:    cfg.Repositories,
+		allowLocal:      cfg.AllowLocalRepositories,
+		dataDir:         cfg.DataDir,
+		devInterval:     defaultDevInterval,
+		staged:          make(map[string]*stagedInstall),
+		waiting:         make(map[string]domain.InstallPreview),
+		development:     make(map[string]*developmentLink),
 		ctx:             ctx,
 		cancel:          cancel,
 		discovered:      make(chan struct{}),
@@ -115,11 +140,17 @@ func NewService(cfg Config) *Service {
 		builtinPMs:      make(map[string]domain.PMProvider),
 		records:         make(map[string]pluginRecord),
 	}
+	if s.repositories == nil {
+		s.repositories = pluginsinfra.GitSource{WorkDir: s.area.WorkDir(), AllowLocal: cfg.AllowLocalRepositories}
+	}
 	s.loadState()
 	s.useDiscovered(ctx, pluginsinfra.BuiltinManifests(), nil, "")
 	s.background(func(ctx context.Context) {
 		defer close(s.discovered)
+		s.recoverInstalls(ctx)
 		if err := s.scan(ctx, ""); err == nil {
+			s.dropUnusedNext()
+			s.watchLinked()
 			s.emit("plugin.updated", "", "discovered")
 		}
 	})
@@ -146,8 +177,11 @@ func (s *Service) Reload(ctx context.Context, workspaceRoot string) (ReloadResul
 func (s *Service) scan(ctx context.Context, workspaceRoot string) error {
 	return lockscope.WithMutexLock(&s.reloadMu, func() error {
 		discovered := pluginsinfra.BuiltinManifests()
-		userFound, warnings := pluginsinfra.DiscoverDir(ctx, s.userPluginsDir, domain.SourceUserDir)
+		linked, warnings := s.readLinked(ctx)
+		discovered = append(discovered, linked...)
+		userFound, userWarns := pluginsinfra.DiscoverDir(ctx, s.userPluginsDir, domain.SourceUserDir)
 		discovered = append(discovered, userFound...)
+		warnings = append(warnings, userWarns...)
 		if workspaceRoot != "" {
 			wsDir := filepath.Join(workspaceRoot, ".conduit", "plugins")
 			wsFound, wsWarns := pluginsinfra.DiscoverDir(ctx, wsDir, domain.SourceWorkspace)
@@ -196,6 +230,10 @@ func (s *Service) useDiscovered(ctx context.Context, discovered []pluginsinfra.D
 				continue
 			}
 			if mp.discovered.Source == domain.SourceWorkspace && workspaceRoot == "" {
+				continue
+			}
+			// An author saves broken files all the time. The last good version stays.
+			if mp.discovered.Source == domain.SourceDev && s.development[id] != nil {
 				continue
 			}
 			toStop = append(toStop, mp.host)
@@ -503,6 +541,8 @@ func (s *Service) snapshotLocked(mp *managedPlugin) domain.RuntimeSnapshot {
 		StartedAt:     startedAt,
 		StderrTail:    stderrTail,
 		Manifest:      m,
+		WaitingUpdate: s.waitingLocked(m.ID),
+		Development:   s.developmentLocked(m.ID),
 	}
 }
 

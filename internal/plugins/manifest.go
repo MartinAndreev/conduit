@@ -196,6 +196,8 @@ const (
 	SourceBuiltin   SourceScope = "builtin"
 	SourceUserDir   SourceScope = "user_dir"
 	SourceWorkspace SourceScope = "workspace"
+	// SourceDev is a folder that its author works on. Conduit uses it in place.
+	SourceDev SourceScope = "dev"
 )
 
 // LifecycleState captures the runtime isolation state of a plugin.
@@ -238,4 +240,8 @@ type RuntimeSnapshot struct {
 	StartedAt     *time.Time     `json:"started_at,omitempty"`
 	StderrTail    []string       `json:"stderr_tail,omitempty"`
 	Manifest      Manifest       `json:"manifest"`
+	// WaitingUpdate asks for new rights. This version works until a human allows it.
+	WaitingUpdate *InstallPreview `json:"waiting_update,omitempty"`
+	// Development is set for a linked folder.
+	Development *DevelopmentStatus `json:"development,omitempty"`
 }

@@ -38,6 +38,7 @@ func approvalFacts(item pluginsinfra.DiscoveredPlugin, record *domain.OriginReco
 // decideLocked evaluates the approval of item. An approval that no longer
 // covers the plugin is withdrawn for good, also if the files change back.
 func (s *Service) decideLocked(item pluginsinfra.DiscoveredPlugin) domain.ApprovalDecision {
+	s.settleNextLocked(item)
 	record := s.records[item.Manifest.ID]
 	decision := rules.DecideApproval(approvalFacts(item, record.Origin), record.Approval)
 	if decision.Kind == domain.ApprovalRequired && record.Approval != nil && record.Approval.Withdrawn == nil {
@@ -86,15 +87,7 @@ func (s *Service) Approve(ctx context.Context, pluginID, contentHash string) (do
 		facts := approvalFacts(item, s.records[pluginID].Origin)
 		previous = s.records[pluginID]
 		record := previous
-		record.Approval = &domain.Approval{
-			PluginID:    facts.PluginID,
-			Version:     facts.Version,
-			ContentHash: facts.ContentHash,
-			Level:       facts.Level,
-			Origin:      facts.Origin,
-			Grants:      facts.Grants,
-			ApprovedAt:  s.now(),
-		}
+		record.Approval = s.newApproval(facts)
 		s.records[pluginID] = record
 		mp.decision = s.decideLocked(item)
 		s.registerCredentialLocked(mp)
@@ -118,6 +111,18 @@ func (s *Service) Approve(ctx context.Context, pluginID, contentHash string) (do
 	}
 	s.emit("plugin.updated", pluginID, "approved")
 	return s.startEnabled(ctx, pluginID)
+}
+
+func (s *Service) newApproval(facts domain.ApprovalFacts) *domain.Approval {
+	return &domain.Approval{
+		PluginID:    facts.PluginID,
+		Version:     facts.Version,
+		ContentHash: facts.ContentHash,
+		Level:       facts.Level,
+		Origin:      facts.Origin,
+		Grants:      facts.Grants,
+		ApprovedAt:  s.now(),
+	}
 }
 
 // Revoke takes the approval away, turns the plugin off and stops its process.
@@ -183,9 +188,10 @@ func (s *Service) PreviewInstall(ctx context.Context, dir string, origin domain.
 	}, nil
 }
 
-// RecordOrigin remembers where the installer took the plugin from. Call it right
-// after the files are in place. For git, contentHash is the hash from
-// PreviewInstall; a folder with other files counts as copied by hand.
+// RecordOrigin remembers where the installer took the plugin from. Call it
+// before a new plugin gets into the plugins folder, so no scan takes it for one
+// that was copied by hand. For git, contentHash is the hash from PreviewInstall;
+// a folder with other files counts as copied by hand.
 func (s *Service) RecordOrigin(ctx context.Context, pluginID string, origin domain.Origin, contentHash string) error {
 	if err := checkOrigin(origin); err != nil {
 		return err

@@ -19,6 +19,9 @@ import (
 
 const maxPluginsPerDir = 256
 
+// ErrConduitTooOld reports a plugin that needs a newer Conduit.
+var ErrConduitTooOld = errors.New("the plugin does not work with this version of Conduit")
+
 // DiscoveredPlugin pairs a validated manifest with the folder it was read from.
 // ContentHash identifies the files that were read together with the manifest.
 type DiscoveredPlugin struct {
@@ -36,7 +39,9 @@ func LoadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (
 	fail := func(err error) (DiscoveredPlugin, []string, error) {
 		return DiscoveredPlugin{}, nil, fmt.Errorf("plugin %s: %w", manifestPath, err)
 	}
-	content, err := readFolder(ctx, dir, defaultFolderLimits)
+	limits := defaultFolderLimits
+	limits.skipModules = scope == plugins.SourceDev
+	content, err := readFolder(ctx, dir, limits)
 	if err != nil {
 		return fail(err)
 	}
@@ -48,7 +53,7 @@ func LoadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (
 		return fail(err)
 	}
 	if decision := rules.DecideConduitVersion(m.MinConduitVersion, buildinfo.Version(), buildinfo.IsDevelopment()); decision.Kind != rules.VersionSupported {
-		return fail(errors.New(decision.Reason))
+		return fail(fmt.Errorf("%w: %s", ErrConduitTooOld, decision.Reason))
 	}
 	if err := checkFiles(dir, m); err != nil {
 		return fail(err)

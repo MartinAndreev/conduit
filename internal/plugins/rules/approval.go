@@ -13,7 +13,7 @@ func ResolveOrigin(record *plugins.OriginRecord, dir, contentHash string) plugin
 		switch record.Kind {
 		case plugins.OriginGit:
 			if record.Repository != "" && contentHash != "" && record.ContentHash == contentHash {
-				return plugins.Origin{Kind: plugins.OriginGit, Repository: record.Repository}
+				return record.Origin
 			}
 		case plugins.OriginDev:
 			if record.Path != "" && record.Path == dir {

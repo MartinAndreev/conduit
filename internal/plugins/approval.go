@@ -16,6 +16,10 @@ type Origin struct {
 	Kind       OriginKind `json:"kind"`
 	Repository string     `json:"repository,omitempty"`
 	Path       string     `json:"path,omitempty"`
+	// Commit is what git installed exactly. Tag or Branch says how it was found.
+	Commit string `json:"commit,omitempty"`
+	Tag    string `json:"tag,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 // OriginRecord is written by the installer. A git record is valid only for the

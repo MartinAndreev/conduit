@@ -17,6 +17,7 @@ import (
 func registerPluginControllers(s *Server, mux *http.ServeMux) {
 	(pluginsQueryController{server: s}).register(mux)
 	(pluginsCommandController{server: s}).register(mux)
+	(pluginsInstallController{server: s}).register(mux)
 	(credentialsQueryController{server: s}).register(mux)
 	(credentialsCommandController{server: s}).register(mux)
 }
@@ -252,6 +253,9 @@ func writePluginError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, appplugins.ErrPluginChanged) {
 		writeError(w, http.StatusConflict, "plugin_changed", err.Error())
+		return
+	}
+	if writeInstallError(w, err) {
 		return
 	}
 	writeError(w, http.StatusBadRequest, "plugin_error", credrules.RedactSecrets(err.Error()))

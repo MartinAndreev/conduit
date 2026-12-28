@@ -46,6 +46,7 @@ import (
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domaincredentials "github.com/MartinAndreev/conduit/internal/credentials"
 	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/credentialsinfra"
@@ -585,7 +586,10 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			pluginsSvc := appplugins.NewService(appplugins.Config{
 				UserPluginsDir: filepath.Join(paths.DataDir, "plugins"),
 				StatePath:      filepath.Join(paths.DataDir, "plugins-state.json"),
+				DataDir:        filepath.Join(paths.DataDir, "plugins-data"),
 				Credentials:    credsSvc,
+				// A release installs plugins only over https and ssh.
+				AllowLocalRepositories: buildinfo.IsDevelopment(),
 				// Plugins start in the background while the services that publishLive
 				// uses are still being created, so their events go straight to the bus.
 				PublishLive:    func(kind string, payload any) { _, _ = svc.Bus().Publish(kind, payload) },
