@@ -1,0 +1,966 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	appapprovals "github.com/MartinAndreev/conduit/internal/app/approvals"
+	appassistant "github.com/MartinAndreev/conduit/internal/app/assistant"
+	appautomations "github.com/MartinAndreev/conduit/internal/app/automations"
+	appawake "github.com/MartinAndreev/conduit/internal/app/awake"
+	appbrowser "github.com/MartinAndreev/conduit/internal/app/browser"
+	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
+	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
+	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
+	appkanban "github.com/MartinAndreev/conduit/internal/app/kanban"
+	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
+	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
+	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
+	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
+	"github.com/MartinAndreev/conduit/internal/app/projects"
+	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
+	appremote "github.com/MartinAndreev/conduit/internal/app/remote"
+	appresources "github.com/MartinAndreev/conduit/internal/app/resources"
+	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
+	"github.com/MartinAndreev/conduit/internal/app/startup"
+	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
+	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
+	appvoice "github.com/MartinAndreev/conduit/internal/app/voice"
+	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
+	appworkspace "github.com/MartinAndreev/conduit/internal/app/workspace"
+	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
+	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
+	domainautomations "github.com/MartinAndreev/conduit/internal/automations"
+	domainbots "github.com/MartinAndreev/conduit/internal/bots"
+	domaincredentials "github.com/MartinAndreev/conduit/internal/credentials"
+	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
+	"github.com/MartinAndreev/conduit/internal/chatinfra"
+	"github.com/MartinAndreev/conduit/internal/configuration"
+	"github.com/MartinAndreev/conduit/internal/credentialsinfra"
+	domain "github.com/MartinAndreev/conduit/internal/daemon"
+	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
+	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/githostinfra"
+	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
+	domainplugins "github.com/MartinAndreev/conduit/internal/plugins"
+	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
+	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
+	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
+	"github.com/MartinAndreev/conduit/internal/memoryinfra"
+	"github.com/MartinAndreev/conduit/internal/pminfra"
+	"github.com/MartinAndreev/conduit/internal/presentation/gui/views"
+	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
+	"github.com/MartinAndreev/conduit/internal/projectinfra"
+	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
+	"github.com/MartinAndreev/conduit/internal/startupinfra"
+	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
+	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
+	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
+)
+
+type dataDirLocker struct {
+	paths lock.Paths
+}
+
+type terminalProjectResolver struct {
+	resolver catalogPathResolver
+}
+
+func (r terminalProjectResolver) ResolveProjectPath(ctx context.Context, projectID string) (string, error) {
+	p, ok, err := r.resolver.ProjectCanonicalPath(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	return p, nil
+}
+
+func (r terminalProjectResolver) ResolveProjectRoot(ctx context.Context, projectID string) (string, error) {
+	return r.ResolveProjectPath(ctx, projectID)
+}
+
+type prRemoteDetectorAdapter struct {
+	inner githostinfra.GitRemoteDetector
+}
+
+func (a prRemoteDetectorAdapter) DetectRemote(ctx context.Context, repoRoot string) (apppullrequests.DetectedRemote, error) {
+	info, err := a.inner.DetectRemote(ctx, repoRoot)
+	if err != nil {
+		return apppullrequests.DetectedRemote{}, err
+	}
+	return apppullrequests.DetectedRemote{
+		PluginID:     info.PluginID,
+		ProviderName: info.ProviderName,
+		Host:         info.Host,
+		Repo:         info.Repo,
+	}, nil
+}
+
+func (a prRemoteDetectorAdapter) CurrentBranch(ctx context.Context, repoRoot string) (string, error) {
+	return a.inner.CurrentBranch(ctx, repoRoot)
+}
+
+func (a prRemoteDetectorAdapter) DefaultBaseBranch(ctx context.Context, repoRoot string) string {
+	return a.inner.DefaultBaseBranch(ctx, repoRoot)
+}
+
+func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
+	return lock.Acquire(ctx, l.paths)
+}
+
+func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("conduit daemon", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	homeOverride := fs.String("home", "", "override user home directory (uses <home>/.conduit)")
+	listenAddr := fs.String("listen", appdaemon.DefaultListenAddr, "loopback HTTP/WS bind address")
+	shutdownTimeout := fs.Duration("shutdown-timeout", appdaemon.DefaultShutdownTimeout, "bounded graceful shutdown timeout")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Conduit — headless local daemon")
+		fmt.Fprintln(stderr, "Usage: conduit daemon [--home PATH] [--listen ADDR] [--shutdown-timeout DURATION]")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(stderr, "unsupported daemon argument: %s\n", fs.Arg(0))
+		return 2
+	}
+
+	var homeFn func() (string, error)
+	if *homeOverride != "" {
+		override := *homeOverride
+		homeFn = func() (string, error) { return override, nil }
+	}
+
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	paths, err := lock.ResolvePaths(sigCtx, homeFn)
+	if err != nil {
+		fmt.Fprintf(stderr, "resolve daemon paths: %v\n", err)
+		return 1
+	}
+	if logCloser := initDaemonLogger(paths.DataDir, stderr); logCloser != nil {
+		defer func() { _ = logCloser.Close() }()
+	}
+	slog.Info("starting conduit daemon", "data_dir", paths.DataDir, "listen", *listenAddr)
+	catalogPath, err := projectinfra.ResolveCatalogPath(sigCtx, homeFn)
+	if err != nil {
+		fmt.Fprintf(stderr, "resolve catalog path: %v\n", err)
+		return 1
+	}
+
+	files := startupinfra.Files{Home: homeFn}
+	startupSvc := startup.Service{
+		Repository: files,
+		Detector:   startupinfra.Detector{},
+		Migrator:   files,
+	}
+	projectsSvc := projects.Service{
+		Repository:  catalog.Store{Path: catalogPath},
+		Directories: projectinfra.Directories{},
+	}
+
+	var svc *appdaemon.Service
+	var mcpRT appdaemon.MCPRuntime
+	var concreteMCPRT *appmcp.Runtime
+	rt, mcpErr := buildDaemonMCPRuntime(paths.DataDir, homeFn, func() appdaemon.BotsService {
+		if svc == nil {
+			return nil
+		}
+		return svc.Bots()
+	}, func() appdaemon.ChatService {
+		if svc == nil {
+			return nil
+		}
+		return svc.Chat()
+	}, func(kind string, payload any) {
+		if svc != nil {
+			_, _ = svc.Bus().Publish(kind, payload)
+		}
+	})
+	if mcpErr != nil && !errors.Is(mcpErr, transport.ErrWindowsTransportUnsupported) {
+		fmt.Fprintf(stderr, "initialize daemon mcp runtime: %v\n", mcpErr)
+		return 1
+	}
+	if mcpErr == nil {
+		mcpRT = rt
+		concreteMCPRT = rt
+	}
+
+	var srv *httpapi.Server
+	svc, err = appdaemon.New(appdaemon.Config{
+		Locker:     dataDirLocker{paths: paths},
+		Startup:    startupSvc,
+		Projects:   projectsSvc,
+		MCPRuntime: mcpRT,
+		ListenAddr: *listenAddr,
+		OnLockAcquired: func(lockCtx context.Context) error {
+			// Open conduit.db strictly AFTER acquiring the single-writer lock
+			// so a second daemon never touches the database and DataDir exists.
+			store, openErr := turso.Open(lockCtx, filepath.Join(paths.DataDir, "conduit.db"))
+			if openErr != nil {
+				return fmt.Errorf("open daemon state store: %w", openErr)
+			}
+			svc.RegisterCloser(store)
+			botsSvc := buildBotsService(paths.DataDir, store, catalogPathResolver{catalog: projectsSvc}, func(kind string, payload any) {
+				_, _ = svc.Bus().Publish(kind, payload)
+			})
+			svc.SetBots(botsSvc)
+
+			bridgeBin, _ := os.Executable()
+			chatRunner, runnerErr := buildRunner(store)
+			if runnerErr != nil {
+				return fmt.Errorf("build daemon execution runner: %w", runnerErr)
+			}
+			sessionPool := appexec.NewSessionPool(appexec.DefaultWarmSessionIdleTTL)
+			svc.RegisterCloser(sessionPoolCloser{pool: sessionPool})
+			chatRunner.Bots = botsSvc
+			chatRunner.MCPRuntime = concreteMCPRT
+			chatRunner.MCPBridgeBinary = bridgeBin
+			chatRunner.SessionPool = sessionPool
+			homeWorkspace := filepath.Join(paths.DataDir, "home-workspace")
+			if mkErr := os.MkdirAll(homeWorkspace, 0o700); mkErr != nil {
+				return fmt.Errorf("create isolated global home workspace: %w", mkErr)
+			}
+			chatExec := appchat.RunnerBotExecutor{
+				Runner: chatRunner,
+				LoadConfig: func(cfgCtx context.Context) (configuration.Config, error) {
+					cfgPath := filepath.Join(paths.DataDir, "config.yaml")
+					data, rerr := os.ReadFile(cfgPath)
+					if errors.Is(rerr, os.ErrNotExist) {
+						return configuration.Config{}, nil
+					}
+					if rerr != nil {
+						return configuration.Config{}, fmt.Errorf("read configuration: %w", rerr)
+					}
+					return configuration.Decode(data)
+				},
+				HomeWorkspace:  homeWorkspace,
+				EnableMCP:      concreteMCPRT != nil && bridgeBin != "",
+				PermissionMode: provider.PermissionDeny,
+				CodexEphemeral: true,
+			}
+			var automationsSvc *appautomations.Service
+			var watchersSvc *appwatchers.Service
+			var awakeSvc *appawake.Service
+			dispatchAutomationAsync := func(ev domainautomations.Event) {
+				if automationsSvc == nil {
+					return
+				}
+				go func(event domainautomations.Event) {
+					defer func() {
+						if r := recover(); r != nil {
+							slog.Error("automation dispatch panicked", "trigger", event.TriggerKind, "project_id", event.ProjectID, "panic", r)
+						}
+					}()
+					evCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+					defer cancel()
+					if _, derr := automationsSvc.DispatchEvent(evCtx, event); derr != nil {
+						slog.Warn("automation dispatch error", "trigger", event.TriggerKind, "project_id", event.ProjectID, "error", derr)
+					}
+				}(ev)
+			}
+			publishLive := func(kind string, payload any) {
+				_, _ = svc.Bus().Publish(kind, payload)
+				if awakeSvc != nil {
+					switch kind {
+					case appchat.EventChatBotTurnStarted:
+						if m, ok := payload.(map[string]any); ok {
+							cid, _ := m["conversation_id"].(string)
+							bid, _ := m["bot_id"].(string)
+							if cid != "" || bid != "" {
+								awakeSvc.SetWorkActive("turn:"+cid+":"+bid, true)
+							}
+						}
+					case appchat.EventChatBotTurnComplete:
+						if m, ok := payload.(map[string]any); ok {
+							cid, _ := m["conversation_id"].(string)
+							bid, _ := m["bot_id"].(string)
+							if cid != "" || bid != "" {
+								awakeSvc.SetWorkActive("turn:"+cid+":"+bid, false)
+							}
+						}
+					case appchat.EventChatGlobalPaused:
+						awakeSvc.ClearWorkPrefix("turn:")
+					case "worktree.cleanup_progress":
+						if job, ok := payload.(appresources.CleanupJobDTO); ok && job.ID != "" {
+							awakeSvc.SetWorkActive("cleanup:"+job.ID, job.Status == "running")
+						}
+					case "worktree.cleanup_completed":
+						if job, ok := payload.(appresources.CleanupJobDTO); ok && job.ID != "" {
+							awakeSvc.SetWorkActive("cleanup:"+job.ID, false)
+						}
+					}
+				}
+				if automationsSvc == nil {
+					return
+				}
+				switch kind {
+				case appkanban.EventCardMoved:
+					if m, ok := payload.(map[string]any); ok {
+						card, hasCard := m["card"].(domainkanban.Card)
+						fromStatus, _ := m["from_status"].(domainkanban.Status)
+						targetStatus, _ := m["target_status"].(domainkanban.Status)
+						if hasCard && fromStatus != targetStatus {
+							dispatchAutomationAsync(domainautomations.Event{
+								TriggerKind:   domainautomations.TriggerBoardColumnChanged,
+								ProjectID:     card.ProjectID,
+								ThreadID:      card.LinkedThreadID,
+								CardID:        card.ID,
+								CardTitle:     card.Title,
+								FromColumn:    string(fromStatus),
+								ToColumn:      string(targetStatus),
+								AssignedBotID: card.Assignee,
+								Success:       true,
+							})
+						}
+					}
+				case "pr.ci_failed":
+					if m, ok := payload.(map[string]any); ok {
+						pid, _ := m["project_id"].(string)
+						tid, _ := m["thread_id"].(string)
+						branch, _ := m["branch"].(string)
+						prNum, _ := m["pr_number"].(int)
+						ciSummary, _ := m["ci_summary"].(string)
+						if pid != "" {
+							dispatchAutomationAsync(domainautomations.Event{
+								TriggerKind: domainautomations.TriggerCIFailed,
+								ProjectID:   pid,
+								ThreadID:    tid,
+								Branch:      branch,
+								PRNumber:    prNum,
+								CISummary:   ciSummary,
+								Success:     false,
+							})
+						}
+					}
+				case "pr.comment_received":
+					if m, ok := payload.(map[string]any); ok {
+						pid, _ := m["project_id"].(string)
+						tid, _ := m["thread_id"].(string)
+						prNum, _ := m["pr_number"].(int)
+						author, _ := m["comment_author"].(string)
+						body, _ := m["comment_body"].(string)
+						if pid != "" {
+							dispatchAutomationAsync(domainautomations.Event{
+								TriggerKind:   domainautomations.TriggerPRComment,
+								ProjectID:     pid,
+								ThreadID:      tid,
+								PRNumber:      prNum,
+								CommentAuthor: author,
+								CommentBody:   body,
+								Success:       true,
+							})
+						}
+					}
+				}
+			}
+			threadsSvc := appthreads.NewService(appthreads.Config{
+				Store:         store.Threads(),
+				WorktreeCache: store.WorktreeCache(),
+				Todos:         store.Todos(),
+				Handovers:     store.Handovers(),
+				CrossLinks:    store.CrossLinks(),
+				Projects:      catalogPathResolver{catalog: projectsSvc},
+				Git:           worktreeinfra.GitAdapter{},
+				DataDir:       paths.DataDir,
+				PublishLive:   publishLive,
+			})
+			chatRunner.WorktreeFencer = threadsSvc
+			chatExec.Runner = chatRunner
+			harnessInspector := &workspaceinfra.HarnessInspector{}
+			chatSvc := appchat.NewService(appchat.Service{
+				Store:          store.Chat(),
+				Blobs:          chatinfra.NewAttachmentStore(paths.DataDir),
+				Bots:           botsSvc,
+				Projects:       catalogPathResolver{catalog: projectsSvc},
+				Worktrees:      threadsSvc,
+				Executor:       chatExec,
+				ContextLimits:  harnessInspector,
+				ApprovalsStore: store.Approvals(),
+				DeferredStore:  store.Assistant(),
+				PublishLive:    publishLive,
+				DataDir:        paths.DataDir,
+			})
+			threadsSvc.SetNotifier(chatSvc)
+			threadsSvc.SetTurnCanceller(func(cancelCtx context.Context, projectID, threadID string) {
+				_, _, _ = chatSvc.PauseThread(cancelCtx, projectID, threadID, "thread archived", true)
+			})
+			execReg := domainapprovals.NewExecutorRegistry()
+			execReg.Register(domainmcp.ToolWorktreeDelete, threadsSvc.WorktreeDeleteApprovalExecutor())
+			approvalsSvc := &appapprovals.Service{
+				Store:       store.Approvals(),
+				Executor:    execReg,
+				ChatCards:   chatSvc,
+				PublishLive: publishLive,
+			}
+			permBridge := appexec.NewPermissionBridge(approvalsSvc)
+			execReg.Register(appexec.ToolHarnessPermission, permBridge.ApprovalActionExecutor())
+			approvalsSvc.OnDismissed = func(card domainapprovals.ApprovalCard) {
+				if card.ToolName == appexec.ToolHarnessPermission {
+					permBridge.ResolveApproval(card.ID, false)
+				}
+			}
+			chatRunner.PermissionBridge = permBridge
+			chatExec.Runner = chatRunner
+			chatSvc.Executor = chatExec
+			assistantSvc := appassistant.NewService(appassistant.Config{
+				Store:         store.Assistant(),
+				Chat:          chatSvc.AssistantOrchestrator(),
+				Notifications: approvalsSvc,
+				PublishLive:   publishLive,
+			})
+			chatSvc.OnBotTurnFinished = func(hookCtx context.Context, projectID, threadID string, botID domainbots.BotID, success bool, errText string) {
+				_, _ = assistantSvc.OnBotTurnCompleted(hookCtx, appassistant.BotTurnOutcome{
+					ProjectID: projectID,
+					ThreadID:  threadID,
+					BotID:     botID,
+					Success:   success,
+					ErrorText: errText,
+				})
+				if automationsSvc != nil {
+					dispatchAutomationAsync(domainautomations.Event{
+						TriggerKind: domainautomations.TriggerTaskCompleted,
+						ProjectID:   projectID,
+						ThreadID:    threadID,
+						SourceBotID: string(botID),
+						ChainDepth:  chatSvc.CurrentChainDepth(projectID, threadID),
+						Success:     success,
+					})
+				}
+				if watchersSvc != nil {
+					go watchersSvc.OnBotTurnCompleted(context.Background(), projectID, threadID, string(botID))
+				}
+			}
+			chatSvc.OnThreadResumed = func(hookCtx context.Context, projectID, threadID string) {
+				_, _ = assistantSvc.OnThreadResumed(hookCtx, projectID, threadID)
+				if watchersSvc != nil {
+					go watchersSvc.OnThreadResumed(context.Background(), projectID, threadID)
+				}
+			}
+			chatSvc.OnGlobalResumed = func(hookCtx context.Context) {
+				_, _ = assistantSvc.OnGlobalResumed(hookCtx)
+			}
+			// Reconcile cached worktrees across registered projects on startup
+			// (best-effort so manually deleted directories transition to missing).
+			if cat, cerr := projectsSvc.ReadCatalog(lockCtx); cerr == nil {
+				for _, entry := range cat.Entries {
+					_, _ = threadsSvc.ReconcileProjectWorktrees(lockCtx, string(entry.Project.ID), entry.Project.CanonicalPath)
+				}
+			}
+			svc.SetChat(chatSvc)
+			svc.SetApprovals(approvalsSvc)
+			svc.SetAssistant(assistantSvc)
+			svc.SetThreads(threadsSvc)
+			workbenchSvc := appworkspace.NewWorkbench(appworkspace.Config{
+				Projects:       catalogPathResolver{catalog: projectsSvc},
+				FS:             workspaceinfra.FSAdapter{},
+				Git:            workspaceinfra.GitDiffAdapter{},
+				WorktreeCache:  store.WorktreeCache(),
+				Todos:          store.Todos(),
+				Handovers:      store.Handovers(),
+				Notes:          store.Notes(),
+				Verifications:  store.Verifications(),
+				Telemetry:      store.Telemetry(),
+				CrossLinks:        store.CrossLinks(),
+				Memory:            store.MemoryReader(),
+				MemoryRecords:     store.MemoryRecords(),
+				ProposalQueue:     store.ProposalQueue(),
+				AuditSuggestions:  store.AuditSuggestions(),
+				SuggestionConfirm: store.SuggestionConfirmations(),
+				MemoryDeletion:    store.MemoryDeletion(),
+				MemorySnapshot:    memoryinfra.NewWorkspaceSnapshots(nil),
+				HarnessCatalog:    harnessInspector,
+				LocalUsage:     harnessInspector,
+				StateService: projectstatesvc.Service{
+					Todos:         store.Todos(),
+					Handovers:     store.Handovers(),
+					Notes:         store.Notes(),
+					Verifications: store.Verifications(),
+					Telemetry:     store.Telemetry(),
+					WorktreeCache: store.WorktreeCache(),
+					CrossLinks:    store.CrossLinks(),
+				},
+				PublishLive: publishLive,
+			})
+			svc.SetWorkbench(workbenchSvc)
+			terminalsSvc := appterminal.NewService(appterminal.Config{
+				Projects:      terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				WorktreeCache: store.WorktreeCache(),
+				PublishLive:   publishLive,
+			})
+			execReg.Register(domainmcp.ToolTerminalRun, terminalsSvc.TerminalRunApprovalExecutor())
+			svc.SetTerminals(terminalsSvc)
+			lspSvc := applsp.NewService(applsp.Config{
+				Roots: workspacequeries.WorktreeRootResolver{
+					Projects:      catalogPathResolver{catalog: projectsSvc},
+					WorktreeCache: store.WorktreeCache(),
+				},
+				HomeDir: homeFn,
+			})
+			svc.SetLSP(lspSvc)
+			browserSvc := appbrowser.NewService(appbrowser.Config{
+				DataDir:     paths.DataDir,
+				PublishLive: publishLive,
+			})
+			svc.SetBrowser(browserSvc)
+			credsSvc := appcredentials.NewService(appcredentials.Config{
+				Store:                 credentialsinfra.NewOSKeychainStore(),
+				CLIProbe:              credentialsinfra.NewOSCLISessionProbe(),
+				OAuthClient:           credentialsinfra.NewOAuthClient(),
+				OpenBrowser:           credentialsinfra.OpenBrowserURL,
+				PublishLive:           publishLive,
+				DefaultGitHubClientID: os.Getenv("CONDUIT_GITHUB_OAUTH_CLIENT_ID"),
+				DefaultGitLabClientID: os.Getenv("CONDUIT_GITLAB_OAUTH_CLIENT_ID"),
+			})
+			svc.SetCredentials(credsSvc)
+			pluginsSvc := appplugins.NewService(appplugins.Config{
+				UserPluginsDir: filepath.Join(paths.DataDir, "plugins"),
+				StatePath:      filepath.Join(paths.DataDir, "plugins-state.json"),
+				Credentials:    credsSvc,
+				PublishLive:    publishLive,
+				AutoRestart:    true,
+			})
+			pluginsSvc.RegisterBuiltinGitHost("conduit.github", githostinfra.NewGitHubProvider(githostinfra.ProviderOptions{
+				ResolveToken: func(ctx context.Context) (string, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "github")
+					if rerr != nil {
+						return "", rerr
+					}
+					return resolved.Secret, nil
+				},
+			}))
+			pluginsSvc.RegisterBuiltinGitHost("conduit.gitlab", githostinfra.NewGitLabProvider(githostinfra.ProviderOptions{
+				ResolveToken: func(ctx context.Context) (string, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "gitlab")
+					if rerr != nil {
+						return "", rerr
+					}
+					if resolved.AuthScheme == "bearer" {
+						return "Bearer " + resolved.Secret, nil
+					}
+					return resolved.Secret, nil
+				},
+			}))
+			pluginsSvc.RegisterBuiltinPM("conduit.linear", pminfra.NewLinearProvider(pminfra.LinearOptions{
+				ResolveAuth: func(ctx context.Context) (pminfra.LinearAuth, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "linear")
+					if rerr != nil {
+						return pminfra.LinearAuth{}, rerr
+					}
+					if resolved.Source == domaincredentials.SourceOAuth && strings.Contains(strings.ToLower(resolved.ResourceURL), "mcp.linear.app") {
+						return pminfra.LinearAuth{
+							Token:       resolved.Secret,
+							MCPEndpoint: "https://mcp.linear.app/mcp",
+						}, nil
+					}
+					tok := resolved.Secret
+					if resolved.AuthScheme == "bearer" {
+						tok = "Bearer " + resolved.Secret
+					}
+					return pminfra.LinearAuth{Token: tok}, nil
+				},
+			}))
+			pluginsSvc.RegisterBuiltinPM("conduit.speckit", pminfra.NewSpecKitProvider(pminfra.SpecKitOptions{}))
+			pluginsSvc.RegisterBuiltinPM("conduit.jira", pminfra.NewJiraProvider(pminfra.JiraOptions{
+				ResolveCredential: func(ctx context.Context) (pminfra.JiraCredential, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "jira")
+					if rerr != nil {
+						return pminfra.JiraCredential{}, rerr
+					}
+					if resolved.Source == domaincredentials.SourceOAuth && strings.Contains(strings.ToLower(resolved.ResourceURL), "mcp.atlassian.com") {
+						baseURL, _ := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
+						if baseURL == "" {
+							baseURL = resolved.SiteURL
+						}
+						return pminfra.JiraCredential{
+							BaseURL:     baseURL,
+							Token:       resolved.Secret,
+							MCPEndpoint: "https://mcp.atlassian.com/v1/mcp",
+						}, nil
+					}
+					if resolved.AuthScheme == "bearer" {
+						baseURL, _ := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
+						if baseURL == "" {
+							baseURL = resolved.SiteURL
+						}
+						return pminfra.JiraCredential{
+							BaseURL: baseURL,
+							Token:   resolved.Secret,
+						}, nil
+					}
+					baseURL, email := pminfra.ParseJiraAccount(resolved.Account, resolved.SiteURL)
+					return pminfra.JiraCredential{
+						BaseURL: baseURL,
+						Email:   email,
+						Token:   resolved.Secret,
+					}, nil
+				},
+			}))
+			pluginsSvc.RegisterBuiltinPM("conduit.clickup", pminfra.NewClickUpProvider(pminfra.ClickUpOptions{
+				ResolveToken: func(ctx context.Context) (string, error) {
+					resolved, rerr := credsSvc.ResolveSecret(ctx, "clickup")
+					if rerr != nil {
+						return "", rerr
+					}
+					return resolved.Secret, nil
+				},
+			}))
+			svc.SetPlugins(pluginsSvc)
+			prSvc := apppullrequests.NewService(apppullrequests.Config{
+				Projects:    terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				Remotes:     prRemoteDetectorAdapter{},
+				Plugins:     pluginsSvc,
+				Cache:       store.WorktreeCache(),
+				PublishLive: publishLive,
+			})
+			execReg.Register(domainmcp.ToolPRComment, prSvc.PRCommentApprovalExecutor())
+			svc.SetPullRequests(prSvc)
+			pmSvc := apppm.NewService(apppm.Config{
+				Projects:    terminalProjectResolver{resolver: catalogPathResolver{catalog: projectsSvc}},
+				Plugins:     pluginsSvc,
+				PublishLive: publishLive,
+			})
+			execReg.Register(domainmcp.ToolPMUpdate, pmSvc.PMUpdateApprovalExecutor())
+			svc.SetPM(pmSvc)
+			visualsSvc := appvisuals.NewService(appvisuals.Config{
+				DataDir:     paths.DataDir,
+				PublishLive: publishLive,
+			})
+			svc.SetVisuals(visualsSvc)
+			projectSettingsStore := projects.NewSettingsStore(filepath.Join(paths.DataDir, "project-settings.json"))
+			svc.SetProjectSettings(projectSettingsStore)
+			kanbanSvc := appkanban.NewService(appkanban.Config{
+				Store:           store.Kanban(),
+				Projects:        projectsSvc,
+				ProjectSettings: projectSettingsStore,
+				Threads:         threadsSvc,
+				Todos:           store.Todos(),
+				Handovers:       store.Handovers(),
+				PRs:             store.WorktreeCache(),
+				Plugins:         pluginsSvc,
+				PublishLive:     publishLive,
+			})
+			svc.SetKanban(kanbanSvc)
+			schedulesSvc := appschedules.NewService(appschedules.Config{
+				Store: store.Schedules(),
+				Executor: &appschedules.DaemonExecutor{
+					Threads: threadsSvc,
+					Chat:    chatSvc,
+					PRs:     prSvc,
+				},
+				Telemetry:   store.Telemetry(),
+				PublishLive: publishLive,
+			})
+			execReg.Register(domainmcp.ToolScheduleEdit, schedulesSvc.ScheduleEditApprovalExecutor())
+			automationsSvc = appautomations.NewService(appautomations.Config{
+				Store: store.Automations(),
+				Executor: &appautomations.DaemonExecutor{
+					Threads: threadsSvc,
+					Chat:    chatSvc,
+				},
+				Telemetry:   store.Telemetry(),
+				PublishLive: publishLive,
+				OnGlobalPausedChanged: func(_ context.Context, paused bool) {
+					schedulesSvc.SetGlobalPaused(paused)
+				},
+			})
+			if paused, perr := automationsSvc.GlobalPaused(lockCtx); perr == nil && paused {
+				schedulesSvc.SetGlobalPaused(true)
+			}
+			// Best-effort scan of registered projects' `.conduit/` automations on startup.
+			// New/modified repo automations always start untrusted & disabled.
+			if cat, cerr := projectsSvc.ReadCatalog(lockCtx); cerr == nil {
+				for _, entry := range cat.Entries {
+					_, _ = automationsSvc.ScanRepoAutomations(lockCtx, string(entry.Project.ID), entry.Project.CanonicalPath)
+				}
+			}
+			svc.SetSchedules(schedulesSvc)
+			svc.SetAutomations(automationsSvc)
+			remoteSvc := appremote.NewService(appremote.Config{
+				DataDir:    paths.DataDir,
+				InstanceID: string(svc.RuntimeInfo().InstanceID),
+				LocalAuthToken: func() string {
+					return svc.RuntimeInfo().AuthToken
+				},
+				SPAHandler:    views.Handler(i18n.English),
+				TunnelSecrets: keychainTunnelSecrets{creds: credsSvc},
+				PublishLive:   publishLive,
+			})
+			if srv != nil {
+				remoteSvc.SetAPIHandler(srv.Handler())
+			}
+			svc.SetRemote(remoteSvc)
+			watchersSvc = appwatchers.NewService(appwatchers.Config{
+				DataDir:     paths.DataDir,
+				Chat:        watcherChatAdapter{chat: chatSvc},
+				PRCI:        watcherPRCIAdapter{prs: prSvc},
+				Terminal:    watcherTerminalAdapter{terminals: terminalsSvc},
+				PublishLive: publishLive,
+			})
+			svc.SetWatchers(watchersSvc)
+			resourcesSvc := appresources.NewService(appresources.Config{
+				DaemonPID: os.Getpid(),
+				ListProjects: func(rctx context.Context) []appresources.ProjectInfo {
+					cat, cerr := projectsSvc.ReadCatalog(rctx)
+					if cerr != nil {
+						return nil
+					}
+					settingsStore := svc.ProjectSettings()
+					out := make([]appresources.ProjectInfo, 0, len(cat.Entries))
+					for _, entry := range cat.Entries {
+						name := entry.Project.Name
+						if settingsStore != nil {
+							if cfg := settingsStore.Get(string(entry.Project.ID)); strings.TrimSpace(cfg.DisplayName) != "" {
+								name = strings.TrimSpace(cfg.DisplayName)
+							}
+						}
+						out = append(out, appresources.ProjectInfo{
+							ID:   string(entry.Project.ID),
+							Name: name,
+							Path: entry.Project.CanonicalPath,
+						})
+					}
+					return out
+				},
+				ListThreads: func(rctx context.Context, projectID string) []appresources.ThreadInfo {
+					if threadsSvc == nil {
+						return nil
+					}
+					list, lerr := threadsSvc.ListThreads(rctx, domainthreads.ThreadFilter{ProjectID: projectID})
+					if lerr != nil {
+						return nil
+					}
+					out := make([]appresources.ThreadInfo, 0, len(list))
+					for _, th := range list {
+						out = append(out, appresources.ThreadInfo{
+							ID:       th.ID,
+							Title:    th.Title,
+							Archived: th.Status == domainthreads.ThreadStatusArchived,
+						})
+					}
+					return out
+				},
+				ListWorktrees: func(rctx context.Context, projectID, threadID string) []appresources.WorktreeInfo {
+					if threadsSvc == nil {
+						return nil
+					}
+					wts, werr := threadsSvc.ListThreadWorktrees(rctx, projectID, threadID)
+					if werr != nil {
+						return nil
+					}
+					out := make([]appresources.WorktreeInfo, 0, len(wts))
+					for _, wt := range wts {
+						missing := false
+						updatedAt := wt.Worktree.SyncedAt
+						if wt.Worktree.CanonicalPath != "" {
+							if info, serr := os.Stat(wt.Worktree.CanonicalPath); errors.Is(serr, os.ErrNotExist) {
+								missing = true
+							} else if serr == nil && info.ModTime().After(updatedAt) {
+								updatedAt = info.ModTime()
+							}
+						}
+						out = append(out, appresources.WorktreeInfo{
+							ID:        wt.Worktree.ID,
+							ThreadID:  wt.Worktree.ThreadID,
+							Branch:    wt.Worktree.BranchName,
+							Path:      wt.Worktree.CanonicalPath,
+							Role:      string(wt.Worktree.Role),
+							Missing:   missing,
+							Dirty:     wt.Worktree.Dirty,
+							UpdatedAt: updatedAt,
+						})
+					}
+					return out
+				},
+				InspectWorktreeDirty: func(rctx context.Context, _, canonicalPath string) bool {
+					if canonicalPath == "" {
+						return false
+					}
+					obs, ierr := (worktreeinfra.GitAdapter{}).InspectWorktree(rctx, "", canonicalPath)
+					if ierr != nil {
+						return false
+					}
+					return obs.Dirty
+				},
+				DeleteWorktree: func(rctx context.Context, projectID, worktreeID string, deleteBranch, forceDirty bool) error {
+					if threadsSvc == nil {
+						return errors.New("threads service unavailable")
+					}
+					_, derr := threadsSvc.DeleteWorktree(rctx, appthreads.DeleteWorktreeRequest{
+						ProjectID:      projectID,
+						WorktreeID:     worktreeID,
+						DeleteBranch:   deleteBranch,
+						HumanConfirmed: forceDirty,
+					})
+					return derr
+				},
+				PruneProject: func(rctx context.Context, projectID string) {
+					if threadsSvc != nil {
+						_, _ = threadsSvc.ReconcileProjectWorktrees(rctx, projectID, "")
+					}
+				},
+				ListTerminals: func(rctx context.Context) []domainterminal.Session {
+					if terminalsSvc == nil {
+						return nil
+					}
+					return terminalsSvc.ListTerminals(rctx, appterminal.ListFilter{})
+				},
+				CloseTerminal: func(rctx context.Context, terminalID domainterminal.ID) error {
+					if terminalsSvc == nil {
+						return nil
+					}
+					return terminalsSvc.CloseTerminal(rctx, terminalID)
+				},
+				ListSessions: func() []appexec.PooledSessionInfo {
+					return sessionPool.Snapshot()
+				},
+				EvictSession: func(conversationID, botID string) int {
+					return sessionPool.EvictSession(conversationID, botID)
+				},
+				EvictWorkspaceDir: func(dirPath string) int {
+					return sessionPool.EvictByWorkspaceDir(dirPath)
+				},
+				ListBrowserInstances: func() []appbrowser.InstanceSnapshot {
+					if browserSvc == nil {
+						return nil
+					}
+					return browserSvc.SnapshotInstances()
+				},
+				ListPlugins: func() []domainplugins.RuntimeSnapshot {
+					if pluginsSvc == nil {
+						return nil
+					}
+					return pluginsSvc.List()
+				},
+				PublishLive: publishLive,
+			})
+			svc.SetResources(resourcesSvc)
+			awakeSvc = appawake.NewService(appawake.Config{
+				StatePath:   filepath.Join(paths.DataDir, "awake-config.json"),
+				PublishLive: publishLive,
+			})
+			svc.SetAwake(awakeSvc)
+			svc.RegisterCloser(awakeSvc)
+			voiceSvc := appvoice.NewService(appvoice.Config{
+				StatePath: filepath.Join(paths.DataDir, "voice-config.json"),
+				DataDir:   filepath.Join(paths.DataDir, "voice"),
+				HasActiveRemote: func() bool {
+					if remoteSvc == nil {
+						return false
+					}
+					st := remoteSvc.Status(context.Background())
+					if !st.Running {
+						return false
+					}
+					cutoff := time.Now().UTC().Add(-2 * time.Minute)
+					for _, sess := range st.ActiveSessions {
+						if !sess.LastSeenAt.IsZero() && sess.LastSeenAt.After(cutoff) {
+							return true
+						}
+					}
+					return false
+				},
+				PublishLive: publishLive,
+			})
+			svc.SetVoice(voiceSvc)
+			svc.RegisterCloser(voiceSvc)
+			// Start background loops ONLY after all services (including watchersSvc)
+			// are wired so early callbacks never race on nil pointers (B4).
+			assistantSvc.StartTimerLoop(2 * time.Second)
+			schedulesSvc.StartLoop(15 * time.Second)
+			watchersSvc.StartLoop(5 * time.Second)
+			fsWatcher := appworkspace.NewProjectWatcher(func(watchCtx context.Context) []appworkspace.WatchedRoot {
+				cat, cerr := projectsSvc.ReadCatalog(watchCtx)
+				if cerr != nil {
+					return nil
+				}
+				out := make([]appworkspace.WatchedRoot, 0, len(cat.Entries))
+				for _, entry := range cat.Entries {
+					out = append(out, appworkspace.WatchedRoot{
+						ProjectID: string(entry.Project.ID),
+						RootPath:  entry.Project.CanonicalPath,
+					})
+				}
+				return out
+			}, publishLive, 3*time.Second)
+			fsWatcher.Start()
+			svc.RegisterCloser(fsWatcher)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, voiceSvc, pmSvc, watchersSvc)
+			return nil
+		},
+		ShutdownTimeout: *shutdownTimeout,
+	})
+	if err != nil {
+		if mcpRT != nil {
+			_ = mcpRT.Shutdown(context.Background())
+		}
+		fmt.Fprintf(stderr, "initialize daemon: %v\n", err)
+		return 1
+	}
+
+	srv = httpapi.NewServer(svc, httpapi.Options{})
+	if rm := svc.Remote(); rm != nil {
+		rm.SetAPIHandler(srv.Handler())
+	}
+	info, err := svc.Start(sigCtx, srv)
+	if err != nil {
+		if errors.Is(err, domain.ErrAlreadyRunning) {
+			fmt.Fprintf(stderr, "conduit daemon is already running for %s\n", paths.DataDir)
+			return 1
+		}
+		fmt.Fprintf(stderr, "start daemon: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "conduit daemon ready instance=%s http=%s\n", info.InstanceID, info.HTTPURL)
+
+	select {
+	case <-sigCtx.Done():
+		report := svc.Shutdown(context.Background())
+		if !report.Complete {
+			fmt.Fprintf(stderr, "daemon shutdown incomplete (pending=%d): %v\n", len(report.Pending), report.Err)
+			return 1
+		}
+		return 0
+	case <-svc.Done():
+		report := svc.Shutdown(context.Background())
+		if !report.Complete {
+			fmt.Fprintf(stderr, "daemon shutdown incomplete (pending=%d): %v\n", len(report.Pending), report.Err)
+			return 1
+		}
+		return 0
+	}
+}
+
+type sessionPoolCloser struct {
+	pool *appexec.SessionPool
+}
+
+func (c sessionPoolCloser) Close() error {
+	if c.pool != nil {
+		c.pool.CloseAll()
+	}
+	return nil
+}

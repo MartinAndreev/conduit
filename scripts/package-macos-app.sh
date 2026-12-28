@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="${CONDUIT_VERSION:-1.0.0}"
+ARCH="${CONDUIT_ARCH:-$(uname -m)}"
+SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:--}"
+CREATE_DMG="false"
+BUILD_FRONTEND="false"
+OUT_DIR="${ROOT_DIR}/bin"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version)
+      VERSION="${2#v}"
+      shift 2
+      ;;
+    --arch)
+      ARCH="$2"
+      shift 2
+      ;;
+    --sign-identity)
+      SIGN_IDENTITY="$2"
+      shift 2
+      ;;
+    --out-dir)
+      OUT_DIR="$2"
+      shift 2
+      ;;
+    --dmg)
+      CREATE_DMG="true"
+      shift
+      ;;
+    --build-frontend)
+      BUILD_FRONTEND="true"
+      shift
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+case "${ARCH}" in
+  arm64|aarch64) GOARCH_VAL="arm64"; ARCH_LABEL="arm64" ;;
+  amd64|x86_64)  GOARCH_VAL="amd64"; ARCH_LABEL="amd64" ;;
+  *)
+    echo "Unsupported macOS arch: ${ARCH}" >&2
+    exit 2
+    ;;
+esac
+
+if [[ "${BUILD_FRONTEND}" == "true" ]]; then
+  echo "Building frontend bundle..."
+  (cd "${ROOT_DIR}/internal/presentation/gui/frontend" && pnpm build)
+fi
+
+APP_DIR="${OUT_DIR}/Conduit.app"
+CONTENTS_DIR="${APP_DIR}/Contents"
+MACOS_DIR="${CONTENTS_DIR}/MacOS"
+RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+ICON_PNG="${ROOT_DIR}/cmd/conduit-gui/icon.png"
+
+rm -rf "${APP_DIR}"
+mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}/bin"
+
+echo "Building Conduit Desktop GUI & Daemon (darwin/${GOARCH_VAL}, v${VERSION})..."
+(
+  cd "${ROOT_DIR}"
+  GOARCH="${GOARCH_VAL}" go build -tags "desktop,production" -ldflags "-s -w" -o "${MACOS_DIR}/Conduit" ./cmd/conduit-gui
+  GOARCH="${GOARCH_VAL}" go build -ldflags "-s -w" -o "${RESOURCES_DIR}/bin/conduit" ./cmd/conduit
+)
+cp "${MACOS_DIR}/Conduit" "${OUT_DIR}/conduit-gui"
+cp "${RESOURCES_DIR}/bin/conduit" "${OUT_DIR}/conduit"
+
+# Generate AppIcon.icns from icon.png when macOS sips + iconutil are available
+if [[ -f "${ICON_PNG}" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+  ICONSET_DIR="$(mktemp -d)/AppIcon.iconset"
+  mkdir -p "${ICONSET_DIR}"
+  for sz in 16 32 128 256 512; do
+    sips -z "${sz}" "${sz}" "${ICON_PNG}" --out "${ICONSET_DIR}/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
+    dbl=$((sz * 2))
+    sips -z "${dbl}" "${dbl}" "${ICON_PNG}" --out "${ICONSET_DIR}/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+  done
+  iconutil -c icns "${ICONSET_DIR}" -o "${RESOURCES_DIR}/AppIcon.icns" >/dev/null 2>&1 || true
+  rm -rf "$(dirname "${ICONSET_DIR}")"
+fi
+
+cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Conduit</string>
+  <key>CFBundleExecutable</key>
+  <string>Conduit</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.conduit.desktop</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Conduit</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${VERSION}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Conduit uses your microphone when Experimental Voice Mode dictation is enabled.</string>
+</dict>
+</plist>
+PLIST
+
+# Sign the bundle (Developer ID with hardened runtime if provided, otherwise ad-hoc "-")
+if command -v codesign >/dev/null 2>&1; then
+  if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+    codesign --force --deep --sign - "${APP_DIR}"
+  else
+    codesign --force --deep --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${APP_DIR}"
+  fi
+fi
+
+echo "Packaged ${APP_DIR}"
+
+if [[ "${CREATE_DMG}" == "true" ]] && command -v hdiutil >/dev/null 2>&1; then
+  DMG_PATH="${OUT_DIR}/Conduit-${VERSION}-darwin-${ARCH_LABEL}.dmg"
+  ZIP_PATH="${OUT_DIR}/Conduit-${VERSION}-darwin-${ARCH_LABEL}.zip"
+  STAGE_DIR="$(mktemp -d)"
+  cp -R "${APP_DIR}" "${STAGE_DIR}/Conduit.app"
+  ln -s /Applications "${STAGE_DIR}/Applications"
+  rm -f "${DMG_PATH}" "${ZIP_PATH}"
+  hdiutil create -volname "Conduit" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}" >/dev/null
+  (cd "${STAGE_DIR}" && ditto -c -k --sequesterRsrc --keepParent Conduit.app "${ZIP_PATH}")
+  rm -rf "${STAGE_DIR}"
+  echo "Created ${DMG_PATH}"
+  echo "Created ${ZIP_PATH}"
+fi

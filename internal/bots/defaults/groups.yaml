@@ -1,0 +1,15 @@
+groups:
+  - id: dev-squad
+    name: Dev Squad
+    description: Core implementation and verification trio for planning, building, and testing features.
+    members:
+      - architect
+      - coder
+      - tester
+  - id: review-council
+    name: Review Council
+    description: Multi-perspective architecture, code review, and verification council.
+    members:
+      - architect
+      - reviewer
+      - tester

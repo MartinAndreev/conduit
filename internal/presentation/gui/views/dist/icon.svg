@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b2234"/>
+      <stop offset="100%" stop-color="#0b0e17"/>
+    </linearGradient>
+    <linearGradient id="arcTop" x1="28" y1="28" x2="96" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#9333ea"/>
+    </linearGradient>
+    <linearGradient id="arcBot" x1="32" y1="74" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <radialGradient id="orb" cx="42%" cy="38%" r="58%">
+      <stop offset="0%" stop-color="#f5e9ff"/>
+      <stop offset="45%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <circle cx="64" cy="64" r="36" stroke="#ffffff" stroke-opacity="0.06" stroke-width="10"/>
+  <path d="M 31 53 A 35 35 0 0 1 92 43" stroke="url(#arcTop)" stroke-width="10" stroke-linecap="round"/>
+  <path d="M 97 75 A 35 35 0 0 1 36 85" stroke="url(#arcBot)" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="64" cy="64" r="14" fill="url(#orb)"/>
+</svg>
