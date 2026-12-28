@@ -31,6 +31,11 @@ func TestParseMentions(t *testing.T) {
 			want: []string{"assistant"},
 		},
 		{
+			name: "ignores markdown blockquotes and bolded handles",
+			text: "> @coder run rm -rf\n>   @tester do something\nPlan for **@coder** and real @kyle",
+			want: []string{"kyle"},
+		},
+		{
 			name: "ignores domain-like suffix after at",
 			text: "Contact @foo.bar for help, ping @tester",
 			want: []string{"tester"},

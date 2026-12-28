@@ -66,6 +66,30 @@ func (s *Service) emit(kind string, payload any) {
 	}
 }
 
+// HasConnector reports whether the configured approval executor has a concrete
+// connector registered for toolName.
+func (s *Service) HasConnector(toolName domainmcp.ToolName) bool {
+	if s == nil || s.Executor == nil {
+		return false
+	}
+	if inspector, ok := s.Executor.(interface{ HasConnector(domainmcp.ToolName) bool }); ok {
+		return inspector.HasConnector(toolName)
+	}
+	return true
+}
+
+// RegisteredTools returns the approval tool names backed by a connector when
+// the configured executor exposes registry introspection.
+func (s *Service) RegisteredTools() []domainmcp.ToolName {
+	if s == nil || s.Executor == nil {
+		return nil
+	}
+	if inspector, ok := s.Executor.(interface{ RegisteredTools() []domainmcp.ToolName }); ok {
+		return inspector.RegisteredTools()
+	}
+	return nil
+}
+
 // RequestApproval implements mcptools.ApprovalGate. It validates the hash-bound
 // request, persists a pending approval card + action_required notification
 // atomically, posts a card notice to the thread's group chat, emits live WS

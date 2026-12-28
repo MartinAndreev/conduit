@@ -50,6 +50,8 @@ type WorktreeAllocationFacts struct {
 	ActiveIntegrationWriterBotID string
 	ExistingChildWorktreeID      string
 	ExistingChildAvailability    projectstate.WorktreeAvailability
+	ExistingChildHasWork         bool
+	IntegrationDirty             bool
 	ParallelWriterCount          int
 	ForceIsolatedChild           bool
 }
@@ -133,6 +135,46 @@ func DecideWorktreeAllocation(f WorktreeAllocationFacts) WorktreeAllocationDecis
 	}
 
 	activeHolder := strings.TrimSpace(f.ActiveIntegrationWriterBotID)
+	childID := strings.TrimSpace(f.ExistingChildWorktreeID)
+
+	// Never strand a bot's conflicted child worktree by falling back to
+	// integration or spawning a second orphaned child.
+	if childID != "" && f.ExistingChildAvailability == projectstate.WorktreeConflict {
+		return WorktreeAllocationDecision{
+			Kind:             AllocationBlocked,
+			TargetWorktreeID: childID,
+			Reason:           fmt.Sprintf("child worktree %s for %s has an unresolved merge-back conflict; resolve and commit in that worktree before starting new turns", childID, botID),
+		}
+	}
+
+	// Keep the writer in its existing child worktree whenever that child still
+	// holds uncommitted edits or unmerged commits, so it is never locked out of
+	// its own work on a subsequent single-bot turn.
+	if childID != "" && f.ExistingChildAvailability == projectstate.WorktreeAvailable && f.ExistingChildHasWork {
+		return WorktreeAllocationDecision{
+			Kind:             AllocationReuseChildWriter,
+			TargetWorktreeID: childID,
+			Reason:           fmt.Sprintf("reusing existing child worktree %s for %s because it has uncommitted or unmerged work", childID, botID),
+		}
+	}
+
+	// Avoid branching fresh child worktrees off HEAD while integration itself
+	// has uncommitted edits (which would strand edits and block merge-back).
+	if f.IntegrationDirty && !f.ForceIsolatedChild {
+		if activeHolder == "" || activeHolder == botID {
+			return WorktreeAllocationDecision{
+				Kind:             AllocationIntegrationWriter,
+				TargetWorktreeID: f.IntegrationWorktreeID,
+				Reason:           "integration worktree has uncommitted changes; routing writer there sequentially instead of branching an isolated child",
+			}
+		}
+		return WorktreeAllocationDecision{
+			Kind:             AllocationBlocked,
+			TargetWorktreeID: f.IntegrationWorktreeID,
+			Reason:           fmt.Sprintf("integration worktree %s has uncommitted changes while %s is actively writing; finish or commit integration changes before starting parallel writers", f.IntegrationWorktreeID, activeHolder),
+		}
+	}
+
 	needsChild := f.ForceIsolatedChild || f.ParallelWriterCount > 1 || (activeHolder != "" && activeHolder != botID)
 
 	if !needsChild {
@@ -143,7 +185,7 @@ func DecideWorktreeAllocation(f WorktreeAllocationFacts) WorktreeAllocationDecis
 		}
 	}
 
-	if childID := strings.TrimSpace(f.ExistingChildWorktreeID); childID != "" && f.ExistingChildAvailability == projectstate.WorktreeAvailable {
+	if childID != "" && f.ExistingChildAvailability == projectstate.WorktreeAvailable {
 		return WorktreeAllocationDecision{
 			Kind:             AllocationReuseChildWriter,
 			TargetWorktreeID: childID,

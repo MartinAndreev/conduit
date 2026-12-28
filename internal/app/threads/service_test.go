@@ -245,6 +245,104 @@ func TestFreeThreadPromotionAndHybridAllocation(t *testing.T) {
 	seqLease.Release()
 }
 
+func TestChildWorktreeReusedWhileDirtyAndAutoMergedWhenCommitted(t *testing.T) {
+	ctx := context.Background()
+	repoRoot := initGitRepo(t)
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "conduit.db")
+	store, svc, _ := newTestThreadsService(t, dbPath, dataDir, "proj_1", repoRoot)
+	defer store.Close()
+
+	detail, err := svc.CreateThread(ctx, appthreads.CreateThreadRequest{
+		ProjectID: "proj_1",
+		Title:     "Child worktree continuity",
+		Kind:      domain.ThreadKindTask,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intWT := detail.Worktrees[0].Worktree
+
+	// 1. Parallel wave puts coder in a child worktree.
+	lease1, err := svc.AllocateWorktreeForBot(ctx, appthreads.AllocateWorktreeRequest{
+		ProjectID:           "proj_1",
+		ThreadID:            detail.Thread.ID,
+		BotID:               "coder",
+		BotRole:             mcprules.RoleCoder,
+		WorkspaceWritable:   true,
+		ParallelWriterCount: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease1.Role != projectstate.WorktreeChild {
+		t.Fatalf("lease1 role = %s, want child", lease1.Role)
+	}
+	// Write an uncommitted file inside coder's child worktree and release.
+	fixPath := filepath.Join(lease1.CanonicalPath, "fix.txt")
+	if err := os.WriteFile(fixPath, []byte("uncommitted fix\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lease1.Release()
+
+	// Verify WorktreeCache.Dirty was refreshed to true on lease release.
+	views, err := svc.ListThreadWorktrees(ctx, "proj_1", detail.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDirty := false
+	for _, v := range views {
+		if v.Worktree.ID == lease1.WorktreeID && v.Worktree.Dirty {
+			foundDirty = true
+		}
+	}
+	if !foundDirty {
+		t.Fatalf("expected child worktree %s Dirty=true after release, got views=%+v", lease1.WorktreeID, views)
+	}
+
+	// 2. Subsequent single-bot turn MUST reuse coder's dirty child worktree (no lockout!).
+	lease2, err := svc.AllocateWorktreeForBot(ctx, appthreads.AllocateWorktreeRequest{
+		ProjectID:           "proj_1",
+		ThreadID:            detail.Thread.ID,
+		BotID:               "coder",
+		BotRole:             mcprules.RoleCoder,
+		WorkspaceWritable:   true,
+		ParallelWriterCount: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease2.Decision.Kind != rules.AllocationReuseChildWriter || lease2.WorktreeID != lease1.WorktreeID {
+		t.Fatalf("expected single turn to reuse dirty child %s, got %+v", lease1.WorktreeID, lease2)
+	}
+
+	// 3. Commit the change inside the child worktree and release -> auto merge-back into integration!
+	commitInWorktree(t, lease2.CanonicalPath, "fix.txt", "committed fix\n", "feat: add fix")
+	lease2.Release()
+
+	// Integration worktree should now contain fix.txt!
+	if _, err := os.Stat(filepath.Join(intWT.CanonicalPath, "fix.txt")); err != nil {
+		t.Fatalf("expected auto merge-back to bring fix.txt into integration worktree: %v", err)
+	}
+
+	// 4. Next single-bot turn naturally returns coder to integration worktree.
+	lease3, err := svc.AllocateWorktreeForBot(ctx, appthreads.AllocateWorktreeRequest{
+		ProjectID:           "proj_1",
+		ThreadID:            detail.Thread.ID,
+		BotID:               "coder",
+		BotRole:             mcprules.RoleCoder,
+		WorkspaceWritable:   true,
+		ParallelWriterCount: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease3.Decision.Kind != rules.AllocationIntegrationWriter || lease3.WorktreeID != intWT.ID {
+		t.Fatalf("expected return to integration %s after auto merge-back, got %+v", intWT.ID, lease3)
+	}
+	lease3.Release()
+}
+
 func TestParallelChildWorktreesMergeBackAndConflictHandling(t *testing.T) {
 	ctx := context.Background()
 	repoRoot := initGitRepo(t)

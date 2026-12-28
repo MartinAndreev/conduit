@@ -79,30 +79,40 @@ type ApprovalGate interface {
 	RequestApproval(ctx context.Context, req mcp.ApprovalRequest) (mcp.ApprovalPending, error)
 }
 
+// ApprovalConnectorInspector is optionally implemented by ApprovalGate adapters
+// backed by an ExecutorRegistry so conduit_request_approval can reject tools
+// without a registered connector before creating a dead approval card.
+type ApprovalConnectorInspector interface {
+	HasConnector(toolName mcp.ToolName) bool
+	RegisteredTools() []mcp.ToolName
+}
+
 // Ports bundles all consumer-side dependencies for the Conduit MCP tool set.
 type Ports struct {
-	MemoryReader      compose.MemoryReader
-	SnapshotReader    compose.SnapshotReader
-	SnapshotRefFor    func(projectID string) compose.SnapshotRef
-	MemoryProposer    MemoryProposer
-	NoteStore         projectstate.NoteStore
-	TodoStore         projectstate.TodoStore
-	HandoverStore     projectstate.HandoverStore
-	VerificationStore projectstate.VerificationStore
-	ProjectWriter     ProjectStateWriter
-	BotMessenger      BotMessenger
-	ApprovalGate      ApprovalGate
-	Assistant         AssistantOrchestratorPort
-	Watchers          WatchersPort
-	BotMemory         BotMemoryPort
-	BotProfiles       BotProfilePort
-	Terminals         TerminalPort
-	Browser           BrowserPort
-	Visuals           VisualsPort
-	Voice             VoicePort
-	PM                PMStoriesPort
-	Redactor          redaction.Redactor
-	Now               func() time.Time
+	MemoryReader         compose.MemoryReader
+	SnapshotReader       compose.SnapshotReader
+	SnapshotRefFor       func(projectID string) compose.SnapshotRef
+	MemoryProposer       MemoryProposer
+	NoteStore            projectstate.NoteStore
+	TodoStore            projectstate.TodoStore
+	HandoverStore        projectstate.HandoverStore
+	VerificationStore    projectstate.VerificationStore
+	ProjectWriter        ProjectStateWriter
+	BotMessenger         BotMessenger
+	ApprovalGate         ApprovalGate
+	ApprovalTargetLookup func(name mcp.ToolName) (ToolEntry, bool)
+	ApprovalTargetList   func() []ToolEntry
+	Assistant            AssistantOrchestratorPort
+	Watchers             WatchersPort
+	BotMemory            BotMemoryPort
+	BotProfiles          BotProfilePort
+	Terminals            TerminalPort
+	Browser              BrowserPort
+	Visuals              VisualsPort
+	Voice                VoicePort
+	PM                   PMStoriesPort
+	Redactor             redaction.Redactor
+	Now                  func() time.Time
 }
 
 // TargetHints holds optional caller-supplied scope hints parsed from tool
@@ -153,6 +163,12 @@ func NewRegistry(ports Ports) *Registry {
 	r := &Registry{
 		ports:  ports,
 		byName: make(map[mcp.ToolName]ToolEntry),
+	}
+	if r.ports.ApprovalTargetLookup == nil {
+		r.ports.ApprovalTargetLookup = r.Lookup
+	}
+	if r.ports.ApprovalTargetList == nil {
+		r.ports.ApprovalTargetList = r.Entries
 	}
 	for _, group := range [][]ToolEntry{
 		memoryTools(),
