@@ -61,14 +61,14 @@ export function createHost(call: Call) {
       async call(method: string, params?: unknown, options?: { signal?: AbortSignal }) {
         const signal = options?.signal;
         if (!signal) return call('backend.call', { method, params: params ?? null });
-        signal.throwIfAborted();
+        if (signal.aborted) throw new HostError('cancelled', `The call to ${method} was stopped`);
         const callId = `c${nextCall++}`;
         const answer = call('backend.call', { method, params: params ?? null, call_id: callId });
         let onAbort = () => {};
         const aborted = new Promise<never>((_, reject) => {
           onAbort = () => {
             call('backend.cancel', { call_id: callId }).catch(() => {});
-            reject(signal.reason);
+            reject(new HostError('cancelled', `The call to ${method} was stopped`));
           };
           signal.addEventListener('abort', onAbort, { once: true });
         });

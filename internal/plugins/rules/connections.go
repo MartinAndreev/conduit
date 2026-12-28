@@ -24,6 +24,7 @@ const (
 	maxConnectionFields    = 32
 	maxConnectionOptions   = 64
 	maxConnectionText      = 1024
+	maxConnectionHint      = 200
 	// A shorter secret cannot be hidden in logs without hiding everything else.
 	minConnectionSecret = 4
 	// The keychain of Windows takes 2560 bytes for one entry.
@@ -43,7 +44,7 @@ func validateConnections(b *plugins.BackendLayerSpec) error {
 	if len(spec.Fields) == 0 || len(spec.Fields) > maxConnectionFields {
 		return fmt.Errorf("connections need 1 to %d fields", maxConnectionFields)
 	}
-	for _, field := range spec.Fields {
+	for i, field := range spec.Fields {
 		if !connectionFieldRe.MatchString(field.ID) {
 			return fmt.Errorf("invalid connection field id %q", field.ID)
 		}
@@ -54,8 +55,36 @@ func validateConnections(b *plugins.BackendLayerSpec) error {
 		if err := validateConnectionField(label, field); err != nil {
 			return err
 		}
+		if !isPlainLine(field.Hint) || utf8.RuneCountInString(field.Hint) > maxConnectionHint {
+			return fmt.Errorf("%s: a hint is one line with up to %d characters", label, maxConnectionHint)
+		}
+		if field.ShowWhen != nil && !isChoiceOf(spec.Fields[:i], *field.ShowWhen) {
+			return fmt.Errorf("%s: show_when needs an earlier select without show_when, and one of its options", label)
+		}
 	}
 	return requireUnique("connection field", spec.Fields, func(f plugins.ConnectionField) string { return f.ID })
+}
+
+func isChoiceOf(earlier []plugins.ConnectionField, when plugins.ShowWhen) bool {
+	return slices.ContainsFunc(earlier, func(f plugins.ConnectionField) bool {
+		return f.ID == when.Field && f.Type == plugins.FieldSelect && f.ShowWhen == nil &&
+			slices.ContainsFunc(f.Options, func(o plugins.ConnectionOption) bool { return o.Value == when.Value })
+	})
+}
+
+// isHidden reports a field that does not apply to the values of the others.
+func isHidden(field plugins.ConnectionField, values map[string]any) bool {
+	return field.ShowWhen != nil && values[field.ShowWhen.Field] != field.ShowWhen.Value
+}
+
+// DropHiddenSecrets removes the secrets of fields that do not apply, so that the
+// process does not get a password that the user no longer sees.
+func DropHiddenSecrets(spec plugins.ConnectionsSpec, values map[string]any, secrets map[string]string) {
+	for _, field := range spec.Fields {
+		if isHidden(field, values) {
+			delete(secrets, field.ID)
+		}
+	}
 }
 
 func validateConnectionField(label string, field plugins.ConnectionField) error {
@@ -167,6 +196,9 @@ func DecideConnection(f ConnectionFacts) ConnectionDecision {
 	isSecret, known := map[string]bool{}, map[string]bool{}
 	for _, field := range f.Spec.Fields {
 		known[field.ID], isSecret[field.ID] = true, field.Type == plugins.FieldSecret
+		if isHidden(field, f.Fields) {
+			continue
+		}
 		if field.Type == plugins.FieldSecret {
 			secret, set := f.Secrets[field.ID]
 			secretBytes += len(secret)

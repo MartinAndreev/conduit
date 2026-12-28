@@ -91,7 +91,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 - Answer `health.ping`.
 - `$/cancel` with `{ "id": … }` comes without an id when the caller no longer waits. Stop that work.
 - End when stdin closes.
-- A call takes at most 8 seconds, or the `timeout_ms` of the method.
+- A call takes at most 8 seconds, or the `timeout_ms` of the method, which is up to 600000.
 - Declare every method that a panel or a tool uses. `access` is `read` only when nothing can change.
 
 | Field of `backend` | |
@@ -112,15 +112,26 @@ user first and shows the exact arguments, so keep them readable: one `sql` or `t
 
 ## Connections
 
-`connections` lets the user save named connections in Settings. Field types: `text`, `number`, `boolean`, `select` (with
-`options`) and `secret`. Secrets stay in the keychain of the system.
+`connections` lets the user save named connections in Settings. Secrets stay in the keychain of the system.
+
+| Property of a field | |
+|---|---|
+| `id`, `label` | required |
+| `type` | `text`, `number`, `boolean`, `select` or `secret` |
+| `required` | the user has to fill it in |
+| `default` | the value at the start, not for a secret |
+| `options` | for a `select`: texts, or `{ "value": "pg", "label": "PostgreSQL" }` |
+| `hint` | a short text below the field |
+| `show_when` | `{ "field": "kind", "value": "pg" }` shows the field only for this choice of an earlier `select`. Otherwise the process does not get it |
 
 - Conduit sends `connections.open` with `{ id, name, fields, access }` before the first call, and again after a change.
   `connections.close` comes with `{ id }`.
 - `access` is `read` unless the user allowed changes, which needs `allow_write_toggle`. **The process has to enforce it.**
   Use a read-only session of the database, not a check of the text of the query.
 - Never return or log the fields. Conduit hides known secrets in answers and logs, but do not count on it.
-- Panels and agents know a connection only by `id` and `name`. Give them a method that lists these two.
+- Panels and agents know a connection only by `id` and `name`. Give them a method of your own that lists these two, for
+  example `notes.connections`. Names that start with `connections.` belong to Conduit.
+- A panel is not told about changes in Settings. Ask your method again from time to time, for example every 5 seconds.
 
 ## A ready MCP server
 

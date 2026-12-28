@@ -93,6 +93,11 @@ function fitText(field: PluginConnectionFieldDTO, value: string | number | boole
   return field.type === 'select' && !field.options?.some((option) => option.value === text) ? '' : text;
 }
 
+/** The fields that apply to the choices in the draft. */
+export function visibleFields(spec: PluginConnectionsSpecDTO, draft: ConnectionDraft): PluginConnectionFieldDTO[] {
+  return spec.fields.filter(({ show_when: when }) => !when || draft.values[when.field] === when.value);
+}
+
 /** What is wrong with the draft, by field id. */
 export function connectionProblems(
   spec: PluginConnectionsSpecDTO,
@@ -106,7 +111,7 @@ export function connectionProblems(
   else if (connections.some((other) => other.id !== connection?.id && other.name.toLowerCase() === name)) {
     problems[NAME] = 'taken';
   }
-  for (const field of spec.fields) {
+  for (const field of visibleFields(spec, draft)) {
     if (field.type === 'secret') {
       const secret = draft.secrets[field.id];
       const kept = secret === undefined && connection?.secret_fields?.includes(field.id);
@@ -126,7 +131,7 @@ export function connectionProblems(
 
 export function connectionInput(spec: PluginConnectionsSpecDTO, draft: ConnectionDraft): PluginConnectionInputDTO {
   const fields: PluginConnectionInputDTO['fields'] = {};
-  for (const { id, type } of spec.fields) {
+  for (const { id, type } of visibleFields(spec, draft)) {
     const value = draft.values[id];
     if (typeof value === 'boolean') fields[id] = value;
     else if (value?.trim()) fields[id] = type === 'number' ? Number(value) : value;

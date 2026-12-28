@@ -253,9 +253,9 @@ func (h *ProcessHost) callServerTool(ctx context.Context, timeout time.Duration,
 		text, _ := result.blocks()
 		message := strings.TrimSpace(strings.Join(text, "\n"))
 		if message == "" {
-			message = "the tool failed without a message"
+			message = tool + " failed without a message"
 		}
-		return nil, &plugins.CallError{Code: plugins.CallFailed, Message: truncate(tool+": "+message, maxErrorChars)}
+		return nil, &plugins.CallError{Code: plugins.CallFailed, Message: truncate(message, maxErrorChars)}
 	}
 	return raw, nil
 }

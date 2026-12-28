@@ -73,6 +73,8 @@ export class Renderer {
   private instance: Instance | null = null;
   private hookIndex = 0;
   private nodes = 0;
+  /** Plain text in a table does not count, because only the visible rows are drawn. */
+  private inTable = false;
   private dirty = false;
   private warned = new Set<string>();
 
@@ -91,6 +93,7 @@ export class Renderer {
       this.dirty = false;
       this.effects = [];
       this.nodes = 0;
+      this.inTable = false;
       this.newHandlers = new Map();
       this.newHandlerIds = new Map();
       const out: JSONNode[] = [];
@@ -211,7 +214,7 @@ export class Renderer {
   private visit(value: unknown, owner: Instance, slot: string, key: string, out: JSONNode[], depth: number): void {
     if (value === null || value === undefined || typeof value === 'boolean') return;
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') {
-      this.countNode();
+      if (!this.inTable) this.countNode();
       out.push(typeof value === 'number' && Number.isFinite(value) ? value : String(value));
       return;
     }
@@ -242,13 +245,17 @@ export class Renderer {
     const place = `${slot}:${value.type}`;
     const known = Object.hasOwn(components, value.type) ? components[value.type].props : {};
     const props: Record<string, unknown> = {};
+    const outside = this.inTable;
+    this.inTable = value.type === 'Table';
     for (const [name, prop] of Object.entries(value.props)) {
       const type = Object.hasOwn(known, name) ? known[name] : undefined;
       if (name === 'children' || prop === undefined || (prop === null && type?.type !== 'node')) continue;
       props[name] = this.convert(prop, type, owner, `${place}.${name}`, depth + 1);
     }
+    this.inTable = false;
     const children: JSONNode[] = [];
     this.visitChildren(value, owner, place, '', children, depth + 1);
+    this.inTable = outside;
     out.push({
       type: value.type,
       key,

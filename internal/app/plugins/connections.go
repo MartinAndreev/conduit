@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	credDomain "github.com/MartinAndreev/conduit/internal/credentials"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
@@ -172,6 +173,7 @@ func (s *Service) putConnection(ctx context.Context, pluginID, id string, in Con
 		return domain.ConnectionView{}, err
 	}
 	secrets := mergeSecrets(state.spec, before, in.Secrets)
+	rules.DropHiddenSecrets(state.spec, in.Fields, secrets)
 	decision := rules.DecideConnection(rules.ConnectionFacts{
 		Spec: state.spec, Name: in.Name, Fields: in.Fields, Secrets: secrets, Others: state.others,
 	})
@@ -348,6 +350,9 @@ func (s *Service) connectionSecrets(ctx context.Context, connection domain.Conne
 	return secrets, nil
 }
 
+// keychainTimeout is enough for a person to unlock the keychain.
+const keychainTimeout = 2 * time.Minute
+
 // storeConnectionSecrets writes a new keychain entry and returns its name, so a
 // connection never has the secrets of a change that did not happen.
 func (s *Service) storeConnectionSecrets(ctx context.Context, secrets map[string]string) (string, error) {
@@ -359,7 +364,13 @@ func (s *Service) storeConnectionSecrets(ctx context.Context, secrets map[string
 		return "", err
 	}
 	ref := rules.ConnectionSecretPrefix + randomID()
-	return ref, s.creds.SetHidden(ctx, ref, string(raw))
+	ctx, cancel := context.WithTimeout(ctx, keychainTimeout)
+	defer cancel()
+	err = s.creds.SetHidden(ctx, ref, string(raw))
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("the keychain of the system did not answer; look for its window and try again: %w", ctx.Err())
+	}
+	return ref, err
 }
 
 func randomID() string {

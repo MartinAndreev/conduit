@@ -3,6 +3,7 @@ package pluginsinfra
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -264,7 +265,7 @@ func (a rpcAnswer) unpack(method string) (json.RawMessage, error) {
 		}
 	case a.err != nil:
 		return nil, &plugins.CallError{
-			Code: plugins.CallFailed, Message: fmt.Sprintf("%s: %s", method, a.err.Message), RPCCode: a.err.Code, Data: a.err.Data,
+			Code: plugins.CallFailed, Message: cmp.Or(a.err.Message, method+" failed without a message"), RPCCode: a.err.Code, Data: a.err.Data,
 		}
 	}
 	return a.result, nil

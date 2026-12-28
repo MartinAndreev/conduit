@@ -1437,6 +1437,9 @@ export interface PluginConnectionFieldDTO {
   required?: boolean;
   options?: Array<{ value: string; label: string }>;
   default?: string | number | boolean;
+  hint?: string;
+  /** The field applies only to this choice of a select field. */
+  show_when?: { field: string; value: string };
 }
 
 export interface PluginConnectionsSpecDTO {

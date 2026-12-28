@@ -77,7 +77,8 @@ export default definePanel(Panel);
 - Hooks: `useState`, `useReducer`, `useEffect`, `useMemo`, `useCallback`, `useRef`, `useTheme`, `useInput`.
 - There are no HTML tags, `className` or `style`. `conduit plugin docs types` lists all components and their props.
 - Give the items of a list a `key`.
-- A panel shows up to 5000 components, 32 levels deep, 2 MB. For more rows use `hasMore` and `onLoadMore` of `Table`.
+- A panel shows up to 5000 components, 32 levels deep, 2 MB. Plain text in the cells of a `Table` does not count, a
+  `Badge` in a cell does. For more rows use `hasMore` and `onLoadMore`.
 - Conduit stops a panel that does not answer for 5 seconds and offers to start it again.
 
 ## Commands
@@ -91,7 +92,7 @@ export default definePanel(Panel);
 | `host.chat.compose(text)` | puts text in the message box | `chat.compose` |
 | `host.openExternal(url)` | opens a web address, after the user agrees | |
 | `host.toast(text)` or `host.toast({ text, tone })` | a short notice | |
-| `host.confirm({ title, text, confirmLabel, danger })` | asks yes or no | |
+| `host.confirm({ title, text, confirmLabel, danger })` | asks yes or no, and keeps the lines of `text` | |
 
 Never put passwords in `host.storage`. Use connections, see `conduit plugin docs process`.
 
@@ -107,7 +108,7 @@ A failed command throws a `HostError` with a stable `code`:
 | `rate_limited` | too many calls |
 | `plugin_unavailable`, `plugin_crashed` | the process does not run |
 | `plugin_error` | your process answered with an error; `message` is its text |
-| `timeout`, `cancelled` | the call took too long or was stopped |
+| `timeout`, `cancelled` | the call took too long, or your `signal` stopped it |
 | `session_ended` | the plugin was turned off or changed |
 
 ## A panel with its own page

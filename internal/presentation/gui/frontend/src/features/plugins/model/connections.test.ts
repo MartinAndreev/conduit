@@ -56,6 +56,25 @@ describe('connection drafts', () => {
     expect(connectionProblems(spec, draft, staging, sampleConnections)).toEqual(problems);
   });
 
+  it('asks only for the fields of the chosen kind and sends only them', () => {
+    const only = (value: string) => ({ field: 'kind', value });
+    const both: PluginConnectionsSpecDTO = {
+      fields: [
+        { id: 'kind', label: 'Kind', type: 'select', required: true, default: 'file', options: [{ value: 'file', label: 'File' }, { value: 'server', label: 'Server' }] },
+        { id: 'path', label: 'Path', type: 'text', required: true, show_when: only('file') },
+        { id: 'port', label: 'Port', type: 'number', default: 5432, show_when: only('server') },
+        { id: 'password', label: 'Password', type: 'secret', required: true, show_when: only('server') },
+      ],
+    };
+    const state = connectionDialogReducer(null, { type: 'add', spec: both });
+    if (state?.kind !== 'edit') throw new Error('no form');
+    const draft = { ...state.draft, name: 'a' };
+    expect(connectionProblems(both, draft, null, [])).toEqual({ path: 'missing' });
+    expect(connectionInput(both, { ...draft, values: { ...draft.values, path: '/a.db' } }).fields).toEqual({ kind: 'file', path: '/a.db' });
+    const server = { ...draft, values: { ...draft.values, kind: 'server' } };
+    expect(connectionProblems(both, server, null, [])).toEqual({ password: 'missing' });
+  });
+
   it('does not keep a choice that the plugin no longer offers', () => {
     const old = { ...staging, fields: { ...staging.fields, ssl_mode: 'gone', removed_field: 'x' } };
     const { draft } = draftAfter({ type: 'edit', spec, connection: old });

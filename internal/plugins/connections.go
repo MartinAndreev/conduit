@@ -46,6 +46,16 @@ type ConnectionField struct {
 	Required bool                `json:"required,omitempty"`
 	Options  []ConnectionOption  `json:"options,omitempty"`
 	Default  any                 `json:"default,omitempty"`
+	// Hint is a short text below the field.
+	Hint string `json:"hint,omitempty"`
+	// ShowWhen hides the field, and leaves it out, until another one has a value.
+	ShowWhen *ShowWhen `json:"show_when,omitempty"`
+}
+
+// ShowWhen names a choice of a select field.
+type ShowWhen struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
 }
 
 // ConnectionsSpec lets the user make named connections for the plugin.

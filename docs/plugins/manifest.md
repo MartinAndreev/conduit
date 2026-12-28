@@ -32,7 +32,7 @@
 | `backend` | the process of the plugin, see `conduit plugin docs process` |
 | `contributes` | `panels`, `renderers`, `languages`, `language_servers`, `tools` |
 
-An unknown field is a mistake. Paths are relative to the plugin folder, use `/` and stay inside it.
+`conduit plugin check` warns about unknown fields. Paths are relative to the plugin folder, use `/` and stay inside it.
 
 ## Level
 

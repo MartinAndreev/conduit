@@ -59,7 +59,7 @@ func loadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (
 	if err != nil {
 		return fail(err)
 	}
-	m, ignored, err := parseManifest(content.manifest)
+	m, warnings, err := parseManifest(content.manifest)
 	if err != nil {
 		return fail(err)
 	}
@@ -72,13 +72,13 @@ func loadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (
 	if err := checkFiles(dir, m); err != nil {
 		return fail(err)
 	}
-	var warnings []string
-	if len(ignored) > 0 {
-		warnings = append(warnings, fmt.Sprintf("plugin %s: %s no longer do anything; use contributes with schema_version 2", manifestPath, strings.Join(ignored, ", ")))
+	for i := range warnings {
+		warnings[i] = fmt.Sprintf("plugin %s: %s", manifestPath, warnings[i])
 	}
 	return DiscoveredPlugin{Manifest: m, Source: scope, ManifestPath: manifestPath, BaseDir: dir, ContentHash: content.hash}, content, warnings, nil
 }
 
+// parseManifest also returns warnings about parts that do nothing.
 func parseManifest(raw []byte) (plugins.Manifest, []string, error) {
 	var header struct {
 		SchemaVersion int             `json:"schema_version"`
@@ -94,7 +94,10 @@ func parseManifest(raw []byte) (plugins.Manifest, []string, error) {
 		if err != nil {
 			return plugins.Manifest{}, nil, fmt.Errorf("parse manifest: %w", err)
 		}
-		return m, ignored, nil
+		if len(ignored) == 0 {
+			return m, nil, nil
+		}
+		return m, []string{strings.Join(ignored, ", ") + " no longer do anything; use contributes with schema_version 2"}, nil
 	case plugins.CurrentManifestSchemaVersion:
 		if len(header.UI) > 0 || len(header.Editor) > 0 {
 			return plugins.Manifest{}, nil, errors.New("schema_version 2 has no ui and editor fields; use contributes")
@@ -107,6 +110,9 @@ func parseManifest(raw []byte) (plugins.Manifest, []string, error) {
 			return plugins.Manifest{}, nil, errors.New("the plugin has no backend and contributes nothing")
 		}
 		m.Builtin = false
+		if unknown := unknownFields(raw, m); len(unknown) > 0 {
+			return m, []string{"unknown fields: " + strings.Join(unknown, ", ")}, nil
+		}
 		return m, nil, nil
 	}
 	return plugins.Manifest{}, nil, fmt.Errorf("unsupported plugin schema_version %d", header.SchemaVersion)

@@ -83,6 +83,19 @@ describe('panel runtime', () => {
     expect(props.unknown).toBeNull();
   });
 
+  it('does not count the plain text of a table, but counts the elements in it', () => {
+    const { jsx } = ui;
+    const table = (cell: () => unknown) =>
+      jsx('Table', {
+        columns: [{ id: 'a', header: 'A' }],
+        rows: Array.from({ length: 6000 }, (_, row) => ({ id: String(row), cells: { a: cell() } })),
+      });
+    ui.show(() => table(() => 'text'));
+    expect(ui.root().props.rows).toHaveLength(6000);
+    ui.show(() => table(() => jsx('Badge', { children: 'ok' })));
+    expect(JSON.stringify(ui.sent)).toContain('more than 5000 components');
+  });
+
   it('puts several state changes in one render and keeps handler ids', async () => {
     const { jsx, useState } = ui;
     let renders = 0;
@@ -296,11 +309,11 @@ describe('host calls', () => {
     const started = lastCall();
     expect(started.params).toEqual({ method: 'db.query', params: { sql: 'select 1' }, call_id: 'c1' });
     controller.abort();
-    await expect(query).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(query).rejects.toMatchObject({ name: 'HostError', code: 'cancelled' });
     expect(lastCall()).toMatchObject({ command: 'backend.cancel', params: { call_id: 'c1' } });
     ui.receive({ type: 'result', id: started.id, error: { code: 'cancelled', message: '' } });
 
-    await expect(ui.host.backend.call('db.query', null, { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(ui.host.backend.call('db.query', null, { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'HostError', code: 'cancelled' });
     expect(ui.of('call')).toHaveLength(2);
   });
 });

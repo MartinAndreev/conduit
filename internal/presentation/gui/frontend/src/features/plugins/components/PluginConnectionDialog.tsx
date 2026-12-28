@@ -19,6 +19,7 @@ import { Spinner } from '@/shared/ui/spinner';
 import { Switch } from '@/shared/ui/switch';
 import {
   NAME,
+  visibleFields,
   type ConnectionDialogAction,
   type ConnectionDraft,
   type ConnectionProblem,
@@ -65,7 +66,7 @@ export function PluginConnectionDialog({
 
   const renderField = (field: PluginConnectionFieldDTO) => {
     const { id, type } = field;
-    const common = { label: labelOf(field), error: problem(id) };
+    const common = { label: labelOf(field), hint: field.hint, error: problem(id) };
     if (type === 'secret') {
       const secret = draft.secrets[id];
       const saved = connection?.secret_fields?.includes(id) ?? false;
@@ -75,9 +76,12 @@ export function PluginConnectionDialog({
         <Field
           key={id}
           {...common}
-          hint={text(
-            removed ? 'connections.secretRemoved' : saved ? 'connections.secretSaved' : 'connections.secretHint',
-          )}
+          hint={[
+            field.hint,
+            text(removed ? 'connections.secretRemoved' : saved ? 'connections.secretSaved' : 'connections.secretHint'),
+          ]
+            .filter(Boolean)
+            .join(' ')}
           action={
             saved && !field.required ? (
               <Button
@@ -187,7 +191,7 @@ export function PluginConnectionDialog({
                 onChange={(event) => dispatch({ type: 'set_name', name: event.target.value })}
               />
             </Field>
-            {spec.fields.map(renderField)}
+            {visibleFields(spec, draft).map(renderField)}
           </div>
           <DialogFooter className="border-t border-border px-5 py-3">
             <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={pending}>

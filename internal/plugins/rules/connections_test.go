@@ -103,3 +103,39 @@ func TestConnectionOptionForms(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldsForOneChoice(t *testing.T) {
+	kind := plugins.ConnectionField{ID: "kind", Label: "Kind", Type: plugins.FieldSelect, Required: true, Options: []plugins.ConnectionOption{{Value: "file", Label: "File"}, {Value: "server", Label: "Server"}}}
+	when := func(id string, kind plugins.ConnectionFieldType, value string) plugins.ConnectionField {
+		return plugins.ConnectionField{ID: id, Label: id, Type: kind, Required: true, ShowWhen: &plugins.ShowWhen{Field: "kind", Value: value}}
+	}
+	spec := plugins.ConnectionsSpec{Fields: []plugins.ConnectionField{
+		kind, when("path", plugins.FieldText, "file"), when("host", plugins.FieldText, "server"), when("password", plugins.FieldSecret, "server"),
+	}}
+	backend := func(fields ...plugins.ConnectionField) *plugins.BackendLayerSpec {
+		return &plugins.BackendLayerSpec{Transport: plugins.TransportStdioJSONRPC, Connections: &plugins.ConnectionsSpec{Fields: fields}}
+	}
+	if err := validateConnections(backend(spec.Fields...)); err != nil {
+		t.Fatal(err)
+	}
+	for name, fields := range map[string][]plugins.ConnectionField{
+		"a later field":     {when("path", plugins.FieldText, "file"), kind},
+		"an unknown choice": {kind, when("path", plugins.FieldText, "tape")},
+		"not a select":      {{ID: "kind", Label: "Kind", Type: plugins.FieldText}, when("path", plugins.FieldText, "file")},
+	} {
+		if err := validateConnections(backend(fields...)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+
+	secrets := map[string]string{"password": "old secret"}
+	values := map[string]any{"kind": "file", "path": "/a.db", "host": "left over"}
+	DropHiddenSecrets(spec, values, secrets)
+	got := DecideConnection(ConnectionFacts{Spec: spec, Name: "a", Fields: values, Secrets: secrets})
+	if got.Kind != ConnectionValid || len(secrets) != 0 || len(got.Fields) != 2 || got.Fields["host"] != nil {
+		t.Errorf("a file: %+v, secrets %v", got, secrets)
+	}
+	if got := DecideConnection(ConnectionFacts{Spec: spec, Name: "a", Fields: map[string]any{"kind": "server"}}); got.Kind != ConnectionFieldMissing || got.Field != "host" {
+		t.Errorf("a server without a host: %+v", got)
+	}
+}

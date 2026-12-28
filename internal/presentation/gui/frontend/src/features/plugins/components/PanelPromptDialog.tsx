@@ -31,7 +31,9 @@ export function PanelPromptDialog({ prompt, pluginName, locale, onAnswer }: Pane
             {prompt.title}
           </>
         }
-        description={prompt.text}
+        description={
+          prompt.text && <span className="block max-h-80 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{prompt.text}</span>
+        }
         confirmLabel={prompt.confirmLabel || t(locale, 'plugins.panel.confirm')}
         cancelLabel={t(locale, 'plugins.cancel')}
         destructive={prompt.danger}
