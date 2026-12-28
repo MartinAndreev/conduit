@@ -23,10 +23,10 @@ import {
   Terminal,
   Users,
   Workflow,
-  X,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent } from '@/shared/ui/dialog';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { isActiveThread } from '../hooks/useWorkbenchNavigation';
 import { ActivityRail } from './ActivityRail';
@@ -1527,27 +1527,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
 
       {/* Mobile Slide-Over Sidebar Drawer (360px PWA) */}
       {isMobile && mobileDrawer === 'sidebar' && (
-        <div
-          role="dialog"
-          aria-label="Mobile workspace drawer"
-          className="fixed inset-0 z-40 flex bg-black/60 backdrop-blur-[1px]"
-          onClick={() => setMobileDrawer('none')}
-        >
-          <div
-            className="relative flex h-full w-[min(86vw,300px)] flex-col bg-panel pt-[env(safe-area-inset-top)] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Dialog open onOpenChange={() => setMobileDrawer('none')}>
+          <DialogContent side="left" size="auto" aria-label="Mobile workspace drawer" className="w-[min(86vw,300px)]">
             <div className="flex h-11 items-center justify-between border-b border-border px-3">
               <span className="text-xs font-semibold">Projects, Threads & Bots</span>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Close mobile drawer"
-                onClick={() => setMobileDrawer('none')}
-                className="h-9 w-9"
-              >
-                <X className="h-4 w-4" />
-              </Button>
+              <DialogCloseButton label="Close mobile drawer" className="h-9 w-9" />
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
               <Sidebar
@@ -1622,33 +1606,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 locale={locale}
               />
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Mobile Slide-Over Inspector Drawer (PR Merge, TODOs, Files) */}
       {isMobile && mobileDrawer === 'inspector' && activeSelection.kind === 'thread' && !isGlobalGroupChat && (
-        <div
-          role="dialog"
-          aria-label="Mobile inspector drawer"
-          className="fixed inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-[1px]"
-          onClick={() => setMobileDrawer('none')}
-        >
-          <div
-            className="relative flex h-full w-[min(92vw,360px)] flex-col bg-panel pt-[env(safe-area-inset-top)] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Dialog open onOpenChange={() => setMobileDrawer('none')}>
+          <DialogContent side="right" size="auto" aria-label="Mobile inspector drawer" className="w-[min(92vw,360px)]">
             <div className="flex h-11 items-center justify-between border-b border-border px-3">
               <span className="text-xs font-semibold">PR Monitor, TODOs & Files</span>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Close inspector drawer"
-                onClick={() => setMobileDrawer('none')}
-                className="h-9 w-9"
-              >
-                <X className="h-4 w-4" />
-              </Button>
+              <DialogCloseButton label="Close inspector drawer" className="h-9 w-9" />
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
               <InspectorPanel
@@ -1706,34 +1674,19 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 locale={locale}
               />
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Mobile More Bottom Sheet (PR Monitor, Files, TODOs, Automations, Settings) */}
       {isMobile && mobileDrawer === 'more' && (
-        <div
-          role="dialog"
-          aria-label="More options"
-          className="fixed inset-0 z-40 flex items-end bg-black/60 backdrop-blur-[1px]"
-          onClick={() => setMobileDrawer('none')}
-        >
-          <div
-            className="w-full rounded-t-2xl border-t border-border bg-panel p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl space-y-2"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Dialog open onOpenChange={() => setMobileDrawer('none')}>
+          <DialogContent side="bottom" size="auto" aria-label="More options" className="gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between pb-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 More
               </span>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Close more menu"
-                onClick={() => setMobileDrawer('none')}
-              >
-                <X className="h-4 w-4" />
-              </Button>
+              <DialogCloseButton label="Close more menu" />
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
               {hasActiveProjectThread && (
@@ -1798,8 +1751,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 <span>Settings</span>
               </button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Mobile Bottom Navigation Bar (<768px / 360px PWA — Orca Mobile style) */}

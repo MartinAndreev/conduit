@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import { mockBots } from '@/shared/test/mock-data';
@@ -83,6 +83,18 @@ describe('AutomationsView (CON-19 Scheduled Tasks)', () => {
         enabled: true,
       }),
     );
+  });
+
+  it('closes Create Scheduled Task with Escape and gives focus back to its button', async () => {
+    renderWithProviders(<AutomationsView bots={mockBots} automations={[]} runs={[]} />);
+    const opener = screen.getByRole('button', { name: /New Schedule/i });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByLabelText('Schedule title')).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByLabelText('Schedule title'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it('builds valid CON-20 event trigger payloads and renders untrusted repo trust gate', () => {

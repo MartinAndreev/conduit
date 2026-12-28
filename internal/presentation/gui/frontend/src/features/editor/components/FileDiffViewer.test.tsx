@@ -62,12 +62,12 @@ describe('FileDiffViewer unsaved close confirmation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Close app\.php/i }));
 
-    expect(screen.getByRole('dialog', { name: /Unsaved changes/i })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: /Save changes before closing/i })).toBeTruthy();
     expect(onCloseFileTab).not.toHaveBeenCalled();
 
     // Cancel keeps tab open
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('dialog', { name: /Unsaved changes/i })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: /Save changes before closing/i })).toBeNull();
     expect(onCloseFileTab).not.toHaveBeenCalled();
 
     // Re-open and click Discard

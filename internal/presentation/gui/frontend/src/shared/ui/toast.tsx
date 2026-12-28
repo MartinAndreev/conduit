@@ -108,6 +108,7 @@ export function ToastViewport() {
     <div
       aria-live="polite"
       aria-label="Notifications"
+      data-toast-viewport=""
       className="pointer-events-none fixed bottom-4 right-4 z-[90] flex w-full max-w-sm flex-col gap-2 px-3 sm:px-0"
     >
       {toasts.map((t) => (
