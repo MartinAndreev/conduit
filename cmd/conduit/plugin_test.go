@@ -117,6 +117,7 @@ func TestPluginNewAndCheck(t *testing.T) {
 	cli.want(1, []string{"Conduit is not running"}, "list")
 	cli.want(2, []string{"Usage"}, "logs")
 	cli.want(2, []string{"unsupported plugin command"}, "approve")
+	cli.want(0, []string{"Usage"}, "help")
 }
 
 func TestPluginCommandsWithADaemon(t *testing.T) {

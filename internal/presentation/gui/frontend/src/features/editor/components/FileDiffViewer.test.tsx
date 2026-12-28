@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { setPluginLanguages } from '../plugins/registry';
 import { FileDiffViewer } from './FileDiffViewer';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
@@ -51,6 +52,30 @@ function renderViewer(props: Partial<React.ComponentProps<typeof FileDiffViewer>
   );
   return { ...res, onCloseFileTab, onSelectFile };
 }
+
+describe('FileDiffViewer language label', () => {
+  it('names the language of a plugin, and of the daemon when no plugin has the file', () => {
+    act(() =>
+      setPluginLanguages([
+        { key: 'mini', name: 'Mini', extensions: ['.mini'], filenames: [], loadGrammar: async () => '{}' },
+      ]),
+    );
+    const file = {
+      name: 'a.mini',
+      path: 'a.mini',
+      language: 'text',
+      preview: 'text' as const,
+      content: '',
+      size_bytes: 0,
+      line_count: 3,
+      mod_time: '',
+    };
+    renderViewer({ file, openFileTabs: ['a.mini'], activeFilePath: 'a.mini' });
+    expect(screen.getByText('Mini · 3L')).toBeTruthy();
+    act(() => setPluginLanguages([]));
+    expect(screen.getByText('text · 3L')).toBeTruthy();
+  });
+});
 
 describe('FileDiffViewer unsaved close confirmation', () => {
   it('shows in-app Save & Close / Discard / Cancel dialog when closing a dirty tab', async () => {

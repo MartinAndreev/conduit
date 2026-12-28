@@ -25,6 +25,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "mcp-bridge" {
 		os.Exit(runMCPBridgeCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "help" {
+		os.Args[1] = "--help"
+	}
 	language := flag.String("lang", "en", "interface language: en or bg")
 	startupMode := flag.Bool("startup", false, "run the startup diagnostics screen instead of connecting to the daemon TUI")
 	version := flag.Bool("version", false, "print the version")

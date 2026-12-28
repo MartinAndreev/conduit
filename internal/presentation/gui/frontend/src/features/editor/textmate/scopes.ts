@@ -1,4 +1,4 @@
-/** Token classes, and the TextMate scopes that get them. A longer scope wins over a shorter one. */
+/** Token classes, and the TextMate scopes that get them. A longer scope wins over a shorter one. The same list is in docs/plugins/languages.md. */
 export const TOKEN_CLASSES: Array<{ name: string; scopes: string[] }> = [
   { name: 'comment', scopes: ['comment', 'punctuation.definition.comment'] },
   { name: 'keyword', scopes: ['keyword', 'storage', 'keyword.operator.word', 'variable.language'] },

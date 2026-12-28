@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { EditorState, type Extension } from '@codemirror/state';
 import { bracketMatching } from '@codemirror/language';
 import { findCodeLanguage, type CodeLanguage } from '@/shared/lib/code-languages';
@@ -30,6 +31,11 @@ export function setPluginLanguages(languages: PluginLanguage[]) {
 export function onPluginLanguagesChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** The name of the plugin language of a file, or null. The daemon doesn't know these languages and calls them "text". */
+export function usePluginLanguageName(filePath: string): string | null {
+  return useSyncExternalStore(onPluginLanguagesChange, () => findPluginLanguage(filePath)?.name ?? null);
 }
 
 let pluginServers = '';

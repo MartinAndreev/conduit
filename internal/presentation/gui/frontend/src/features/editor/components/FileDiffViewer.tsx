@@ -24,6 +24,7 @@ import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
 import type { DiffLineDTO, FileContentDTO, FileDiffDTO, Locale } from '@/shared/api/types';
 import { useCodeEditor } from '../hooks/useCodeEditor';
+import { usePluginLanguageName } from '../plugins/registry';
 import { CodeMirrorEditor } from './CodeMirrorEditor';
 import { EditorTabBar } from './EditorTabBar';
 import { MissingServerNotice } from './MissingServerNotice';
@@ -108,6 +109,7 @@ export function FileDiffViewer({
     file,
     onSelectFile,
   });
+  const pluginLanguage = usePluginLanguageName(file?.path ?? '');
 
   const {
     wordWrap,
@@ -315,7 +317,7 @@ export function FileDiffViewer({
           )}
           {mode === 'file' && file && !viewer && (
             <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">
-              {file.language} · {file.line_count}L
+              {pluginLanguage ?? file.language} · {file.line_count}L
             </Badge>
           )}
           {mode === 'file' && lspAvailable && (
