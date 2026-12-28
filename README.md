@@ -50,11 +50,13 @@ Each harness limits its agent in a different way, and fx has no sandbox yet.
 
 ## Get started
 
-There is no published build of the desktop version yet, so for now you run it from source. The
-[releases](https://github.com/MartinAndreev/conduit/releases) up to v0.7.0 are the earlier, terminal-only Conduit.
+Download the file for your system from the
+[latest release](https://github.com/MartinAndreev/conduit/releases/latest). You also need Git and at least one
+harness, installed and signed in. If macOS blocks the app, run `xattr -cr /Applications/Conduit.app` once.
 
-You need Git, Go 1.26 or newer, and at least one harness, installed and signed in.
-The desktop app also needs:
+### Run from source
+
+You need Go 1.26 or newer. The desktop app also needs:
 
 - **macOS:** Xcode command line tools
 - **Linux:** a C compiler, pkg-config, and the GTK 3 and WebKitGTK development packages

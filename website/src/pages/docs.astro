@@ -1,6 +1,6 @@
 ---
 import { harnesses, languages } from "../data/support";
-import { releasesUrl, repositoryUrl } from "../data/site";
+import { latestReleaseUrl, repositoryUrl } from "../data/site";
 import SiteLayout from "../layouts/SiteLayout.astro";
 
 const base = import.meta.env.BASE_URL;
@@ -41,9 +41,14 @@ const sections = [
         <section id="install">
           <h2>Install</h2>
           <p>
-            There is no published build of the desktop version yet. When there is, you will find it
-            on the <a href={releasesUrl}>releases page</a>. The builds up to v0.7.0 are the earlier terminal-only Conduit.
+            Download the file for your system from the <a href={latestReleaseUrl}>latest release</a>.
           </p>
+          <ul>
+            <li>macOS: open the <code>.dmg</code> and drag Conduit to Applications. Use <code>arm64</code> for Apple silicon and <code>amd64</code> for Intel.</li>
+            <li>Windows: unpack the <code>.zip</code> and start <code>conduit-gui.exe</code>. The app needs the Microsoft Edge WebView2 runtime.</li>
+            <li>Linux: unpack the <code>.tar.gz</code> and start <code>conduit-gui</code>. The app needs GTK 3 and WebKitGTK 4.1.</li>
+          </ul>
+          <p>Every file also has <code>conduit</code>, the terminal UI and command line. On macOS there is a separate <code>conduit-cli</code> file with only that.</p>
           <h3>Run from source on macOS or Linux</h3>
           <pre><code>{`git clone ${repositoryUrl}.git
 cd conduit
@@ -52,14 +57,14 @@ cd conduit
           <h3>Run from source on Windows</h3>
           <pre><code>{`.\\scripts\\start-gui.ps1
 .\\scripts\\start-tui.ps1`}</code></pre>
-          <h3>What you need</h3>
+          <h3>What you need to run from source</h3>
           <ul>
             <li>Go 1.26 or newer, and Git.</li>
             <li>macOS: Xcode command line tools.</li>
             <li>Linux: a C compiler, pkg-config, and the GTK 3 and WebKitGTK development packages.</li>
             <li>Windows: the Microsoft Edge WebView2 runtime.</li>
-            <li>At least one of the <a href="#harnesses">supported harnesses</a>, installed and signed in.</li>
           </ul>
+          <p>With a downloaded build or from source, you also need Git and at least one of the <a href="#harnesses">supported harnesses</a>, installed and signed in.</p>
           <h3>If macOS blocks the app</h3>
           <p>Builds without an Apple certificate are stopped by Gatekeeper. Clear the flag once:</p>
           <pre><code>xattr -cr /Applications/Conduit.app</code></pre>
