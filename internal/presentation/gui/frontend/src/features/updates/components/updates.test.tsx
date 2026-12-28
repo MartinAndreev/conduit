@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import type { UpdateStatusDTO } from '@/shared/api/types';
+import { setUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import { updateSamples } from '../model/samples';
 import { UpdateIndicator } from './UpdateIndicator';
 import { UpdatesSection } from './UpdatesSection';
@@ -48,19 +50,56 @@ describe('UpdateIndicator', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('warns about running agents and installs the version that is shown', async () => {
-    const request = show(footer, updateSamples.withAgents, { '/api/v1/updates/install': updateSamples.downloading });
+  it('downloads the version that is shown', async () => {
+    const request = show(footer, updateSamples.available, { '/api/v1/updates/install': updateSamples.downloading });
     fireEvent.click(await screen.findByRole('button', { name: /Update/ }));
     expect(await screen.findByText('v0.8.1 → v0.9.0')).toBeInTheDocument();
-    expect(screen.getByText('Agents working now: 3')).toBeInTheDocument();
-    expect(screen.getByText('Open terminals: 2')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Update and restart' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith('POST', '/api/v1/updates/install', { version: '0.9.0' }, HUMAN),
     );
     expect(await screen.findByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
-    expect(screen.queryByRole('button', { name: 'Update and restart' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restart now' })).toBeNull();
+  });
+
+  it('restarts only after a click, and says what stops', async () => {
+    const request = show(footer, updateSamples.ready, { '/api/v1/updates/restart': updateSamples.restarting });
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart to update' }));
+    expect(await screen.findByText('Agents working now: 3')).toBeInTheDocument();
+    expect(screen.getByText('Open terminals: 2')).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith('POST', expect.anything(), expect.anything(), expect.anything());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restart now' }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('POST', '/api/v1/updates/restart', { version: '0.9.0' }, HUMAN),
+    );
+  });
+
+  it('waits until the files of the editor are saved', async () => {
+    setUnsavedFiles('editor', ['src/main.go']);
+    show(footer, updateSamples.ready);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart to update' }));
+    expect(await screen.findByText('src/main.go')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restart now' })).toBeDisabled();
+    act(() => setUnsavedFiles('editor', []));
+    expect(screen.queryByText('src/main.go')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Restart now' })).toBeEnabled();
+  });
+
+  it('finds the next daemon also from a window that stayed open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.go = { main: { App: {} } };
+    try {
+      const request = show(footer, updateSamples.restarting);
+      await screen.findByText('Restarting');
+      const before = request.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      expect(request.mock.calls.length).toBeGreaterThan(before);
+    } finally {
+      delete window.go;
+      vi.useRealTimers();
+    }
   });
 
   it('shows the notes as text and opens links outside', async () => {
@@ -77,7 +116,7 @@ describe('UpdateIndicator', () => {
     const request = show(footer, updateSamples.fromSource);
     fireEvent.click(await screen.findByRole('button', { name: /Update/ }));
     expect(await screen.findByText(/built from source/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Update and restart' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open the download page' }));
     expect(openExternalURL).toHaveBeenCalledWith(updateSamples.fromSource.offer.page_url);
     expect(request).not.toHaveBeenCalledWith('POST', '/api/v1/updates/install', expect.anything(), expect.anything());
@@ -103,7 +142,7 @@ describe('UpdateIndicator', () => {
   it('says when the update does not start', async () => {
     show(footer, updateSamples.available, { '/api/v1/updates/install': new Error('no') });
     fireEvent.click(await screen.findByRole('button', { name: /Update/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Update and restart' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
     expect(await screen.findByText('The update could not start. Try again.')).toBeInTheDocument();
   });
 });

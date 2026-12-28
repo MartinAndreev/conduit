@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"github.com/MartinAndreev/conduit/internal/updates"
+	"github.com/MartinAndreev/conduit/internal/updates/rules"
 )
 
 var errCrash = errors.New("crash")
 
 // stagedUpdate has an installation of text files with the new version beside it.
-func stagedUpdate(t *testing.T, kind updates.InstallKind) (Swapper, *LockedArea) {
+func stagedUpdate(t *testing.T, kind updates.InstallKind) (*Swapper, *LockedArea) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "conduit")
 	if kind == updates.InstallMacApp {
@@ -39,8 +40,11 @@ func stagedUpdate(t *testing.T, kind updates.InstallKind) (Swapper, *LockedArea)
 		put(filepath.Join(root, "LICENSE.md"), "old license")
 		put(filepath.Join(staged.Root, "LICENSE.md"), "new license")
 	}
-	journal := Journal{Installation: installation, From: "1.0.0", To: "2.0.0", Staged: filepath.Join(areaNewFolder, filepath.Base(root))}
-	swapper := Swapper{Area: area, Journal: journal}
+	journal := Journal{
+		Installation: installation, From: "1.0.0", To: "2.0.0", Staged: filepath.Join(areaNewFolder, filepath.Base(root)),
+		Phase: rules.SwapPrepared, Daemon: DaemonStart{DataDir: t.TempDir()},
+	}
+	swapper := &Swapper{Area: area, Journal: journal}
 	for _, name := range swapNames(installation, staged) {
 		file := SwapFile{Name: name}
 		file.OldSHA256, file.NewSHA256 = swapper.checksum(swapper.installed(file)), swapper.checksum(swapper.staged(file))
@@ -138,88 +142,51 @@ func TestCheckStagedFindsChanges(t *testing.T) {
 	})
 }
 
-// crash runs an action that stops at step number n, as if the computer went off.
-func crash(n int, action func(step func(string) error) error) (stoppedAt string) {
+// crash runs an action that stops at step number n, as if the computer went off:
+// nothing of the program runs after it. It returns "" when there are fewer steps.
+func crash(n int, action func(step func(string) error)) (stoppedAt string) {
+	defer func() {
+		if got := recover(); got != nil && got != errCrash {
+			panic(got)
+		}
+	}()
 	count := 0
-	err := action(func(name string) error {
+	action(func(name string) error {
 		if count++; count > n {
 			stoppedAt = name
-			return errCrash
+			panic(errCrash)
 		}
 		return nil
 	})
-	if stoppedAt == "" || !errors.Is(err, errCrash) {
-		return ""
+	return ""
+}
+
+// repair is the start of a program that belongs to the installation.
+func repair(s *Swapper, daemon bool, h hooks) (Recovery, error) {
+	r := Recoverer{
+		Installation: s.Journal.Installation, hooks: h,
+		LockData: func(string) (func() error, bool, error) { return func() error { return nil }, true, nil },
 	}
-	return stoppedAt
+	if daemon {
+		r.DataDir = s.Journal.Daemon.DataDir
+	}
+	return r.Run()
 }
 
-func TestRecoverAfterACrashAtEachStep(t *testing.T) {
-	testKinds(t, func(t *testing.T, kind updates.InstallKind) {
-		steps := 0
-		for n := 0; ; n++ {
-			swapper, locked := stagedUpdate(t, kind)
-			i := swapper.Journal.Installation
-			step := crash(n, func(stop func(string) error) error {
-				swapper.step = stop
-				return swapper.Swap()
-			})
-			if step == "" {
-				break
-			}
-			steps++
-			if result, err := Recover(i); err != nil || result.Interrupted {
-				t.Fatalf("%s: repaired while the helper works: %+v, %v", step, result, err)
-			}
-			locked.Unlock()
-
-			// The repair can be interrupted too.
-			for m := 0; ; m++ {
-				if crash(m, func(stop func(string) error) error {
-					_, err := recoverInstallation(i, stop)
-					return err
-				}) == "" {
-					break
-				}
-			}
-			result, err := Recover(i)
-			if err != nil {
-				t.Fatalf("%s: %v", step, err)
-			}
-			got := installedVersion(t, i)
-			if result.Interrupted && result.Updated != (got == "new") {
-				t.Errorf("%s: %s is installed, but the result is %+v", step, got, result)
-			}
-			assertNoArea(t, locked.Area)
-		}
-		want := 3 // journal, the app, done
-		if kind == updates.InstallFolder {
-			want = 6 // also the copies of the old files, and two more files
-		}
-		if steps != want {
-			t.Errorf("tested %d steps, want %d", steps, want)
-		}
-	})
-}
-
-func TestRecoverPutsOldFilesBackWhenNewOnesAreLost(t *testing.T) {
+func TestRecoverWhenNewFilesAreLost(t *testing.T) {
 	swapper, locked := stagedUpdate(t, updates.InstallFolder)
 	i := swapper.Journal.Installation
-	count := 0
-	swapper.step = func(name string) error {
-		if count++; count > 3 {
-			return errCrash
-		}
-		return nil
-	}
-	if err := swapper.Swap(); !errors.Is(err, errCrash) {
-		t.Fatal(err)
+	if stop := crash(3, func(step func(string) error) {
+		swapper.hooks.step = step
+		_ = swapper.Swap()
+	}); stop == "" {
+		t.Fatal("no crash")
 	}
 	if err := os.WriteFile(swapper.staged(swapper.Journal.Files[1]), []byte("half"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	locked.Unlock()
-	result, err := Recover(i)
+	result, err := repair(swapper, true, hooks{})
 	if err != nil || !result.Interrupted || result.Updated {
 		t.Fatalf("%+v, %v", result, err)
 	}
@@ -237,20 +204,22 @@ func TestRecoverAfterAProgramWasMovedAway(t *testing.T) {
 	if err := swapper.keepOld(); err != nil {
 		t.Fatal(err)
 	}
-	swapper.Journal.Swapping = true
-	if err := swapper.Area.WriteJournal(swapper.Journal); err != nil {
+	if err := swapper.enter(rules.SwapReplacing); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(DaemonProgram(i)); err != nil {
 		t.Fatal(err)
 	}
 	locked.Unlock()
-	result, err := Recover(i)
-	if err != nil || !result.Updated {
-		t.Fatalf("%+v, %v", result, err)
+	result, err := repair(swapper, false, hooks{})
+	if err != nil || !result.Restart {
+		t.Fatalf("the window that runs is the old one: %+v, %v", result, err)
 	}
 	if got := installedVersion(t, i); got != "new" {
 		t.Fatalf("installed: %s", got)
+	}
+	if !locked.Pending() {
+		t.Fatal("the way back is gone before the new version came up")
 	}
 }
 
@@ -262,8 +231,11 @@ func TestSwapFailurePutsOldFilesBack(t *testing.T) {
 		if err := os.RemoveAll(swapper.staged(last)); err != nil {
 			t.Fatal(err)
 		}
-		if err := swapper.Swap(); err == nil || errors.Is(err, ErrNotRestored) {
-			t.Fatalf("got %v", err)
+		if err := swapper.Swap(); err == nil {
+			t.Fatal("a missing file was installed")
+		}
+		if locked.Pending() {
+			t.Fatal("there is nothing left to repair")
 		}
 		if got := installedVersion(t, swapper.Journal.Installation); got != "old" {
 			t.Fatalf("installed: %s", got)

@@ -75,7 +75,7 @@ func (a *LockedArea) Prepare(ctx context.Context, github *GitHub, p Package, pro
 			return &updates.Error{Problem: updates.ProblemNotWritable, Detail: "this disk can't replace an app in one step", Err: err}
 		}
 	}
-	journal := Journal{Installation: p.Installation, From: p.From, To: p.Release.Version, Staged: staged, Daemon: p.Daemon}
+	journal := Journal{Installation: p.Installation, From: p.From, To: p.Release.Version, Staged: staged, Daemon: p.Daemon, Phase: rules.SwapPrepared}
 	swapper := Swapper{Area: a.Area, Journal: journal}
 	for _, name := range swapNames(p.Installation, unpacked) {
 		file := SwapFile{Name: name}

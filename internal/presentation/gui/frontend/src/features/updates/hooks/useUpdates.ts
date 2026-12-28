@@ -24,9 +24,10 @@ export function useUpdates(transport: DaemonTransport | null | undefined, watchA
   const status = transport ? query.data : undefined;
   const restarting = status?.progress.phase === 'restarting';
 
-  // A page in a browser stays open during the restart and needs the access of the new daemon.
+  // A page in a browser stays open during the restart, and so does a window with unsaved files. They need the
+  // access of the next daemon.
   useEffect(() => {
-    if (!restarting || window.go) return;
+    if (!restarting) return;
     const timer = window.setInterval(() => {
       void queryClient.invalidateQueries({ queryKey: daemonKeys.bootstrap() });
       void queryClient.invalidateQueries({ queryKey: daemonKeys.updates() });
@@ -50,7 +51,9 @@ export function useUpdates(transport: DaemonTransport | null | undefined, watchA
   });
   const install = useMutation({ ...options, mutationFn: (version: string) => commands().install(version) });
 
-  return { status, loadFailed: query.isError, check, setAutomatic, install };
+  const restart = useMutation({ ...options, mutationFn: (version: string) => commands().restart(version) });
+
+  return { status, loadFailed: query.isError, check, setAutomatic, install, restart };
 }
 
 export type Updates = ReturnType<typeof useUpdates>;

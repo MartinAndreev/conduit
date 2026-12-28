@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"time"
 
 	domain "github.com/MartinAndreev/conduit/internal/updates"
@@ -49,50 +48,65 @@ func (h Helper) Run(ctx context.Context) error {
 		locked.Unlock()
 		return err
 	}
-	swapper := updatesinfra.Swapper{Area: h.Area, Journal: journal}
+	swapper := &updatesinfra.Swapper{Area: h.Area, Journal: journal}
 	if err := swapper.CheckStaged(); err != nil {
 		locked.Unlock()
 		return err
 	}
-	installation, dataDir := journal.Installation, journal.Daemon.DataDir
+	installation := journal.Installation
 	reopen := updatesinfra.WindowOpen(installation)
 	h.Ready()
 
-	release, err := h.takeDaemon(ctx, dataDir, h.StopTimeout)
+	release, err := h.takeDaemon(ctx, journal.Daemon.DataDir, h.StopTimeout)
 	if err != nil {
 		// The old daemon still runs and nothing has changed.
-		return errors.Join(err, locked.Discard())
+		return errors.Join(err, locked.DiscardLeftovers())
 	}
-	err = h.closeWindows(ctx, installation)
-	if err == nil {
-		err = h.Area.SaveData(dataDir)
-	}
-	if err == nil {
-		err = swapper.Swap()
-	}
+	err = h.replaceFiles(ctx, swapper)
 	if err := release(); err != nil {
 		slog.Warn("the lock of the daemon was not released cleanly", "error", err)
 	}
 	if err == nil {
 		err = h.startNew(ctx, swapper)
 	}
-	if err != nil {
+	pending := h.Area.Pending()
+	switch {
+	case err == nil:
+		slog.Info("the new version runs", "from", journal.From, "to", journal.To)
+	case pending:
+		// The old version must not start on this data. The next start of the daemon or
+		// of the window goes on with the files in the area, and says what is wrong.
+		slog.Error("the update failed and is not undone yet", "from", journal.From, "to", journal.To, "error", err)
+	default:
 		slog.Error("the update failed, the old version starts again", "from", journal.From, "to", journal.To, "error", err)
 		h.startOld(ctx, journal, err)
-	} else {
-		slog.Info("the new version runs", "from", journal.From, "to", journal.To)
 	}
 	stayErr := h.Area.LetWindowsStay()
-	if errors.Is(err, updatesinfra.ErrNotRestored) {
-		// The next start repairs the installation with the files in the area.
+	if pending {
 		locked.Unlock()
 	} else if err := locked.Discard(); err != nil {
 		slog.Warn("leftovers of the update stay until the next start", "error", err)
 	}
-	if reopen {
+	// A window that refused to close shows the reason itself.
+	if reopen && domain.ProblemOf(err) != domain.ProblemUnsavedFiles {
 		stayErr = errors.Join(stayErr, h.OpenWindow(installation))
 	}
 	return errors.Join(err, stayErr)
+}
+
+// replaceFiles runs while no daemon can start. After an error the old files are in
+// place, unless the area is pending.
+func (h Helper) replaceFiles(ctx context.Context, swapper *updatesinfra.Swapper) error {
+	if err := h.closeWindows(ctx, swapper.Journal.Installation); err != nil {
+		return err
+	}
+	if err := swapper.SaveData(); err != nil {
+		return err
+	}
+	if err := swapper.VerifyStaged(ctx); err != nil {
+		return err
+	}
+	return swapper.Swap()
 }
 
 func (h *Helper) setDefaults() {
@@ -142,55 +156,64 @@ func (h Helper) closeWindows(ctx context.Context, installation domain.Installati
 	if err := h.Area.AskWindowsToClose(); err != nil {
 		return err
 	}
-	closed, err := waitFor(ctx, h.WindowTimeout, func() (bool, error) { return !updatesinfra.WindowOpen(installation), nil })
+	closed, err := waitFor(ctx, h.WindowTimeout, func() (bool, error) {
+		if h.Area.WindowStays() {
+			return false, &domain.Error{Problem: domain.ProblemUnsavedFiles, Detail: "a window has files with unsaved changes"}
+		}
+		return !updatesinfra.WindowOpen(installation), nil
+	})
 	if err == nil && !closed {
 		err = &domain.Error{Problem: domain.ProblemWindowOpen, Detail: "a window of Conduit did not close"}
 	}
 	return err
 }
 
-// startNew leaves the new version running, or the old files and data in place.
-func (h Helper) startNew(ctx context.Context, swapper updatesinfra.Swapper) error {
+// startNew leaves the new version running, or the old files and data in place. The
+// area is pending when it could do neither.
+func (h Helper) startNew(ctx context.Context, swapper *updatesinfra.Swapper) error {
 	journal := swapper.Journal
 	process, err := updatesinfra.StartDaemon(journal.Installation, journal.Daemon)
 	if err == nil {
-		if h.waitForDaemon(ctx, journal.Daemon.DataDir, journal.To) {
+		if h.newVersionCameUp(ctx, journal) {
+			if err := h.Area.End(); err != nil {
+				slog.Warn("the end of the update is not on the disk", "error", err)
+			}
 			return nil
 		}
 		err = errors.Join(errors.New("the new version did not answer"), ignoreFinished(process.Kill()))
 	}
-	// Without the lock the old files still go back: a program that runs keeps its own.
-	// The data waits for the lock, because two versions must not write it.
-	release, lockErr := h.takeDaemon(ctx, journal.Daemon.DataDir, h.StopTimeout)
-	if lockErr == nil {
-		defer func() { _ = release() }()
-		lockErr = h.Area.RestoreData(journal.Daemon.DataDir)
+	notStarted := &domain.Error{Problem: domain.ProblemNotStarted, Detail: "the new version did not start", Err: err}
+	release, err := h.takeDaemon(ctx, journal.Daemon.DataDir, h.StopTimeout)
+	if err != nil {
+		// Somebody still uses the data. It can be the new version, which came up after
+		// all, so nothing goes back now, and the next start decides.
+		return errors.Join(notStarted, err, swapper.MarkTried())
 	}
-	if lockErr != nil {
-		slog.Error("the data stays as the new version left it", "error", lockErr)
-	}
-	return errors.Join(&domain.Error{Problem: domain.ProblemNotStarted, Detail: "the new version did not start", Err: err}, swapper.Undo())
+	defer func() { _ = release() }()
+	return errors.Join(notStarted, swapper.GoBack())
+}
+
+// newVersionCameUp also believes the mark of the daemon. A daemon that works but
+// can't be reached from here may have new work already.
+func (h Helper) newVersionCameUp(ctx context.Context, journal updatesinfra.Journal) bool {
+	up, _ := waitFor(ctx, h.StartTimeout, func() (bool, error) {
+		return h.DaemonVersion(ctx, journal.Daemon.DataDir) == journal.To || h.Area.NewVersionStarted(), nil
+	})
+	return up
 }
 
 func (h Helper) startOld(ctx context.Context, journal updatesinfra.Journal, cause error) {
 	cause = updatesinfra.StepError(cause)
 	dataDir := journal.Daemon.DataDir
-	note := result{Version: journal.To, Problem: domain.ProblemOf(cause), Detail: cause.Error()}
-	if err := updatesinfra.WriteJSON(filepath.Join(dataDir, resultFile), note); err != nil {
-		slog.Warn("the reason can't be kept for the user", "error", err)
-	}
+	leaveResult(dataDir, result{Version: journal.To, Problem: domain.ProblemOf(cause), Detail: cause.Error()})
 	if _, err := updatesinfra.StartDaemon(journal.Installation, journal.Daemon); err != nil {
 		slog.Error("the old version can't be started", "error", err)
 		return
 	}
-	if !h.waitForDaemon(ctx, dataDir, journal.From) {
+	runs, _ := waitFor(ctx, h.StartTimeout, func() (bool, error) { return h.DaemonVersion(ctx, dataDir) == journal.From, nil })
+	if !runs {
 		slog.Error("the old version did not answer")
 	}
-}
-
-func (h Helper) waitForDaemon(ctx context.Context, dataDir, version string) bool {
-	runs, _ := waitFor(ctx, h.StartTimeout, func() (bool, error) { return h.DaemonVersion(ctx, dataDir) == version, nil })
-	return runs
 }
 
 func ignoreFinished(err error) error {

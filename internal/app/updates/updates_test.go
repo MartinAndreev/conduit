@@ -176,7 +176,24 @@ func TestInstallPreparesAndStopsTheDaemon(t *testing.T) {
 		if _, err := service.Install("2.0.0"); !errors.Is(err, updates.ErrInProgress) {
 			t.Errorf("a second update at once: %v", err)
 		}
+		if _, err := service.Restart("2.0.0"); !errors.Is(err, updates.ErrNotReady) {
+			t.Errorf("a restart during the download: %v", err)
+		}
 		waitUntil(t, "progress", func() bool { return service.Status().Progress.Downloaded > 0 })
+		waitUntil(t, "the download", func() bool { return service.Status().Progress.Phase == updates.PhaseReady })
+		// A window that opens now looks for leftovers.
+		if _, err := (updatesinfra.Recoverer{Installation: running}).Run(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.Restart("3.0.0"); !errors.Is(err, updates.ErrNotReady) {
+			t.Errorf("a restart into a version that nobody saw: %v", err)
+		}
+		if stopped.Load() {
+			t.Fatal("the daemon stopped before a person asked for the restart")
+		}
+		if _, err := service.Restart("2.0.0"); err != nil {
+			t.Fatal(err)
+		}
 		waitUntil(t, "the end of the daemon", stopped.Load)
 		if phase := service.Status().Progress.Phase; phase != updates.PhaseRestarting {
 			t.Errorf("phase %s", phase)
@@ -195,9 +212,28 @@ func TestInstallPreparesAndStopsTheDaemon(t *testing.T) {
 		if _, err := service.Install("2.0.0"); err != nil {
 			t.Fatal(err)
 		}
+		waitUntil(t, "the download", func() bool { return service.Status().Progress.Phase == updates.PhaseReady })
+		if _, err := service.Restart("2.0.0"); err != nil {
+			t.Fatal(err)
+		}
 		waitUntil(t, "the failure", func() bool { return service.Status().Progress.Phase == updates.PhaseFailed })
 		if stopped.Load() {
 			t.Error("the daemon was stopped")
+		}
+	})
+
+	t.Run("a closed service forgets what is ready", func(t *testing.T) {
+		service := appupdates.NewService(config)
+		service.Check()
+		if _, err := service.Install("2.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "the download", func() bool { return service.Status().Progress.Phase == updates.PhaseReady })
+		if err := service.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(updatesinfra.AreaOf(running).Dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the download is still there: %v", err)
 		}
 	})
 
@@ -365,6 +401,131 @@ func TestHelperGoesBackWhenAWindowStays(t *testing.T) {
 	expectOldVersion(t, installation, helper, dataDir, updates.ProblemWindowOpen)
 	if !opened {
 		t.Error("no window shows the reason")
+	}
+}
+
+func TestHelperGoesBackWhenAWindowHasUnsavedFiles(t *testing.T) {
+	installation, helper, dataDir := preparedUpdate(t, updatestest.Program{Version: "2.0.0"})
+	defer updatesinfra.HoldWindow(installation)()
+	helper.WindowTimeout = time.Minute // The answer of the window makes it short.
+	go func() {
+		for !helper.Area.WindowsMustClose() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		_ = helper.Area.KeepWindow()
+	}()
+	if err := helper.Run(t.Context()); updates.ProblemOf(err) != updates.ProblemUnsavedFiles {
+		t.Fatalf("got %v", err)
+	}
+	expectOldVersion(t, installation, helper, dataDir, updates.ProblemUnsavedFiles)
+}
+
+// CheckStaged knows only the checksum of one program, and a lot of time passes
+// after it.
+func TestHelperChecksTheWholeAppBeforeTheSwap(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS has apps")
+	}
+	installation, helper, dataDir := preparedUpdate(t, updatestest.Program{Version: "2.0.0"})
+	journal, err := helper.Area.ReadJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper.TryTakeDaemon = func(context.Context, string) (func() error, bool, error) {
+		window := updatesinfra.WindowProgram(updates.Installation{Kind: installation.Kind, Root: filepath.Join(helper.Area.Dir, journal.Staged)})
+		return func() error { return nil }, true, os.WriteFile(window, []byte("another program"), 0o755)
+	}
+	if err := helper.Run(t.Context()); updates.ProblemOf(err) != updates.ProblemSignature {
+		t.Fatalf("got %v", err)
+	}
+	expectOldVersion(t, installation, helper, dataDir, updates.ProblemSignature)
+}
+
+// recoverer is the start of the next daemon.
+func recoverer(i updates.Installation, version, dataDir string) updatesinfra.Recoverer {
+	return updatesinfra.Recoverer{
+		Installation: i, Version: version, DataDir: dataDir,
+		LockData: func(string) (func() error, bool, error) { return func() error { return nil }, true, nil },
+	}
+}
+
+func TestHelperKeepsTheDataThatItCannotRestore(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs the rights of Unix")
+	}
+	installation, helper, dataDir := preparedUpdate(t, updatestest.Program{Version: "2.0.0", Broken: true})
+	helper.StartTimeout = time.Second
+	database := filepath.Join(dataDir, "conduit.db")
+	if err := os.WriteFile(database, []byte("old format"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(helper.Area.Dir, "data")
+	defer os.Chmod(saved, 0o700)
+	locks := 0
+	helper.TryTakeDaemon = func(context.Context, string) (func() error, bool, error) {
+		if locks++; locks == 2 {
+			// The new version has converted the data, and now the copy can't be moved.
+			if err := os.Chmod(saved, 0); err != nil {
+				t.Error(err)
+			}
+		}
+		return func() error { return nil }, true, nil
+	}
+	if err := helper.Run(t.Context()); !errors.Is(err, updatesinfra.ErrNotRestored) {
+		t.Fatalf("got %v", err)
+	}
+	if got := helper.DaemonVersion(t.Context(), ""); got != "" {
+		t.Fatalf("version %s started on data of the new one", got)
+	}
+	if !helper.Area.Pending() {
+		t.Fatal("the only copy of the data is gone")
+	}
+	if _, err := appupdates.Recover(recoverer(installation, "1.0.0", dataDir)); !errors.Is(err, updatesinfra.ErrNotRestored) {
+		t.Fatalf("the next start opens the data: %v", err)
+	}
+
+	if err := os.Chmod(saved, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if restart, err := appupdates.Recover(recoverer(installation, "1.0.0", dataDir)); err != nil || restart {
+		t.Fatalf("restart %v, %v", restart, err)
+	}
+	if raw, err := os.ReadFile(database); err != nil || string(raw) != "old format" || programVersion(t, installation) != "1.0.0" {
+		t.Errorf("version %s gets the database %q, %v", programVersion(t, installation), raw, err)
+	}
+	service := appupdates.NewService(appupdates.Config{Version: "1.0.0", DataDir: dataDir})
+	defer service.Close()
+	if progress := service.Status().Progress; progress.Problem != updates.ProblemNotStarted {
+		t.Errorf("the user reads %+v", progress)
+	}
+}
+
+func TestHelperLeavesDataThatSomebodyUses(t *testing.T) {
+	installation, helper, dataDir := preparedUpdate(t, updatestest.Program{Version: "2.0.0", Broken: true})
+	helper.StartTimeout = time.Second
+	database := filepath.Join(dataDir, "conduit.db")
+	if err := os.WriteFile(database, []byte("old format"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locks := 0
+	helper.TryTakeDaemon = func(context.Context, string) (func() error, bool, error) {
+		locks++
+		return func() error { return nil }, locks == 1, nil
+	}
+	if err := helper.Run(t.Context()); updates.ProblemOf(err) != updates.ProblemNotStarted {
+		t.Fatalf("got %v", err)
+	}
+	if raw, _ := os.ReadFile(database); string(raw) != "converted" || !helper.Area.Pending() || helper.DaemonVersion(t.Context(), "") != "" {
+		t.Fatalf("something changed beside a daemon: database %q, pending %v", raw, helper.Area.Pending())
+	}
+
+	// The next start is with the new program, which had its chance.
+	restart, err := appupdates.Recover(recoverer(installation, "2.0.0", dataDir))
+	if err != nil || !restart {
+		t.Fatalf("restart %v, %v", restart, err)
+	}
+	if raw, _ := os.ReadFile(database); string(raw) != "old format" || programVersion(t, installation) != "1.0.0" {
+		t.Errorf("version %s gets the database %q", programVersion(t, installation), raw)
 	}
 }
 

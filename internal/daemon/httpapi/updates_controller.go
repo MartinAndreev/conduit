@@ -28,6 +28,7 @@ func registerUpdateControllers(s *Server, mux *http.ServeMux) {
 	handle("POST /api/v1/updates/check", c.check)
 	handle("PUT /api/v1/updates/settings", c.settings)
 	handle("POST /api/v1/updates/install", c.install)
+	handle("POST /api/v1/updates/restart", c.restart)
 }
 
 func (c updatesController) status(svc *appupdates.Service, w http.ResponseWriter, _ *http.Request) {
@@ -59,26 +60,37 @@ func (c updatesController) settings(svc *appupdates.Service, w http.ResponseWrit
 	writeJSON(w, http.StatusOK, status)
 }
 
-// installUpdateCommand names the version that the user saw.
-type installUpdateCommand struct {
+// updateVersionCommand names the version that the user saw.
+type updateVersionCommand struct {
 	Version string `json:"version" validate:"required,max=64"`
 }
 
 func (c updatesController) install(svc *appupdates.Service, w http.ResponseWriter, r *http.Request) {
+	c.change(w, r, svc.Install)
+}
+
+// restart ends this daemon and starts the downloaded version.
+func (c updatesController) restart(svc *appupdates.Service, w http.ResponseWriter, r *http.Request) {
+	c.change(w, r, svc.Restart)
+}
+
+func (c updatesController) change(w http.ResponseWriter, r *http.Request, act func(version string) (appupdates.Status, error)) {
 	if !c.requireHuman(w, r) {
 		return
 	}
-	var cmd installUpdateCommand
+	var cmd updateVersionCommand
 	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	status, err := svc.Install(cmd.Version)
+	status, err := act(cmd.Version)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusAccepted, status)
 	case errors.Is(err, updates.ErrNotOffered):
 		writeError(w, http.StatusConflict, "update_not_offered", err.Error())
+	case errors.Is(err, updates.ErrNotReady):
+		writeError(w, http.StatusConflict, "update_not_ready", err.Error())
 	case errors.Is(err, updates.ErrInProgress):
 		writeError(w, http.StatusConflict, "update_in_progress", err.Error())
 	case errors.Is(err, updates.ErrManualOnly):

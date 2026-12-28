@@ -39,10 +39,7 @@ type Config struct {
 	Installation domain.Installation
 	DataDir      string
 	Daemon       updatesinfra.DaemonStart
-	// Recovery is what the repair at the start of the daemon found.
-	Recovery updatesinfra.Recovery
-
-	GitHub *updatesinfra.GitHub
+	GitHub       *updatesinfra.GitHub
 	// StartHelper returns when the helper waits for the daemon to end.
 	StartHelper func(context.Context, updatesinfra.Area) error
 	// StopDaemon begins the orderly shutdown and does not wait for it.
@@ -95,7 +92,7 @@ type settings struct {
 	Automatic bool `json:"automatic"`
 }
 
-// result is what the helper leaves for the daemon that it starts after a failure.
+// result is what a helper or a repair leaves for the next daemon after a failure.
 type result struct {
 	Version string         `json:"version"`
 	Problem domain.Problem `json:"problem"`
@@ -119,6 +116,14 @@ type Service struct {
 	etag         string
 	progress     Progress
 	publishedAt  time.Time
+	ready        *readyUpdate
+}
+
+// readyUpdate is a checked download that waits for the restart. It keeps the lock,
+// so a window that opens meanwhile does not take it for a leftover.
+type readyUpdate struct {
+	version string
+	area    *updatesinfra.LockedArea
 }
 
 // NewService reads the settings and the result of the last update. Start begins
@@ -148,8 +153,6 @@ func NewService(cfg Config) *Service {
 	}
 	if last, found := takeResult(cfg.DataDir); found {
 		s.progress = Progress{Phase: domain.PhaseFailed, Problem: last.Problem, Detail: last.Detail}
-	} else if cfg.Recovery.Interrupted && !cfg.Recovery.Updated {
-		s.progress = Progress{Phase: domain.PhaseFailed, Problem: domain.ProblemInterrupted, Detail: cfg.Recovery.Reason}
 	}
 	return s
 }
@@ -193,12 +196,17 @@ func (s *Service) Start() {
 	})
 }
 
-// Close ends the checks and a download.
+// Close ends the checks and a download, also one that waits for the restart.
 func (s *Service) Close() error {
 	s.cancel()
 	done := make(chan struct{})
 	go func() {
 		s.work.Wait()
+		if ready := s.takeReady(); ready != nil {
+			if err := ready.area.Discard(); err != nil {
+				slog.Warn("the download of the update stays until the next start", "error", err)
+			}
+		}
 		close(done)
 	}()
 	select {
@@ -295,7 +303,7 @@ func (s *Service) Check() Status {
 			return nil
 		}
 		s.checkProblem = ""
-		if !latest.Unchanged {
+		if !latest.Unchanged && !isBusy(s.progress.Phase) {
 			s.latest, s.etag = latest.Release, latest.ETag
 		}
 		return nil
@@ -327,8 +335,8 @@ func (s *Service) SetAutomatic(automatic bool) (Status, error) {
 
 func isBusy(phase domain.Phase) bool { return phase != domain.PhaseIdle && phase != domain.PhaseFailed }
 
-// Install begins the update to the version that the user saw. It returns at once;
-// the status has the progress.
+// Install downloads and checks the version that the user saw. It returns at once;
+// the status has the progress, and Restart does the rest.
 func (s *Service) Install(version string) (Status, error) {
 	offered := s.Status().Offer
 	if offered == nil || offered.Version != version {
@@ -359,36 +367,81 @@ func (s *Service) Install(version string) (Status, error) {
 	return s.Status(), nil
 }
 
-// install prepares the new version while everything still runs, hands over to the
-// helper and only then stops the daemon.
+// install prepares the new version while everything still runs.
 func (s *Service) install(release domain.Release) {
 	slog.Info("update started", "from", s.cfg.Version, "to", release.Version)
-	area := updatesinfra.AreaOf(s.cfg.Installation)
-	err := s.prepare(area, release)
-	if err == nil {
-		s.setProgress(Progress{Phase: domain.PhaseRestarting})
-		if err = s.cfg.StartHelper(s.ctx, area); err != nil {
-			err = errors.Join(err, discard(area))
-		}
-	}
+	locked, err := s.prepare(updatesinfra.AreaOf(s.cfg.Installation), release)
 	if err != nil {
-		err = updatesinfra.StepError(err)
-		slog.Warn("update failed", "to", release.Version, "problem", domain.ProblemOf(err), "error", err)
-		s.setProgress(Progress{Phase: domain.PhaseFailed, Problem: domain.ProblemOf(err), Detail: err.Error()})
+		s.fail(release.Version, err)
 		return
 	}
-	slog.Info("update is ready, the daemon stops now", "to", release.Version)
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.ready = &readyUpdate{version: release.Version, area: locked}
+		return nil
+	})
+	slog.Info("update is ready and waits for the restart", "to", release.Version)
+	s.setProgress(Progress{Phase: domain.PhaseReady})
+}
+
+func (s *Service) fail(version string, err error) {
+	err = updatesinfra.StepError(err)
+	slog.Warn("update failed", "to", version, "problem", domain.ProblemOf(err), "error", err)
+	s.setProgress(Progress{Phase: domain.PhaseFailed, Problem: domain.ProblemOf(err), Detail: err.Error()})
+}
+
+func (s *Service) takeReady() *readyUpdate {
+	var ready *readyUpdate
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		ready, s.ready = s.ready, nil
+		return nil
+	})
+	return ready
+}
+
+// Restart installs the downloaded version. It returns at once, and then this
+// daemon ends.
+func (s *Service) Restart(version string) (Status, error) {
+	err := lockscope.WithMutexLock(&s.mu, func() error {
+		switch {
+		case s.ctx.Err() != nil:
+			return s.ctx.Err()
+		case s.progress.Phase != domain.PhaseReady || s.ready == nil || s.ready.version != version:
+			return domain.ErrNotReady
+		}
+		ready := s.ready
+		s.ready = nil
+		s.progress = Progress{Phase: domain.PhaseRestarting}
+		s.work.Go(func() { s.handOver(ready) })
+		return nil
+	})
+	if err != nil {
+		return Status{}, err
+	}
+	s.publish()
+	return s.Status(), nil
+}
+
+// handOver stops the daemon only after the helper has taken over.
+func (s *Service) handOver(ready *readyUpdate) {
+	ready.area.Unlock()
+	area := ready.area.Area
+	if err := s.cfg.StartHelper(s.ctx, area); err != nil {
+		s.fail(ready.version, errors.Join(err, discardLeftovers(area)))
+		return
+	}
+	slog.Info("the helper has taken over, the daemon stops now", "to", ready.version)
 	s.cfg.StopDaemon()
 }
 
-func (s *Service) prepare(area updatesinfra.Area, release domain.Release) error {
+// prepare returns the area with the lock, so nobody else touches the download.
+func (s *Service) prepare(area updatesinfra.Area, release domain.Release) (*updatesinfra.LockedArea, error) {
 	// Leftovers of an update that this process could not finish.
-	if err := discard(area); err != nil {
-		return err
+	if err := discardLeftovers(area); err != nil {
+		return nil, err
 	}
 	locked, err := area.Lock()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	err = locked.Prepare(s.ctx, s.cfg.GitHub, updatesinfra.Package{
 		Installation: s.cfg.Installation,
@@ -400,19 +453,17 @@ func (s *Service) prepare(area updatesinfra.Area, release domain.Release) error 
 		s.setProgress(Progress{Phase: phase, Downloaded: done, Total: total})
 	})
 	if err != nil {
-		return errors.Join(err, locked.Discard())
+		return nil, errors.Join(err, locked.Discard())
 	}
-	// The helper takes it from here.
-	locked.Unlock()
-	return nil
+	return locked, nil
 }
 
-func discard(area updatesinfra.Area) error {
+func discardLeftovers(area updatesinfra.Area) error {
 	locked, err := area.Lock()
 	if err != nil {
 		return err
 	}
-	return locked.Discard()
+	return locked.DiscardLeftovers()
 }
 
 func (s *Service) setProgress(next Progress) {

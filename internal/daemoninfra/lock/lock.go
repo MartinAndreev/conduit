@@ -83,6 +83,23 @@ func Acquire(ctx context.Context, paths Paths) (*Handle, error) {
 	return &Handle{paths: paths, file: file}, nil
 }
 
+// TryAcquire takes the lock of a data directory without waiting. It returns false
+// while a daemon has it.
+func TryAcquire(ctx context.Context, dataDir string) (release func() error, taken bool, err error) {
+	paths, err := PathsFromDataDir(dataDir)
+	if err != nil {
+		return nil, false, err
+	}
+	handle, err := Acquire(ctx, paths)
+	if errors.Is(err, daemon.ErrAlreadyRunning) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return handle.Release, true, nil
+}
+
 // Paths returns the runtime paths guarded by this lock handle.
 func (h *Handle) Paths() Paths { return h.paths }
 

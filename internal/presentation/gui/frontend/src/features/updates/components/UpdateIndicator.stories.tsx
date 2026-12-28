@@ -26,6 +26,7 @@ export const Checking: Story = { args: { transport: updatesTransport(updateSampl
 export const Available: Story = { args: { transport: updatesTransport(updateSamples.available) } };
 export const Downloading: Story = { args: { transport: updatesTransport(updateSamples.downloading) } };
 export const Verifying: Story = { args: { transport: updatesTransport(updateSamples.verifying) } };
+export const Ready: Story = { args: { transport: updatesTransport(updateSamples.ready) } };
 export const Restarting: Story = { args: { transport: updatesTransport(updateSamples.restarting) } };
 export const Failed: Story = { args: { transport: updatesTransport(updateSamples.failed) } };
 export const FromSource: Story = { args: { transport: updatesTransport(updateSamples.fromSource) } };

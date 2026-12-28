@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
@@ -11,6 +11,7 @@ import type {
   LSPSyncResultDTO,
   SearchMatchDTO,
 } from '@/shared/api/types';
+import { setUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import { createEditorQueries } from '../api/queries';
 import { createEditorCommands } from '../api/commands';
 import { getPluginServers, onPluginServersChange } from '../plugins/registry';
@@ -550,6 +551,11 @@ export function useCodeEditor({
     }
     return out;
   }, [state.buffersByPath]);
+
+  // An update must not close a window with drafts, and they live only here.
+  const editorId = useId();
+  useEffect(() => setUnsavedFiles(editorId, Object.keys(dirtyByPath)), [dirtyByPath, editorId]);
+  useEffect(() => () => setUnsavedFiles(editorId, []), [editorId]);
 
   const errorCountByPath = useMemo(() => {
     const out: Record<string, number> = {};

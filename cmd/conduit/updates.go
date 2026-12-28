@@ -15,30 +15,52 @@ import (
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appupdates "github.com/MartinAndreev/conduit/internal/app/updates"
 	"github.com/MartinAndreev/conduit/internal/buildinfo"
-	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 )
 
-// buildUpdatesService also repairs an update that a crash interrupted. It runs
-// under the lock of the data folder.
-func buildUpdatesService(svc *appdaemon.Service, chatSvc *appchat.Service, dataDir string, daemonArgs []string) *appupdates.Service {
-	installation := updatesinfra.RunningInstallation()
-	recovery, err := updatesinfra.Recover(installation)
+// errOtherVersionInstalled means that the repair of an update put another version
+// in place of the program that runs.
+var errOtherVersionInstalled = errors.New("another version of Conduit is installed now")
+
+// recoverUpdate ends an update that a crash interrupted. It runs under the lock of
+// the data folder and before anything opens the data.
+func recoverUpdate(ctx context.Context, dataDir string) error {
+	restart, err := appupdates.Recover(updatesinfra.Recoverer{
+		Installation: updatesinfra.RunningInstallation(),
+		Version:      buildinfo.Version(),
+		DataDir:      dataDir,
+		LockData: func(other string) (func() error, bool, error) {
+			if other == dataDir {
+				return func() error { return nil }, true, nil
+			}
+			return lock.TryAcquire(ctx, other)
+		},
+	})
 	if err != nil {
-		slog.Warn("leftovers of an update could not be cleaned", "error", err)
-	} else if recovery.Interrupted {
-		slog.Info("ended an interrupted update", "from", recovery.From, "to", recovery.To, "updated", recovery.Updated, "reason", recovery.Reason)
+		return fmt.Errorf("%w\nConduit does not start until your data is complete. Free some space if the disk is full, and start it again", err)
 	}
+	if restart {
+		return errOtherVersionInstalled
+	}
+	return nil
+}
+
+func confirmUpdate(dataDir string) {
+	if err := updatesinfra.ConfirmStart(updatesinfra.RunningInstallation(), dataDir); err != nil {
+		slog.Warn("the end of an update could not be noted", "error", err)
+	}
+}
+
+func buildUpdatesService(svc *appdaemon.Service, chatSvc *appchat.Service, dataDir string, daemonArgs []string) *appupdates.Service {
 	workDir, _ := os.Getwd()
 	return appupdates.NewService(appupdates.Config{
 		Version:      buildinfo.Version(),
 		Development:  buildinfo.IsDevelopment(),
 		SourceTime:   buildinfo.SourceTime(),
-		Installation: installation,
+		Installation: updatesinfra.RunningInstallation(),
 		DataDir:      dataDir,
 		Daemon:       updatesinfra.DaemonStart{Args: append([]string{"daemon"}, daemonArgs...), WorkDir: workDir, DataDir: dataDir},
-		Recovery:     recovery,
 		StopDaemon: func() {
 			go func() { _ = svc.Shutdown(context.Background()) }()
 		},
@@ -75,7 +97,7 @@ func runUpdateHelper(args []string, stdout io.WriteCloser, stderr io.Writer) int
 			fmt.Fprintln(stdout, updatesinfra.HelperReady)
 			_ = stdout.Close()
 		},
-		TryTakeDaemon: tryTakeDaemonLock,
+		TryTakeDaemon: lock.TryAcquire,
 		DaemonVersion: runningDaemonVersion,
 	}.Run(context.Background())
 	if err != nil {
@@ -83,21 +105,6 @@ func runUpdateHelper(args []string, stdout io.WriteCloser, stderr io.Writer) int
 		return 1
 	}
 	return 0
-}
-
-func tryTakeDaemonLock(ctx context.Context, dataDir string) (func() error, bool, error) {
-	paths, err := lock.PathsFromDataDir(dataDir)
-	if err != nil {
-		return nil, false, err
-	}
-	handle, err := lock.Acquire(ctx, paths)
-	if errors.Is(err, domain.ErrAlreadyRunning) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return handle.Release, true, nil
 }
 
 func runningDaemonVersion(ctx context.Context, dataDir string) string {

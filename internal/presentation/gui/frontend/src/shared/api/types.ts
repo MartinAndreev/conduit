@@ -1887,7 +1887,7 @@ export interface UpdateAwakePayload {
   keep_screen_on?: boolean;
 }
 
-export type UpdatePhase = 'idle' | 'downloading' | 'verifying' | 'restarting' | 'failed';
+export type UpdatePhase = 'idle' | 'downloading' | 'verifying' | 'ready' | 'restarting' | 'failed';
 
 export interface UpdateProgressDTO {
   phase: UpdatePhase;

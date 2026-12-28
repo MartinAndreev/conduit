@@ -17,7 +17,9 @@ export function UpdatesSection({ transport, locale }: { transport: DaemonTranspo
   const { status, loadFailed, check, setAutomatic } = useUpdates(transport);
   const notice = updateNotice(status);
   const checking = check.isPending || Boolean(status?.checking);
-  const canOpen = notice === 'available' || notice === 'failed' || notice === 'updating';
+  const canOpen = notice !== 'none' && notice !== 'checking';
+  const openText =
+    notice === 'available' ? 'updates.update' : notice === 'ready' ? 'updates.restartToUpdate' : 'updates.details';
 
   return (
     <section className="space-y-2">
@@ -33,13 +35,13 @@ export function UpdatesSection({ transport, locale }: { transport: DaemonTranspo
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button size="sm" variant="outline" disabled={!status || checking || notice === 'updating'} onClick={() => check.mutate()}>
+            <Button size="sm" variant="outline" disabled={!status || checking || notice === 'updating' || notice === 'ready'} onClick={() => check.mutate()}>
               {checking && <Spinner size="sm" />}
               {t(locale, checking ? 'updates.checking' : 'updates.checkNow')}
             </Button>
             {canOpen && (
               <Button size="sm" onClick={() => setOpen(true)}>
-                {t(locale, notice === 'available' ? 'updates.update' : 'updates.details')}
+                {t(locale, openText)}
               </Button>
             )}
           </div>
@@ -68,7 +70,7 @@ function StatusLine({ status, checking, locale }: { status: UpdateStatusDTO; che
   const notice = updateNotice(status);
   const checkedAt =
     status.checked_at && t(locale, 'updates.checkedAt', { time: new Date(status.checked_at).toLocaleString(locale) });
-  if (notice === 'updating') return <>{progressText(status.progress, locale)}</>;
+  if (notice === 'updating' || notice === 'ready') return <>{progressText(status.progress, locale)}</>;
   if (notice === 'failed') return <>{t(locale, `updates.problem.${status.progress.problem ?? 'internal'}`)}</>;
   if (checking) return <>{t(locale, 'updates.checking')}</>;
   const parts = [

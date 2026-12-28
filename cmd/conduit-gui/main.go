@@ -24,6 +24,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/presentation/gui/views"
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
+	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -44,6 +45,7 @@ type App struct {
 	termBridge    *terminalWSBridge
 	browserBridge *browserWSBridge
 	nativeWebView *nativeWebViewManager
+	unsavedFiles  atomic.Bool
 }
 
 func (a *App) Start() bridge.State                 { return a.bridge.Start() }
@@ -53,6 +55,10 @@ func (a *App) Cancel()                             { a.bridge.Cancel() }
 func (a *App) Wait() bridge.State                  { return a.bridge.Wait() }
 func (a *App) Exit()                               { a.bridge.Exit() }
 func (a *App) ExitNow()                            { a.bridge.ExitNow() }
+
+// SetUnsavedFiles tells whether the editor has changes that are not in a file. An
+// update does not close such a window.
+func (a *App) SetUnsavedFiles(unsaved bool) { a.unsavedFiles.Store(unsaved) }
 func (a *App) WSState() string {
 	if a.wsBridge != nil {
 		return a.wsBridge.State()
@@ -230,6 +236,16 @@ func (a *App) SendDesktopNotification(title, subtitle, body string, playSound bo
 	return sendNativeDesktopNotification(a.ctx, title, subtitle, body, playSound)
 }
 
+// tellAboutUpdate is a dialog of the system, because no daemon runs that the page
+// could ask.
+func tellAboutUpdate(ctx context.Context, locale i18n.Locale, problem error) {
+	_, _ = runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+		Type:    runtime.ErrorDialog,
+		Title:   i18n.T(locale, "update.not_restored.title"),
+		Message: i18n.T(locale, "update.not_restored.message") + "\n\n" + problem.Error(),
+	})
+}
+
 func main() {
 	fixture := flag.String("fixture", "", "synthetic startup for visual verification (ready, warnings, blocked, slow)")
 	language := flag.String("lang", "en", "presentation language: en or bg")
@@ -301,7 +317,14 @@ func main() {
 		return
 	}
 
-	installation := prepareInstallation()
+	installation, restart, updateErr := prepareInstallation()
+	if restart {
+		if err := updatesinfra.OpenWindow(installation); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	var initializer bridge.Initializer = startup.Service{
 		Repository: startupinfra.Files{},
@@ -379,10 +402,18 @@ func main() {
 			browserBridge.SetContext(ctx)
 			nativeWebView.SetContext(ctx)
 			wsBridge.Start(ctx)
-			go closeForUpdate(ctx, installation, func() {
+			go closeForUpdate(ctx, installation, app.unsavedFiles.Load, func() {
 				forceClose.Store(true)
 				runtime.Quit(ctx)
 			})
+		},
+		OnDomReady: func(ctx context.Context) {
+			// A page that loads again has no drafts any more.
+			app.unsavedFiles.Store(false)
+			if updateErr != nil {
+				go tellAboutUpdate(ctx, locale, updateErr)
+				updateErr = nil
+			}
 		},
 		OnShutdown: func(context.Context) {
 			nativeWebView.CloseAll()
