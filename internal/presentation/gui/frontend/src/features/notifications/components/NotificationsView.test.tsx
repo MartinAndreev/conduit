@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ApprovalCardDTO } from '@/shared/api/types';
+import type { ApprovalCardDTO, NotificationDTO } from '@/shared/api/types';
 import { mockApprovals } from '@/shared/test/mock-data';
 import { NotificationsView } from './NotificationsView';
 
@@ -29,5 +29,50 @@ describe('NotificationsView approval cards', () => {
     show({ tool_name: 'conduit_pm_update' });
     expect(screen.getByText('conduit_pm_update')).toBeInTheDocument();
     expect(screen.getByText('{"raw":"args"}')).toBeInTheDocument();
+  });
+
+  it('supports Mark all as read and Clear all for notifications', () => {
+    const onMarkRead = vi.fn();
+    const onDismissNotification = vi.fn();
+    const notifications: NotificationDTO[] = [
+      {
+        id: 'n1',
+        kind: 'approval',
+        severity: 'info',
+        title: 'First unread',
+        body: 'Body 1',
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: 'n2',
+        kind: 'approval',
+        severity: 'info',
+        title: 'Already read',
+        body: 'Body 2',
+        read_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+      },
+    ];
+
+    render(
+      <NotificationsView
+        approvals={[]}
+        notifications={notifications}
+        onApproveCard={vi.fn()}
+        onDismissCard={vi.fn()}
+        onMarkRead={onMarkRead}
+        onDismissNotification={onDismissNotification}
+        locale="en"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Mark all as read/i }));
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+    expect(onMarkRead).toHaveBeenCalledWith('n1');
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear all/i }));
+    expect(onDismissNotification).toHaveBeenCalledTimes(2);
+    expect(onDismissNotification).toHaveBeenCalledWith('n1');
+    expect(onDismissNotification).toHaveBeenCalledWith('n2');
   });
 });
