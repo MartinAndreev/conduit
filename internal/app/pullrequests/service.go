@@ -60,6 +60,12 @@ type RemoteDetectorPort interface {
 	DefaultBaseBranch(ctx context.Context, repoRoot string) string
 }
 
+// BranchPusher is optionally implemented by RemoteDetectorPort adapters to
+// push the local head branch to the remote before creating a pull/merge request.
+type BranchPusher interface {
+	PushBranch(ctx context.Context, repoRoot, branch string) error
+}
+
 // GitHostRegistryPort resolves a typed GitHostProvider by plugin ID.
 type GitHostRegistryPort interface {
 	GitHostProvider(pluginID string) (plugins.GitHostProvider, error)
@@ -443,6 +449,11 @@ func (s *Service) CreateOrUpdatePullRequest(ctx context.Context, req CreateOrUpd
 	} else {
 		if head == "" || base == "" {
 			return PullRequestDetail{}, fmt.Errorf("%w: head_branch and base_branch are required", ErrInvalidRequest)
+		}
+		if pusher, ok := s.remotes.(BranchPusher); ok {
+			if err := pusher.PushBranch(ctx, repoRoot, head); err != nil {
+				return PullRequestDetail{}, err
+			}
 		}
 		bodyText := ""
 		if req.Body != nil {

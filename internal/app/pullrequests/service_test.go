@@ -470,3 +470,76 @@ func TestMCPHardDeniesPRMergeForEveryBotRole(t *testing.T) {
 		}
 	}
 }
+
+type fakePushingRemotes struct {
+	fakeRemotes
+	pushedRoots    []string
+	pushedBranches []string
+	pushErr        error
+}
+
+func (f *fakePushingRemotes) PushBranch(_ context.Context, repoRoot, branch string) error {
+	f.pushedRoots = append(f.pushedRoots, repoRoot)
+	f.pushedBranches = append(f.pushedBranches, branch)
+	return f.pushErr
+}
+
+func TestCreatePullRequestPushesHeadBranchBeforeAPICall(t *testing.T) {
+	ctx := context.Background()
+	host := &fakeGitHost{prs: map[int]plugins.PullRequest{}}
+	remotes := &fakePushingRemotes{
+		fakeRemotes: fakeRemotes{
+			remote:     apppr.DetectedRemote{PluginID: "conduit.github", ProviderName: "github", Host: "github.com", Repo: "acme/app"},
+			branch:     "conduit/deveuro-647",
+			baseBranch: "dev",
+		},
+	}
+	cache := &fakeCache{
+		worktrees: []projectstate.WorktreeCache{
+			{
+				ID:            "wt_int",
+				ProjectID:     "proj_1",
+				ThreadID:      "thr_1",
+				Role:          projectstate.WorktreeIntegration,
+				CanonicalPath: "/tmp/wt/deveuro-647",
+				BranchName:    "conduit/deveuro-647",
+				BaseBranch:    "dev",
+			},
+		},
+	}
+	svc := apppr.NewService(apppr.Config{
+		Projects: fakeProjectRoot{root: "/tmp/repo"},
+		Remotes:  remotes,
+		Plugins:  fakePluginReg{provider: host},
+		Cache:    cache,
+	})
+
+	detail, err := svc.CreateOrUpdatePullRequest(ctx, apppr.CreateOrUpdatePRRequest{
+		ProjectID: "proj_1",
+		ThreadID:  "thr_1",
+		Title:     "Fix bank matcher",
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdatePullRequest: %v", err)
+	}
+	if detail.PR.Number == 0 {
+		t.Fatalf("expected created PR, got %+v", detail.PR)
+	}
+	if len(remotes.pushedBranches) != 1 || remotes.pushedBranches[0] != "conduit/deveuro-647" || remotes.pushedRoots[0] != "/tmp/wt/deveuro-647" {
+		t.Fatalf("expected PushBranch(/tmp/wt/deveuro-647, conduit/deveuro-647), got roots=%v branches=%v", remotes.pushedRoots, remotes.pushedBranches)
+	}
+
+	// If push fails, PR creation must fail before calling provider.CreatePullRequest.
+	remotes.pushErr = errors.New("git push origin failed: auth denied")
+	beforeCount := len(host.prs)
+	if _, err := svc.CreateOrUpdatePullRequest(ctx, apppr.CreateOrUpdatePRRequest{
+		ProjectID: "proj_1",
+		ThreadID:  "thr_1",
+		Title:     "Should not create",
+	}); err == nil || !strings.Contains(err.Error(), "auth denied") {
+		t.Fatalf("expected push error, got %v", err)
+	}
+	if len(host.prs) != beforeCount {
+		t.Fatalf("provider.CreatePullRequest must not be called when PushBranch fails")
+	}
+}

@@ -240,12 +240,20 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool,
 	if len(allowPerm) > 0 {
 		permSettings["allow"] = allowPerm
 	}
+	sandboxSettings := map[string]any{
+		"enabled":                  true,
+		"autoAllowBashIfSandboxed": writable,
+		"filesystem":               fsSettings,
+	}
+	if writable {
+		// Permit loopback port binding (e.g. PHPStan workers, local test
+		// runners) inside the sandbox without opening external network access.
+		sandboxSettings["network"] = map[string]any{
+			"allowLocalBinding": true,
+		}
+	}
 	payload := map[string]any{
-		"sandbox": map[string]any{
-			"enabled":                  true,
-			"autoAllowBashIfSandboxed": writable,
-			"filesystem":               fsSettings,
-		},
+		"sandbox":           sandboxSettings,
 		"permissions":       permSettings,
 		"autoMemoryEnabled": false,
 	}

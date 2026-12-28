@@ -6,6 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -566,5 +569,85 @@ func TestBoundaryRedactionEmptyBodyClearingAndGitLabFailedPipelinePagination(t *
 	}
 	if ci.Overall != "failing" || len(ci.Checks) != 51 {
 		t.Fatalf("expected overall=failing and 51 paginated jobs, got overall=%s len=%d", ci.Overall, len(ci.Checks))
+	}
+}
+
+func TestGitHubValidationErrorIncludesDetailedErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"head","code":"invalid"},{"resource":"PullRequest","code":"custom","message":"No commits between dev and conduit/feat-1"}]}`))
+	}))
+	defer srv.Close()
+
+	gh := NewGitHubProvider(ProviderOptions{
+		BaseURL: srv.URL, HTTPClient: srv.Client(),
+		ResolveToken: func(context.Context) (string, error) { return "tok", nil },
+	})
+	_, err := gh.CreatePullRequest(context.Background(), plugins.CreatePullRequestRequest{
+		Repo: "acme/app", Title: "Test PR", HeadBranch: "conduit/feat-1", BaseBranch: "dev",
+	})
+	if err == nil {
+		t.Fatal("expected 422 validation error")
+	}
+	if !strings.Contains(err.Error(), "Validation Failed") || !strings.Contains(err.Error(), "head: invalid") || !strings.Contains(err.Error(), "No commits between dev and conduit/feat-1") {
+		t.Fatalf("expected detailed GitHub validation errors, got %q", err.Error())
+	}
+}
+
+func TestGitRemoteDetectorPushBranch(t *testing.T) {
+	ctx := context.Background()
+	bareDir := filepath.Join(t.TempDir(), "origin.git")
+	localDir := filepath.Join(t.TempDir(), "local")
+
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v in %s: %v\n%s", args, dir, err, string(out))
+		}
+	}
+	if err := os.MkdirAll(bareDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(bareDir, "init", "--bare", "-b", "main")
+	run(localDir, "init", "-b", "main")
+	run(localDir, "config", "user.email", "test@conduit.local")
+	run(localDir, "config", "user.name", "Conduit Test")
+	run(localDir, "remote", "add", "origin", bareDir)
+	if err := os.WriteFile(filepath.Join(localDir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(localDir, "add", "README.md")
+	run(localDir, "commit", "-m", "initial")
+	run(localDir, "push", "-u", "origin", "main")
+
+	run(localDir, "checkout", "-b", "conduit/feat-push")
+	if err := os.WriteFile(filepath.Join(localDir, "feat.txt"), []byte("feat\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(localDir, "add", "feat.txt")
+	run(localDir, "commit", "-m", "feat: add file")
+
+	det := GitRemoteDetector{}
+	if err := det.PushBranch(ctx, localDir, "conduit/feat-push"); err != nil {
+		t.Fatalf("PushBranch failed: %v", err)
+	}
+	// Verify branch now exists on bare origin.
+	out, err := exec.Command("git", "-C", bareDir, "show-ref", "--verify", "refs/heads/conduit/feat-push").CombinedOutput()
+	if err != nil {
+		t.Fatalf("expected pushed branch on origin: %v\n%s", err, string(out))
+	}
+	// Remote-only / non-existent local branch returns nil without failing.
+	if err := det.PushBranch(ctx, localDir, "remote-only-branch"); err != nil {
+		t.Fatalf("expected nil for missing local ref, got %v", err)
+	}
+	// Leading dash rejected to prevent git option injection.
+	if err := det.PushBranch(ctx, localDir, "--all"); err == nil {
+		t.Fatal("expected leading-dash branch name to be rejected")
 	}
 }

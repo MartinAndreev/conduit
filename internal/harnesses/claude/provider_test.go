@@ -263,6 +263,29 @@ func TestOpenSessionPassesAutocompactWhenContextWindowSet(t *testing.T) {
 	}
 }
 
+func TestOpenSessionWritableInsideWorktreeEnablesLocalBinding(t *testing.T) {
+	fake := newFakeClaude(t)
+	req := openRequest(t, noneContract)
+	req.Workspace.Path = "/tmp/test-home/.conduit/worktrees/fakturirane-bg/deveuro-647"
+	req.Workspace.Writable = true
+
+	opened, err := New(testConfig(fake)).OpenSession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("OpenSession failed: %v", err)
+	}
+	defer opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+
+	spec, _ := fake.launchSpec()
+	settingsIdx := slices.Index(spec.Args, "--settings")
+	if settingsIdx < 0 || settingsIdx+1 >= len(spec.Args) {
+		t.Fatalf("missing --settings in args %q", spec.Args)
+	}
+	settingsJSON := spec.Args[settingsIdx+1]
+	if !strings.Contains(settingsJSON, `"allowLocalBinding":true`) {
+		t.Fatalf("expected allowLocalBinding:true in writable sandbox settings, got %s", settingsJSON)
+	}
+}
+
 func TestInspectDoesNotLaunch(t *testing.T) {
 	fake := newFakeClaude(t)
 	descriptor, err := New(testConfig(fake)).Inspect(context.Background(), provider.InspectRequest{Model: testModel})
