@@ -1,18 +1,28 @@
 import { useState } from 'react';
-import { Bell, Check, CheckCheck, ShieldAlert, Trash2, X } from 'lucide-react';
+import { Bell, Check, CheckCheck, ChevronDown, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu';
 import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
+import { suggestAutoApproveRulesForCard } from '@/shared/lib/autoApprovePresets';
 import { formatRelativeTime } from '@/shared/lib/utils';
 import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
 import { t } from '@/shared/lib/i18n';
-import type { ApprovalCardDTO, Locale, NotificationDTO } from '@/shared/api/types';
+import type { ApprovalCardDTO, AutoApproveRuleDTO, Locale, NotificationDTO } from '@/shared/api/types';
 
 export interface NotificationsViewProps {
   approvals: ApprovalCardDTO[];
   notifications: NotificationDTO[];
   onApproveCard: (id: string) => void;
   onDismissCard: (id: string) => void;
+  onAlwaysAllowCard?: (card: ApprovalCardDTO, rule: AutoApproveRuleDTO) => void | Promise<unknown>;
   onMarkRead: (id: string) => void;
   onDismissNotification: (id: string) => void;
   onMarkAllRead?: () => void;
@@ -25,6 +35,7 @@ export function NotificationsView({
   notifications,
   onApproveCard,
   onDismissCard,
+  onAlwaysAllowCard,
   onMarkRead,
   onDismissNotification,
   onMarkAllRead,
@@ -109,7 +120,7 @@ export function NotificationsView({
                     {formatApprovalArgsForDisplay(card.canonical_args_json)}
                   </pre>
                 )}
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Button
                     size="sm"
                     variant="success"
@@ -119,6 +130,40 @@ export function NotificationsView({
                     <Check className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     <span>{t(locale, 'action.approve')}</span>
                   </Button>
+                  {onAlwaysAllowCard &&
+                    (() => {
+                      const opts = suggestAutoApproveRulesForCard(card);
+                      if (opts.length === 0) return null;
+                      return (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-11 text-xs sm:h-7 gap-1 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/15"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                              <span>Always allow</span>
+                              <ChevronDown className="h-3 w-3 opacity-75" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="start" className="min-w-[260px]">
+                            <DropdownMenuLabel>Save rule &amp; approve</DropdownMenuLabel>
+                            <DropdownMenuSeparator />
+                            {opts.map((opt) => (
+                              <DropdownMenuItem
+                                key={`${opt.rule.kind}-${opt.rule.bot_id ?? ''}-${opt.rule.pattern}`}
+                                onSelect={() => void onAlwaysAllowCard(card, opt.rule)}
+                                className="font-mono text-[11px]"
+                              >
+                                {opt.label}
+                              </DropdownMenuItem>
+                            ))}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      );
+                    })()}
                   <Button
                     size="sm"
                     variant="destructive"

@@ -14,14 +14,15 @@ type PMMapping struct {
 }
 
 // ProjectSettings stores user-configurable per-project metadata, Git defaults,
-// and external PM provider mappings.
+// external PM provider mappings, and pattern-based auto-approve rules.
 type ProjectSettings struct {
-	ProjectID         string      `json:"project_id"`
-	DisplayName       string      `json:"display_name,omitempty"`
-	DefaultBaseBranch string      `json:"default_base_branch,omitempty"`
-	SetupCommand      string      `json:"setup_command,omitempty"`
-	PMMappings        []PMMapping `json:"pm_mappings,omitempty"`
-	UpdatedAt         *time.Time  `json:"updated_at,omitempty"`
+	ProjectID         string            `json:"project_id"`
+	DisplayName       string            `json:"display_name,omitempty"`
+	DefaultBaseBranch string            `json:"default_base_branch,omitempty"`
+	SetupCommand      string            `json:"setup_command,omitempty"`
+	PMMappings        []PMMapping       `json:"pm_mappings,omitempty"`
+	AutoApproveRules  []AutoApproveRule `json:"auto_approve_rules,omitempty"`
+	UpdatedAt         *time.Time        `json:"updated_at,omitempty"`
 }
 
 // NormalizeProjectSettings trims fields, lowercases provider IDs, and removes
@@ -32,6 +33,7 @@ func NormalizeProjectSettings(s ProjectSettings) ProjectSettings {
 		DisplayName:       strings.TrimSpace(s.DisplayName),
 		DefaultBaseBranch: strings.TrimSpace(s.DefaultBaseBranch),
 		SetupCommand:      strings.TrimSpace(s.SetupCommand),
+		AutoApproveRules:  NormalizeAutoApproveRules(s.AutoApproveRules),
 		UpdatedAt:         s.UpdatedAt,
 	}
 	seen := make(map[string]struct{}, len(s.PMMappings))

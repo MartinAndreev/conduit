@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -6,16 +6,26 @@ import {
   ChevronRight,
   Clock,
   ShieldAlert,
+  ShieldCheck,
   X,
   XCircle,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu';
 import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
+import { suggestAutoApproveRulesForCard } from '@/shared/lib/autoApprovePresets';
 import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
 import { t } from '@/shared/lib/i18n';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
-import type { Locale } from '@/shared/api/types';
+import type { ApprovalCardDTO, AutoApproveRuleDTO, Locale } from '@/shared/api/types';
 import type { MergedApprovalEntry } from '../lib/approvalTimeline';
 
 export interface ApprovalTimelineRowProps {
@@ -23,19 +33,30 @@ export interface ApprovalTimelineRowProps {
   locale: Locale;
   onApprove?: (approvalId: string) => void;
   onDismiss?: (approvalId: string) => void;
+  onAlwaysAllow?: (card: ApprovalCardDTO, rule: AutoApproveRuleDTO) => void | Promise<unknown>;
 }
 
 const PENDING_SUMMARY_TRUNCATE_LEN = 220;
 
-export function ApprovalTimelineRow({ entry, locale, onApprove, onDismiss }: ApprovalTimelineRowProps) {
+export function ApprovalTimelineRow({
+  entry,
+  locale,
+  onApprove,
+  onDismiss,
+  onAlwaysAllow,
+}: ApprovalTimelineRowProps) {
   const [expanded, setExpanded] = useState(false);
 
   const isPending = entry.state === 'pending';
-  const isApproved = entry.state === 'approved';
+  const isApproved = entry.state === 'approved' || entry.state === 'auto_approved';
   const isDenied = entry.state === 'dismissed' || entry.state === 'failed' || entry.state === 'expired';
 
   const card = entry.card;
   const canAct = Boolean(isPending && card && card.status === 'pending' && (onApprove || onDismiss));
+  const autoAllowOptions = useMemo(
+    () => (canAct && card && onAlwaysAllow ? suggestAutoApproveRulesForCard(card) : []),
+    [canAct, card, onAlwaysAllow],
+  );
 
   // Pending approval card (Yellow/Amber): compact summary + Approve / Dismiss actions in ONE card.
   if (isPending) {
@@ -105,6 +126,35 @@ export function ApprovalTimelineRow({ entry, locale, onApprove, onDismiss }: App
                   <Check className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   <span>{t(locale, 'action.approve')}</span>
                 </Button>
+              )}
+              {onAlwaysAllow && autoAllowOptions.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-11 text-xs sm:h-7 gap-1 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/15"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Always allow</span>
+                      <ChevronDown className="h-3 w-3 opacity-75" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="min-w-[260px]">
+                    <DropdownMenuLabel>Save rule &amp; approve</DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {autoAllowOptions.map((opt) => (
+                      <DropdownMenuItem
+                        key={`${opt.rule.kind}-${opt.rule.bot_id ?? ''}-${opt.rule.pattern}`}
+                        onSelect={() => void onAlwaysAllow(card, opt.rule)}
+                        className="font-mono text-[11px]"
+                      >
+                        {opt.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
               {onDismiss && (
                 <Button
