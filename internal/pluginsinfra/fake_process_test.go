@@ -182,6 +182,8 @@ func (s *fakeServer) handle(m fakeMessage) {
 			version = "2099-01-01"
 		case "mcp-legacy":
 			version = "2024-11-05"
+		case "mcp-newer":
+			version = "2025-11-25"
 		}
 		reply(map[string]any{
 			"protocolVersion": version,

@@ -408,41 +408,6 @@ func (s *Service) DeleteConnection(ctx context.Context, pluginID, id string) err
 	return s.forgetSecrets(ctx, pluginID, []domain.Connection{state.current})
 }
 
-// ForgetConnections removes all connections of a plugin with their secrets. The
-// uninstaller calls it: the plugin does not have to be there any more.
-func (s *Service) ForgetConnections(ctx context.Context, pluginID string) error {
-	var removed []domain.Connection
-	var host *pluginsinfra.ProcessHost
-	var revision uint64
-	_ = lockscope.WithMutexLock(&s.mu, func() error {
-		record := s.records[pluginID]
-		if removed = record.Connections; len(removed) == 0 {
-			return nil
-		}
-		record.Connections = nil
-		s.records[pluginID] = record
-		s.connectionRevision++
-		revision = s.connectionRevision
-		if mp, ok := s.plugins[pluginID]; ok {
-			host = mp.host
-		}
-		return nil
-	})
-	if len(removed) == 0 {
-		return nil
-	}
-	if host != nil {
-		for _, connection := range removed {
-			host.ApplyConnection(pluginsinfra.ConnectionChange{
-				OpenConnection: domain.OpenConnection{ID: connection.ID}, Revision: revision, Removed: true,
-			})
-		}
-	}
-	err := errors.Join(s.saveState(), s.forgetSecrets(ctx, pluginID, removed))
-	s.emit("plugin.updated", pluginID, "connections")
-	return err
-}
-
 func (s *Service) forgetSecrets(ctx context.Context, pluginID string, connections []domain.Connection) error {
 	var errs []error
 	for _, connection := range connections {

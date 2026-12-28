@@ -33,9 +33,10 @@ const (
 // A server may need to download itself first, as npx and uvx do. Tests shorten it.
 var mcpStartTimeout = 2 * time.Minute
 
-// mcpVersions are the versions with the initialize handshake that Conduit's own
-// server speaks too, the preferred one first.
-var mcpVersions = []string{"2025-03-26", "2024-11-05"}
+// mcpVersions are the versions with the initialize handshake, the offered one
+// first. A server may answer with another one that it prefers. What the newer
+// ones add is optional over stdio, and Conduit does not declare it.
+var mcpVersions = []string{"2025-03-26", "2025-11-25", "2025-06-18", "2024-11-05"}
 
 func (h *ProcessHost) isMCP() bool {
 	return h.manifest.Backend != nil && h.manifest.Backend.Transport == plugins.TransportMCPStdio
@@ -136,7 +137,7 @@ func (h *ProcessHost) initializeMCP(ctx context.Context, conn *rpcConn) ([]plugi
 		return nil, fmt.Errorf("its answer to initialize is not valid: %w", err)
 	}
 	if !slices.Contains(mcpVersions, hello.ProtocolVersion) {
-		return nil, fmt.Errorf("it speaks MCP version %q, and Conduit speaks %s", truncate(hello.ProtocolVersion, 40), strings.Join(mcpVersions, " and "))
+		return nil, fmt.Errorf("it speaks MCP version %q, and Conduit speaks %s", truncate(hello.ProtocolVersion, 40), strings.Join(mcpVersions, ", "))
 	}
 	if err := conn.post(rpcNotification{JSONRPC: "2.0", Method: noteInitialized}); err != nil {
 		return nil, err

@@ -52,12 +52,15 @@ func (s *Service) LinkDevelopment(ctx context.Context, dir string) (domain.Runti
 		if err := s.checkFree(pluginID); err != nil {
 			return err
 		}
+		var before []domain.Connection
 		if err := s.changeRecord(pluginID, func(record *pluginRecord) {
+			before = record.Connections
 			enabled := true
 			*record = pluginRecord{Enabled: &enabled, Origin: &domain.OriginRecord{Origin: domain.Origin{Kind: domain.OriginDev, Path: path}}}
 		}); err != nil {
 			return err
 		}
+		_ = s.forgetSecrets(ctx, pluginID, before)
 		_ = lockscope.WithMutexLock(&s.mu, func() error {
 			s.development[pluginID] = &developmentLink{path: path}
 			return nil

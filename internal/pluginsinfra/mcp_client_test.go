@@ -22,7 +22,7 @@ func toolNames(tools []plugins.ServerTool) []string {
 }
 
 func TestMCPClientTalksToARealServer(t *testing.T) {
-	for _, mode := range []string{"mcp", "mcp-legacy"} {
+	for _, mode := range []string{"mcp", "mcp-legacy", "mcp-newer"} {
 		t.Run(mode, func(t *testing.T) {
 			host, changes := startFake(t, fakeOptions{mode: mode})
 			// A call during the handshake waits for its end.

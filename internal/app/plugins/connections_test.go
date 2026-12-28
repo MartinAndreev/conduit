@@ -216,7 +216,7 @@ func TestFailedSaveKeepsTheOldConnection(t *testing.T) {
 	}
 }
 
-func TestForgetConnections(t *testing.T) {
+func TestRemovingAPluginForgetsItsConnections(t *testing.T) {
 	ctx := context.Background()
 	f := newDatabaseFixture(t)
 	svc := f.open()
@@ -228,12 +228,15 @@ func TestForgetConnections(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := svc.ForgetConnections(ctx, fakeDatabaseID); err != nil {
+	if len(f.store.entries) != 2 {
+		t.Fatalf("stored secrets: %d", len(f.store.entries))
+	}
+	if err := svc.Remove(ctx, fakeDatabaseID, false); err != nil {
 		t.Fatal(err)
 	}
-	f.wantOpen(svc)
-	if left, _ := svc.Connections(fakeDatabaseID); len(left) != 0 || len(f.store.entries) != 0 {
-		t.Fatalf("left %d connections and %d secrets", len(left), len(f.store.entries))
+	records, err := readState(f.cfg.StatePath)
+	if err != nil || len(records[fakeDatabaseID].Connections) != 0 || len(f.store.entries) != 0 {
+		t.Fatalf("left %d connections and %d secrets, %v", len(records[fakeDatabaseID].Connections), len(f.store.entries), err)
 	}
 }
 

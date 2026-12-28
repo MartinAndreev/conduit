@@ -244,7 +244,7 @@ type RuntimeSnapshot struct {
 	AgentTools []AgentTool `json:"agent_tools,omitempty"`
 	// WritableConnections are the names of the connections that can change data.
 	WritableConnections []string `json:"writable_connections,omitempty"`
-	Manifest      Manifest       `json:"manifest"`
+	Manifest            Manifest `json:"manifest"`
 	// WaitingUpdate asks for new rights. This version works until a human allows it.
 	WaitingUpdate *InstallPreview `json:"waiting_update,omitempty"`
 	// Development is set for a linked folder.

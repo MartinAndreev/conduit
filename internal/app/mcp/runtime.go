@@ -237,8 +237,8 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 	return rt, nil
 }
 
-func (r *Runtime) BaseRoot() string        { return r.ownerRoot.BaseRoot() }
-func (r *Runtime) OwnerDir() string        { return r.ownerRoot.OwnerDir() }
+func (r *Runtime) BaseRoot() string          { return r.ownerRoot.BaseRoot() }
+func (r *Runtime) OwnerDir() string          { return r.ownerRoot.OwnerDir() }
 func (r *Runtime) Registry() *tools.Registry { return r.registry }
 
 // ToolsChanged tells all connected sessions to list their tools again.

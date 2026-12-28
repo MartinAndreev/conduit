@@ -137,6 +137,8 @@ func (s *Service) placeNew(ctx context.Context, staged stagedInstall, preview do
 		})
 		return notSaved(errors.Join(err, s.saveState()))
 	}
+	// Connections of a plugin that had this id before are not for this one.
+	_ = s.forgetSecrets(ctx, pluginID, before.Connections)
 	item, _, err := pluginsinfra.LoadPluginDir(ctx, s.area.Installed(name), domain.SourceUserDir)
 	if err != nil {
 		return pluginError(err)
@@ -373,7 +375,7 @@ func (s *Service) replace(ctx context.Context, current pluginsinfra.DiscoveredPl
 	return nil
 }
 
-// Remove deletes a plugin with its approval and origin, and its own data when
+// Remove deletes a plugin with its approval, origin and connections, and its own data when
 // the user wants that. A development folder is only forgotten, never deleted.
 func (s *Service) Remove(ctx context.Context, pluginID string, deleteData bool) error {
 	<-s.discovered
@@ -436,6 +438,8 @@ func (s *Service) remove(ctx context.Context, pluginID string) error {
 	}
 	s.unlink(pluginID)
 	_ = s.area.DropWaiting(rules.FolderName(pluginID))
+	// What stays in the keychain is a warning: the plugin itself is gone.
+	_ = s.forgetSecrets(ctx, pluginID, record.Connections)
 	return nil
 }
 
