@@ -227,3 +227,90 @@ func TestGitAdapterParallelChildMergeBackAndConflictPreservation(t *testing.T) {
 		t.Fatalf("childB README.md lost: %q, err=%v", string(gotB), err)
 	}
 }
+
+func TestGitAdapterMergeBranchFastForwardAndBypassesFailingCommitMsgHook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell hook test")
+	}
+	ctx := context.Background()
+	repoDir := initTempGitRepo(t)
+	adapter := worktreeinfra.GitAdapter{}
+
+	info, err := adapter.InspectRepo(ctx, repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wtBase := filepath.Join(t.TempDir(), "worktrees")
+	intObs, err := adapter.CreateWorktree(ctx, threads.CreateWorktreeSpec{
+		RepoRoot:   info.CanonicalRoot,
+		TargetPath: filepath.Join(wtBase, "integration"),
+		BranchName: "conduit/hook-task",
+		StartPoint: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childA, err := adapter.CreateWorktree(ctx, threads.CreateWorktreeSpec{
+		RepoRoot:   info.CanonicalRoot,
+		TargetPath: filepath.Join(wtBase, "child-a"),
+		BranchName: threads.BuildBranchName("hook-task", "coder-a"),
+		StartPoint: intObs.BranchName,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childB, err := adapter.CreateWorktree(ctx, threads.CreateWorktreeSpec{
+		RepoRoot:   info.CanonicalRoot,
+		TargetPath: filepath.Join(wtBase, "child-b"),
+		BranchName: threads.BuildBranchName("hook-task", "coder-b"),
+		StartPoint: intObs.BranchName,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gitCommitFile(t, childA.ResolvedCanonicalPath, "a.txt", "from a\n", "feat: add a")
+	gitCommitFile(t, childB.ResolvedCanonicalPath, "b.txt", "from b\n", "feat: add b")
+
+	childAObs, err := adapter.InspectWorktree(ctx, info.CanonicalRoot, childA.ResolvedCanonicalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Install a failing commit-msg hook (simulating Husky/commitlint failing on
+	// linked worktrees that do not have COMMIT_EDITMSG).
+	hookPath := filepath.Join(info.CanonicalRoot, ".git", "hooks", "commit-msg")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\necho 'ENOENT: COMMIT_EDITMSG' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Fast-forward case: integration has not diverged, so HEAD matches childA exactly.
+	resA, err := adapter.MergeBranch(ctx, intObs.ResolvedCanonicalPath, childA.BranchName, "Merge child branch coder-a")
+	if err != nil || !resA.Merged || resA.Conflict {
+		t.Fatalf("fast-forward merge failed: res=%+v err=%v", resA, err)
+	}
+	if resA.NewHeadSHA != childAObs.HeadCommitSHA {
+		t.Fatalf("expected fast-forward HEAD %s, got %s", childAObs.HeadCommitSHA, resA.NewHeadSHA)
+	}
+
+	// 2. Diverged non-conflicting case: falls back to --no-ff --no-verify and
+	// succeeds despite the failing commit-msg hook (never misclassified as conflict).
+	resB, err := adapter.MergeBranch(ctx, intObs.ResolvedCanonicalPath, childB.BranchName, "Merge child branch coder-b")
+	if err != nil || !resB.Merged || resB.Conflict {
+		t.Fatalf("diverged merge with commit-msg hook failed: res=%+v err=%v", resB, err)
+	}
+
+	intAfter, err := adapter.InspectWorktree(ctx, info.CanonicalRoot, intObs.ResolvedCanonicalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if intAfter.Dirty {
+		t.Fatalf("expected clean integration worktree after merge, got %+v", intAfter)
+	}
+	for _, f := range []string{"a.txt", "b.txt"} {
+		if _, err := os.Stat(filepath.Join(intObs.ResolvedCanonicalPath, f)); err != nil {
+			t.Fatalf("expected merged file %s in integration worktree: %v", f, err)
+		}
+	}
+}

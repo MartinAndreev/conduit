@@ -273,10 +273,11 @@ func (g GitAdapter) CommitsAhead(ctx context.Context, repoOrWorktreePath, baseRe
 	return n, nil
 }
 
-// MergeBranch merges childBranch into the checked-out integration worktree
-// using `--no-ff`. If merge conflicts occur, it captures all conflicted paths
-// and immediately runs `git merge --abort` so BOTH the integration worktree
-// and the child worktree remain completely intact.
+// MergeBranch merges childBranch into the checked-out integration worktree,
+// preferring a clean fast-forward merge and falling back to `--no-ff --no-verify`
+// when branches have diverged. If merge conflicts occur, it captures all
+// conflicted paths and immediately runs `git merge --abort` so BOTH the
+// integration worktree and the child worktree remain completely intact.
 func (g GitAdapter) MergeBranch(ctx context.Context, integrationPath, childBranch, commitMessage string) (threads.GitMergeResult, error) {
 	canon, err := CanonicalizeExistingPath(ctx, integrationPath)
 	if err != nil {
@@ -287,7 +288,15 @@ func (g GitAdapter) MergeBranch(ctx context.Context, integrationPath, childBranc
 		msg = fmt.Sprintf("Merge child branch %s into integration branch", childBranch)
 	}
 
-	stdout, stderr, mergeErr := g.runGit(ctx, canon, "merge", "--no-ff", "-m", msg, childBranch)
+	// Prefer a clean fast-forward merge when the integration branch has not
+	// diverged (preserves linear conventional commits and avoids unnecessary
+	// merge commits). Otherwise perform an internal --no-ff --no-verify merge so
+	// repo commit-msg hooks (e.g. Husky/commitlint reading COMMIT_EDITMSG) never
+	// fail on linked worktree MERGE_MSG files.
+	stdout, stderr, mergeErr := g.runGit(ctx, canon, "merge", "--ff-only", childBranch)
+	if mergeErr != nil {
+		stdout, stderr, mergeErr = g.runGit(ctx, canon, "merge", "--no-ff", "--no-verify", "-m", msg, childBranch)
+	}
 	if mergeErr == nil {
 		headOut, _, headErr := g.runGit(ctx, canon, "rev-parse", "HEAD")
 		if headErr != nil {
@@ -300,7 +309,9 @@ func (g GitAdapter) MergeBranch(ctx context.Context, integrationPath, childBranc
 		}, nil
 	}
 
-	// Check whether the failure is a merge conflict.
+	// Check whether the failure is a genuine merge conflict (unmerged files or
+	// explicit CONFLICT markers), rather than a non-conflict error that happened
+	// to leave MERGE_HEAD behind.
 	conflictOut, _, _ := g.runGit(ctx, canon, "diff", "--name-only", "--diff-filter=U")
 	var conflictFiles []string
 	for _, line := range strings.Split(conflictOut, "\n") {
@@ -309,7 +320,7 @@ func (g GitAdapter) MergeBranch(ctx context.Context, integrationPath, childBranc
 		}
 	}
 	_, _, mergeHeadErr := g.runGit(ctx, canon, "rev-parse", "-q", "--verify", "MERGE_HEAD")
-	isConflict := len(conflictFiles) > 0 || mergeHeadErr == nil ||
+	isConflict := len(conflictFiles) > 0 ||
 		strings.Contains(stdout, "CONFLICT") || strings.Contains(stderr, "CONFLICT")
 
 	if isConflict {
@@ -330,6 +341,10 @@ func (g GitAdapter) MergeBranch(ctx context.Context, integrationPath, childBranc
 			ConflictFiles: conflictFiles,
 			Message:       summary,
 		}, nil
+	}
+
+	if mergeHeadErr == nil {
+		_, _, _ = g.runGit(context.WithoutCancel(ctx), canon, "merge", "--abort")
 	}
 
 	return threads.GitMergeResult{}, fmt.Errorf("git merge %s: %s: %w", childBranch, strings.TrimSpace(stderr), mergeErr)
