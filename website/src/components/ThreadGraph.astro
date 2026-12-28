@@ -1,0 +1,52 @@
+---
+/** A thread drawn as a git graph. Each row draws itself when it scrolls into view. */
+const steps = [
+  {
+    title: "Start a thread",
+    text: "From a card on the board or an empty prompt. The thread gets its own branch, so your checkout stays as it is.",
+    lines: { main: "M16 0V100", thread: "M16 18C16 48 56 30 56 62V100" },
+    nodes: [["main", 16, 18]],
+  },
+  {
+    title: "Mention the bots you want",
+    text: "Each bot that writes code gets a child worktree. Two bots never edit the same copy of a file.",
+    lines: { main: "M16 0V100", thread: "M56 0V100", one: "M56 18C56 48 88 30 88 62V100", two: "M56 18C56 58 120 26 120 66V100" },
+    nodes: [["thread", 56, 18]],
+  },
+  {
+    title: "Watch them work, or step in",
+    text: "Chat, terminal, browser and diff are all in the thread. Bots stop at an approval card before they touch a ticket, a pull request comment or a schedule.",
+    lines: { main: "M16 0V100", thread: "M56 0V100", one: "M88 0V100", two: "M120 0V100" },
+    nodes: [["one", 88, 30], ["two", 120, 46], ["one", 88, 66]],
+  },
+  {
+    title: "Bring the branches together",
+    text: "Child worktrees merge back into the thread branch. If there is a conflict, both copies are kept for you to look at.",
+    lines: { main: "M16 0V100", thread: "M56 0V100", one: "M88 0V24C88 56 56 40 56 74", two: "M120 0V20C120 60 56 34 56 74" },
+    nodes: [["thread", 56, 74]],
+  },
+  {
+    title: "Merge the pull request yourself",
+    text: "The checks, logs and review comments are next to the diff. Bots have no merge permission, so this click is always yours.",
+    lines: { main: "M16 0V100", thread: "M56 0V20C56 52 16 36 16 70" },
+    nodes: [["main", 16, 70]],
+  },
+] as const;
+---
+
+<ol class="graph">
+  {steps.map((step) => (
+    <li data-reveal>
+      <div class="graph-rail" aria-hidden="true">
+        <svg viewBox="0 0 136 100" preserveAspectRatio="none">
+          {Object.entries(step.lines).map(([line, d]) => <path class={`line-${line}`} d={d} />)}
+        </svg>
+        {step.nodes.map(([line, x, y]) => <i class={`node-${line}`} style={`left:${x}px;top:${y}%`} />)}
+      </div>
+      <div class="graph-text">
+        <h3>{step.title}</h3>
+        <p>{step.text}</p>
+      </div>
+    </li>
+  ))}
+</ol>

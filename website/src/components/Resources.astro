@@ -1,0 +1,29 @@
+---
+import { measurements } from "../data/resources";
+---
+
+<div class="measures">
+  {measurements.map(({ label, unit, before, after, change }) => (
+    <figure data-reveal>
+      <figcaption>
+        <strong>{change}</strong>
+        {label}
+      </figcaption>
+      <dl>
+        <div>
+          <dt>v0.7.0</dt>
+          <dd><i class="bar bar-before" style="--size:1" /><span>{before} {unit}</span></dd>
+        </div>
+        <div>
+          <dt>Now</dt>
+          <dd><i class="bar bar-after" style={`--size:${(after / before).toFixed(3)}`} /><span>{after} {unit}</span></dd>
+        </div>
+      </dl>
+    </figure>
+  ))}
+</div>
+<p class="note">
+  Medians on an Apple M4 Pro, idle, comparing v0.7.0 with the current Go build. Memory is resident memory
+  of the terminal client. All clients share one background process of about 46 MB, so with a single terminal
+  open the total is about 80 MB instead of 96 MB. The desktop app is not part of this test.
+</p>

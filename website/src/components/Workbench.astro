@@ -1,0 +1,61 @@
+---
+import { Image } from "astro:assets";
+import bot from "../assets/app/bot.png";
+import browser from "../assets/app/browser.png";
+import chat from "../assets/app/chat.png";
+import diff from "../assets/app/diff.png";
+import memory from "../assets/app/memory.png";
+import terminal from "../assets/app/terminal.png";
+
+const views = [
+  { id: "chat", label: "Group chat", image: chat, focus: "34%", text: "One conversation per thread. You see who is working, which tools they used and what waits for you.", alt: "A thread where four bots report progress and an approval card asks to update a ticket." },
+  { id: "diff", label: "Editor and diff", image: diff, focus: "48%", text: "Review, stage, commit and push. The editor has diagnostics for Go, TypeScript, Python, Rust and PHP.", alt: "A side-by-side view of a changed React component and the list of changed files." },
+  { id: "browser", label: "Browser", image: browser, focus: "52%", text: "Bots open your app and click through it. Point at an element to leave them a note.", alt: "A checkout page open in the embedded browser." },
+  { id: "terminal", label: "Terminal", image: terminal, focus: "42%", text: "Real terminals for each worktree, shared by you and the bots.", alt: "A terminal tab with a passing test run started by the tester bot." },
+  { id: "memory", label: "Memory", image: memory, focus: "42%", text: "Decisions and conventions that bots propose and you confirm. The next run starts with them.", alt: "Three confirmed project memory records, each linked to a source file." },
+  { id: "bot", label: "Direct chat", image: bot, focus: "34%", text: "Talk to one bot. You can change its harness or model in the middle of the chat.", alt: "A direct chat with the assistant, which lists three threads that need attention." },
+];
+---
+
+<div class="workbench" data-workbench>
+  <div class="tabs" role="tablist" aria-label="Views in a thread">
+    {views.map((view, index) => (
+      <button type="button" role="tab" id={`tab-${view.id}`} aria-controls={`view-${view.id}`} aria-selected={index === 0 ? "true" : "false"} tabindex={index === 0 ? 0 : -1}>
+        {view.label}
+      </button>
+    ))}
+  </div>
+  {views.map((view, index) => (
+    <figure class="view" role="tabpanel" id={`view-${view.id}`} aria-labelledby={`tab-${view.id}`} data-first={index === 0 ? "" : undefined}>
+      <figcaption>{view.text}</figcaption>
+      <Image class="shot" src={view.image} alt={view.alt} widths={[960, 1440, 2160]} sizes="(max-width: 720px) 960px, min(1240px, 94vw)" quality={86} style={`--focus:${view.focus}`} />
+    </figure>
+  ))}
+</div>
+
+<script>
+  for (const root of document.querySelectorAll("[data-workbench]")) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+    const select = (tab: HTMLButtonElement) => {
+      for (const other of tabs) {
+        const active = other === tab;
+        other.setAttribute("aria-selected", String(active));
+        other.tabIndex = active ? 0 : -1;
+        document.getElementById(other.getAttribute("aria-controls")!)!.hidden = !active;
+      }
+    };
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => select(tab));
+      tab.addEventListener("keydown", (event) => {
+        const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        const target = tabs[(next + tabs.length) % tabs.length];
+        select(target);
+        target.focus();
+      });
+    });
+    select(tabs[0]);
+    root.setAttribute("data-ready", "");
+  }
+</script>

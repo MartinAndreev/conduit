@@ -1,0 +1,276 @@
+---
+import { harnesses, languages } from "../data/support";
+import { releasesUrl, repositoryUrl } from "../data/site";
+import SiteLayout from "../layouts/SiteLayout.astro";
+
+const base = import.meta.env.BASE_URL;
+const sections = [
+  ["install", "Install"],
+  ["first-thread", "Your first thread"],
+  ["harnesses", "Harnesses"],
+  ["bots", "Bots and skills"],
+  ["tools", "Tools for agents"],
+  ["limits", "Sandbox and limits"],
+  ["worktrees", "Threads and worktrees"],
+  ["approvals", "Approvals"],
+  ["services", "Boards and code hosts"],
+  ["automation", "Schedules and triggers"],
+  ["memory", "Memory and notes"],
+  ["editor", "Editor, terminal, browser"],
+  ["tui", "Terminal UI"],
+  ["cli", "Command line"],
+  ["remote", "Phone and remote access"],
+  ["voice", "Voice"],
+  ["data", "Where your data lives"],
+] as const;
+---
+
+<SiteLayout title="Docs: Conduit" description="Install Conduit, connect your agents and services, and run your first thread.">
+  <div class="page">
+    <header class="page-intro">
+      <h1>Docs</h1>
+      <p>How to install Conduit, connect what you already use and run a first thread.</p>
+    </header>
+
+    <div class="docs">
+      <nav class="toc" aria-label="On this page">
+        {sections.map(([id, label]) => <a href={`#${id}`}>{label}</a>)}
+      </nav>
+
+      <div class="prose">
+        <section id="install">
+          <h2>Install</h2>
+          <p>
+            There is no published build of the desktop version yet. When there is, you will find it
+            on the <a href={releasesUrl}>releases page</a>. The builds up to v0.7.0 are the earlier terminal-only Conduit.
+          </p>
+          <h3>Run from source on macOS or Linux</h3>
+          <pre><code>{`git clone ${repositoryUrl}.git
+cd conduit
+./scripts/start-gui.sh    # desktop app
+./scripts/start-tui.sh    # terminal UI`}</code></pre>
+          <h3>Run from source on Windows</h3>
+          <pre><code>{`.\\scripts\\start-gui.ps1
+.\\scripts\\start-tui.ps1`}</code></pre>
+          <h3>What you need</h3>
+          <ul>
+            <li>Go 1.26 or newer, and Git.</li>
+            <li>macOS: Xcode command line tools.</li>
+            <li>Linux: a C compiler, pkg-config, and the GTK 3 and WebKitGTK development packages.</li>
+            <li>Windows: the Microsoft Edge WebView2 runtime.</li>
+            <li>At least one of the <a href="#harnesses">supported harnesses</a>, installed and signed in.</li>
+          </ul>
+          <h3>If macOS blocks the app</h3>
+          <p>Builds without an Apple certificate are stopped by Gatekeeper. Clear the flag once:</p>
+          <pre><code>xattr -cr /Applications/Conduit.app</code></pre>
+        </section>
+
+        <section id="first-thread">
+          <h2>Your first thread</h2>
+          <ol>
+            <li>Open a project folder. It should be a Git repository if you want worktrees.</li>
+            <li>Choose the harness and model for each bot in its settings.</li>
+            <li>Create a thread and give it a short title.</li>
+            <li>Write what you want and mention a bot, for example <code>@coder</code>.</li>
+            <li>Read the diff, answer any approval card and open a pull request.</li>
+          </ol>
+        </section>
+
+        <section id="harnesses">
+          <h2>Harnesses</h2>
+          <p>
+            A harness is the agent program that does the work. Conduit starts it on your computer and uses the
+            account it is already signed in to. Conduit never switches to another model on its own.
+          </p>
+          <table>
+            <thead><tr><th scope="col">Harness</th><th scope="col">ID</th><th scope="col">Started as</th></tr></thead>
+            <tbody>
+              {harnesses.map((harness) => (
+                <tr><th scope="row">{harness.name}</th><td>{harness.name.split(" ")[0].toLowerCase()}</td><td><code>{harness.command}</code></td></tr>
+              ))}
+            </tbody>
+          </table>
+          <p>Read-only runs work with Codex, Claude Code, OpenCode and Antigravity. fx does not support them yet, so choose another harness for a read-only schedule.</p>
+        </section>
+
+        <section id="bots">
+          <h2>Bots and skills</h2>
+          <p>A bot is a role with its own model, personality, skills and memory. Conduit comes with five: assistant, architect, coder, reviewer and tester. You can edit them or add your own.</p>
+          <ul>
+            <li><code>bot.yaml</code> holds the role, the skills and the permissions.</li>
+            <li><code>SOUL.md</code> describes how the bot should behave.</li>
+            <li><code>SKILL.md</code> files teach a repeatable job. Thirteen are included, such as planning, test-driven development, code review and bug diagnosis.</li>
+          </ul>
+          <p>A repository can bring its own bots, groups and skills in a <code>.conduit/</code> folder. Conduit asks you to trust that folder before it loads anything, and asks again when the files change.</p>
+          <p>Talk to several bots in the group chat of a thread, or to one bot in a direct chat. In a direct chat you can change harness, model and reasoning effort as you go.</p>
+        </section>
+
+        <section id="tools">
+          <h2>Tools for agents</h2>
+          <p>
+            Conduit runs an MCP server for every bot turn, on every harness. This is how bots work together. You do
+            not need to set it up. The most useful tools are:
+          </p>
+          <ul>
+            <li><code>conduit_ask_bot</code> asks another bot in the thread a question.</li>
+            <li><code>conduit_append_handover</code> leaves a summary and the next step for whoever continues.</li>
+            <li><code>conduit_search_memory</code> and <code>conduit_propose_memory</code> read project memory and suggest entries for you to confirm.</li>
+            <li><code>conduit_render_visual</code> puts a chart, diagram, table or mockup in the chat.</li>
+            <li><code>conduit_watch</code> wakes the bot after a timer, a CI result, another bot's turn or a quiet terminal.</li>
+            <li><code>conduit_record_verification</code> records which checks passed.</li>
+          </ul>
+          <p>By default two bots work at the same time in one thread and six in total. Change the limit for one thread with <code>conduit chat settings --max-concurrent</code>.</p>
+        </section>
+
+        <section id="limits">
+          <h2>Sandbox and limits</h2>
+          <p>Conduit turns on what each harness supports. The protection is not the same everywhere:</p>
+          <table>
+            <thead><tr><th scope="col">Harness</th><th scope="col">What limits it</th></tr></thead>
+            <tbody>
+              {harnesses.map((harness) => <tr><th scope="row">{harness.name}</th><td>{harness.limits}</td></tr>)}
+            </tbody>
+          </table>
+          <p>
+            On top of that, each role has its own list of Conduit tools, and visuals run in an isolated frame that
+            cannot reach the app. A sandbox lowers the risk but does not remove it, so review what an agent changed.
+          </p>
+        </section>
+
+        <section id="worktrees">
+          <h2>Threads and worktrees</h2>
+          <p>
+            A thread is one piece of work. It can stay in your checkout, or it can have an integration worktree with
+            its own branch. Bots that write code at the same time each get a child worktree of that branch.
+          </p>
+          <p>
+            Merge a child back from the app or with <code>conduit worktrees merge-back</code>. If there is a conflict,
+            both worktrees are kept. Finished worktrees can be removed in bulk, in the background.
+          </p>
+        </section>
+
+        <section id="approvals">
+          <h2>Approvals</h2>
+          <p>Through Conduit, a bot has to ask before it does any of these:</p>
+          <ul>
+            <li>changes or comments on a ticket</li>
+            <li>comments on a pull request</li>
+            <li>runs a command in a shared terminal, unless you allow it</li>
+            <li>deletes a worktree</li>
+            <li>creates or edits a schedule</li>
+          </ul>
+          <p>
+            The card shows the exact action. Approval covers only that action and expires if you do not answer.
+            Merging a pull request is not something a bot can ask for. Only you can press that button.
+          </p>
+        </section>
+
+        <section id="services">
+          <h2>Boards and code hosts</h2>
+          <p>Open Settings, then Integrations, and connect what you use.</p>
+          <ul>
+            <li><strong>Linear:</strong> sign in with the browser or paste a personal API key.</li>
+            <li><strong>Jira:</strong> sign in with the browser, reuse an <code>acli</code> session or paste an API token.</li>
+            <li><strong>ClickUp:</strong> paste a personal token.</li>
+            <li><strong>GitHub Spec Kit:</strong> nothing to connect. Specs are read from the repository.</li>
+            <li><strong>GitHub:</strong> reuse a <code>gh</code> session or paste a token. Browser sign-in needs your OAuth client ID.</li>
+            <li><strong>GitLab:</strong> reuse a <code>glab</code> session or paste a token. Browser sign-in needs your OAuth client ID.</li>
+          </ul>
+          <p>Secrets are stored in the keychain of your operating system.</p>
+        </section>
+
+        <section id="automation">
+          <h2>Schedules and triggers</h2>
+          <p>
+            A schedule can run once, at an interval, daily, weekly, monthly, yearly or by a cron expression. Choose
+            read-only for a report, or an isolated worktree when the bot should change files.
+          </p>
+          <p>A trigger starts a bot when:</p>
+          <ul>
+            <li>a bot finishes a task</li>
+            <li>CI fails</li>
+            <li>someone comments on a pull request</li>
+            <li>a card moves to another column</li>
+          </ul>
+          <p>Every rule has a cooldown and an hourly limit, and rules cannot start each other forever. You can pause all of them at once.</p>
+        </section>
+
+        <section id="memory">
+          <h2>Memory and notes</h2>
+          <p>
+            Project memory keeps decisions, conventions and known problems. Bots propose entries and you confirm them.
+            <code>conduit memory preview</code> shows what the next run will receive. Notes are plain Markdown for you and the bots.
+          </p>
+        </section>
+
+        <section id="editor">
+          <h2>Editor, terminal, browser</h2>
+          <ul>
+            <li>The editor uses language servers for {new Intl.ListFormat("en").format(languages)}. Install the server you need and Conduit finds it.</li>
+            <li>Terminals belong to a worktree. You and the bots see the same tabs.</li>
+            <li>The browser uses the Chrome, Chromium, Brave or Edge you have installed. Bots can open pages, click, type and take screenshots.</li>
+            <li>Annotate a page element and mention a bot to turn it into a task.</li>
+          </ul>
+        </section>
+
+        <section id="tui">
+          <h2>Terminal UI</h2>
+          <p>Run <code>conduit</code>. It connects to the background process and starts it if needed.</p>
+          <table>
+            <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
+            <tbody>
+              <tr><td>1, 2, 3</td><td>Projects, chat, details</td></tr>
+              <tr><td>i</td><td>Write a message. Tab completes a bot name</td></tr>
+              <tr><td>n</td><td>New thread</td></tr>
+              <tr><td>d</td><td>Switch between the group chat and direct chats</td></tr>
+              <tr><td>a, t, s</td><td>Approvals, tasks, status</td></tr>
+              <tr><td>y, x</td><td>Approve, dismiss</td></tr>
+              <tr><td>p, P</td><td>Pause this thread, pause everything</td></tr>
+              <tr><td>?, q</td><td>Help, quit</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="cli">
+          <h2>Command line</h2>
+          <p>Everything important also works without a window, so you can script it.</p>
+          <pre><code>{`conduit run --harness codex --model <model> --prompt "Explain the failing test"
+conduit threads list --project <id>
+conduit worktrees merge-back --help
+conduit approvals list
+conduit memory preview
+conduit daemon`}</code></pre>
+          <p>Use <code>conduit --help</code> for all commands. Add <code>--json</code> to <code>conduit run</code> for output that a script can read.</p>
+        </section>
+
+        <section id="remote">
+          <h2>Phone and remote access</h2>
+          <p>Remote access is off until you turn it on. Choose one way to connect:</p>
+          <ul>
+            <li><strong>Tailscale:</strong> any device on your tailnet, with HTTPS when it is enabled there.</li>
+            <li><strong>Local Wi-Fi:</strong> devices on the same network.</li>
+            <li><strong>Cloudflare Tunnel:</strong> a quick tunnel, or a named one with your own address. It needs <code>cloudflared</code>.</li>
+          </ul>
+          <p>Scan the QR code to pair a phone. The code is valid for 15 minutes and a paired session for 30 days. On the phone you can install Conduit as a web app.</p>
+        </section>
+
+        <section id="voice">
+          <h2>Voice</h2>
+          <p>
+            Voice is experimental. Dictation and spoken replies run on your computer, with English and Bulgarian voices.
+            You need to install the voice add-on and download a speech model first.
+          </p>
+        </section>
+
+        <section id="data">
+          <h2>Where your data lives</h2>
+          <p>
+            Threads, tasks, notes and memory are in a database under <code>~/.conduit</code>. Worktrees are there as well,
+            unless you choose a folder next to the repository. What an agent sends to its model provider is decided by that agent.
+          </p>
+          <p>See the <a href={`${base}roadmap/`}>roadmap</a> for what comes next.</p>
+        </section>
+      </div>
+    </div>
+  </div>
+</SiteLayout>

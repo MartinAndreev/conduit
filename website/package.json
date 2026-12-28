@@ -1,0 +1,25 @@
+{
+  "name": "@conduit/website",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check",
+    "test": "astro check && astro build && node --test tests/*.test.mjs",
+    "capture": "node capture/capture.mjs"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@fontsource-variable/funnel-display": "^6.0.0",
+    "@fontsource-variable/funnel-sans": "^6.0.0",
+    "@xterm/xterm": "^6.0.0",
+    "astro": "^7.5.3",
+    "playwright-core": "^1.66.1",
+    "sharp": "^0.35.6",
+    "typescript": "^6.0.3",
+    "ws": "^8.23.4"
+  }
+}

@@ -1,0 +1,35 @@
+---
+import { getCollection } from "astro:content";
+import { releasesUrl } from "../../data/site";
+import SiteLayout from "../../layouts/SiteLayout.astro";
+import { formatReleaseDate, getPublishedReleases } from "../../lib/releases";
+
+const base = import.meta.env.BASE_URL;
+const releases = getPublishedReleases(await getCollection("releases"));
+---
+
+<SiteLayout title="Releases: Conduit" description="Release notes for every published version of Conduit.">
+  <div class="page">
+    <header class="page-intro">
+      <h1>Releases</h1>
+      <p>
+        Everything up to v0.7.0 is the earlier, terminal-only Conduit. Notes for the desktop version will appear here
+        with its first published build. Files are on <a href={releasesUrl}>GitHub</a>.
+      </p>
+    </header>
+    <ol class="releases">
+      {releases.map((entry) => (
+        <li>
+          <p class="when">
+            <strong>{entry.data.version ?? "Announcement"}</strong>
+            <time datetime={entry.data.publishedAt.toISOString()}>{formatReleaseDate(entry.data.publishedAt)}</time>
+          </p>
+          <div>
+            <h2><a href={`${base}releases/${entry.id}/`}>{entry.data.title}</a></h2>
+            <p>{entry.data.description}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  </div>
+</SiteLayout>
