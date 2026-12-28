@@ -3,14 +3,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Camera,
-  Check,
   ClipboardPaste,
   Copy,
   Crosshair,
   Download,
   ExternalLink,
   Globe,
-  Loader2,
   Lock,
   Monitor,
   MoreHorizontal,
@@ -26,8 +24,30 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/shared/ui/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu';
 import { Input } from '@/shared/ui/input';
 import { HintTooltip } from '@/shared/ui/tooltip';
+import { Callout } from '@/shared/ui/callout';
+import { Card } from '@/shared/ui/card';
+import { KeyValue } from '@/shared/ui/key-value';
+import { SplitHandle } from '@/shared/ui/split';
+import { Spinner } from '@/shared/ui/spinner';
 import { openExternalURL } from '@/shared/lib/openExternal';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
@@ -39,6 +59,7 @@ import type {
   EffectiveBotProfile,
 } from '@/shared/api/types';
 import {
+  DRAWER_HEIGHT,
   useBrowserWorkspace,
   VIEWPORT_PRESETS,
   type BrowserNavigationRequest,
@@ -164,8 +185,7 @@ export function BrowserPanel({
     };
   };
 
-  const contextMenuRef = useRef<HTMLDivElement | null>(null);
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const hit = state.contextMenu?.hit;
 
   // Auto-dismiss transient status toast
   useEffect(() => {
@@ -173,31 +193,6 @@ export function BrowserPanel({
     const t = setTimeout(() => dispatch({ type: 'set_status_banner', message: null }), 2600);
     return () => clearTimeout(t);
   }, [dispatch, state.statusBanner]);
-
-  // Close right-click context menu & More menu on outside pointerdown or Escape.
-  useEffect(() => {
-    if (!state.contextMenu && !state.moreMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (state.contextMenu && contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
-        dispatch({ type: 'close_context_menu' });
-      }
-      if (state.moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
-        dispatch({ type: 'toggle_more_menu', open: false });
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        dispatch({ type: 'close_context_menu' });
-        dispatch({ type: 'toggle_more_menu', open: false });
-      }
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [dispatch, state.contextMenu, state.moreMenuOpen]);
 
   // Native macOS WKWebView bounds sync (120fps native compositor, zero screencast lag!).
   // Automatically hides native subviews while overlays (More menu, Screenshot modal, Usage popover)
@@ -345,22 +340,6 @@ export function BrowserPanel({
   const selectedNetworkEntry =
     logs?.network.find((n) => n.seq === state.selectedNetworkSeq) ?? null;
 
-  const startDrawerResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startHeight = state.drawerHeight;
-    const onMove = (ev: MouseEvent) => {
-      const delta = startY - ev.clientY;
-      dispatch({ type: 'set_drawer_height', height: startHeight + delta });
-    };
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
-
   return (
     <div
       aria-label="Embedded CDP Browser"
@@ -384,7 +363,7 @@ export function BrowserPanel({
               )}
             >
               {tab.loading ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-violet-400" />
+                <Spinner size="sm" className="text-violet-400" />
               ) : (
                 <Globe className="h-3 w-3 shrink-0 text-sky-400/80" />
               )}
@@ -416,7 +395,7 @@ export function BrowserPanel({
             }}
             className="mb-1 h-6 w-6 shrink-0"
           >
-            {isCreatingTab ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            {isCreatingTab ? <Spinner size="sm" /> : <Plus className="h-3.5 w-3.5" />}
           </Button>
         </HintTooltip>
 
@@ -549,7 +528,7 @@ export function BrowserPanel({
             onClick={handleCaptureScreenshot}
           >
             {isCapturingScreenshot ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Spinner />
             ) : (
               <Camera className="h-3.5 w-3.5" />
             )}
@@ -570,99 +549,80 @@ export function BrowserPanel({
         </HintTooltip>
 
         {/* Orca-style More Browser Actions Menu (...) */}
-        <div ref={moreMenuRef} className="relative">
+        <DropdownMenu
+          open={state.moreMenuOpen}
+          onOpenChange={(open) => dispatch({ type: 'toggle_more_menu', open })}
+        >
           <HintTooltip label="Browser options (viewport, cookies, screenshot)">
-            <Button
-              size="icon-sm"
-              variant={state.moreMenuOpen ? 'secondary' : 'ghost'}
-              disabled={!activeTab}
-              aria-label="Browser options"
-              aria-expanded={state.moreMenuOpen}
-              onClick={() => dispatch({ type: 'toggle_more_menu' })}
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-            </Button>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant={state.moreMenuOpen ? 'secondary' : 'ghost'}
+                disabled={!activeTab}
+                aria-label="Browser options"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
           </HintTooltip>
 
-          {state.moreMenuOpen && activeTab && (
-            <div
-              role="menu"
-              aria-label="Browser options menu"
-              className="absolute right-0 top-8 z-40 w-60 rounded-lg border border-border bg-popover/98 p-1 text-[11.5px] shadow-2xl backdrop-blur"
-            >
-              <ContextMenuItem
-                icon={Copy}
-                label="Copy link"
-                onClick={() => {
-                  dispatch({ type: 'toggle_more_menu', open: false });
+          {activeTab && (
+            <DropdownMenuContent align="end" aria-label="Browser options menu" className="w-60">
+              <DropdownMenuItem
+                onSelect={() => {
                   void navigator.clipboard?.writeText(activeTab.url);
                   dispatch({ type: 'set_status_banner', message: 'Link copied to clipboard' });
                 }}
-              />
-              <ContextMenuItem
-                icon={Camera}
-                label="Save screenshot"
-                onClick={() => {
-                  dispatch({ type: 'toggle_more_menu', open: false });
-                  handleCaptureScreenshot();
-                }}
-              />
+              >
+                <Copy />
+                Copy link
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => handleCaptureScreenshot()}>
+                <Camera />
+                Save screenshot
+              </DropdownMenuItem>
               {/^https?:\/\//i.test(activeTab.url) && (
-                <ContextMenuItem
-                  icon={ExternalLink}
-                  label="Open in default browser"
-                  onClick={() => {
-                    dispatch({ type: 'toggle_more_menu', open: false });
-                    openExternalURL(activeTab.url);
-                  }}
-                />
+                <DropdownMenuItem onSelect={() => openExternalURL(activeTab.url)}>
+                  <ExternalLink />
+                  Open in default browser
+                </DropdownMenuItem>
               )}
 
-              <div className="my-1 h-px bg-border/70" />
-              <div className="px-2 py-1 text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Viewport Preset
-              </div>
-              {(['responsive', 'desktop', 'tablet', 'mobile'] as BrowserViewportPreset[]).map((preset) => {
-                const PresetIcon =
-                  preset === 'mobile' ? Smartphone : preset === 'tablet' ? Tablet : Monitor;
-                const active = state.viewportPreset === preset;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    onClick={() => dispatch({ type: 'set_viewport_preset', preset })}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
-                      active
-                        ? 'bg-accent text-foreground font-medium'
-                        : 'text-foreground/85 hover:bg-accent/60 hover:text-foreground',
-                    )}
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <PresetIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{VIEWPORT_PRESETS[preset].label}</span>
-                    </span>
-                    {active && <Check className="h-3 w-3 shrink-0 text-violet-400" />}
-                  </button>
-                );
-              })}
-
-              <div className="my-1 h-px bg-border/70" />
-              <button
-                type="button"
-                role="menuitem"
-                disabled={isClearingData}
-                onClick={handleClearData}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-rose-400 hover:bg-rose-500/12 transition-colors cursor-pointer disabled:opacity-50"
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Viewport Preset</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={state.viewportPreset}
+                onValueChange={(preset) =>
+                  dispatch({ type: 'set_viewport_preset', preset: preset as BrowserViewportPreset })
+                }
               >
-                <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                <span>{isClearingData ? 'Clearing...' : 'Clear browsing data'}</span>
-              </button>
-            </div>
+                {(['responsive', 'desktop', 'tablet', 'mobile'] as BrowserViewportPreset[]).map((preset) => {
+                  const PresetIcon =
+                    preset === 'mobile' ? Smartphone : preset === 'tablet' ? Tablet : Monitor;
+                  return (
+                    <DropdownMenuRadioItem key={preset} value={preset}>
+                      <PresetIcon />
+                      <span className="truncate">{VIEWPORT_PRESETS[preset].label}</span>
+                    </DropdownMenuRadioItem>
+                  );
+                })}
+              </DropdownMenuRadioGroup>
+
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                destructive
+                disabled={isClearingData}
+                onSelect={(event) => {
+                  event.preventDefault(); // Stays open to show progress; closes when the data is cleared.
+                  handleClearData();
+                }}
+              >
+                <Trash2 />
+                {isClearingData ? 'Clearing...' : 'Clear browsing data'}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
           )}
-        </div>
+        </DropdownMenu>
       </div>
 
       {/* Annotate Mode active helper banner */}
@@ -682,398 +642,343 @@ export function BrowserPanel({
 
       {/* Transient confirmation toast banner */}
       {state.statusBanner && (
-        <div className="flex items-center justify-between border-b border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-200">
-          <span>{state.statusBanner}</span>
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'set_status_banner', message: null })}
-            className="text-emerald-300 hover:text-white cursor-pointer"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
+        <Callout
+          tone="success"
+          variant="banner"
+          onDismiss={() => dispatch({ type: 'set_status_banner', message: null })}
+        >
+          {state.statusBanner}
+        </Callout>
       )}
 
       {/* Error banner if Chromium missing or navigation failed */}
       {state.errorMessage && (
-        <div className="flex items-center justify-between gap-2 border-b border-destructive/40 bg-destructive/12 px-3 py-1.5 text-[11px] text-rose-200">
-          <span className="truncate">{state.errorMessage}</span>
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'set_error', message: null })}
-            className="text-rose-300 hover:text-white cursor-pointer"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
+        <Callout
+          tone="danger"
+          variant="banner"
+          onDismiss={() => dispatch({ type: 'set_error', message: null })}
+        >
+          {state.errorMessage}
+        </Callout>
       )}
 
       {/* Main Interactive CDP Screencast Viewport */}
-      <div
-        ref={viewportContainerRef}
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (!activeTab) return;
-          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {
+      {/* The menu sits outside the viewport, which sends every key it sees to the page. */}
+      <ContextMenu onOpenChange={(open) => !open && dispatch({ type: 'close_context_menu' })}>
+        <div
+          ref={viewportContainerRef}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (!activeTab) return;
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {
+              e.preventDefault();
+              navigator.clipboard?.readText().then((txt) => {
+                if (txt) sendInput({ kind: 'text', text: txt });
+              }).catch(() => {});
+              return;
+            }
             e.preventDefault();
-            navigator.clipboard?.readText().then((txt) => {
-              if (txt) sendInput({ kind: 'text', text: txt });
-            }).catch(() => {});
-            return;
-          }
-          e.preventDefault();
-          const modifiers = computeModifiers(e);
-          if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-            sendInput({ kind: 'text', text: e.key, modifiers });
-            return;
-          }
-          sendInput({
-            kind: 'key_down',
-            key: e.key,
-            code: e.code,
-            text: e.key === 'Enter' ? '\r' : undefined,
-            modifiers,
-          });
-        }}
-        onKeyUp={(e) => {
-          if (!activeTab) return;
-          if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) return;
-          e.preventDefault();
-          sendInput({
-            kind: 'key_up',
-            key: e.key,
-            code: e.code,
-            modifiers: computeModifiers(e),
-          });
-        }}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#0c0f14] focus:outline-none"
-      >
-        {!activeTab ? (
-          <div className="flex max-w-md flex-col items-center gap-3 p-8 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-violet-400">
-              <Globe className="h-5 w-5" />
+            const modifiers = computeModifiers(e);
+            if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+              sendInput({ kind: 'text', text: e.key, modifiers });
+              return;
+            }
+            sendInput({
+              kind: 'key_down',
+              key: e.key,
+              code: e.code,
+              text: e.key === 'Enter' ? '\r' : undefined,
+              modifiers,
+            });
+          }}
+          onKeyUp={(e) => {
+            if (!activeTab) return;
+            if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) return;
+            e.preventDefault();
+            sendInput({
+              kind: 'key_up',
+              key: e.key,
+              code: e.code,
+              modifiers: computeModifiers(e),
+            });
+          }}
+          className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#0c0f14] focus:outline-none"
+        >
+          {!activeTab ? (
+            <div className="flex max-w-md flex-col items-center gap-3 p-8 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-violet-400">
+                <Globe className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-sm font-semibold text-foreground">Embedded Chromium CDP Browser</div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Open local dev servers or any external HTTPS site (no <code className="font-mono text-violet-300">X-Frame-Options</code> limits).
+                  Bots can inspect console/network logs and take screenshots via <code className="font-mono text-violet-300">conduit_browser_*</code>.
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                {QUICK_URLS.map((item) => (
+                  <Button
+                    key={item.url}
+                    size="sm"
+                    variant="outline"
+                    disabled={!canInteract || isCreatingTab}
+                    onClick={() => {
+                      const { width, height } = getContainerSize();
+                      handleOpenTab(item.url, width, height);
+                    }}
+                    className="h-7 font-mono text-[11px]"
+                  >
+                    {item.label}
+                  </Button>
+                ))}
+              </div>
             </div>
-            <div className="space-y-1">
-              <div className="text-sm font-semibold text-foreground">Embedded Chromium CDP Browser</div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Open local dev servers or any external HTTPS site (no <code className="font-mono text-violet-300">X-Frame-Options</code> limits).
-                Bots can inspect console/network logs and take screenshots via <code className="font-mono text-violet-300">conduit_browser_*</code>.
-              </p>
+          ) : nativeMode ? (
+            <div className="flex h-full w-full items-center justify-center bg-[#0c0f14] text-xs text-muted-foreground/60">
+              {state.moreMenuOpen || state.lastScreenshot || state.annotationDraft ? (
+                <span>Native WKWebView paused while overlay is open</span>
+              ) : (
+                <span>Native macOS WKWebView active · {activeTab.url}</span>
+              )}
             </div>
-            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-              {QUICK_URLS.map((item) => (
-                <Button
-                  key={item.url}
-                  size="sm"
-                  variant="outline"
-                  disabled={!canInteract || isCreatingTab}
-                  onClick={() => {
-                    const { width, height } = getContainerSize();
-                    handleOpenTab(item.url, width, height);
-                  }}
-                  className="h-7 font-mono text-[11px]"
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-        ) : nativeMode ? (
-          <div className="flex h-full w-full items-center justify-center bg-[#0c0f14] text-xs text-muted-foreground/60">
-            {state.moreMenuOpen || state.lastScreenshot || state.annotationDraft ? (
-              <span>Native WKWebView paused while overlay is open</span>
-            ) : (
-              <span>Native macOS WKWebView active · {activeTab.url}</span>
-            )}
-          </div>
-        ) : state.lastFrameSrc ? (
-          <img
-            ref={(node) => {
-              imgRef.current = node;
-              if (node && latestSrcRef.current && !node.src) {
-                node.src = latestSrcRef.current;
-              }
-            }}
-            alt={activeTab.title || activeTab.url}
-            draggable={false}
-            onMouseMove={(e) => {
-              const now = Date.now();
-              if (now - lastMoveSentRef.current < 50) return;
-              lastMoveSentRef.current = now;
-              const pt = mapPointerToViewport(e.clientX, e.clientY);
-              if (pt) {
-                sendInput({ kind: 'mouse_move', x: pt.x, y: pt.y, modifiers: computeModifiers(e) });
-              }
-            }}
-            onMouseDown={(e) => {
-              if (state.contextMenu) {
-                dispatch({ type: 'close_context_menu' });
-              }
-              viewportContainerRef.current?.focus();
-              if (e.button === 2) return;
-              const pt = mapPointerToViewport(e.clientX, e.clientY);
-              if (pt && state.annotateMode) {
-                e.preventDefault();
-                const startX = e.clientX;
-                const startY = e.clientY;
-                const imgEl = imgRef.current;
-                const onUp = (upEvent: MouseEvent) => {
-                  window.removeEventListener('mouseup', onUp);
-                  const dist = Math.hypot(upEvent.clientX - startX, upEvent.clientY - startY);
-                  if (dist >= 8 && imgEl) {
-                    const rect = imgEl.getBoundingClientRect();
-                    if (rect.width > 0 && rect.height > 0) {
-                      const x0 = Math.max(0, Math.min(1, (Math.min(startX, upEvent.clientX) - rect.left) / rect.width));
-                      const y0 = Math.max(0, Math.min(1, (Math.min(startY, upEvent.clientY) - rect.top) / rect.height));
-                      const x1 = Math.max(0, Math.min(1, (Math.max(startX, upEvent.clientX) - rect.left) / rect.width));
-                      const y1 = Math.max(0, Math.min(1, (Math.max(startY, upEvent.clientY) - rect.top) / rect.height));
-                      if (x1 - x0 > 0.02 && y1 - y0 > 0.02) {
-                        void handleAnnotateRegion({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
-                        return;
-                      }
-                    }
+          ) : state.lastFrameSrc ? (
+            <ContextMenuTrigger asChild>
+              <img
+                ref={(node) => {
+                  imgRef.current = node;
+                  if (node && latestSrcRef.current && !node.src) {
+                    node.src = latestSrcRef.current;
                   }
-                  void handleInspectAndAnnotateAt(pt.x, pt.y);
-                };
-                window.addEventListener('mouseup', onUp);
-                return;
-              }
-              if (pt) {
-                sendInput({
-                  kind: 'mouse_down',
-                  x: pt.x,
-                  y: pt.y,
-                  button: mapMouseButton(e.button),
-                  click_count: e.detail || 1,
-                  modifiers: computeModifiers(e),
-                });
-              }
-            }}
-            onMouseUp={(e) => {
-              if (e.button === 2 || state.annotateMode) return;
-              const pt = mapPointerToViewport(e.clientX, e.clientY);
-              if (pt) {
-                sendInput({
-                  kind: 'mouse_up',
-                  x: pt.x,
-                  y: pt.y,
-                  button: mapMouseButton(e.button),
-                  click_count: e.detail || 1,
-                  modifiers: computeModifiers(e),
-                });
-              }
-            }}
-            onWheel={(e) => {
-              const pt = mapPointerToViewport(e.clientX, e.clientY);
-              if (!pt) return;
-              const pw = pendingWheelRef.current;
-              pw.x = pt.x;
-              pw.y = pt.y;
-              pw.dx += e.deltaX;
-              pw.dy += e.deltaY;
-              pw.modifiers = computeModifiers(e);
-              if (pw.rafId === null) {
-                pw.rafId = requestAnimationFrame(() => {
-                  const dx = pw.dx;
-                  const dy = pw.dy;
-                  pw.dx = 0;
-                  pw.dy = 0;
-                  pw.rafId = null;
-                  if (dx !== 0 || dy !== 0) {
+                }}
+                alt={activeTab.title || activeTab.url}
+                draggable={false}
+                onMouseMove={(e) => {
+                  const now = Date.now();
+                  if (now - lastMoveSentRef.current < 50) return;
+                  lastMoveSentRef.current = now;
+                  const pt = mapPointerToViewport(e.clientX, e.clientY);
+                  if (pt) {
+                    sendInput({ kind: 'mouse_move', x: pt.x, y: pt.y, modifiers: computeModifiers(e) });
+                  }
+                }}
+                onMouseDown={(e) => {
+                  viewportContainerRef.current?.focus();
+                  if (e.button === 2) return;
+                  const pt = mapPointerToViewport(e.clientX, e.clientY);
+                  if (pt && state.annotateMode) {
+                    e.preventDefault();
+                    const startX = e.clientX;
+                    const startY = e.clientY;
+                    const imgEl = imgRef.current;
+                    const onUp = (upEvent: MouseEvent) => {
+                      window.removeEventListener('mouseup', onUp);
+                      const dist = Math.hypot(upEvent.clientX - startX, upEvent.clientY - startY);
+                      if (dist >= 8 && imgEl) {
+                        const rect = imgEl.getBoundingClientRect();
+                        if (rect.width > 0 && rect.height > 0) {
+                          const x0 = Math.max(0, Math.min(1, (Math.min(startX, upEvent.clientX) - rect.left) / rect.width));
+                          const y0 = Math.max(0, Math.min(1, (Math.min(startY, upEvent.clientY) - rect.top) / rect.height));
+                          const x1 = Math.max(0, Math.min(1, (Math.max(startX, upEvent.clientX) - rect.left) / rect.width));
+                          const y1 = Math.max(0, Math.min(1, (Math.max(startY, upEvent.clientY) - rect.top) / rect.height));
+                          if (x1 - x0 > 0.02 && y1 - y0 > 0.02) {
+                            void handleAnnotateRegion({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+                            return;
+                          }
+                        }
+                      }
+                      void handleInspectAndAnnotateAt(pt.x, pt.y);
+                    };
+                    window.addEventListener('mouseup', onUp);
+                    return;
+                  }
+                  if (pt) {
                     sendInput({
-                      kind: 'wheel',
-                      x: pw.x,
-                      y: pw.y,
-                      delta_x: dx,
-                      delta_y: dy,
-                      modifiers: pw.modifiers,
+                      kind: 'mouse_down',
+                      x: pt.x,
+                      y: pt.y,
+                      button: mapMouseButton(e.button),
+                      click_count: e.detail || 1,
+                      modifiers: computeModifiers(e),
                     });
                   }
-                });
-              }
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              const container = viewportContainerRef.current;
-              const pt = mapPointerToViewport(e.clientX, e.clientY);
-              if (!container || !pt) return;
-              const rect = container.getBoundingClientRect();
-              const menuW = 216;
-              const menuH = 260;
-              const x = Math.max(8, Math.min(e.clientX - rect.left, rect.width - menuW - 8));
-              const y = Math.max(8, Math.min(e.clientY - rect.top, rect.height - menuH - 8));
-              dispatch({ type: 'open_context_menu', x, y });
-              void handleHitTest(pt.x, pt.y).then((hit) => {
-                if (hit) dispatch({ type: 'update_context_hit', hit });
-              });
-            }}
-            className={cn(
-              'block h-auto w-auto max-h-full max-w-full',
-              state.annotateMode ? 'cursor-crosshair' : 'cursor-default',
-            )}
-          />
-        ) : (
-          <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin text-violet-400" />
-            <span>Connecting to Chromium CDP screencast...</span>
-            <span className="font-mono text-[10.5px] text-muted-foreground/70">{activeTab.url}</span>
-          </div>
-        )}
+                }}
+                onMouseUp={(e) => {
+                  if (e.button === 2 || state.annotateMode) return;
+                  const pt = mapPointerToViewport(e.clientX, e.clientY);
+                  if (pt) {
+                    sendInput({
+                      kind: 'mouse_up',
+                      x: pt.x,
+                      y: pt.y,
+                      button: mapMouseButton(e.button),
+                      click_count: e.detail || 1,
+                      modifiers: computeModifiers(e),
+                    });
+                  }
+                }}
+                onWheel={(e) => {
+                  const pt = mapPointerToViewport(e.clientX, e.clientY);
+                  if (!pt) return;
+                  const pw = pendingWheelRef.current;
+                  pw.x = pt.x;
+                  pw.y = pt.y;
+                  pw.dx += e.deltaX;
+                  pw.dy += e.deltaY;
+                  pw.modifiers = computeModifiers(e);
+                  if (pw.rafId === null) {
+                    pw.rafId = requestAnimationFrame(() => {
+                      const dx = pw.dx;
+                      const dy = pw.dy;
+                      pw.dx = 0;
+                      pw.dy = 0;
+                      pw.rafId = null;
+                      if (dx !== 0 || dy !== 0) {
+                        sendInput({
+                          kind: 'wheel',
+                          x: pw.x,
+                          y: pw.y,
+                          delta_x: dx,
+                          delta_y: dy,
+                          modifiers: pw.modifiers,
+                        });
+                      }
+                    });
+                  }
+                }}
+                onContextMenu={(e) => {
+                  const pt = mapPointerToViewport(e.clientX, e.clientY);
+                  if (!pt) {
+                    e.preventDefault(); // Neither this menu nor the one of the system.
+                    return;
+                  }
+                  dispatch({ type: 'open_context_menu' });
+                  void handleHitTest(pt.x, pt.y).then((hit) => {
+                    if (hit) dispatch({ type: 'update_context_hit', hit });
+                  });
+                }}
+                className={cn(
+                  'block h-auto w-auto max-h-full max-w-full',
+                  state.annotateMode ? 'cursor-crosshair' : 'cursor-default',
+                )}
+              />
+            </ContextMenuTrigger>
+          ) : (
+            <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
+              <Spinner size="xl" className="text-violet-400" />
+              <span>Connecting to Chromium CDP screencast...</span>
+              <span className="font-mono text-[10.5px] text-muted-foreground/70">{activeTab.url}</span>
+            </div>
+          )}
 
-        {/* Custom Browser Right-Click Context Menu */}
-        {state.contextMenu && activeTab && (
-          <div
-            ref={contextMenuRef}
-            role="menu"
-            aria-label="Browser context menu"
-            style={{ left: state.contextMenu.x, top: state.contextMenu.y }}
-            className="absolute z-30 w-54 rounded-lg border border-border bg-popover/98 p-1 text-[11.5px] shadow-2xl backdrop-blur"
-          >
-            {state.contextMenu.hit?.link_url && (
+          {/* Screenshot Preview Toast Modal */}
+          {state.lastScreenshot && (
+            <div className="absolute bottom-3 right-3 z-20 w-72 rounded-lg border border-border bg-popover/95 p-2.5 shadow-2xl backdrop-blur space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-medium">
+                <span className="flex items-center gap-1.5">
+                  <Camera className="h-3.5 w-3.5 text-violet-400" />
+                  Screenshot captured
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close screenshot preview"
+                  onClick={() => dispatch({ type: 'set_screenshot', shot: null })}
+                  className="text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <img
+                src={`data:${state.lastScreenshot.mime_type};base64,${state.lastScreenshot.data_base64}`}
+                alt="Captured screenshot"
+                className="max-h-36 w-full rounded border border-border object-contain bg-black"
+              />
+              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                <span className="font-mono">
+                  {state.lastScreenshot.viewport_width}×{state.lastScreenshot.viewport_height}
+                </span>
+                <a
+                  href={`data:${state.lastScreenshot.mime_type};base64,${state.lastScreenshot.data_base64}`}
+                  download={`conduit-browser-${Date.now()}.png`}
+                  className="inline-flex items-center gap-1 text-violet-300 hover:underline"
+                >
+                  <Download className="h-3 w-3" />
+                  Save PNG
+                </a>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {activeTab && (
+          <ContextMenuContent aria-label="Browser context menu" className="w-54">
+            {hit?.link_url && (
               <>
                 <ContextMenuItem
-                  icon={ExternalLink}
-                  label="Open link in new tab"
-                  onClick={() => {
-                    const url = state.contextMenu?.hit?.link_url;
-                    dispatch({ type: 'close_context_menu' });
-                    if (url) {
-                      const { width, height } = getContainerSize();
-                      handleOpenTab(url, width, height);
-                    }
+                  onSelect={() => {
+                    const { width, height } = getContainerSize();
+                    if (hit.link_url) handleOpenTab(hit.link_url, width, height);
                   }}
-                />
-                <ContextMenuItem
-                  icon={Copy}
-                  label="Copy link address"
-                  onClick={() => {
-                    const url = state.contextMenu?.hit?.link_url;
-                    dispatch({ type: 'close_context_menu' });
-                    if (url) void navigator.clipboard?.writeText(url);
-                  }}
-                />
-                <div className="my-1 h-px bg-border/70" />
+                >
+                  <ExternalLink />
+                  Open link in new tab
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void navigator.clipboard?.writeText(hit.link_url ?? '')}>
+                  <Copy />
+                  Copy link address
+                </ContextMenuItem>
+                <ContextMenuSeparator />
               </>
             )}
-
-            {state.contextMenu.hit?.selection_text && (
-              <ContextMenuItem
-                icon={Copy}
-                label="Copy selection"
-                onClick={() => {
-                  const txt = state.contextMenu?.hit?.selection_text;
-                  dispatch({ type: 'close_context_menu' });
-                  if (txt) void navigator.clipboard?.writeText(txt);
-                }}
-              />
+            {hit?.selection_text && (
+              <ContextMenuItem onSelect={() => void navigator.clipboard?.writeText(hit.selection_text ?? '')}>
+                <Copy />
+                Copy selection
+              </ContextMenuItem>
             )}
-
-            {state.contextMenu.hit?.is_editable && (
+            {hit?.is_editable && (
               <ContextMenuItem
-                icon={ClipboardPaste}
-                label="Paste"
-                onClick={() => {
-                  dispatch({ type: 'close_context_menu' });
+                onSelect={() => {
                   navigator.clipboard?.readText().then((txt) => {
                     if (txt) sendInput({ kind: 'text', text: txt });
                   }).catch(() => {});
                 }}
-              />
+              >
+                <ClipboardPaste />
+                Paste
+              </ContextMenuItem>
             )}
+            {(hit?.selection_text || hit?.is_editable) && <ContextMenuSeparator />}
 
-            {(state.contextMenu.hit?.selection_text || state.contextMenu.hit?.is_editable) && (
-              <div className="my-1 h-px bg-border/70" />
-            )}
-
-            <ContextMenuItem
-              icon={ArrowLeft}
-              label="Back"
-              disabled={!activeTab.can_go_back}
-              onClick={() => {
-                dispatch({ type: 'close_context_menu' });
-                handleBack();
-              }}
-            />
-            <ContextMenuItem
-              icon={ArrowRight}
-              label="Forward"
-              disabled={!activeTab.can_go_forward}
-              onClick={() => {
-                dispatch({ type: 'close_context_menu' });
-                handleForward();
-              }}
-            />
-            <ContextMenuItem
-              icon={RotateCw}
-              label="Reload"
-              onClick={() => {
-                dispatch({ type: 'close_context_menu' });
-                handleReload();
-              }}
-            />
-            <div className="my-1 h-px bg-border/70" />
-            <ContextMenuItem
-              icon={Camera}
-              label="Take PNG Screenshot"
-              onClick={() => {
-                dispatch({ type: 'close_context_menu' });
-                handleCaptureScreenshot();
-              }}
-            />
-            <ContextMenuItem
-              icon={TerminalSquare}
-              label={state.drawerOpen ? 'Hide DevTools Logs' : 'Inspect (Console & Network)'}
-              onClick={() => {
-                dispatch({ type: 'close_context_menu' });
-                dispatch({ type: 'toggle_drawer' });
-              }}
-            />
-            {state.contextMenu.hit?.selector && (
-              <div className="mt-1 border-t border-border/70 px-2 pt-1 font-mono text-[9.5px] text-muted-foreground truncate">
-                {state.contextMenu.hit.selector}
+            <ContextMenuItem disabled={!activeTab.can_go_back} onSelect={() => handleBack()}>
+              <ArrowLeft />
+              Back
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!activeTab.can_go_forward} onSelect={() => handleForward()}>
+              <ArrowRight />
+              Forward
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => handleReload()}>
+              <RotateCw />
+              Reload
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => handleCaptureScreenshot()}>
+              <Camera />
+              Take PNG Screenshot
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => dispatch({ type: 'toggle_drawer' })}>
+              <TerminalSquare />
+              {state.drawerOpen ? 'Hide DevTools Logs' : 'Inspect (Console & Network)'}
+            </ContextMenuItem>
+            {hit?.selector && (
+              <div className="mt-1 truncate border-t border-border/70 px-2 pt-1 font-mono text-[9.5px] text-muted-foreground">
+                {hit.selector}
               </div>
             )}
-          </div>
+          </ContextMenuContent>
         )}
-
-        {/* Screenshot Preview Toast Modal */}
-        {state.lastScreenshot && (
-          <div className="absolute bottom-3 right-3 z-20 w-72 rounded-lg border border-border bg-popover/95 p-2.5 shadow-2xl backdrop-blur space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-medium">
-              <span className="flex items-center gap-1.5">
-                <Camera className="h-3.5 w-3.5 text-violet-400" />
-                Screenshot captured
-              </span>
-              <button
-                type="button"
-                aria-label="Close screenshot preview"
-                onClick={() => dispatch({ type: 'set_screenshot', shot: null })}
-                className="text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <img
-              src={`data:${state.lastScreenshot.mime_type};base64,${state.lastScreenshot.data_base64}`}
-              alt="Captured screenshot"
-              className="max-h-36 w-full rounded border border-border object-contain bg-black"
-            />
-            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-              <span className="font-mono">
-                {state.lastScreenshot.viewport_width}×{state.lastScreenshot.viewport_height}
-              </span>
-              <a
-                href={`data:${state.lastScreenshot.mime_type};base64,${state.lastScreenshot.data_base64}`}
-                download={`conduit-browser-${Date.now()}.png`}
-                className="inline-flex items-center gap-1 text-violet-300 hover:underline"
-              >
-                <Download className="h-3 w-3" />
-                Save PNG
-              </a>
-            </div>
-          </div>
-        )}
-      </div>
+      </ContextMenu>
 
       {/* Resizable Collapsible DevTools Drawer: Redacted Console & Network Inspector */}
       {state.drawerOpen && activeTab && (
@@ -1081,16 +986,19 @@ export function BrowserPanel({
           style={{ height: `${state.drawerHeight}px` }}
           className="flex min-h-[130px] shrink-0 flex-col overflow-hidden border-t border-border bg-panel/95 select-text"
         >
-          {/* Draggable vertical resize handle */}
-          <div
-            role="separator"
-            aria-orientation="horizontal"
+          <SplitHandle
             aria-label="Resize DevTools drawer"
-            onMouseDown={startDrawerResize}
-            className="flex h-2 shrink-0 cursor-ns-resize items-center justify-center bg-rail/60 hover:bg-primary/25 transition-colors"
+            direction="column"
+            pane="second"
+            size={state.drawerHeight}
+            min={DRAWER_HEIGHT.min}
+            max={DRAWER_HEIGHT.max}
+            defaultSize={DRAWER_HEIGHT.initial}
+            onSizeChange={(height) => dispatch({ type: 'set_drawer_height', height })}
+            className="h-2 bg-rail/60"
           >
             <div className="h-0.5 w-10 rounded-full bg-border" />
-          </div>
+          </SplitHandle>
 
           <div className="flex items-center justify-between border-b border-border/70 px-2.5 py-1 text-[11px]">
             <div className="flex items-center gap-1">
@@ -1260,16 +1168,16 @@ export function BrowserPanel({
                         <div className="text-[9.5px] font-semibold uppercase tracking-wider text-muted-foreground">
                           Headers (Redacted)
                         </div>
-                        <div className="space-y-0.5 rounded border border-border/60 bg-card/60 p-1.5">
-                          {Object.entries(selectedNetworkEntry.headers).map(([k, v]) => (
-                            <div key={k} className="break-all">
-                              <span className="text-violet-300">{k}:</span>{' '}
-                              <span className={cn(v === '[REDACTED]' ? 'text-amber-300' : 'text-foreground/85')}>
-                                {v}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                        <Card variant="inset" padding="sm">
+                          <KeyValue
+                            className="text-[10.5px]"
+                            items={Object.entries(selectedNetworkEntry.headers).map(([label, value]) =>
+                              value === '[REDACTED]'
+                                ? { label, value: <span className="text-warning">{value}</span> }
+                                : { label, value, copyText: value },
+                            )}
+                          />
+                        </Card>
                       </div>
                     ) : (
                       <div className="text-muted-foreground/75">No captured headers for this resource.</div>
@@ -1309,35 +1217,5 @@ export function BrowserPanel({
         />
       )}
     </div>
-  );
-}
-
-function ContextMenuItem({
-  icon: Icon,
-  label,
-  disabled,
-  onClick,
-}: {
-  icon: typeof ArrowLeft;
-  label: string;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
-        disabled
-          ? 'text-muted-foreground/45 cursor-not-allowed'
-          : 'text-foreground/90 hover:bg-accent hover:text-foreground cursor-pointer',
-      )}
-    >
-      <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate">{label}</span>
-    </button>
   );
 }

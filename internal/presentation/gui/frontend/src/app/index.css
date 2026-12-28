@@ -60,8 +60,11 @@
   color-scheme: dark;
 }
 
-* {
-  border-color: var(--border);
+/* In the base layer, so that classes like border-destructive can change it. */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
 }
 
 html {

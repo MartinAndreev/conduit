@@ -36,6 +36,7 @@ src/
 
 ## 4. Tabular data via TanStack Table (`@tanstack/react-table`) & `<DataTable />`
 - Render all structured data tables (Linear/GitHub/Jira issues, automation runs, audit logs, etc.) through the shared shadcn/ui [`DataTable`](../../internal/presentation/gui/frontend/src/shared/ui/data-table.tsx) primitive backed by `@tanstack/react-table`.
+- A table that can get long needs `virtual`, a height and a `size` for each column. Selection needs `getRowId`. Rows with `onRowClick` open with Enter by themselves; do not add your own key handling.
 - Keep column definitions typed (`ColumnDef<TData, TValue>[]`) and separated from row rendering mechanics.
 
 ## 5. Custom Hook + `useReducer` threshold (`> 2–3 useState`)
@@ -45,5 +46,7 @@ src/
 
 ## 6. Custom UI primitives & Storybook coverage
 - Never render raw native `<select>` elements — always use the custom Radix-backed [`Select`](../../internal/presentation/gui/frontend/src/shared/ui/select.tsx) or [`SearchableSelect`](../../internal/presentation/gui/frontend/src/shared/ui/searchable-select.tsx) primitives so triggers, chevrons, icons, and dark popovers remain consistent across macOS WebView and browsers.
-- Never hand-build an overlay (`fixed inset-0`, `role="dialog"`, `role="menu"`) — use `Dialog`, `ConfirmDialog`, `Popover`, `DropdownMenu` or `ContextMenu` from `shared/ui/`. They handle Escape, the focus trap, giving focus back and layering.
+- Never hand-build an overlay (`fixed inset-0`, `role="dialog"`, `role="menu"`) — use `Dialog`, `ConfirmDialog`, `Popover`, `DropdownMenu` or `ContextMenu` from `shared/ui/`. They handle Escape, the focus trap, giving focus back and layering. For a panel beside a view that must stay usable, use `<Dialog modal={false}>` with `SidePanelContent`.
+- Never hand-build the small pieces either. A label with its control goes in `Field` (it ties the label, hint and error to the control by itself); choices are `Checkbox`, `Switch` or `RadioGroup`, never a styled `<button>`; loading is `Spinner` or `LoadingState`; nothing to show is `EmptyState`; an error, warning or notice is `Callout`; a framed block is `Card`.
+- For data use `Tree` (arrows, loading on open), `KeyValue` (the fields of one record), `Split` or `SplitHandle` (a border that moves by mouse and arrows) and `CodeEditor` (code that is not a file). Files keep `CodeMirrorEditor` from the editor feature.
 - Every reusable UI primitive in `shared/ui/` and every feature view in `features/*/components/` must have colocated Storybook stories (`*.stories.tsx`) grouped cleanly by domain (`UI Kit / ...`, `Features / <Domain> / ...`).

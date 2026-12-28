@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Check, Loader2, Lock, Plus, Users } from 'lucide-react';
+import { useState } from 'react';
+import { Lock, Plus, Users } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { Callout } from '@/shared/ui/callout';
+import { Checkbox } from '@/shared/ui/checkbox';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { Field } from '@/shared/ui/field';
+import { Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import type { EffectiveBotProfile } from '@/shared/api/types';
 
@@ -23,40 +28,16 @@ export function NewChatTabPopover({
   const [roomName, setRoomName] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
 
-  useEffect(() => {
-    if (!open) {
-      setCoords(null);
-      return;
+  const changeOpen = (next: boolean) => {
+    if (creating) return;
+    if (next) {
+      setSelectedIds([]);
+      setRoomName('');
+      setError(null);
     }
-    setSelectedIds([]);
-    setRoomName('');
-    setError(null);
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (rect) {
-      const maxLeft = Math.max(8, window.innerWidth - 296);
-      setCoords({ left: Math.min(Math.max(8, rect.left), maxLeft), top: rect.bottom + 6 });
-    }
-    const onOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) {
-        return;
-      }
-      if (!creating) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !creating) setOpen(false);
-    };
-    document.addEventListener('mousedown', onOutside);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open, creating]);
+    setOpen(next);
+  };
 
   const toggleBot = (botId: string) => {
     setSelectedIds((prev) =>
@@ -89,12 +70,8 @@ export function NewChatTabPopover({
   };
 
   return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
+    <Popover open={open} onOpenChange={changeOpen}>
+      <PopoverTrigger
         aria-label="New chat tab with 1 or more bots"
         title="Start DM (1 bot) or Group Chat (2+ bots)"
         className={cn(
@@ -105,130 +82,102 @@ export function NewChatTabPopover({
         )}
       >
         <Plus className="h-3.5 w-3.5" />
-      </button>
+      </PopoverTrigger>
 
-      {open &&
-        coords &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="dialog"
-            aria-label="Start new chat with bots"
-            style={{ left: coords.left, top: coords.top }}
-            className="fixed z-50 w-72 rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl overflow-hidden"
-          >
-            <div className="border-b border-border/80 bg-panel/70 px-3 py-2">
-              <div className="text-xs font-semibold text-foreground">New chat</div>
-              <div className="text-[10px] text-muted-foreground">
-                Pick 1 bot for Private DM, or 2+ bots for a Group Chat
-              </div>
-            </div>
+      <PopoverContent aria-label="Start new chat with bots" className="w-72 rounded-xl shadow-2xl">
+        <div className="border-b border-border/80 bg-panel/70 px-3 py-2">
+          <div className="text-xs font-semibold text-foreground">New chat</div>
+          <div className="text-[10px] text-muted-foreground">
+            Pick 1 bot for Private DM, or 2+ bots for a Group Chat
+          </div>
+        </div>
 
-            {error && (
-              <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[10.5px] text-destructive">
-                {error}
-              </div>
-            )}
-
-            <div className="max-h-56 space-y-1 overflow-y-auto p-2">
-              {bots.length === 0 ? (
-                <div className="py-3 text-center text-[11px] text-muted-foreground">
-                  No enabled bots available.
-                </div>
-              ) : (
-                bots.map((bot) => {
-                  const checked = selectedIds.includes(bot.id);
-                  return (
-                    <button
-                      key={bot.id}
-                      type="button"
-                      disabled={creating}
-                      onClick={() => toggleBot(bot.id)}
-                      className={cn(
-                        'w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer',
-                        checked
-                          ? 'bg-primary/15 text-foreground ring-1 ring-primary/35'
-                          : 'hover:bg-accent/60 text-foreground/90',
-                      )}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={cn(
-                            'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-                            checked
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-border bg-background',
-                          )}
-                        >
-                          {checked && <Check className="h-3 w-3" />}
-                        </span>
-                        <Avatar
-                          label={bot.avatar || bot.name}
-                          src={bot.avatar_image || undefined}
-                          size="xs"
-                        />
-                        <span className="truncate text-[11.5px] font-medium">{bot.name}</span>
-                      </span>
-                      <span className="font-mono text-[10px] text-muted-foreground shrink-0">
-                        {bot.handle}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {selectedIds.length >= 2 && (
-              <div className="border-t border-border/70 px-2.5 py-2 space-y-1 bg-background/40">
-                <label className="block text-[10px] font-medium text-muted-foreground">
-                  Group chat name (optional)
-                </label>
-                <Input
-                  value={roomName}
-                  onChange={(e) => setRoomName(e.target.value)}
-                  placeholder={autoTitle}
-                  className="h-7 text-[11.5px] bg-background"
-                />
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-panel/50 px-2.5 py-2">
-              <span className="text-[10.5px] text-muted-foreground">
-                {selectedIds.length === 0
-                  ? 'Select bots'
-                  : selectedIds.length === 1
-                    ? 'Private 1:1 DM'
-                    : `${selectedIds.length} bots selected`}
-              </span>
-              <Button
-                size="sm"
-                disabled={
-                  creating ||
-                  selectedIds.length === 0 ||
-                  (selectedIds.length >= 2 && !onCreateMultiBotChat)
-                }
-                onClick={() => void handleStart()}
-                className="h-7 px-2.5 text-[11px]"
-              >
-                {creating ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : selectedIds.length >= 2 ? (
-                  <Users className="h-3 w-3" />
-                ) : (
-                  <Lock className="h-3 w-3" />
-                )}
-                <span>
-                  {selectedIds.length >= 2
-                    ? `Start Group (${selectedIds.length})`
-                    : selectedIds.length === 1
-                      ? `DM ${selectedBots[0]?.name ?? ''}`
-                      : 'Start'}
-                </span>
-              </Button>
-            </div>
-          </div>,
-          document.body,
+        {error && (
+          <Callout tone="danger" variant="banner">
+            {error}
+          </Callout>
         )}
-    </>
+
+        <div className="max-h-56 space-y-1 overflow-y-auto p-2">
+          {bots.length === 0 ? (
+            <EmptyState>No enabled bots available.</EmptyState>
+          ) : (
+            bots.map((bot) => {
+              const checked = selectedIds.includes(bot.id);
+              return (
+                <label
+                  key={bot.id}
+                  className={cn(
+                    'w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer',
+                    checked
+                      ? 'bg-primary/15 text-foreground ring-1 ring-primary/35'
+                      : 'hover:bg-accent/60 text-foreground/90',
+                  )}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Checkbox checked={checked} onCheckedChange={() => toggleBot(bot.id)} disabled={creating} />
+                    <Avatar
+                      label={bot.avatar || bot.name}
+                      src={bot.avatar_image || undefined}
+                      size="xs"
+                    />
+                    <span className="truncate text-[11.5px] font-medium">{bot.name}</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                    {bot.handle}
+                  </span>
+                </label>
+              );
+            })
+          )}
+        </div>
+
+        {selectedIds.length >= 2 && (
+          <Field label="Group chat name" optional className="border-t border-border/70 bg-background/40 px-2.5 py-2">
+            <Input
+              value={roomName}
+              onChange={(e) => setRoomName(e.target.value)}
+              placeholder={autoTitle}
+              className="h-7 text-[11.5px] bg-background"
+            />
+          </Field>
+        )}
+
+        <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-panel/50 px-2.5 py-2">
+          <span className="text-[10.5px] text-muted-foreground">
+            {selectedIds.length === 0
+              ? 'Select bots'
+              : selectedIds.length === 1
+                ? 'Private 1:1 DM'
+                : `${selectedIds.length} bots selected`}
+          </span>
+          <Button
+            size="sm"
+            disabled={
+              creating ||
+              selectedIds.length === 0 ||
+              (selectedIds.length >= 2 && !onCreateMultiBotChat)
+            }
+            onClick={() => void handleStart()}
+            className="h-7 px-2.5 text-[11px]"
+          >
+            {creating ? (
+              <Spinner size="sm" />
+            ) : selectedIds.length >= 2 ? (
+              <Users className="h-3 w-3" />
+            ) : (
+              <Lock className="h-3 w-3" />
+            )}
+            <span>
+              {selectedIds.length >= 2
+                ? `Start Group (${selectedIds.length})`
+                : selectedIds.length === 1
+                  ? `DM ${selectedBots[0]?.name ?? ''}`
+                  : 'Start'}
+            </span>
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }

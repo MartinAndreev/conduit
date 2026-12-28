@@ -1,8 +1,6 @@
-import { useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Circle,
@@ -11,16 +9,19 @@ import {
   FileText,
   Gauge,
   ListChecks,
-  Loader2,
   MessageSquare,
   Pencil,
   RefreshCw,
   Send,
-  X,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogTitle, SidePanelContent } from '@/shared/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { Callout } from '@/shared/ui/callout';
+import { Card } from '@/shared/ui/card';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { LoadingState, Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
 import { usePMStoryDetail } from '../api/queries';
@@ -114,17 +115,6 @@ export function StoryViewerDrawer({
       : null,
   );
   const pmMutations = usePMMutations(transport);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !state.submittingComment && !state.transitioningStatus) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, state.submittingComment, state.transitioningStatus, onClose]);
 
   if (!open || !card || !target) return null;
 
@@ -246,359 +236,332 @@ export function StoryViewerDrawer({
   };
 
   return (
-    <aside
-      role="dialog"
-      aria-label={`Story viewer ${displayKey}`}
-      data-testid="story-viewer-drawer"
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-xl flex-col border-l border-border bg-panel text-foreground shadow-2xl"
-    >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-xs font-semibold text-primary">{displayKey}</span>
-            <Badge variant="outline" className="text-[10px]">
-              {PROVIDER_LABELS[target.provider] ?? target.provider}
-            </Badge>
-            <Badge variant="secondary" className="text-[10px]">
-              {card.project_name}
-            </Badge>
-            {rateLimit && (rateLimit.daily_limit || rateLimit.cooldown_until) && (
-              <Badge
-                variant={rateLimit.cooldown_until ? 'destructive' : 'outline'}
-                className="inline-flex items-center gap-1 text-[10px] font-mono"
-                title={
-                  rateLimit.cooldown_until
-                    ? `Rate-limited until ${formatTimestamp(rateLimit.cooldown_until)}`
-                    : `Daily safety budget: ${rateLimit.daily_used ?? 0}/${rateLimit.daily_limit}`
-                }
+    <Dialog open modal={false} onOpenChange={(next) => !next && onClose()}>
+      <SidePanelContent
+        dismissible={!state.submittingComment && !state.transitioningStatus}
+        aria-describedby={undefined}
+        data-testid="story-viewer-drawer"
+        className="max-w-xl"
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-xs font-semibold text-primary">{displayKey}</span>
+              <Badge variant="outline" className="text-[10px]">
+                {PROVIDER_LABELS[target.provider] ?? target.provider}
+              </Badge>
+              <Badge variant="secondary" className="text-[10px]">
+                {card.project_name}
+              </Badge>
+              {rateLimit && (rateLimit.daily_limit || rateLimit.cooldown_until) && (
+                <Badge
+                  variant={rateLimit.cooldown_until ? 'destructive' : 'outline'}
+                  className="inline-flex items-center gap-1 text-[10px] font-mono"
+                  title={
+                    rateLimit.cooldown_until
+                      ? `Rate-limited until ${formatTimestamp(rateLimit.cooldown_until)}`
+                      : `Daily safety budget: ${rateLimit.daily_used ?? 0}/${rateLimit.daily_limit}`
+                  }
+                >
+                  <Gauge className="h-3 w-3" />
+                  {rateLimit.cooldown_until
+                    ? 'Rate-limited'
+                    : `${rateLimit.daily_used ?? 0}/${rateLimit.daily_limit} daily`}
+                </Badge>
+              )}
+            </div>
+            <DialogTitle className="leading-snug break-words">{displayTitle}</DialogTitle>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {target.isExternalPM && transport && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => void detailQuery.refetch()}
+                aria-label="Refresh story"
+                title="Refresh story & comments"
               >
-                <Gauge className="h-3 w-3" />
-                {rateLimit.cooldown_until
-                  ? 'Rate-limited'
-                  : `${rateLimit.daily_used ?? 0}/${rateLimit.daily_limit} daily`}
+                <RefreshCw className={cn('h-3.5 w-3.5', detailQuery.isFetching && 'animate-spin')} />
+              </Button>
+            )}
+            {displayURL && (
+              <a
+                href={displayURL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label={`Open ${displayKey} in ${PROVIDER_LABELS[target.provider] ?? target.provider}`}
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+            <DialogCloseButton label="Close story viewer" />
+          </div>
+        </div>
+
+        {/* Metadata + Actions Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-background/40 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground">Status</span>
+              <Select
+                value={displayStatus}
+                disabled={state.transitioningStatus}
+                onValueChange={(v) => void handleStatusChange(v as KanbanStatus)}
+              >
+                <SelectTrigger size="sm" aria-label="Story status" className="h-7 w-[132px] text-[11.5px]">
+                  <SelectValue placeholder={displayStatusLabel} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="backlog">Backlog</SelectItem>
+                  <SelectItem value="in_progress">In Progress</SelectItem>
+                  <SelectItem value="in_review">In Review</SelectItem>
+                  <SelectItem value="done">Done</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {displayAssignee && (
+              <Badge variant="secondary" className="text-[10.5px]">
+                {displayAssignee}
               </Badge>
             )}
+            {displayLabels.map((lbl) => (
+              <Badge key={lbl} variant="outline" className="text-[10px]">
+                {lbl}
+              </Badge>
+            ))}
           </div>
-          <h2 className="text-sm font-semibold leading-snug text-foreground break-words">
-            {displayTitle}
-          </h2>
-        </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {target.isExternalPM && transport && (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => void detailQuery.refetch()}
-              aria-label="Refresh story"
-              title="Refresh story & comments"
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', detailQuery.isFetching && 'animate-spin')} />
-            </Button>
-          )}
-          {displayURL && (
-            <a
-              href={displayURL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label={`Open ${displayKey} in ${PROVIDER_LABELS[target.provider] ?? target.provider}`}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
-          <Button size="icon-sm" variant="ghost" onClick={onClose} aria-label="Close story viewer">
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
-
-      {/* Metadata + Actions Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-background/40 px-4 py-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-muted-foreground">Status</span>
-            <Select
-              value={displayStatus}
-              disabled={state.transitioningStatus}
-              onValueChange={(v) => void handleStatusChange(v as KanbanStatus)}
-            >
-              <SelectTrigger size="sm" aria-label="Story status" className="h-7 w-[132px] text-[11.5px]">
-                <SelectValue placeholder={displayStatusLabel} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="backlog">Backlog</SelectItem>
-                <SelectItem value="in_progress">In Progress</SelectItem>
-                <SelectItem value="in_review">In Review</SelectItem>
-                <SelectItem value="done">Done</SelectItem>
-              </SelectContent>
-            </Select>
+            {!target.isExternalPM && !card.read_only && onEditLocalCard && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onEditLocalCard(card)}
+                className="h-7 text-[11px]"
+              >
+                <Pencil className="h-3 w-3" />
+                <span>Edit</span>
+              </Button>
+            )}
+            {onOpenThread && (
+              <Button
+                size="sm"
+                variant={card.linked_thread ? 'secondary' : 'default'}
+                disabled={openingThread}
+                onClick={() => void onOpenThread(card)}
+                className="h-7 text-[11px]"
+              >
+                {openingThread ? (
+                  <Spinner size="sm" />
+                ) : (
+                  <ArrowRight className="h-3 w-3" />
+                )}
+                <span>{card.linked_thread ? 'Open Thread' : 'Start Thread'}</span>
+              </Button>
+            )}
           </div>
-          {displayAssignee && (
-            <Badge variant="secondary" className="text-[10.5px]">
-              {displayAssignee}
-            </Badge>
-          )}
-          {displayLabels.map((lbl) => (
-            <Badge key={lbl} variant="outline" className="text-[10px]">
-              {lbl}
-            </Badge>
-          ))}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {!target.isExternalPM && !card.read_only && onEditLocalCard && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onEditLocalCard(card)}
-              className="h-7 text-[11px]"
-            >
-              <Pencil className="h-3 w-3" />
-              <span>Edit</span>
-            </Button>
-          )}
-          {onOpenThread && (
-            <Button
-              size="sm"
-              variant={card.linked_thread ? 'secondary' : 'default'}
-              disabled={openingThread}
-              onClick={() => void onOpenThread(card)}
-              className="h-7 text-[11px]"
-            >
-              {openingThread ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <ArrowRight className="h-3 w-3" />
-              )}
-              <span>{card.linked_thread ? 'Open Thread' : 'Start Thread'}</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Feedback Banner */}
-      {(state.banner || detailQuery.error) && (
-        <div
-          className={cn(
-            'flex items-center justify-between gap-2 border-b px-4 py-1.5 text-xs',
-            state.banner?.kind === 'success' && !detailQuery.error
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-              : 'border-destructive/35 bg-destructive/10 text-destructive',
-          )}
-        >
-          <span>
+        {/* Feedback Banner */}
+        {(state.banner || detailQuery.error) && (
+          <Callout
+            variant="banner"
+            tone={state.banner?.kind === 'success' && !detailQuery.error ? 'success' : 'danger'}
+            onDismiss={state.banner ? () => dispatch({ type: 'set_banner', banner: null }) : undefined}
+            className="px-4"
+          >
             {state.banner?.text ||
               (detailQuery.error instanceof Error ? detailQuery.error.message : 'Failed to load story details')}
-          </span>
-          {state.banner && (
-            <button
-              type="button"
-              onClick={() => dispatch({ type: 'set_banner', banner: null })}
-              className="text-[11px] underline cursor-pointer"
-            >
-              Dismiss
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {detailQuery.isLoading && !detail && (
-          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Loading story from {PROVIDER_LABELS[target.provider] ?? target.provider}...</span>
-          </div>
+          </Callout>
         )}
 
-        {/* GitHub Spec Kit tasks.md Progress Panel */}
-        {specTasks && specTasks.total > 0 && (
-          <section
-            data-testid="speckit-tasks-progress"
-            className="rounded-lg border border-border/80 bg-background/50 p-3 space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                <ListChecks className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Spec Kit Tasks (`tasks.md`)</span>
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+          {detailQuery.isLoading && !detail && (
+            <LoadingState className="justify-start py-6">
+              Loading story from {PROVIDER_LABELS[target.provider] ?? target.provider}...
+            </LoadingState>
+          )}
+
+          {/* GitHub Spec Kit tasks.md Progress Panel */}
+          {specTasks && specTasks.total > 0 && (
+            <Card data-testid="speckit-tasks-progress" variant="inset" padding="md" className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <ListChecks className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Spec Kit Tasks (`tasks.md`)</span>
+                </div>
+                <span className="font-mono text-[11px] text-emerald-400">
+                  {specTasks.done}/{specTasks.total} ({specTasks.percent}%)
+                </span>
               </div>
-              <span className="font-mono text-[11px] text-emerald-400">
-                {specTasks.done}/{specTasks.total} ({specTasks.percent}%)
-              </span>
-            </div>
 
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-emerald-500 transition-all"
-                style={{ width: `${specTasks.percent}%` }}
-              />
-            </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all"
+                  style={{ width: `${specTasks.percent}%` }}
+                />
+              </div>
 
-            {specTasks.items && specTasks.items.length > 0 && (
-              <ul className="space-y-1.5 pt-1">
-                {specTasks.items.map((item) => {
-                  const busy = state.togglingTaskIndex === item.index;
-                  return (
-                    <li key={`${item.index}-${item.line}`}>
-                      <button
-                        type="button"
-                        disabled={busy || (!transport && !onToggleSpecTaskOverride)}
-                        onClick={() => void handleToggleSpecTask(item)}
-                        className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-accent/50 transition-colors cursor-pointer disabled:cursor-default"
-                      >
-                        {busy ? (
-                          <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
-                        ) : item.status === 'done' ? (
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        ) : item.status === 'in_progress' ? (
-                          <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                        ) : (
-                          <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        )}
-                        <span
-                          className={cn(
-                            'leading-snug',
-                            item.status === 'done' && 'line-through text-muted-foreground',
-                          )}
+              {specTasks.items && specTasks.items.length > 0 && (
+                <ul className="space-y-1.5 pt-1">
+                  {specTasks.items.map((item) => {
+                    const busy = state.togglingTaskIndex === item.index;
+                    return (
+                      <li key={`${item.index}-${item.line}`}>
+                        <button
+                          type="button"
+                          disabled={busy || (!transport && !onToggleSpecTaskOverride)}
+                          onClick={() => void handleToggleSpecTask(item)}
+                          className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-accent/50 transition-colors cursor-pointer disabled:cursor-default"
                         >
-                          {item.text}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                          {busy ? (
+                            <Spinner className="mt-0.5 text-primary" />
+                          ) : item.status === 'done' ? (
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          ) : item.status === 'in_progress' ? (
+                            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                          ) : (
+                            <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                          <span
+                            className={cn(
+                              'leading-snug',
+                              item.status === 'done' && 'line-through text-muted-foreground',
+                            )}
+                          >
+                            {item.text}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Card>
+          )}
+
+          {/* Story Description (Markdown) */}
+          <section className="space-y-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <FileText className="h-3.5 w-3.5" />
+              <span>Description</span>
+            </div>
+            {displayDescription.trim() ? (
+              <div className="prose prose-invert prose-xs max-w-none rounded-lg border border-border/70 bg-background/40 p-3 text-xs leading-relaxed text-foreground/90 [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted/70 [&_pre]:p-2.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    a: ({ node: _node, ...props }) => (
+                      <a {...props} target="_blank" rel="noreferrer" />
+                    ),
+                  }}
+                >
+                  {displayDescription}
+                </ReactMarkdown>
+              </div>
+            ) : (
+              <EmptyState bordered>
+                No description provided.
+              </EmptyState>
             )}
           </section>
-        )}
 
-        {/* Story Description (Markdown) */}
-        <section className="space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <FileText className="h-3.5 w-3.5" />
-            <span>Description</span>
-          </div>
-          {displayDescription.trim() ? (
-            <div className="prose prose-invert prose-xs max-w-none rounded-lg border border-border/70 bg-background/40 p-3 text-xs leading-relaxed text-foreground/90 [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted/70 [&_pre]:p-2.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  a: ({ node: _node, ...props }) => (
-                    <a {...props} target="_blank" rel="noreferrer" />
-                  ),
-                }}
-              >
-                {displayDescription}
-              </ReactMarkdown>
-            </div>
-          ) : (
-            <p className="rounded-lg border border-dashed border-border/70 px-3 py-4 text-xs text-muted-foreground">
-              No description provided.
-            </p>
-          )}
-        </section>
-
-        {/* Inline Comments Thread */}
-        {target.isExternalPM && (
-          <section className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <MessageSquare className="h-3.5 w-3.5" />
-                <span>Comments ({comments.length})</span>
-              </div>
-            </div>
-
-            {commentsError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-200"
-              >
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <div>
-                  <div className="font-medium">Could not load comments</div>
-                  <div className="text-[11px] opacity-85">{commentsError}</div>
+          {/* Inline Comments Thread */}
+          {target.isExternalPM && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span>Comments ({comments.length})</span>
                 </div>
               </div>
-            )}
 
-            {!commentsError && comments.length === 0 && !detailQuery.isLoading && (
-              <p className="rounded-lg border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground">
-                No comments yet. Leave an update below without leaving Conduit.
-              </p>
-            )}
-
-            {comments.length > 0 && (
-              <div className="space-y-2">
-                {comments.map((cmt) => (
-                  <article
-                    key={cmt.id}
-                    className="rounded-lg border border-border/70 bg-background/50 p-2.5 space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="font-medium text-foreground">{cmt.author}</span>
-                      <span className="text-muted-foreground">{formatTimestamp(cmt.created_at)}</span>
-                    </div>
-                    <div className="prose prose-invert prose-xs max-w-none text-xs leading-relaxed text-foreground/90 [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1">
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          a: ({ node: _node, ...props }) => (
-                            <a {...props} target="_blank" rel="noreferrer" />
-                          ),
-                        }}
-                      >
-                        {cmt.body}
-                      </ReactMarkdown>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-      </div>
-
-      {/* Sticky Inline Comment Composer */}
-      {canComment && (
-        <form
-          onSubmit={(e) => void handleSubmitComment(e)}
-          className="border-t border-border bg-panel/95 p-3 space-y-2"
-        >
-          <textarea
-            rows={2}
-            value={state.commentDraft}
-            onChange={(e) => dispatch({ type: 'set_comment_draft', draft: e.target.value })}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault();
-                void handleSubmitComment();
-              }
-            }}
-            placeholder={`Comment on ${displayKey} (⌘Enter to send)...`}
-            aria-label="Story comment"
-            className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-y"
-          />
-          <div className="flex items-center justify-between">
-            <span className="text-[10.5px] text-muted-foreground">
-              Posts directly to {PROVIDER_LABELS[target.provider] ?? target.provider}
-            </span>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={state.submittingComment || !state.commentDraft.trim()}
-            >
-              {state.submittingComment ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Send className="h-3.5 w-3.5" />
+              {commentsError && (
+                <Callout tone="warning" role="alert" title="Could not load comments">
+                  {commentsError}
+                </Callout>
               )}
-              <span>Post Comment</span>
-            </Button>
-          </div>
-        </form>
-      )}
-    </aside>
+
+              {!commentsError && comments.length === 0 && !detailQuery.isLoading && (
+                <EmptyState bordered>
+                  No comments yet. Leave an update below without leaving Conduit.
+                </EmptyState>
+              )}
+
+              {comments.length > 0 && (
+                <div className="space-y-2">
+                  {comments.map((cmt) => (
+                    <Card key={cmt.id} asChild variant="inset" padding="md" className="space-y-1">
+                      <article>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-foreground">{cmt.author}</span>
+                          <span className="text-muted-foreground">{formatTimestamp(cmt.created_at)}</span>
+                        </div>
+                        <div className="prose prose-invert prose-xs max-w-none text-xs leading-relaxed text-foreground/90 [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            components={{
+                              a: ({ node: _node, ...props }) => (
+                                <a {...props} target="_blank" rel="noreferrer" />
+                              ),
+                            }}
+                          >
+                            {cmt.body}
+                          </ReactMarkdown>
+                        </div>
+                      </article>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+
+        {/* Sticky Inline Comment Composer */}
+        {canComment && (
+          <form
+            onSubmit={(e) => void handleSubmitComment(e)}
+            className="border-t border-border bg-panel/95 p-3 space-y-2"
+          >
+            <textarea
+              rows={2}
+              value={state.commentDraft}
+              onChange={(e) => dispatch({ type: 'set_comment_draft', draft: e.target.value })}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSubmitComment();
+                }
+              }}
+              placeholder={`Comment on ${displayKey} (⌘Enter to send)...`}
+              aria-label="Story comment"
+              className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-y"
+            />
+            <div className="flex items-center justify-between">
+              <span className="text-[10.5px] text-muted-foreground">
+                Posts directly to {PROVIDER_LABELS[target.provider] ?? target.provider}
+              </span>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={state.submittingComment || !state.commentDraft.trim()}
+              >
+                {state.submittingComment ? (
+                  <Spinner />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                <span>Post Comment</span>
+              </Button>
+            </div>
+          </form>
+        )}
+      </SidePanelContent>
+    </Dialog>
   );
 }

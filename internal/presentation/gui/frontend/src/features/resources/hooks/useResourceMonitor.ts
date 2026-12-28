@@ -27,7 +27,6 @@ export interface ResourceMonitorState {
 }
 
 export type ResourceMonitorAction =
-  | { type: 'toggle_open' }
   | { type: 'set_open'; open: boolean }
   | { type: 'set_tab'; tab: ResourceMonitorTab }
   | { type: 'toggle_node'; id: string }
@@ -50,8 +49,6 @@ export function resourceMonitorReducer(
   action: ResourceMonitorAction,
 ): ResourceMonitorState {
   switch (action.type) {
-    case 'toggle_open':
-      return { ...state, open: !state.open };
     case 'set_open':
       return state.open === action.open ? state : { ...state, open: action.open };
     case 'set_tab':

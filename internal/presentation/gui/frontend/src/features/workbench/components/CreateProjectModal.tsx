@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   CornerDownLeft,
@@ -9,14 +7,20 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
-  Loader2,
   Type,
-  X,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import { Switch } from '@/shared/ui/switch';
+import { Callout } from '@/shared/ui/callout';
+import { Card } from '@/shared/ui/card';
+import { Checkbox } from '@/shared/ui/checkbox';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { Field } from '@/shared/ui/field';
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
+import { Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import type { EffectiveBotProfile } from '@/shared/api/types';
 
@@ -86,21 +90,6 @@ export function CreateProjectModal({
     setError(null);
     setCreatedNotice(null);
   }, [open, enabledBots]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        e.preventDefault();
-        onClose();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !submitting) {
-        e.preventDefault();
-        formRef.current?.requestSubmit();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, submitting, onClose]);
 
   if (!open) return null;
 
@@ -175,18 +164,19 @@ export function CreateProjectModal({
     void submitWith();
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Create project"
-        className="w-full max-w-[490px] rounded-2xl border border-border/90 bg-panel text-foreground shadow-2xl overflow-hidden"
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        size="auto"
+        dismissible={!submitting}
+        closeOnOutsideClick={false}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !submitting) {
+            e.preventDefault();
+            formRef.current?.requestSubmit();
+          }
+        }}
+        className="max-w-[490px] rounded-2xl border-border/90 bg-panel text-foreground"
       >
         {/* Header */}
         <div className="flex items-start justify-between px-5 pt-4 pb-3">
@@ -195,59 +185,53 @@ export function CreateProjectModal({
               <FolderGit2 className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-[15px] font-semibold tracking-tight leading-snug">Create project</h2>
-              <p className="text-[11px] text-muted-foreground">
+              <DialogTitle className="text-[15px] tracking-tight leading-snug">Create project</DialogTitle>
+              <DialogDescription className="text-[11px] leading-normal">
                 Add a local repository or folder and pick its active bots
-              </p>
+              </DialogDescription>
             </div>
           </div>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={onClose}
+          <DialogCloseButton
+            label="Close modal"
             disabled={submitting}
-            aria-label="Close modal"
             className="text-muted-foreground hover:text-foreground -mt-0.5 -mr-1"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          />
         </div>
 
         <form ref={formRef} onSubmit={handleSubmit} className="space-y-4 px-5 pb-4 text-xs">
           {error && (
-            <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[11px] text-destructive space-y-2">
-              <p className="break-words">{error}</p>
-              {missingDirError && !createIfMissing && (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => {
-                    setCreateIfMissing(true);
-                    void submitWith(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 bg-background/70 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-background cursor-pointer"
-                >
-                  <FolderPlus className="h-3.5 w-3.5 text-primary" />
-                  <span>Create folder &amp; retry</span>
-                </button>
-              )}
-            </div>
+            <Callout
+              tone="danger"
+              action={
+                missingDirError && !createIfMissing && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setCreateIfMissing(true);
+                      void submitWith(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 bg-background/70 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-background cursor-pointer"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5 text-primary" />
+                    <span>Create folder &amp; retry</span>
+                  </button>
+                )
+              }
+            >
+              {error}
+            </Callout>
           )}
 
           {createdNotice && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-300">
-              <Check className="h-3.5 w-3.5 shrink-0" />
-              <span>{createdNotice}</span>
-            </div>
+            <Callout tone="success">{createdNotice}</Callout>
           )}
 
           {/* Project Folder */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="create-project-path" className="text-[11.5px] font-medium text-foreground/85">
-                Project folder
-              </label>
-              {hasNativePicker && (
+          <Field
+            label="Project folder"
+            action={
+              hasNativePicker && (
                 <button
                   type="button"
                   onClick={() => void handleBrowseDirectory()}
@@ -256,19 +240,19 @@ export function CreateProjectModal({
                   title="Choose local folder"
                 >
                   {pickingDir ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Spinner />
                   ) : (
                     <FolderPlus className="h-3.5 w-3.5" />
                   )}
                   <span>Browse…</span>
                 </button>
-              )}
-            </div>
+              )
+            }
+          >
             <div className="flex items-center gap-1.5">
               <div className="relative flex-1">
                 <FolderOpen className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
                 <Input
-                  id="create-project-path"
                   autoFocus
                   required
                   value={path}
@@ -286,38 +270,37 @@ export function CreateProjectModal({
                   disabled={pickingDir || submitting}
                   className="h-8.5 shrink-0 px-2.5 text-[11px]"
                 >
-                  {pickingDir ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Choose'}
+                  {pickingDir ? <Spinner /> : 'Choose'}
                 </Button>
               )}
             </div>
-          </div>
+          </Field>
 
           {/* Project Name [Optional] */}
-          <div className="space-y-1.5">
-            <label htmlFor="create-project-name" className="block text-[11.5px] font-medium text-foreground/85">
-              Project name <span className="font-normal text-muted-foreground">[Optional]</span>
-            </label>
+          <Field label="Project name" optional>
             <div className="relative">
               <Type className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
-                id="create-project-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={derivedName || 'Derived from folder name'}
                 className="h-8.5 pl-8 pr-2.5 text-xs bg-background/85 border-border/90"
               />
             </div>
-          </div>
+          </Field>
 
           {/* Project Bots */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-[11.5px] font-medium text-foreground/85">
+          <Field
+            group
+            label={
+              <>
                 Project bots{' '}
                 <span className="font-normal text-muted-foreground">
                   ({selectedBotIds.length}/{enabledBots.length})
                 </span>
-              </label>
+              </>
+            }
+            action={
               <div className="flex items-center gap-2.5 text-[11px]">
                 <button
                   type="button"
@@ -334,21 +317,19 @@ export function CreateProjectModal({
                   None
                 </button>
               </div>
-            </div>
+            }
+            hint="Unchecked bots are excluded from this project. You can change membership anytime in the sidebar."
+          >
 
             <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-border/80 bg-background/50 p-1.5">
               {enabledBots.length === 0 ? (
-                <div className="py-3 text-center text-[11px] text-muted-foreground">
-                  No enabled bots yet — you can add bots later from Settings.
-                </div>
+                <EmptyState>No enabled bots yet — you can add bots later from Settings.</EmptyState>
               ) : (
                 enabledBots.map((bot) => {
                   const selected = selectedBotIds.includes(bot.id);
                   return (
-                    <button
+                    <label
                       key={bot.id}
-                      type="button"
-                      onClick={() => toggleBot(bot.id)}
                       className={cn(
                         'w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors cursor-pointer',
                         selected
@@ -356,16 +337,7 @@ export function CreateProjectModal({
                           : 'hover:bg-accent/50 text-muted-foreground',
                       )}
                     >
-                      <span
-                        className={cn(
-                          'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
-                          selected
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'border-border bg-background',
-                        )}
-                      >
-                        {selected && <Check className="h-3 w-3" />}
-                      </span>
+                      <Checkbox checked={selected} onCheckedChange={() => toggleBot(bot.id)} />
                       <Avatar label={bot.avatar || bot.name} src={bot.avatar_image || undefined} size="xs" />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[11.5px] font-medium text-foreground">{bot.name}</div>
@@ -378,29 +350,22 @@ export function CreateProjectModal({
                           {bot.mapping.harness}
                         </span>
                       )}
-                    </button>
+                    </label>
                   );
                 })
               )}
             </div>
-            <p className="text-[10.5px] text-muted-foreground">
-              Unchecked bots are excluded from this project. You can change membership anytime in the sidebar.
-            </p>
-          </div>
+          </Field>
 
           {/* Starter Thread [Optional] */}
-          <div className="space-y-1.5">
-            <label htmlFor="create-project-thread" className="block text-[11.5px] font-medium text-foreground/85">
-              Initial thread <span className="font-normal text-muted-foreground">[Optional]</span>
-            </label>
+          <Field label="Initial thread" optional>
             <Input
-              id="create-project-thread"
               value={initialThreadTitle}
               onChange={(e) => setInitialThreadTitle(e.target.value)}
               placeholder="Leave empty to add project without creating a thread"
               className="h-8.5 text-xs bg-background/85 border-border/90"
             />
-          </div>
+          </Field>
 
           {/* Advanced collapsible section */}
           <div>
@@ -414,7 +379,7 @@ export function CreateProjectModal({
             </button>
 
             {advancedOpen && (
-              <div className="mt-2.5 space-y-3 rounded-lg border border-border/75 bg-background/40 p-3">
+              <Card variant="inset" padding="md" className="mt-2.5 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-[11.5px] font-medium text-foreground">Create folder if missing</div>
@@ -447,40 +412,20 @@ export function CreateProjectModal({
                 </div>
 
                 {initialThreadTitle.trim() && (
-                  <div className="space-y-1.5 pt-1 border-t border-border/60">
-                    <div className="text-[11px] font-medium text-muted-foreground">
-                      Initial thread messages without @mention
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setDefaultAddressing('all')}
-                        className={cn(
-                          'rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer',
-                          defaultAddressing === 'all'
-                            ? 'border-primary/60 bg-primary/15 text-foreground'
-                            : 'border-border bg-background/60 text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        All project bots
-                      </button>
-                      <button
-                        type="button"
-                        disabled={selectedBotIds.length === 0}
-                        onClick={() => setDefaultAddressing('default_bot')}
-                        className={cn(
-                          'rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-45',
-                          defaultAddressing === 'default_bot'
-                            ? 'border-primary/60 bg-primary/15 text-foreground'
-                            : 'border-border bg-background/60 text-muted-foreground hover:text-foreground',
-                        )}
-                      >
+                  <Field label="Initial thread messages without @mention" className="border-t border-border/60 pt-2">
+                    <RadioGroup
+                      variant="boxes"
+                      value={defaultAddressing}
+                      onValueChange={(value) => setDefaultAddressing(value as typeof defaultAddressing)}
+                    >
+                      <RadioGroupItem value="all">All project bots</RadioGroupItem>
+                      <RadioGroupItem value="default_bot" disabled={selectedBotIds.length === 0}>
                         Only @mentioned / 1st bot
-                      </button>
-                    </div>
-                  </div>
+                      </RadioGroupItem>
+                    </RadioGroup>
+                  </Field>
                 )}
-              </div>
+              </Card>
             )}
           </div>
 
@@ -501,7 +446,7 @@ export function CreateProjectModal({
                 disabled={submitting || !path.trim()}
                 className="gap-1.5 px-3.5"
               >
-                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {submitting && <Spinner />}
                 <span>Create</span>
                 <kbd className="inline-flex items-center gap-0.5 rounded bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px] leading-none">
                   <span>⌘</span>
@@ -511,8 +456,7 @@ export function CreateProjectModal({
             </div>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   );
 }

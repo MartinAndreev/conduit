@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './context-menu';
 import {
   DropdownMenu,
@@ -9,13 +9,9 @@ import {
   DropdownMenuTrigger,
 } from './dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
+import { HintTooltip, TooltipProvider } from './tooltip';
 
 beforeAll(() => {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
   Element.prototype.scrollIntoView ??= () => {};
 });
 
@@ -85,5 +81,30 @@ describe('Popover', () => {
     press('Escape');
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('does not show the hint of its button when focus comes back', async () => {
+    render(
+      <TooltipProvider>
+        <button>Before</button>
+        <Popover>
+          <HintTooltip label="Filter by label or owner">
+            <PopoverTrigger>Filters</PopoverTrigger>
+          </HintTooltip>
+          <PopoverContent>
+            <input aria-label="Text" />
+          </PopoverContent>
+        </Popover>
+      </TooltipProvider>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Filters' });
+    fireEvent.click(trigger);
+    press('Escape');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    act(() => screen.getByRole('button', { name: 'Before' }).focus());
+    act(() => trigger.focus()); // As with Tab.
+    expect(await screen.findByRole('tooltip')).toBeInTheDocument();
   });
 });

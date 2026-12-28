@@ -112,7 +112,7 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
     // Open global Orca-style Usage popover -> renders two-pane dialog
     fireEvent.click(screen.getByRole('button', { name: /used/i }));
     expect(screen.getByRole('dialog', { name: 'Usage across all agents' })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Usage across all agents' })).not.toBeInTheDocument();
 
     // Switch to Terminal center tab -> renders Shared Worktree Terminal panel, then Notes & Memory, then return to Chat

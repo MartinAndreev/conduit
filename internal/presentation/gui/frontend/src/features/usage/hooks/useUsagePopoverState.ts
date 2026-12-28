@@ -12,7 +12,6 @@ export interface UsagePopoverState {
 }
 
 export type UsagePopoverAction =
-  | { type: 'toggle_open' }
   | { type: 'set_open'; open: boolean }
   | { type: 'select_harness'; harnessId: string | null }
   | { type: 'toggle_display_mode' }
@@ -34,8 +33,6 @@ function loadHiddenHarnesses(): string[] {
 
 export function usagePopoverReducer(state: UsagePopoverState, action: UsagePopoverAction): UsagePopoverState {
   switch (action.type) {
-    case 'toggle_open':
-      return { ...state, open: !state.open, selectedHarnessId: null, filterOpen: false };
     case 'set_open':
       return {
         ...state,

@@ -1,18 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
-import {
-  Check,
-  ChevronDown,
-  Gauge,
-  Loader2,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  X,
-  Zap,
-} from 'lucide-react';
+import { useMemo } from 'react';
+import { Check, ChevronDown, Gauge, RefreshCw, RotateCcw, Search, X, Zap } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { EffortSlider } from '@/shared/ui/effort-slider';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import { HintTooltip } from '@/shared/ui/tooltip';
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
+import { Spinner } from '@/shared/ui/spinner';
 import { HarnessGlyph } from '@/features/usage';
 import { useModelSwitcherState } from '../hooks/useModelSwitcherState';
 import { cn } from '@/shared/lib/utils';
@@ -216,9 +209,6 @@ export function ModelSwitcherPopover({
   onResetModel,
   onRefreshHarnesses,
 }: ModelSwitcherPopoverProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
   const orderedCatalog = useMemo(() => {
     const base = harnessesCatalog.length > 0 ? harnessesCatalog : FALLBACK_CATALOG;
     return [...base].sort((a, b) => {
@@ -261,35 +251,6 @@ export function ModelSwitcherPopover({
     draftContextWindowTokens,
     refreshing,
   } = state;
-
-  // Close on outside click or Escape key.
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (containerRef.current && target && !containerRef.current.contains(target)) {
-        dispatch({ type: 'close' });
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        dispatch({ type: 'close' });
-      }
-    };
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open, dispatch]);
-
-  // Autofocus search input when opening.
-  useEffect(() => {
-    if (!open) return;
-    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [open]);
 
   const activeHarnessItem =
     orderedCatalog.find((h) => h.id === selectedHarnessId) ?? orderedCatalog[0];
@@ -442,8 +403,31 @@ export function ModelSwitcherPopover({
     }
   };
 
+  const changeOpen = (next: boolean) => {
+    if (!next) {
+      dispatch({ type: 'close' });
+      return;
+    }
+    const openModel = resolveModelOption(effectiveSelection, orderedCatalog);
+    const openHarness = orderedCatalog.find((h) => h.id === initialHarnessId);
+    dispatch({
+      type: 'open',
+      harnessId: initialHarnessId,
+      variant: clampEffortForLevels(
+        effectiveSelection?.variant || openModel?.default_effort || 'medium',
+        resolveEffortLevelsForModel(openModel, openHarness),
+        openModel?.default_effort,
+      ),
+      speedMode: clampSpeedForModel(effectiveSelection?.speed_mode || '', openModel?.speed_modes),
+      contextWindowTokens: clampContextWindowForModel(
+        effectiveSelection?.context_window_tokens ?? 0,
+        openModel,
+      ),
+    });
+  };
+
   return (
-    <div ref={containerRef} className="relative inline-flex items-center">
+    <Popover open={open} onOpenChange={changeOpen}>
       <HintTooltip
         label={
           overridden
@@ -452,30 +436,9 @@ export function ModelSwitcherPopover({
         }
         side="top"
       >
-        <button
-          type="button"
+        <PopoverTrigger
           disabled={disabled || switching}
-          aria-haspopup="dialog"
-          aria-expanded={open}
           aria-label="Switch conversation model"
-          onClick={() => {
-            const openModel = resolveModelOption(effectiveSelection, orderedCatalog);
-            const openHarness = orderedCatalog.find((h) => h.id === initialHarnessId);
-            dispatch({
-              type: 'toggle',
-              harnessId: initialHarnessId,
-              variant: clampEffortForLevels(
-                effectiveSelection?.variant || openModel?.default_effort || 'medium',
-                resolveEffortLevelsForModel(openModel, openHarness),
-                openModel?.default_effort,
-              ),
-              speedMode: clampSpeedForModel(effectiveSelection?.speed_mode || '', openModel?.speed_modes),
-              contextWindowTokens: clampContextWindowForModel(
-                effectiveSelection?.context_window_tokens ?? 0,
-                openModel,
-              ),
-            });
-          }}
           className={cn(
             'inline-flex h-7 max-w-[132px] sm:max-w-[260px] items-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition-colors cursor-pointer select-none',
             overridden
@@ -485,7 +448,7 @@ export function ModelSwitcherPopover({
           )}
         >
           {switching ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+            <Spinner className="text-primary" />
           ) : (
             <HarnessGlyph
               harnessId={effectiveSelection?.harness_id ?? initialHarnessId}
@@ -520,319 +483,276 @@ export function ModelSwitcherPopover({
             />
           )}
           <ChevronDown className={cn('h-3 w-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />
-        </button>
+        </PopoverTrigger>
       </HintTooltip>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Model and harness switcher"
-          className="fixed inset-x-3 bottom-[max(4.5rem,env(safe-area-inset-bottom))] z-50 overflow-hidden rounded-xl border border-border bg-popover shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-full sm:left-0 sm:mb-2 sm:z-30 sm:w-[372px] sm:max-w-[calc(100vw-2rem)]"
-        >
-          {/* Search Header */}
-          <div className="flex items-center gap-1.5 border-b border-border/70 bg-panel/80 px-2.5 py-2">
-            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={search}
-              onChange={(e) => dispatch({ type: 'set_search', search: e.target.value })}
-              placeholder="Search all models and agents..."
-              aria-label="Search models and harnesses"
-              className="w-full min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
-            />
-            {search && (
+      <PopoverContent
+        side="top"
+        sideOffset={8}
+        collisionPadding={12}
+        aria-label="Model and harness switcher"
+        className="w-[calc(100vw-1.5rem)] rounded-xl shadow-2xl sm:w-[372px]"
+      >
+        {/* Search Header */}
+        <div className="flex items-center gap-1.5 border-b border-border/70 bg-panel/80 px-2.5 py-2">
+          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => dispatch({ type: 'set_search', search: e.target.value })}
+            placeholder="Search all models and agents..."
+            aria-label="Search models and harnesses"
+            className="w-full min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'set_search', search: '' })}
+              aria-label="Clear search"
+              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {onRefreshHarnesses && (
+            <HintTooltip label="Refresh available models" side="top">
               <button
                 type="button"
-                onClick={() => dispatch({ type: 'set_search', search: '' })}
-                aria-label="Clear search"
-                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                aria-label="Refresh model catalog"
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer disabled:opacity-50"
               >
-                <X className="h-3 w-3" />
+                <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
               </button>
-            )}
-            {onRefreshHarnesses && (
-              <HintTooltip label="Refresh available models" side="top">
-                <button
-                  type="button"
-                  onClick={handleRefresh}
-                  disabled={refreshing}
-                  aria-label="Refresh model catalog"
-                  className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
-                </button>
-              </HintTooltip>
-            )}
-          </div>
+            </HintTooltip>
+          )}
+        </div>
 
-          {/* Two-column body: Left vertical harness rail + Right model list */}
-          <div className="flex min-h-[210px] max-h-[270px]">
-            {/* Vertical harness rail */}
-            <div
-              role="tablist"
-              aria-label="Harnesses"
-              aria-orientation="vertical"
-              className="w-11 shrink-0 border-r border-border/70 bg-panel/50 py-1.5 flex flex-col items-center gap-1"
-            >
-              {orderedCatalog.map((harness) => {
-                const isSelected = !trimmedQuery && harness.id === activeHarnessItem?.id;
-                const isCurrentActive = effectiveSelection?.harness_id === harness.id;
-                return (
-                  <HintTooltip
-                    key={harness.id}
-                    label={`${harness.label}${harness.installed ? '' : ' (not detected)'}`}
-                    side="right"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      aria-label={harness.label}
-                      onClick={() => {
-                        const firstModel = harness.models[0];
-                        dispatch({
-                          type: 'select_harness',
-                          harnessId: harness.id,
-                          fallbackVariant: clampEffortForLevels(
-                            draftVariant,
-                            resolveEffortLevelsForModel(firstModel, harness),
-                            firstModel?.default_effort,
-                          ),
-                          fallbackSpeedMode: clampSpeedForModel(draftSpeedMode, firstModel?.speed_modes),
-                          fallbackContextWindowTokens: clampContextWindowForModel(
-                            draftContextWindowTokens,
-                            firstModel,
-                          ),
-                        });
-                      }}
-                      className={cn(
-                        'relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer',
-                        isSelected
-                          ? 'bg-accent text-foreground ring-1 ring-primary/45'
-                          : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-                      )}
-                    >
-                      <HarnessGlyph harnessId={harness.id} className="h-4 w-4" />
-                      <span
-                        className={cn(
-                          'absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full',
-                          isCurrentActive
-                            ? 'bg-primary'
-                            : harness.installed
-                              ? 'bg-emerald-400/80'
-                              : 'bg-muted-foreground/35',
-                        )}
-                      />
-                    </button>
-                  </HintTooltip>
-                );
-              })}
-            </div>
-
-            {/* Model list */}
-            <div className="flex-1 min-w-0 overflow-y-auto p-1.5 space-y-0.5">
-              {!trimmedQuery && activeHarnessItem && (
-                <div className="flex items-center justify-between px-2 py-1">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    {activeHarnessItem.label}
-                  </span>
-                  <Badge
-                    variant={activeHarnessItem.installed ? 'secondary' : 'outline'}
-                    className="text-[9px] px-1.5 py-0"
-                  >
-                    {activeHarnessItem.installed ? 'Ready' : 'Not detected'}
-                  </Badge>
-                </div>
-              )}
-
-              {visibleEntries.length === 0 ? (
-                <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                  No matching models found.
-                </div>
-              ) : (
-                visibleEntries.map(({ harness, model }) => {
-                  const isActive =
-                    effectiveSelection?.harness_id === harness.id &&
-                    effectiveSelection?.model_id === model.id &&
-                    (!model.provider_id ||
-                      !effectiveSelection?.provider_id ||
-                      effectiveSelection.provider_id === model.provider_id);
-                  const hasFast = Boolean(model.speed_modes && model.speed_modes.length > 0);
-                  return (
-                    <button
-                      key={`${harness.id}:${model.provider_id ?? ''}:${model.id}`}
-                      type="button"
-                      onClick={() => handleChooseModel(harness, model)}
-                      className={cn(
-                        'w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors cursor-pointer',
-                        isActive
-                          ? 'bg-accent text-foreground'
-                          : 'text-foreground/90 hover:bg-accent/60',
-                      )}
-                    >
-                      <div className="min-w-0 flex items-center gap-2">
-                        {trimmedQuery && (
-                          <HarnessGlyph harnessId={harness.id} className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-medium">{model.label}</span>
-                            {hasFast && (
-                              <Zap
-                                className="h-2.5 w-2.5 shrink-0 text-amber-400/80"
-                                aria-label="Supports fast mode"
-                              />
-                            )}
-                          </div>
-                          {model.label !== model.id && (
-                            <div className="truncate font-mono text-[10px] text-muted-foreground">
-                              {model.id}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {trimmedQuery && (
-                          <span className="text-[9.5px] text-muted-foreground">{harness.label}</span>
-                        )}
-                        {isActive && <Check className="h-3.5 w-3.5 text-primary" />}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Reasoning Effort Slider + Speed Mode Footer */}
-          <div className="border-t border-border/70 bg-panel/70 px-3 py-2.5 space-y-2">
-            {supportsEffort && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-muted-foreground">Reasoning effort</span>
-                <EffortSlider
-                  value={sliderValue}
-                  levels={effectiveEffortLevels}
-                  onChange={handleEffortChange}
-                  className="gap-2"
-                />
-              </div>
-            )}
-
-            {availableSpeedModes.length > 0 && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                  <Zap className="h-3 w-3 text-amber-400" />
-                  <span>Speed</span>
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-label="Speed mode"
-                  className="inline-flex items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[10.5px]"
+        {/* Two-column body: Left vertical harness rail + Right model list */}
+        <div className="flex min-h-[210px] max-h-[270px]">
+          {/* Vertical harness rail */}
+          <div
+            role="tablist"
+            aria-label="Harnesses"
+            aria-orientation="vertical"
+            className="w-11 shrink-0 border-r border-border/70 bg-panel/50 py-1.5 flex flex-col items-center gap-1"
+          >
+            {orderedCatalog.map((harness) => {
+              const isSelected = !trimmedQuery && harness.id === activeHarnessItem?.id;
+              const isCurrentActive = effectiveSelection?.harness_id === harness.id;
+              return (
+                <HintTooltip
+                  key={harness.id}
+                  label={`${harness.label}${harness.installed ? '' : ' (not detected)'}`}
+                  side="right"
                 >
                   <button
                     type="button"
-                    role="radio"
-                    aria-checked={activeSpeedValue === ''}
-                    onClick={() => handleSpeedChange('')}
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-label={harness.label}
+                    onClick={() => {
+                      const firstModel = harness.models[0];
+                      dispatch({
+                        type: 'select_harness',
+                        harnessId: harness.id,
+                        fallbackVariant: clampEffortForLevels(
+                          draftVariant,
+                          resolveEffortLevelsForModel(firstModel, harness),
+                          firstModel?.default_effort,
+                        ),
+                        fallbackSpeedMode: clampSpeedForModel(draftSpeedMode, firstModel?.speed_modes),
+                        fallbackContextWindowTokens: clampContextWindowForModel(
+                          draftContextWindowTokens,
+                          firstModel,
+                        ),
+                      });
+                    }}
                     className={cn(
-                      'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
-                      activeSpeedValue === ''
-                        ? 'bg-accent text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
+                      'relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors cursor-pointer',
+                      isSelected
+                        ? 'bg-accent text-foreground ring-1 ring-primary/45'
+                        : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
                     )}
                   >
-                    Standard
+                    <HarnessGlyph harnessId={harness.id} className="h-4 w-4" />
+                    <span
+                      className={cn(
+                        'absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full',
+                        isCurrentActive
+                          ? 'bg-primary'
+                          : harness.installed
+                            ? 'bg-emerald-400/80'
+                            : 'bg-muted-foreground/35',
+                      )}
+                    />
                   </button>
-                  {availableSpeedModes.map((mode) => {
-                    const checked = activeSpeedValue.toLowerCase() === mode.id.toLowerCase();
-                    return (
-                      <HintTooltip
-                        key={mode.id}
-                        label={mode.description || `${mode.label} speed mode`}
-                        side="top"
-                      >
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={checked}
-                          onClick={() => handleSpeedChange(mode.id)}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
-                            checked
-                              ? 'bg-amber-500/20 text-amber-200'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          <Zap className="h-2.5 w-2.5 fill-current" />
-                          <span>{mode.label}</span>
-                        </button>
-                      </HintTooltip>
-                    );
-                  })}
-                </div>
+                </HintTooltip>
+              );
+            })}
+          </div>
+
+          {/* Model list */}
+          <div className="flex-1 min-w-0 overflow-y-auto p-1.5 space-y-0.5">
+            {!trimmedQuery && activeHarnessItem && (
+              <div className="flex items-center justify-between px-2 py-1">
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  {activeHarnessItem.label}
+                </span>
+                <Badge
+                  variant={activeHarnessItem.installed ? 'secondary' : 'outline'}
+                  className="text-[9px] px-1.5 py-0"
+                >
+                  {activeHarnessItem.installed ? 'Ready' : 'Not detected'}
+                </Badge>
               </div>
             )}
 
-            {contextPresets.length > 1 && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                  <Gauge className="h-3 w-3 text-sky-400" />
-                  <span>Context</span>
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-label="Context window"
-                  className="inline-flex items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[10.5px]"
-                >
-                  {contextPresets.map((preset) => {
-                    const checked = activeContextWindow === preset.tokens;
-                    return (
-                      <HintTooltip key={preset.label} label={preset.hint} side="top">
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={checked}
-                          onClick={() => handleContextWindowChange(preset.tokens)}
-                          className={cn(
-                            'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
-                            checked
-                              ? preset.tokens > 0
-                                ? 'bg-sky-500/20 text-sky-200'
-                                : 'bg-accent text-foreground'
-                              : 'text-muted-foreground hover:text-foreground',
+            {visibleEntries.length === 0 ? (
+              <div className="px-3 py-8 text-center text-xs text-muted-foreground">
+                No matching models found.
+              </div>
+            ) : (
+              visibleEntries.map(({ harness, model }) => {
+                const isActive =
+                  effectiveSelection?.harness_id === harness.id &&
+                  effectiveSelection?.model_id === model.id &&
+                  (!model.provider_id ||
+                    !effectiveSelection?.provider_id ||
+                    effectiveSelection.provider_id === model.provider_id);
+                const hasFast = Boolean(model.speed_modes && model.speed_modes.length > 0);
+                return (
+                  <button
+                    key={`${harness.id}:${model.provider_id ?? ''}:${model.id}`}
+                    type="button"
+                    onClick={() => handleChooseModel(harness, model)}
+                    className={cn(
+                      'w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors cursor-pointer',
+                      isActive
+                        ? 'bg-accent text-foreground'
+                        : 'text-foreground/90 hover:bg-accent/60',
+                    )}
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      {trimmedQuery && (
+                        <HarnessGlyph harnessId={harness.id} className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-medium">{model.label}</span>
+                          {hasFast && (
+                            <Zap
+                              className="h-2.5 w-2.5 shrink-0 text-amber-400/80"
+                              aria-label="Supports fast mode"
+                            />
                           )}
-                        >
-                          {preset.label}
-                        </button>
-                      </HintTooltip>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {overridden && onResetModel && (
-              <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px]">
-                <span className="truncate text-muted-foreground">
-                  Bot default: <span className="text-foreground/85">{defaultLabel}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void onResetModel();
-                    dispatch({ type: 'close' });
-                  }}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 cursor-pointer shrink-0"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>Reset</span>
-                </button>
-              </div>
+                        </div>
+                        {model.label !== model.id && (
+                          <div className="truncate font-mono text-[10px] text-muted-foreground">
+                            {model.id}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {trimmedQuery && (
+                        <span className="text-[9.5px] text-muted-foreground">{harness.label}</span>
+                      )}
+                      {isActive && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </div>
+                  </button>
+                );
+              })
             )}
           </div>
         </div>
-      )}
-    </div>
+
+        {/* Reasoning Effort Slider + Speed Mode Footer */}
+        <div className="border-t border-border/70 bg-panel/70 px-3 py-2.5 space-y-2">
+          {supportsEffort && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground">Reasoning effort</span>
+              <EffortSlider
+                value={sliderValue}
+                levels={effectiveEffortLevels}
+                onChange={handleEffortChange}
+                className="gap-2"
+              />
+            </div>
+          )}
+
+          {availableSpeedModes.length > 0 && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <Zap className="h-3 w-3 text-amber-400" />
+                <span>Speed</span>
+              </span>
+              <RadioGroup
+                variant="segmented"
+                aria-label="Speed mode"
+                value={activeSpeedValue}
+                onValueChange={handleSpeedChange}
+              >
+                <RadioGroupItem value="">Standard</RadioGroupItem>
+                {availableSpeedModes.map((mode) => (
+                  <HintTooltip key={mode.id} label={mode.description || `${mode.label} speed mode`} side="top">
+                    <RadioGroupItem value={mode.id} className="aria-checked:bg-amber-500/20 aria-checked:text-amber-200">
+                      <Zap className="h-2.5 w-2.5 fill-current" />
+                      {mode.label}
+                    </RadioGroupItem>
+                  </HintTooltip>
+                ))}
+              </RadioGroup>
+            </div>
+          )}
+
+          {contextPresets.length > 1 && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <Gauge className="h-3 w-3 text-sky-400" />
+                <span>Context</span>
+              </span>
+              <RadioGroup
+                variant="segmented"
+                aria-label="Context window"
+                value={String(activeContextWindow)}
+                onValueChange={(tokens) => handleContextWindowChange(Number(tokens))}
+              >
+                {contextPresets.map((preset) => (
+                  <HintTooltip key={preset.label} label={preset.hint} side="top">
+                    <RadioGroupItem
+                      value={String(preset.tokens)}
+                      className={cn(preset.tokens > 0 && 'aria-checked:bg-sky-500/20 aria-checked:text-sky-200')}
+                    >
+                      {preset.label}
+                    </RadioGroupItem>
+                  </HintTooltip>
+                ))}
+              </RadioGroup>
+            </div>
+          )}
+
+          {overridden && onResetModel && (
+            <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px]">
+              <span className="truncate text-muted-foreground">
+                Bot default: <span className="text-foreground/85">{defaultLabel}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void onResetModel();
+                  dispatch({ type: 'close' });
+                }}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 cursor-pointer shrink-0"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }

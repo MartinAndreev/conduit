@@ -35,7 +35,13 @@ export function HintTooltip({
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger
+        asChild
+        // Focus from nowhere is a closed menu or dialog giving it back, not someone looking for a hint.
+        onFocus={(event) => !event.relatedTarget && event.preventDefault()}
+      >
+        {children}
+      </TooltipTrigger>
       <TooltipContent side={side}>{label}</TooltipContent>
     </Tooltip>
   );

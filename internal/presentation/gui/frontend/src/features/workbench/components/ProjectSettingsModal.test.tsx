@@ -64,7 +64,7 @@ describe('ProjectSettingsModal', () => {
     fireEvent.change(team2, { target: { value: 'KOM' } });
 
     // Toggle Frontend bot ON for this project
-    fireEvent.click(screen.getByRole('button', { name: /frontend/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /frontend/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
 

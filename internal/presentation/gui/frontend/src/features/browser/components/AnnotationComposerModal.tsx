@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import {
   AtSign,
   Camera,
-  Check,
   Code2,
   Crop,
   Download,
@@ -10,10 +9,12 @@ import {
   Maximize2,
   Send,
   ShieldAlert,
-  X,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
+import { Callout } from '@/shared/ui/callout';
+import { Checkbox } from '@/shared/ui/checkbox';
 import { cn } from '@/shared/lib/utils';
 import type {
   BotGroupDTO,
@@ -83,20 +84,6 @@ export function AnnotationComposerModal({
   const errorNetworkCount = networkEntries.filter(
     (n) => n.failed || (n.status !== undefined && n.status >= 400),
   ).length;
-
-  useEffect(() => {
-    textareaRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !state.sending && mentionCandidates.length === 0) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [mentionCandidates.length, onClose, state.sending]);
 
   useEffect(() => {
     if (mentionCandidates.length === 0 || !mentionListRef.current) return;
@@ -211,17 +198,23 @@ export function AnnotationComposerModal({
       : null;
 
   return (
-    <div
-      role="dialog"
-      aria-label={mode === 'element' ? 'Annotate browser element' : 'Browser screenshot composer'}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !state.dragOrigin) {
-          onClose();
-        }
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-    >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl">
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        size="auto"
+        dismissible={!state.sending}
+        closeOnOutsideClick={false}
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          textareaRef.current?.focus();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (mentionCandidates.length === 0) return;
+          event.preventDefault();
+          dispatch({ type: 'dismiss_mention' });
+        }}
+        className="max-h-[90vh] max-w-3xl overflow-hidden bg-panel text-foreground"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-border bg-rail/80 px-4 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
@@ -231,9 +224,9 @@ export function AnnotationComposerModal({
               <Camera className="h-4 w-4 text-violet-400 shrink-0" />
             )}
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-foreground">
+              <DialogTitle className="text-xs">
                 {mode === 'element' ? 'Pin Element Annotation → Thread Chat' : 'Browser Screenshot → Thread Chat'}
-              </div>
+              </DialogTitle>
               <div className="truncate font-mono text-[10px] text-muted-foreground">
                 {url} · {viewportWidth}×{viewportHeight}
               </div>
@@ -278,9 +271,7 @@ export function AnnotationComposerModal({
                 <span>Region</span>
               </button>
             </div>
-            <Button size="icon-sm" variant="ghost" aria-label="Close annotation modal" onClick={onClose}>
-              <X className="h-4 w-4" />
-            </Button>
+            <DialogCloseButton label="Close annotation modal" disabled={state.sending} />
           </div>
         </div>
 
@@ -476,11 +467,6 @@ export function AnnotationComposerModal({
                     if (picked) handleInsertMention(picked.handle);
                     return;
                   }
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    dispatch({ type: 'dismiss_mention' });
-                    return;
-                  }
                 }
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canSendToChat) {
                   e.preventDefault();
@@ -491,35 +477,20 @@ export function AnnotationComposerModal({
               className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
             />
             {state.sendError && (
-              <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
-                {state.sendError}
-              </div>
+              <Callout tone="danger">{state.sendError}</Callout>
             )}
           </div>
         </div>
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-rail/60 px-4 py-2.5">
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'toggle_include_logs' })}
-            className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            <span
-              className={cn(
-                'flex h-4 w-4 items-center justify-center rounded border',
-                state.includeLogs
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-background',
-              )}
-            >
-              {state.includeLogs && <Check className="h-2.5 w-2.5" />}
-            </span>
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer">
+            <Checkbox checked={state.includeLogs} onCheckedChange={() => dispatch({ type: 'toggle_include_logs' })} />
             <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
             <span>
               Include redacted errors ({errorConsoleCount} console, {errorNetworkCount} network)
             </span>
-          </button>
+          </label>
 
           <div className="flex items-center gap-2">
             {!canSendToChat && (
@@ -539,7 +510,7 @@ export function AnnotationComposerModal({
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

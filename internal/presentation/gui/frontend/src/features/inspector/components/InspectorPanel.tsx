@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Brain,
@@ -28,6 +28,7 @@ import { Button } from '@/shared/ui/button';
 import { Input, Textarea } from '@/shared/ui/input';
 import { pushErrorToast, pushToast } from '@/shared/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
+import { Tree, type TreeItem } from '@/shared/ui/tree';
 import { useInspectorState } from '@/features/inspector';
 import { usePRMonitor } from '../hooks/usePRMonitor';
 import { PRMonitorPanel } from './PRMonitorPanel';
@@ -137,7 +138,8 @@ export function InspectorPanel({
   const stagedCount = changes?.changes.filter((c) => c.staged).length ?? 0;
   const scopePrefix = `${projectId ?? ''}:${worktreeId ?? ''}`;
   const [loadedDirs, setLoadedDirs] = useState<Record<string, TreeEntryDTO[]>>({});
-  const [openDirs, setOpenDirs] = useState<Record<string, boolean>>({});
+  const [openDirs, setOpenDirs] = useState<ReadonlySet<string>>(new Set());
+  const fileItems = useMemo(() => fileTreeItems(fileTree?.entries ?? [], loadedDirs), [fileTree, loadedDirs]);
   const [commitMessage, setCommitMessage] = useState('');
   const [gitBusy, setGitBusy] = useState(false);
 
@@ -171,7 +173,7 @@ export function InspectorPanel({
 
   useEffect(() => {
     setLoadedDirs({});
-    setOpenDirs({});
+    setOpenDirs(new Set());
   }, [scopePrefix]);
 
   const loadDirectory = useCallback(
@@ -190,8 +192,13 @@ export function InspectorPanel({
     [transport, projectId, worktreeId],
   );
 
-  const toggleDirOpen = useCallback((relPath: string, nextOpen: boolean) => {
-    setOpenDirs((prev) => ({ ...prev, [relPath]: nextOpen }));
+  const setDirOpen = useCallback((relPath: string, nextOpen: boolean) => {
+    setOpenDirs((prev) => {
+      const next = new Set(prev);
+      if (nextOpen) next.add(relPath);
+      else next.delete(relPath);
+      return next;
+    });
   }, []);
 
   return (
@@ -291,19 +298,17 @@ export function InspectorPanel({
             {!fileTree || fileTree.entries.length === 0 ? (
               <div className="px-2 py-4 text-center text-xs text-muted-foreground">No files loaded</div>
             ) : (
-              fileTree.entries.map((entry) => (
-                <FileTreeNode
-                  key={`${projectId ?? ''}:${worktreeId ?? ''}:${entry.path}`}
-                  entry={entry}
-                  depth={0}
-                  selectedPath={selectedFilePath}
-                  onSelectFile={onSelectFile}
-                  onLoadDirectory={transport && projectId ? loadDirectory : undefined}
-                  loadedDirs={loadedDirs}
-                  openDirs={openDirs}
-                  onToggleDirOpen={toggleDirOpen}
-                />
-              ))
+              <Tree
+                key={scopePrefix}
+                aria-label="Project files"
+                className="font-mono"
+                items={fileItems}
+                expandedIds={openDirs}
+                onExpandedChange={setDirOpen}
+                selectedId={selectedFilePath}
+                onSelect={(item) => onSelectFile(item.id)}
+                onLoadChildren={transport && projectId ? (item) => loadDirectory(item.id) : undefined}
+              />
             )}
           </div>
         )}
@@ -843,116 +848,22 @@ export function InspectorPanel({
   );
 }
 
-function FileTreeNode({
-  entry,
-  depth,
-  selectedPath,
-  onSelectFile,
-  onLoadDirectory,
-  loadedDirs,
-  openDirs,
-  onToggleDirOpen,
-}: {
-  entry: TreeEntryDTO;
-  depth: number;
-  selectedPath?: string;
-  onSelectFile: (path: string) => void;
-  onLoadDirectory?: (relPath: string) => Promise<TreeEntryDTO[]>;
-  loadedDirs: Record<string, TreeEntryDTO[]>;
-  openDirs: Record<string, boolean>;
-  onToggleDirOpen: (relPath: string, nextOpen: boolean) => void;
-}) {
-  const [loading, setLoading] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const isDir = entry.kind === 'dir';
-  const isSelected = !isDir && selectedPath === entry.path;
-  const open = Boolean(openDirs[entry.path]);
-  const cachedChildren = loadedDirs[entry.path];
+const FOLDER_ICON = <Folder className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />;
+const OPEN_FOLDER_ICON = <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />;
+const FILE_ICON = <File className="h-3.5 w-3.5 shrink-0 text-sky-400/75" />;
 
-  const effectiveChildren =
-    entry.children && entry.children.length > 0 ? entry.children : cachedChildren ?? [];
-
-  const handleClick = async () => {
-    if (!isDir) {
-      onSelectFile(entry.path);
-      return;
-    }
-    const nextOpen = !open;
-    onToggleDirOpen(entry.path, nextOpen);
-    if (
-      nextOpen &&
-      effectiveChildren.length === 0 &&
-      entry.has_children &&
-      onLoadDirectory &&
-      !loading &&
-      (cachedChildren === undefined || loadFailed)
-    ) {
-      setLoading(true);
-      setLoadFailed(false);
-      try {
-        await onLoadDirectory(entry.path);
-      } catch {
-        setLoadFailed(true);
-      } finally {
-        setLoading(false);
-      }
-    }
-  };
-
-  return (
-    <div>
-      <button
-        type="button"
-        onClick={() => void handleClick()}
-        style={{ paddingLeft: `${depth * 12 + 6}px` }}
-        className={cn(
-          'w-full flex items-center gap-1.5 rounded py-1 pr-2 text-left text-[11.5px] transition-colors cursor-pointer',
-          isSelected
-            ? 'bg-accent text-foreground font-medium'
-            : 'text-foreground/80 hover:bg-accent/50 hover:text-foreground',
-        )}
-      >
-        {isDir ? (
-          <>
-            {loading ? (
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />
-            ) : open ? (
-              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-            )}
-            {open ? (
-              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />
-            ) : (
-              <Folder className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />
-            )}
-          </>
-        ) : (
-          <>
-            <span className="w-3 shrink-0" />
-            <File className="h-3.5 w-3.5 shrink-0 text-sky-400/75" />
-          </>
-        )}
-        <span className="truncate font-mono text-[11px]">{entry.name}</span>
-      </button>
-
-      {isDir && open && effectiveChildren.length > 0 && (
-        <div>
-          {effectiveChildren.map((child) => (
-            <FileTreeNode
-              key={child.path}
-              entry={child}
-              depth={depth + 1}
-              selectedPath={selectedPath}
-              onSelectFile={onSelectFile}
-              onLoadDirectory={onLoadDirectory}
-              loadedDirs={loadedDirs}
-              openDirs={openDirs}
-              onToggleDirOpen={onToggleDirOpen}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
+function fileTreeItems(entries: TreeEntryDTO[], loadedDirs: Record<string, TreeEntryDTO[]>): TreeItem[] {
+  return entries.map((entry) => {
+    if (entry.kind !== 'dir') return { id: entry.path, label: entry.name, icon: FILE_ICON };
+    const children = entry.children?.length ? entry.children : loadedDirs[entry.path];
+    return {
+      id: entry.path,
+      label: entry.name,
+      icon: FOLDER_ICON,
+      openIcon: OPEN_FOLDER_ICON,
+      expandable: true,
+      // A folder without anything inside has nothing to load.
+      children: children ? fileTreeItems(children, loadedDirs) : entry.has_children ? undefined : [],
+    };
+  });
 }

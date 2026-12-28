@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { Loader2 } from 'lucide-react';
 import { Button } from './button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from './dialog';
+import { Spinner } from './spinner';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -64,7 +64,7 @@ export function ConfirmDialog({
             disabled={pending}
             onClick={() => void confirm()}
           >
-            {pending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {pending && <Spinner />}
             {confirmLabel}
           </Button>
         </DialogFooter>

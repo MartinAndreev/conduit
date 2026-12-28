@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Loader2, Trash2, X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
+import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
+import { Input, Textarea } from '@/shared/ui/input';
 import { SearchableSelect, type SearchableOption } from '@/shared/ui/searchable-select';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { Callout } from '@/shared/ui/callout';
+import { Field } from '@/shared/ui/field';
+import { Spinner } from '@/shared/ui/spinner';
 import type { BotGroupDTO, EffectiveBotProfile } from '@/shared/api/types';
 import type {
   CreateKanbanCardInput,
@@ -93,17 +96,6 @@ export function KanbanCardModal({
     }
   }, [open, mode, card, defaultProjectId, defaultStatus, projects]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting && !deleting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, submitting, deleting, onClose]);
-
   const assigneeOptions = useMemo<SearchableOption[]>(() => {
     const opts: SearchableOption[] = [
       { value: '', label: 'Unassigned', sublabel: 'No assignee' },
@@ -185,50 +177,29 @@ export function KanbanCardModal({
     }
   };
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !submitting && !deleting) {
-          onClose();
-        }
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={mode === 'edit' ? 'Edit Kanban card' : 'Create Kanban card'}
-        className="w-full max-w-lg rounded-xl border border-border bg-panel text-foreground shadow-2xl overflow-visible"
+  return (
+    <Dialog open onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        size="lg"
+        dismissible={!submitting && !deleting}
+        closeOnOutsideClick={false}
+        aria-describedby={undefined}
+        className="bg-panel text-foreground"
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold">
-              {mode === 'edit' ? `Edit ${card?.key ?? 'Card'}` : 'New Kanban Card'}
-            </h2>
-          </div>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={onClose}
-            disabled={submitting || deleting}
-            aria-label="Close card modal"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          <DialogTitle>{mode === 'edit' ? `Edit ${card?.key ?? 'Card'}` : 'New Kanban Card'}</DialogTitle>
+          <DialogCloseButton label="Close card modal" disabled={submitting || deleting} />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 p-4 text-xs">
           {error && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[11.5px] text-destructive">
-              {error}
-            </div>
+            <Callout tone="danger">{error}</Callout>
           )}
 
           {mode === 'create' && (
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Project</label>
+            <Field label="Project">
               <Select value={projectId} onValueChange={setProjectId}>
-                <SelectTrigger size="sm" aria-label="Card project">
+                <SelectTrigger size="sm">
                   <SelectValue placeholder="Select project" />
                 </SelectTrigger>
                 <SelectContent>
@@ -239,11 +210,10 @@ export function KanbanCardModal({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </Field>
           )}
 
-          <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">Title</label>
+          <Field label="Title">
             <Input
               autoFocus
               required
@@ -252,24 +222,22 @@ export function KanbanCardModal({
               placeholder="e.g. Implement OAuth callback PKCE verification"
               className="h-8 text-xs bg-background"
             />
-          </div>
+          </Field>
 
-          <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">Description</label>
-            <textarea
+          <Field label="Description">
+            <Textarea
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Acceptance criteria, context, or links..."
-              className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring resize-y"
+              className="resize-y bg-background"
             />
-          </div>
+          </Field>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Status</label>
+            <Field label="Status">
               <Select value={status} onValueChange={(v) => setStatus(v as KanbanStatus)}>
-                <SelectTrigger size="sm" aria-label="Card status">
+                <SelectTrigger size="sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -279,12 +247,11 @@ export function KanbanCardModal({
                   <SelectItem value="done">Done</SelectItem>
                 </SelectContent>
               </Select>
-            </div>
+            </Field>
 
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-muted-foreground">Priority</label>
+            <Field label="Priority">
               <Select value={String(priority)} onValueChange={(v) => setPriority(Number(v))}>
-                <SelectTrigger size="sm" aria-label="Card priority">
+                <SelectTrigger size="sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -294,24 +261,20 @@ export function KanbanCardModal({
                   <SelectItem value="4">P4 — Low</SelectItem>
                 </SelectContent>
               </Select>
-            </div>
+            </Field>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-muted-foreground">
-                Labels (comma-separated)
-              </label>
+            <Field label="Labels (comma-separated)">
               <Input
                 value={labelsInput}
                 onChange={(e) => setLabelsInput(e.target.value)}
                 placeholder="frontend, auth, p0"
                 className="h-8 text-xs bg-background"
               />
-            </div>
+            </Field>
 
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-muted-foreground">Assignee</label>
+            <Field label="Assignee">
               <SearchableSelect
                 value={assignee}
                 onValueChange={setAssignee}
@@ -324,7 +287,7 @@ export function KanbanCardModal({
                 triggerClassName="h-8 bg-background"
                 searchableThreshold={4}
               />
-            </div>
+            </Field>
           </div>
 
           <details className="rounded-lg border border-border/70 bg-background/40 px-3 py-2">
@@ -365,7 +328,7 @@ export function KanbanCardModal({
                       disabled={deleting}
                       onClick={() => void onDelete(card.project_id, card.id)}
                     >
-                      {deleting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                      {deleting ? <Spinner size="sm" /> : <Trash2 className="h-3 w-3" />}
                       <span>Confirm Delete</span>
                     </Button>
                     <Button
@@ -402,14 +365,13 @@ export function KanbanCardModal({
                 size="sm"
                 disabled={submitting || !title.trim() || !projectId}
               >
-                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {submitting && <Spinner />}
                 <span>{mode === 'edit' ? 'Save Changes' : 'Create Card'}</span>
               </Button>
             </div>
           </div>
         </form>
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   );
 }

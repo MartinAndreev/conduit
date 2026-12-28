@@ -54,7 +54,7 @@ describe('CreateProjectModal', () => {
     });
 
     // Uncheck Backend bot
-    fireEvent.click(screen.getByRole('button', { name: /Backend/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Backend/i }));
 
     // Open Advanced and enable createIfMissing + initGit
     fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));

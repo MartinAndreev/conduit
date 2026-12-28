@@ -20,6 +20,8 @@ import type { NormalizedCropRect } from '../lib/annotationPacket';
 export type BrowserDrawerTab = 'console' | 'network';
 export type BrowserViewportPreset = 'responsive' | 'desktop' | 'tablet' | 'mobile';
 
+export const DRAWER_HEIGHT = { initial: 224, min: 130, max: 520 };
+
 export const VIEWPORT_PRESETS: Record<
   BrowserViewportPreset,
   { label: string; width?: number; height?: number }
@@ -31,8 +33,6 @@ export const VIEWPORT_PRESETS: Record<
 };
 
 export interface BrowserContextMenuState {
-  x: number;
-  y: number;
   hit: BrowserHitTestDTO | null;
 }
 
@@ -83,7 +83,7 @@ export type BrowserWorkspaceUIAction =
   | { type: 'set_stream_state'; state: BrowserWorkspaceUIState['streamState']; error?: string | null }
   | { type: 'receive_frame'; src: string; width: number; height: number }
   | { type: 'set_screenshot'; shot: BrowserScreenshotDTO | null }
-  | { type: 'open_context_menu'; x: number; y: number }
+  | { type: 'open_context_menu' }
   | { type: 'update_context_hit'; hit: BrowserHitTestDTO }
   | { type: 'close_context_menu' }
   | { type: 'toggle_more_menu'; open?: boolean }
@@ -97,7 +97,7 @@ export const initialBrowserWorkspaceUIState: BrowserWorkspaceUIState = {
   urlFocused: false,
   drawerOpen: false,
   drawerTab: 'console',
-  drawerHeight: 220,
+  drawerHeight: DRAWER_HEIGHT.initial,
   selectedNetworkSeq: null,
   annotateMode: false,
   annotationDraft: null,
@@ -143,7 +143,7 @@ export function browserWorkspaceReducer(
     case 'set_drawer_tab':
       return { ...state, drawerTab: action.tab, drawerOpen: true };
     case 'set_drawer_height':
-      return { ...state, drawerHeight: Math.max(130, Math.min(520, Math.round(action.height))) };
+      return { ...state, drawerHeight: Math.max(DRAWER_HEIGHT.min, Math.min(DRAWER_HEIGHT.max, Math.round(action.height))) };
     case 'select_network_seq':
       return { ...state, selectedNetworkSeq: action.seq };
     case 'set_annotate_mode':
@@ -170,10 +170,10 @@ export function browserWorkspaceReducer(
     case 'set_screenshot':
       return { ...state, lastScreenshot: action.shot };
     case 'open_context_menu':
-      return { ...state, contextMenu: { x: action.x, y: action.y, hit: null } };
+      return { ...state, contextMenu: { hit: null } };
     case 'update_context_hit':
       if (!state.contextMenu) return state;
-      return { ...state, contextMenu: { ...state.contextMenu, hit: action.hit } };
+      return { ...state, contextMenu: { hit: action.hit } };
     case 'close_context_menu':
       if (!state.contextMenu) return state;
       return { ...state, contextMenu: null };
@@ -362,12 +362,12 @@ function readPersistedDrawerHeight(): number {
     const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(DRAWER_HEIGHT_STORAGE_KEY) : null;
     const parsed = raw ? Number(raw) : NaN;
     if (Number.isFinite(parsed)) {
-      return Math.max(130, Math.min(520, Math.round(parsed)));
+      return Math.max(DRAWER_HEIGHT.min, Math.min(DRAWER_HEIGHT.max, Math.round(parsed)));
     }
   } catch {
     // Ignore storage quota / privacy restrictions.
   }
-  return 224;
+  return DRAWER_HEIGHT.initial;
 }
 
 export function useBrowserWorkspace({

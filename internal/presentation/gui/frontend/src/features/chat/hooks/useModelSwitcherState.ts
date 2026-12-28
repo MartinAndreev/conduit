@@ -13,7 +13,6 @@ export interface ModelSwitcherState {
 export type ModelSwitcherAction =
   | { type: 'open'; harnessId: string; variant: string; speedMode: string; contextWindowTokens?: number }
   | { type: 'close' }
-  | { type: 'toggle'; harnessId: string; variant: string; speedMode: string; contextWindowTokens?: number }
   | { type: 'set_search'; search: string }
   | {
       type: 'select_harness';
@@ -47,19 +46,6 @@ export function modelSwitcherReducer(
         ...state,
         open: false,
         search: '',
-      };
-    case 'toggle':
-      if (state.open) {
-        return { ...state, open: false, search: '' };
-      }
-      return {
-        ...state,
-        open: true,
-        search: '',
-        selectedHarnessId: action.harnessId || state.selectedHarnessId,
-        draftVariant: action.variant,
-        draftSpeedMode: action.speedMode,
-        draftContextWindowTokens: action.contextWindowTokens ?? 0,
       };
     case 'set_search':
       return { ...state, search: action.search };
