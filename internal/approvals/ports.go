@@ -48,8 +48,9 @@ type ActionExecutor interface {
 	ExecuteApprovedAction(ctx context.Context, card ApprovalCard) (ActionExecutionResult, error)
 }
 
-// ChatCardPublisher posts a durable card notice into the thread's group chat
-// when an approval card is created or resolved.
+// ChatCardPublisher posts a durable card notice when an approval card is created
+// or resolved. An empty conversationID means the thread's group chat; a card from
+// a private chat names that chat, so its content does not reach the group.
 type ChatCardPublisher interface {
-	PublishApprovalCard(ctx context.Context, projectID, threadID, content string) (conversationID, messageID string, err error)
+	PublishApprovalCard(ctx context.Context, projectID, threadID, conversationID, content string) (postedTo, messageID string, err error)
 }

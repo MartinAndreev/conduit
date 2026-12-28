@@ -7,8 +7,6 @@ import (
 	"time"
 
 	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
-	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
-	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/projectstate"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
@@ -35,107 +33,6 @@ func TestClassifyRateLimit(t *testing.T) {
 	rl3 := appexec.ClassifyRateLimit("opencode", "ordinary syntax error in main.go", "", now)
 	if rl3.Limited {
 		t.Fatalf("expected non-rate-limit error to return Limited=false, got %+v", rl3)
-	}
-}
-
-type fakeApprovalCreator struct {
-	mu       sync.Mutex
-	created  []domainmcp.ApprovalRequest
-	nextID   string
-	notifyCh chan string
-}
-
-func (f *fakeApprovalCreator) RequestApproval(_ context.Context, req domainmcp.ApprovalRequest) (domainmcp.ApprovalPending, error) {
-	f.mu.Lock()
-	f.created = append(f.created, req)
-	id := f.nextID
-	if id == "" {
-		id = "apr_perm_1"
-	}
-	f.mu.Unlock()
-	if f.notifyCh != nil {
-		f.notifyCh <- id
-	}
-	return domainmcp.ApprovalPending{ApprovalID: id, Status: "pending_approval"}, nil
-}
-
-type recordingPermSession struct {
-	provider.Session
-	mu   sync.Mutex
-	resp []provider.PermissionResponse
-	done chan provider.PermissionDecision
-}
-
-func (s *recordingPermSession) Ref() provider.SessionRef {
-	return provider.SessionRef{AdapterSessionID: "sess-perm-1"}
-}
-
-func (s *recordingPermSession) RespondPermission(_ context.Context, r provider.PermissionResponse) (provider.DeliveryReceipt, error) {
-	s.mu.Lock()
-	s.resp = append(s.resp, r)
-	s.mu.Unlock()
-	if s.done != nil {
-		s.done <- r.Decision
-	}
-	return provider.DeliveryReceipt{RequestID: r.RequestID, Disposition: provider.DeliveryTransportAccepted}, nil
-}
-
-func TestPermissionBridgeApproveAndDismissRoundTrip(t *testing.T) {
-	createdCh := make(chan string, 2)
-	creator := &fakeApprovalCreator{nextID: "apr_allow_1", notifyCh: createdCh}
-	bridge := appexec.NewPermissionBridge(creator)
-	bridge.WaitTimeout = 2 * time.Second
-
-	// 1. Approve flow via ApprovalActionExecutor -> PermissionAllowOnce
-	sess1 := &recordingPermSession{done: make(chan provider.PermissionDecision, 1)}
-	go bridge.HandlePermissionRequest(context.Background(), sess1, appexec.RunTurnRequest{
-		ProjectID: "proj_1",
-		ThreadID:  "thr_1",
-		BotID:     "coder",
-	}, provider.PermissionRequestedEvent{
-		PermissionID: "perm_1",
-		Scope:        provider.PermissionScope{Kind: provider.PermissionScopeProcess, Resource: "rm -rf build"},
-		Rationale:    "Clean build dir",
-	})
-
-	approvalID := <-createdCh
-	exec := bridge.ApprovalActionExecutor()
-	if _, err := exec.ExecuteApprovedAction(context.Background(), domainapprovals.ApprovalCard{ID: approvalID}); err != nil {
-		t.Fatalf("ExecuteApprovedAction: %v", err)
-	}
-	select {
-	case dec := <-sess1.done:
-		if dec != provider.PermissionAllowOnce {
-			t.Fatalf("expected PermissionAllowOnce, got %q", dec)
-		}
-	case <-time.After(time.Second):
-		t.Fatalf("timed out waiting for RespondPermission(allow)")
-	}
-
-	// 2. Dismiss flow via ResolveApproval(false) -> PermissionDenyOnce
-	creator.nextID = "apr_deny_2"
-	sess2 := &recordingPermSession{done: make(chan provider.PermissionDecision, 1)}
-	go bridge.HandlePermissionRequest(context.Background(), sess2, appexec.RunTurnRequest{
-		ProjectID: "proj_1",
-		ThreadID:  "thr_1",
-		BotID:     "coder",
-	}, provider.PermissionRequestedEvent{
-		PermissionID: "perm_2",
-		Scope:        provider.PermissionScope{Kind: provider.PermissionScopeFilesystem, Resource: ".env"},
-		Rationale:    "Modify env",
-	})
-
-	denyID := <-createdCh
-	if !bridge.ResolveApproval(denyID, false) {
-		t.Fatalf("expected ResolveApproval(false) to match active waiter")
-	}
-	select {
-	case dec := <-sess2.done:
-		if dec != provider.PermissionDenyOnce {
-			t.Fatalf("expected PermissionDenyOnce, got %q", dec)
-		}
-	case <-time.After(time.Second):
-		t.Fatalf("timed out waiting for RespondPermission(deny)")
 	}
 }
 

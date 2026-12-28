@@ -258,7 +258,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				},
 				HomeWorkspace:  homeWorkspace,
 				EnableMCP:      concreteMCPRT != nil && bridgeBin != "",
-				PermissionMode: provider.PermissionDeny,
+				PermissionMode: provider.PermissionAsk,
 				CodexEphemeral: true,
 			}
 			var automationsSvc *appautomations.Service
@@ -416,9 +416,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			}
 			permBridge := appexec.NewPermissionBridge(approvalsSvc)
-			execReg.Register(appexec.ToolHarnessPermission, permBridge.ApprovalActionExecutor())
+			execReg.Register(domainapprovals.ToolHarnessPermission, permBridge.ApprovalActionExecutor())
 			approvalsSvc.OnDismissed = func(card domainapprovals.ApprovalCard) {
-				if card.ToolName == appexec.ToolHarnessPermission {
+				if card.ToolName == domainapprovals.ToolHarnessPermission {
 					permBridge.ResolveApproval(card.ID, false)
 				}
 			}

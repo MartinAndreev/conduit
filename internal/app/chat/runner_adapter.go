@@ -209,7 +209,9 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			SpeedMode:           target.SpeedMode,
 			ContextWindowTokens: target.ContextWindowTokens,
 		},
-		PermissionMode:     e.PermissionMode,
+		PermissionMode:     registry.PermissionMode(target.HarnessID, e.PermissionMode),
+		ConversationID:     req.Conversation.ID,
+		Unattended:         req.Unattended,
 		Parts:              parts,
 		Memory:             appexec.MemoryOptions{Mode: memMode},
 		RecordProposals:    req.ScopeKind != domainmcp.ScopeGlobalHome && strings.TrimSpace(req.Conversation.ProjectID) != "",
@@ -234,6 +236,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			Capabilities:      runRes.Capabilities,
 			ReusedWarmSession: runRes.ReusedWarmSession,
 			RateLimit:         runRes.RateLimit,
+			DeniedPermissions: runRes.DeniedPermissions,
 		}, runErr
 	}
 	if runRes.Dispatch.Kind != appexec.ResultDispatched {
@@ -244,6 +247,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			Capabilities:      runRes.Capabilities,
 			ReusedWarmSession: runRes.ReusedWarmSession,
 			RateLimit:         runRes.RateLimit,
+			DeniedPermissions: runRes.DeniedPermissions,
 		}, fmt.Errorf("bot turn dispatch %s: %s", runRes.Dispatch.Kind, runRes.Dispatch.Reason)
 	}
 	if !runRes.Report.Complete() {
@@ -258,6 +262,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			Capabilities:      runRes.Capabilities,
 			ReusedWarmSession: runRes.ReusedWarmSession,
 			RateLimit:         runRes.RateLimit,
+			DeniedPermissions: runRes.DeniedPermissions,
 		}, fmt.Errorf("bot turn report %s: %s", runRes.Report.Kind, detail)
 	}
 
@@ -286,6 +291,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		ReusedWarmSession: runRes.ReusedWarmSession,
 		Usage:             turnUsage,
 		ContextReport:     runRes.ContextReport,
+		DeniedPermissions: runRes.DeniedPermissions,
 	}, nil
 }
 

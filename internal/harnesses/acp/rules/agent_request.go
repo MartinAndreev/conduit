@@ -20,7 +20,8 @@ type AgentRequestDecision struct {
 	Reason string
 }
 
-// DecideAgentRequest answers every agent request without a human round-trip.
+// DecideAgentRequest classifies every agent request. Only permission requests can
+// reach a human, and only when the session was opened in ask mode.
 // fs/* and terminal/* are rejected because the client advertises neither
 // capability; unknown methods are rejected as well.
 func DecideAgentRequest(f AgentRequestFacts) AgentRequestDecision {
@@ -28,7 +29,7 @@ func DecideAgentRequest(f AgentRequestFacts) AgentRequestDecision {
 	case "session/request_permission":
 		return AgentRequestDecision{
 			Kind:   AgentRequestAnswerPermission,
-			Reason: "permission requests are answered automatically under the deny policy",
+			Reason: "permission requests are answered under the session's permission mode",
 		}
 	case "elicitation/create":
 		return AgentRequestDecision{

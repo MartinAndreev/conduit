@@ -150,6 +150,12 @@ type RunTurnRequest struct {
 	DeniedCapabilities []domainmcp.Capability
 	EnableMCP          bool
 	RunTimeout         time.Duration
+	// ConversationID is the chat that shows approval cards of this turn. Empty
+	// means the group chat of ThreadID.
+	ConversationID string
+	// Unattended marks a turn that no human started (schedule, automation,
+	// watcher), so its permission requests are denied instead of shown.
+	Unattended bool
 	// Optional explicit IDs; empty values are generated via Runner.NewID.
 	RunID        sessions.RunID
 	AttemptID    sessions.AttemptID
@@ -197,6 +203,9 @@ type RunTurnResult struct {
 	DurationMS        int64
 	ReusedWarmSession bool
 	RateLimit         *RateLimitInfo
+	// DeniedPermissions lists what the harness asked for and Conduit refused
+	// without a human decision.
+	DeniedPermissions []DeniedPermission
 	Cleanup           CleanupResult
 }
 
@@ -532,7 +541,9 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 	if pooledEntry != nil && r.SessionPool != nil && req.PoolKey != nil {
 		r.SessionPool.SetActiveTurn(*req.PoolKey, pooledEntry, turnID)
 	}
-	streamErr := r.observeTurnStream(ctx, session, req, stream, ids.sessionID, ids.assignment.RunID, turnID, req.OnEvent, &out)
+	permissions := r.newTurnPermissions(ctx, session, req, writable)
+	streamErr := r.observeTurnStream(ctx, permissions, stream, ids.sessionID, ids.assignment.RunID, turnID, req.OnEvent, &out)
+	out.DeniedPermissions = permissions.Finish()
 	out.DurationMS = r.now().Sub(startedAt).Milliseconds()
 	if out.DurationMS < 0 {
 		out.DurationMS = 0
@@ -704,7 +715,7 @@ func (r Runner) persistOpenedSession(ctx context.Context, ids allocatedIDs, sess
 	return nil
 }
 
-func (r Runner) observeTurnStream(ctx context.Context, session provider.Session, req RunTurnRequest, stream provider.EventStream, sessionID sessions.ID, runID sessions.RunID, turnID provider.AdapterTurnID, onEvent func(provider.ProviderEvent), out *RunTurnResult) error {
+func (r Runner) observeTurnStream(ctx context.Context, permissions *turnPermissions, stream provider.EventStream, sessionID sessions.ID, runID sessions.RunID, turnID provider.AdapterTurnID, onEvent func(provider.ProviderEvent), out *RunTurnResult) error {
 	assembler := NewTextAssembler(turnID)
 	redactor := r.redactor()
 	var streamErr error
@@ -729,10 +740,9 @@ func (r Runner) observeTurnStream(ctx context.Context, session provider.Session,
 				lastNativeErrText = body.Detail.Text
 				lastNativeErrCode = body.Code
 			}
+			permissions.NoteAdapterDenial(body)
 		case provider.PermissionRequestedEvent:
-			if r.PermissionBridge != nil {
-				go r.PermissionBridge.HandlePermissionRequest(ctx, session, req, body)
-			}
+			permissions.Handle(body)
 		}
 
 		journalEv, _, encErr := EncodeProviderEvent(events.RunID(runID), sessionID, ev, redactor, r.now())

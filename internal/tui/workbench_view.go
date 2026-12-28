@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainchat "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/projectstate"
 	"github.com/charmbracelet/x/ansi"
@@ -316,7 +317,7 @@ func (m *WorkbenchModel) renderInspectorPane(w, h int) string {
 			lines = append(lines, wbStyles.muted.Render("No pending approval cards."))
 		} else {
 			for i, card := range m.approvals {
-				head := fmt.Sprintf("[%s] @%s", card.ToolName, card.BotID)
+				head := fmt.Sprintf("[%s] @%s", approvalToolLabel(string(card.ToolName)), card.BotID)
 				head = ansi.Truncate(head, innerW, "…")
 				if i == m.approvalIdx {
 					lines = append(lines, wbStyles.selected.Width(innerW).Render("▸ "+head))
@@ -455,4 +456,13 @@ func clampInt(v, lo, hi int) int {
 		return hi
 	}
 	return v
+}
+
+// approvalToolLabel names a harness's own request the way the desktop app
+// does; other cards show the Conduit tool.
+func approvalToolLabel(toolName string) string {
+	if toolName == string(domainapprovals.ToolHarnessPermission) {
+		return "permission"
+	}
+	return toolName
 }

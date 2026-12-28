@@ -35,6 +35,7 @@ import type { ActiveBotTurn, ObservedBotTask } from '../hooks/useBotTurnActivity
 import { BotTasksTray } from './BotTasksTray';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
+import { approvalLabel } from '@/shared/lib/approvals';
 import { t } from '@/shared/lib/i18n';
 import {
   isBotEnabledForProject,
@@ -697,7 +698,7 @@ export function ChatPanel({
                           lower.includes('switched to') || lower.includes('reset to bot default');
                         return (
                           <div className="flex items-center justify-center py-0.5">
-                            <div className="inline-flex max-w-2xl items-center gap-1.5 rounded-full border border-border/70 bg-panel/80 px-3 py-1 text-[11px] text-muted-foreground shadow-sm">
+                            <div className="inline-flex max-w-2xl items-center gap-1.5 rounded-2xl border border-border/70 bg-panel/80 px-3 py-1 text-[11px] text-muted-foreground shadow-sm">
                               {isCompactNotice ? (
                                 <Minimize2 className="h-3 w-3 shrink-0 text-sky-400" />
                               ) : isSwitchNotice ? (
@@ -705,7 +706,7 @@ export function ChatPanel({
                               ) : (
                                 <Sparkles className="h-3 w-3 shrink-0 text-amber-400" />
                               )}
-                              <span className="text-foreground/85">{msg.content}</span>
+                              <span className="min-w-0 whitespace-pre-line break-words text-foreground/85">{msg.content}</span>
                               <span className="shrink-0 text-[10px] text-muted-foreground/70">
                                 {formatRelativeTime(msg.created_at)}
                               </span>
@@ -873,7 +874,7 @@ export function ChatPanel({
                           <ShieldCheck className="h-4 w-4 text-amber-400" />
                           <span className="text-xs font-semibold text-amber-100">Approval Required</span>
                           <Badge variant="warning" className="font-mono text-[10px]">
-                            {row.card.tool_name}
+                            {approvalLabel(row.card)}
                           </Badge>
                         </div>
                         <span className="font-mono text-[10px] text-muted-foreground">@{row.card.bot_id}</span>

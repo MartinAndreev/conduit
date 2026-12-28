@@ -2,6 +2,7 @@ import { Bell, Check, CheckCheck, ShieldAlert, X } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { formatRelativeTime } from '@/shared/lib/utils';
+import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
 import { t } from '@/shared/lib/i18n';
 import type { ApprovalCardDTO, Locale, NotificationDTO } from '@/shared/api/types';
 
@@ -61,7 +62,7 @@ export function NotificationsView({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Badge variant="warning" className="font-mono">
-                      {card.tool_name}
+                      {approvalLabel(card)}
                     </Badge>
                     <span className="font-mono text-[11px] text-violet-300">@{card.bot_id}</span>
                   </div>
@@ -73,9 +74,11 @@ export function NotificationsView({
                 {card.agent_rationale && (
                   <p className="text-[11.5px] text-muted-foreground">{card.agent_rationale}</p>
                 )}
-                <pre className="rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground whitespace-pre-wrap break-all sm:whitespace-pre sm:break-normal overflow-x-auto">
-                  {card.canonical_args_json}
-                </pre>
+                {!isHarnessPermission(card) && (
+                  <pre className="rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground whitespace-pre-wrap break-all sm:whitespace-pre sm:break-normal overflow-x-auto">
+                    {card.canonical_args_json}
+                  </pre>
+                )}
                 <div className="flex items-center gap-2 pt-1">
                   <Button
                     size="sm"
@@ -170,7 +173,7 @@ export function NotificationsView({
                   className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-card/40 px-3 py-2 text-xs"
                 >
                   <div className="min-w-0 truncate">
-                    <span className="font-mono text-[11px] text-muted-foreground mr-2">{card.tool_name}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground mr-2">{approvalLabel(card)}</span>
                     <span className="text-foreground/85">{card.summary}</span>
                   </div>
                   <Badge variant={card.status === 'executed' ? 'success' : 'secondary'}>{card.status}</Badge>

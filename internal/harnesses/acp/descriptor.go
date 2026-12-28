@@ -171,7 +171,7 @@ func baselineCapabilities() []provider.CapabilityObservation {
 		{Capability: provider.CapabilityTurnInterrupt, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Targeting: provider.TargetSessionLease, Detail: "session/cancel notification; receipt only"},
 		{Capability: provider.CapabilitySessionResume, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilitySessionObserveState, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "adapter-local partial observation"},
-		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "permission requests are answered reject_once automatically"},
+		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "session/request_permission; forwarded in ask mode, answered reject_once in deny mode"},
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "elicitation requests are declined automatically"},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "ACP has no native result schema"},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},

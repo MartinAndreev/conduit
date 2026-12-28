@@ -107,9 +107,13 @@ func (s *Service) RequestApproval(ctx context.Context, req domainmcp.ApprovalReq
 		return domainmcp.ApprovalPending{}, fmt.Errorf("%w: %s", domain.ErrInvalidRequest, dec.Reason)
 	}
 
-	approvalID, err := s.newID("apr")
-	if err != nil {
-		return domainmcp.ApprovalPending{}, err
+	approvalID := strings.TrimSpace(req.ApprovalID)
+	if approvalID == "" {
+		generated, err := s.newID("apr")
+		if err != nil {
+			return domainmcp.ApprovalPending{}, err
+		}
+		approvalID = generated
 	}
 	notifID, err := s.newID("ntf")
 	if err != nil {
@@ -152,7 +156,7 @@ func (s *Service) RequestApproval(ctx context.Context, req domainmcp.ApprovalReq
 	}
 
 	if s.ChatCards != nil && savedCard.ProjectID != "" && savedCard.ThreadID != "" {
-		if convID, msgID, pubErr := s.ChatCards.PublishApprovalCard(ctx, savedCard.ProjectID, savedCard.ThreadID, domain.RenderChatCardNotice(savedCard)); pubErr == nil && convID != "" && msgID != "" {
+		if convID, msgID, pubErr := s.ChatCards.PublishApprovalCard(ctx, savedCard.ProjectID, savedCard.ThreadID, strings.TrimSpace(req.ConversationID), domain.RenderChatCardNotice(savedCard)); pubErr == nil && convID != "" && msgID != "" {
 			if attachErr := s.Store.AttachChatMessage(ctx, savedCard.ID, convID, msgID); attachErr == nil {
 				savedCard.ConversationID = convID
 				savedCard.ChatMessageID = msgID
@@ -450,6 +454,21 @@ func (s *Service) reconcileConcurrentResolution(ctx context.Context, approvalID 
 	return ResolveResult{Card: latest, Decision: dec}, fmt.Errorf("%w: %s", domain.ErrConflict, dec.Reason)
 }
 
+// ExpireApproval closes a card whose requester stopped waiting. A card that
+// already has a decision stays as it is.
+func (s *Service) ExpireApproval(ctx context.Context, approvalID string) error {
+	card, err := s.GetApproval(ctx, approvalID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	expired := s.persistExpiredIfPending(ctx, card, now)
+	if card.Status == domain.StatusPending && expired.Status == domain.StatusExpired {
+		s.publishResolutionEffects(ctx, expired, now)
+	}
+	return nil
+}
+
 func (s *Service) persistExpiredIfPending(ctx context.Context, card domain.ApprovalCard, now time.Time) domain.ApprovalCard {
 	if card.Status != domain.StatusPending {
 		return card
@@ -470,7 +489,7 @@ func (s *Service) persistExpiredIfPending(ctx context.Context, card domain.Appro
 
 func (s *Service) publishResolutionEffects(ctx context.Context, card domain.ApprovalCard, now time.Time) {
 	if s.ChatCards != nil && card.ProjectID != "" && card.ThreadID != "" {
-		_, _, _ = s.ChatCards.PublishApprovalCard(ctx, card.ProjectID, card.ThreadID, domain.RenderResolutionChatNotice(card))
+		_, _, _ = s.ChatCards.PublishApprovalCard(ctx, card.ProjectID, card.ThreadID, card.ConversationID, domain.RenderResolutionChatNotice(card))
 	}
 	notifID, err := s.newID("ntf")
 	if err != nil {
