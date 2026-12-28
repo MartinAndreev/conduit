@@ -25,7 +25,7 @@ const overlayVariants = cva('fixed inset-0 z-50 flex bg-black/60 backdrop-blur-[
 const contentVariants = cva('flex flex-col shadow-2xl focus:outline-none', {
   variants: {
     side: {
-      center: 'max-h-full w-full rounded-xl border border-border bg-card text-card-foreground',
+      center: 'max-h-full w-full overflow-y-auto rounded-xl border border-border bg-card text-card-foreground',
       left: 'h-full bg-panel pt-[env(safe-area-inset-top)] text-foreground',
       right: 'h-full bg-panel pt-[env(safe-area-inset-top)] text-foreground',
       bottom: 'w-full rounded-t-2xl border-t border-border bg-panel text-foreground',

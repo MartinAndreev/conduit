@@ -203,9 +203,9 @@ describe('WorkbenchShell 4-zone & responsive layout', () => {
       initialBotSubTab: 'profile',
     });
     fireEvent.click(screen.getByText(mockSkills[0].name));
-    expect(screen.getByRole('dialog', { name: `Skill ${mockSkills[0].name}` })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: mockSkills[0].name })).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Close skill viewer'));
-    expect(screen.queryByRole('dialog', { name: `Skill ${mockSkills[0].name}` })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: mockSkills[0].name })).not.toBeInTheDocument();
   });
 
   it('switches between Linear, GitHub, Jira, and Kanban Board in TasksIntegrationsView', () => {

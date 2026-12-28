@@ -196,7 +196,7 @@ export function FileDiffViewer({
 
       {/* Unsaved Changes Confirmation Dialog (works in Wails WKWebView & browsers) */}
       {pendingClose && (
-        <Dialog open onOpenChange={() => setPendingClose(null)}>
+        <Dialog open onOpenChange={(next) => !next && setPendingClose(null)}>
           <DialogContent dismissible={!savingBeforeClose} className="gap-4 p-5">
             <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/35 bg-amber-500/12 text-amber-300">

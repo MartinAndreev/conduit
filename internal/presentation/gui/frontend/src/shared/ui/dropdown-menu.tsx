@@ -46,7 +46,7 @@ export function DropdownMenuCheckboxItem({
     <DropdownMenuPrimitive.CheckboxItem className={cn(menuItemVariants(), 'pr-7', className)} {...props}>
       {children}
       <DropdownMenuPrimitive.ItemIndicator className="absolute right-2">
-        <Check className="text-violet-400!" />
+        <Check className="text-primary!" />
       </DropdownMenuPrimitive.ItemIndicator>
     </DropdownMenuPrimitive.CheckboxItem>
   );
@@ -61,7 +61,7 @@ export function DropdownMenuRadioItem({
     <DropdownMenuPrimitive.RadioItem className={cn(menuItemVariants(), 'pr-7', className)} {...props}>
       {children}
       <DropdownMenuPrimitive.ItemIndicator className="absolute right-2">
-        <Check className="text-violet-400!" />
+        <Check className="text-primary!" />
       </DropdownMenuPrimitive.ItemIndicator>
     </DropdownMenuPrimitive.RadioItem>
   );

@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
-import { Dialog, DialogCloseButton, DialogContent } from '@/shared/ui/dialog';
+import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { isActiveThread } from '../hooks/useWorkbenchNavigation';
 import { ActivityRail } from './ActivityRail';
@@ -1527,10 +1527,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
 
       {/* Mobile Slide-Over Sidebar Drawer (360px PWA) */}
       {isMobile && mobileDrawer === 'sidebar' && (
-        <Dialog open onOpenChange={() => setMobileDrawer('none')}>
-          <DialogContent side="left" size="auto" aria-label="Mobile workspace drawer" className="w-[min(86vw,300px)]">
+        <Dialog open onOpenChange={(next) => !next && setMobileDrawer('none')}>
+          <DialogContent side="left" size="auto" className="w-[min(86vw,300px)]">
             <div className="flex h-11 items-center justify-between border-b border-border px-3">
-              <span className="text-xs font-semibold">Projects, Threads & Bots</span>
+              <DialogTitle className="text-xs">Projects, Threads & Bots</DialogTitle>
               <DialogCloseButton label="Close mobile drawer" className="h-9 w-9" />
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
@@ -1612,10 +1612,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
 
       {/* Mobile Slide-Over Inspector Drawer (PR Merge, TODOs, Files) */}
       {isMobile && mobileDrawer === 'inspector' && activeSelection.kind === 'thread' && !isGlobalGroupChat && (
-        <Dialog open onOpenChange={() => setMobileDrawer('none')}>
-          <DialogContent side="right" size="auto" aria-label="Mobile inspector drawer" className="w-[min(92vw,360px)]">
+        <Dialog open onOpenChange={(next) => !next && setMobileDrawer('none')}>
+          <DialogContent side="right" size="auto" className="w-[min(92vw,360px)]">
             <div className="flex h-11 items-center justify-between border-b border-border px-3">
-              <span className="text-xs font-semibold">PR Monitor, TODOs & Files</span>
+              <DialogTitle className="text-xs">PR Monitor, TODOs & Files</DialogTitle>
               <DialogCloseButton label="Close inspector drawer" className="h-9 w-9" />
             </div>
             <div className="min-h-0 flex-1 overflow-hidden">
@@ -1680,12 +1680,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
 
       {/* Mobile More Bottom Sheet (PR Monitor, Files, TODOs, Automations, Settings) */}
       {isMobile && mobileDrawer === 'more' && (
-        <Dialog open onOpenChange={() => setMobileDrawer('none')}>
-          <DialogContent side="bottom" size="auto" aria-label="More options" className="gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <Dialog open onOpenChange={(next) => !next && setMobileDrawer('none')}>
+          <DialogContent side="bottom" size="auto" className="gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between pb-1">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                More
-              </span>
+              <DialogTitle className="text-xs uppercase tracking-wider text-muted-foreground">More</DialogTitle>
               <DialogCloseButton label="Close more menu" />
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">

@@ -31,7 +31,7 @@ export function BulkCleanupProgressModal({
 
   // Closing never stops the cleanup: a running job continues in the background.
   return (
-    <Dialog open onOpenChange={() => (isRunning ? onRunInBackground() : onClose(true))}>
+    <Dialog open onOpenChange={(next) => !next && (isRunning ? onRunInBackground() : onClose(true))}>
       <DialogContent size="lg" closeOnOutsideClick={false} className="overflow-hidden bg-panel text-foreground">
         {/* Header */}
         <DialogHeader className="border-border/70 px-4">

@@ -1042,7 +1042,7 @@ export function AutomationsView({
 
       {/* Create Schedule Modal */}
       {state.showCreate && (
-        <Dialog open onOpenChange={() => dispatch({ type: 'set_show_create', open: false })}>
+        <Dialog open onOpenChange={(next) => !next && dispatch({ type: 'set_show_create', open: false })}>
           <DialogContent size="full" closeOnOutsideClick={false} className="max-h-[92%] overflow-hidden rounded-2xl">
             <DialogHeader>
               <DialogTitle className="text-xs">Create Scheduled Task</DialogTitle>
@@ -1359,7 +1359,7 @@ export function AutomationsView({
 
       {/* Dry-Run Evaluation Preview Modal */}
       {overlay.dryRun && (
-        <Dialog open onOpenChange={() => dispatchOverlay({ type: 'set_dry_run', payload: null })}>
+        <Dialog open onOpenChange={(next) => !next && dispatchOverlay({ type: 'set_dry_run', payload: null })}>
           <DialogContent size="lg" className="gap-4 p-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1423,8 +1423,8 @@ export function AutomationsView({
 
       {/* Edit Schedule Modal */}
       {overlay.editSchedule && (
-        <Dialog open onOpenChange={() => dispatchOverlay({ type: 'set_edit_schedule', payload: null })}>
-          <DialogContent size="md" className="gap-3 p-5">
+        <Dialog open onOpenChange={(next) => !next && dispatchOverlay({ type: 'set_edit_schedule', payload: null })}>
+          <DialogContent size="md" closeOnOutsideClick={false} className="gap-3 p-5">
             <DialogTitle>Edit Scheduled Task</DialogTitle>
             <label className="block space-y-1 text-[11px]">
               <span className="text-muted-foreground">Name</span>
@@ -1486,8 +1486,8 @@ export function AutomationsView({
 
       {/* Edit Event Rule Modal */}
       {overlay.editRule && (
-        <Dialog open onOpenChange={() => dispatchOverlay({ type: 'set_edit_rule', payload: null })}>
-          <DialogContent size="md" className="gap-3 p-5">
+        <Dialog open onOpenChange={(next) => !next && dispatchOverlay({ type: 'set_edit_rule', payload: null })}>
+          <DialogContent size="md" closeOnOutsideClick={false} className="gap-3 p-5">
             <DialogTitle>Edit Event Trigger</DialogTitle>
             <label className="block space-y-1 text-[11px]">
               <span className="text-muted-foreground">Rule Name</span>

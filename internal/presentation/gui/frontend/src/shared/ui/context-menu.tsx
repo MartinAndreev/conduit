@@ -42,7 +42,7 @@ export function ContextMenuCheckboxItem({
     <ContextMenuPrimitive.CheckboxItem className={cn(menuItemVariants(), 'pr-7', className)} {...props}>
       {children}
       <ContextMenuPrimitive.ItemIndicator className="absolute right-2">
-        <Check className="text-violet-400!" />
+        <Check className="text-primary!" />
       </ContextMenuPrimitive.ItemIndicator>
     </ContextMenuPrimitive.CheckboxItem>
   );
@@ -57,7 +57,7 @@ export function ContextMenuRadioItem({
     <ContextMenuPrimitive.RadioItem className={cn(menuItemVariants(), 'pr-7', className)} {...props}>
       {children}
       <ContextMenuPrimitive.ItemIndicator className="absolute right-2">
-        <Check className="text-violet-400!" />
+        <Check className="text-primary!" />
       </ContextMenuPrimitive.ItemIndicator>
     </ContextMenuPrimitive.RadioItem>
   );

@@ -16,7 +16,7 @@ import {
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
-import { Dialog, DialogCloseButton, DialogContent, DialogHeader } from '@/shared/ui/dialog';
+import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { Textarea } from '@/shared/ui/input';
 import { ChatPanel, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import type { DaemonTransport } from '@/shared/api/http';
@@ -514,16 +514,12 @@ export function BotHomeView({
 
       {/* SKILL.md Viewer Modal */}
       {inspectedSkill && (
-        <Dialog open onOpenChange={() => dispatch({ type: 'inspect_skill', skillId: null })}>
-          <DialogContent
-            size="xl"
-            aria-label={`Skill ${inspectedSkill.name}`}
-            className="max-h-[82vh] overflow-hidden rounded-2xl"
-          >
+        <Dialog open onOpenChange={(next) => !next && dispatch({ type: 'inspect_skill', skillId: null })}>
+          <DialogContent size="xl" className="max-h-[82vh] overflow-hidden rounded-2xl">
             <DialogHeader className="px-4">
               <div className="flex items-center gap-2 min-w-0">
                 <BookOpen className="h-4 w-4 text-violet-400 shrink-0" />
-                <span className="text-xs font-semibold text-foreground truncate">{inspectedSkill.name}</span>
+                <DialogTitle className="truncate text-xs">{inspectedSkill.name}</DialogTitle>
                 {inspectedSkill.slash_command && (
                   <Badge variant="info" className="font-mono text-[10px]">
                     {inspectedSkill.slash_command}

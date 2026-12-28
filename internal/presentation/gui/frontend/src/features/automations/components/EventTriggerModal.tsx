@@ -25,7 +25,7 @@ export function EventTriggerModal({
   onSubmit,
 }: EventTriggerModalProps) {
   return (
-    <Dialog open onOpenChange={() => dispatch({ type: 'set_show_create_rule', open: false })}>
+    <Dialog open onOpenChange={(next) => !next && dispatch({ type: 'set_show_create_rule', open: false })}>
       <DialogContent size="full" closeOnOutsideClick={false} className="max-h-[92%] overflow-hidden rounded-2xl">
         <DialogHeader>
           <div className="flex items-center gap-2">

@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
+import type { DaemonTransport } from '@/shared/api/http';
 import { mockBots } from '@/shared/test/mock-data';
 import { AutomationsView } from './AutomationsView';
 import {
@@ -95,6 +96,35 @@ describe('AutomationsView (CON-19 Scheduled Tasks)', () => {
     fireEvent.keyDown(screen.getByLabelText('Schedule title'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('keeps edits to a schedule after a click outside', async () => {
+    const schedule = {
+      id: 's1',
+      name: 'Nightly audit',
+      prompt: 'Audit',
+      scope: 'global',
+      target_bot_id: 'assistant',
+      execution_mode: 'read_only',
+      spec: { kind: 'cron', cron_expr: '0 2 * * *' },
+      wake_policy: 'skip',
+      enabled: true,
+      version: 1,
+    };
+    const request = vi.fn((_method: string, path: string) =>
+      Promise.resolve(path.includes('/schedules') ? { schedules: [schedule], runs: [] } : { rules: [], runs: [] }),
+    );
+    const transport = { request } as unknown as DaemonTransport;
+    renderWithProviders(<AutomationsView transport={transport} bots={mockBots} automations={[]} runs={[]} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Nightly audit' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit Scheduled Task' });
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Audit twice' } });
+
+    await new Promise((resolve) => setTimeout(resolve, 0)); // Radix starts to listen on the next tick.
+    fireEvent.pointerDown(dialog.parentElement as HTMLElement, { button: 0 });
+    fireEvent.click(dialog.parentElement as HTMLElement);
+    expect(screen.getByLabelText('Prompt')).toHaveValue('Audit twice');
   });
 
   it('builds valid CON-20 event trigger payloads and renders untrusted repo trust gate', () => {

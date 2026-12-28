@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './confirm-dialog';
 import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle, type DialogContentProps } from './dialog';
@@ -135,6 +135,35 @@ describe('ConfirmDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
 
     finish();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('stops a second click before the button is disabled', () => {
+    const onConfirm = vi.fn(() => new Promise<void>(() => {}));
+    setup(onConfirm);
+    const button = screen.getByRole('button', { name: 'Delete' });
+    // One act() holds back the re-render, so both clicks reach an enabled button.
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays open after a failure and can be tried again', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = new Error('daemon is gone');
+    const onConfirm = vi.fn<() => Promise<unknown>>().mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
+    const onClose = setup(onConfirm);
+    const button = screen.getByRole('button', { name: 'Delete' });
+
+    fireEvent.click(button);
+    await waitFor(() => expect(log).toHaveBeenCalledWith('Confirmed action failed', failure));
+    log.mockRestore();
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(button);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });
