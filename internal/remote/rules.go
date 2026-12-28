@@ -416,6 +416,8 @@ func DecideRemoteEndpoint(method, rawPath string) (bool, string) {
 		return false, "embedded browser control is not permitted over remote access"
 	case strings.HasPrefix(p, "/api/v1/plugins"), strings.HasPrefix(p, "/api/v1/credentials"), strings.HasPrefix(p, "/api/v1/oauth"):
 		return false, "plugins, credentials, and OAuth management require local workstation access"
+	case strings.HasPrefix(p, "/api/v1/updates"):
+		return false, "updating Conduit requires local workstation access"
 	case strings.HasPrefix(p, "/api/v1/lsp"):
 		return false, "LSP endpoints require local workstation access"
 	}

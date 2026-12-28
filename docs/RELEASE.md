@@ -30,6 +30,11 @@ Go modules and npm packages in the build. The version goes into `conduit --versi
 
 A pull request that changes the release workflow or its scripts builds all platforms without publishing.
 
+Installed apps update themselves from these releases (`internal/updates`). They look for the names of the files above,
+the version in the tag, the checksums, the folders inside the archives and the bundle id `io.conduit.desktop`. If one of
+these changes, the copies that people have can't update any more. Only a release that is neither a draft nor a
+pre-release is offered.
+
 ## Code Signing & Apple Notarization (Optional)
 
 The release pipeline **works out of the box without any paid certificates** using ad-hoc signing (`codesign --sign -`) on macOS. End users on unsigned builds can bypass Gatekeeper once with:

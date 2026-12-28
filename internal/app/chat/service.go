@@ -307,6 +307,12 @@ func firstSnippetLine(text string, maxRunes int) string {
 	return ""
 }
 
+// ActiveTurns is the number of bots that work now.
+func (s *Service) ActiveTurns() int {
+	_, active, _ := s.runtime().Counts("", "")
+	return active
+}
+
 // Shutdown cancels running chat turns and drains bounded runtime workers.
 func (s *Service) Shutdown(ctx context.Context) error {
 	if s == nil || s.Runtime == nil {
