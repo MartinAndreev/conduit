@@ -1,17 +1,14 @@
-import { useState } from 'react';
-import {
-  AlertCircle,
-  Check,
-  FolderMinus,
-  FolderPlus,
-  Loader2,
-  Plus,
-  Users,
-} from 'lucide-react';
+import { useId, useState } from 'react';
+import { Check, FolderMinus, FolderPlus, Plus, Users } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { Callout } from '@/shared/ui/callout';
+import { Checkbox } from '@/shared/ui/checkbox';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
+import { Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import { useActionFeedback } from '@/shared/lib/useActionFeedback';
 import {
@@ -39,6 +36,7 @@ export function ChatMembersPopover({
   onToggleBotInProject,
 }: ChatMembersPopoverProps) {
   const [open, setOpen] = useState(false);
+  const addressingLabelId = useId();
   const feedback = useActionFeedback(1800);
 
   const projectBots = bots.filter((b) => isBotEnabledForProject(b, projectId));
@@ -157,7 +155,7 @@ export function ChatMembersPopover({
           <div className="flex items-center gap-1.5 text-[10.5px]">
             {feedback.status === 'saving' && (
               <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Spinner size="sm" />
                 Saving…
               </span>
             )}
@@ -171,10 +169,9 @@ export function ChatMembersPopover({
         </div>
 
         {feedback.status === 'error' && feedback.error && (
-          <div className="flex items-center gap-1.5 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[10.5px] text-destructive">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{feedback.error}</span>
-          </div>
+          <Callout tone="danger" variant="banner">
+            {feedback.error}
+          </Callout>
         )}
 
         {/* Section 1: Active bots in this thread group chat */}
@@ -203,9 +200,7 @@ export function ChatMembersPopover({
           </div>
 
           {projectBots.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border/70 px-2.5 py-3 text-center text-[11px] text-muted-foreground">
-              No enabled bots in this project.
-            </div>
+            <EmptyState bordered>No enabled bots in this project.</EmptyState>
           ) : (
             projectBots.map((bot) => {
               const inChat = activeSet.has(bot.id);
@@ -214,22 +209,8 @@ export function ChatMembersPopover({
                   key={bot.id}
                   className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/50 px-2 py-1.5"
                 >
-                  <button
-                    type="button"
-                    disabled={!onUpdateThreadSettings || feedback.status === 'saving'}
-                    onClick={() => toggleThreadBot(bot.id)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer disabled:cursor-default"
-                  >
-                    <span
-                      className={cn(
-                        'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-                        inChat
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-border bg-background',
-                      )}
-                    >
-                      {inChat && <Check className="h-3 w-3" />}
-                    </span>
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 has-disabled:cursor-default">
+                    <Checkbox checked={inChat} onCheckedChange={() => toggleThreadBot(bot.id)} disabled={!onUpdateThreadSettings || feedback.status === 'saving'} />
                     <Avatar label={bot.avatar || bot.name} src={bot.avatar_image || undefined} size="xs" />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[11.5px] font-medium text-foreground">{bot.name}</div>
@@ -237,7 +218,7 @@ export function ChatMembersPopover({
                         {bot.handle} · {bot.role}
                       </div>
                     </div>
-                  </button>
+                  </label>
 
                   {onToggleBotInProject && projectId && (
                     <button
@@ -295,37 +276,27 @@ export function ChatMembersPopover({
         {/* Section 2: Default addressing when no @mention is typed */}
         {onUpdateThreadSettings && (
           <div className="border-t border-border/80 bg-panel/40 px-3 py-2.5 space-y-2">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <div
+              id={addressingLabelId}
+              className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+            >
               Messages without @mention
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={feedback.status === 'saving'}
-                onClick={() => setAddressing('all')}
-                className={cn(
-                  'rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors cursor-pointer',
-                  addressing === 'all'
-                    ? 'border-primary/60 bg-primary/15 text-foreground'
-                    : 'border-border bg-background/60 text-muted-foreground hover:text-foreground',
-                )}
-              >
-                All active bots
-              </button>
-              <button
-                type="button"
-                disabled={feedback.status === 'saving' || projectBots.length === 0}
-                onClick={() => setAddressing('default_bot', defaultBotId)}
-                className={cn(
-                  'rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors cursor-pointer',
-                  addressing === 'default_bot'
-                    ? 'border-primary/60 bg-primary/15 text-foreground'
-                    : 'border-border bg-background/60 text-muted-foreground hover:text-foreground',
-                )}
-              >
+            <RadioGroup
+              variant="boxes"
+              aria-labelledby={addressingLabelId}
+              value={addressing}
+              disabled={feedback.status === 'saving'}
+              onValueChange={(value) =>
+                value === 'all' ? setAddressing('all') : setAddressing('default_bot', defaultBotId)
+              }
+              className="text-[10.5px]"
+            >
+              <RadioGroupItem value="all">All active bots</RadioGroupItem>
+              <RadioGroupItem value="default_bot" disabled={projectBots.length === 0}>
                 Single default bot
-              </button>
-            </div>
+              </RadioGroupItem>
+            </RadioGroup>
             {addressing === 'default_bot' && projectBots.length > 0 && (
               <div className="flex flex-wrap gap-1 pt-0.5">
                 {projectBots.map((bot) => (

@@ -1,7 +1,6 @@
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   Circle,
@@ -10,7 +9,6 @@ import {
   FileText,
   Gauge,
   ListChecks,
-  Loader2,
   MessageSquare,
   Pencil,
   RefreshCw,
@@ -20,6 +18,10 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Dialog, DialogCloseButton, DialogTitle, SidePanelContent } from '@/shared/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { Callout } from '@/shared/ui/callout';
+import { Card } from '@/shared/ui/card';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { LoadingState, Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
 import { usePMStoryDetail } from '../api/queries';
@@ -353,7 +355,7 @@ export function StoryViewerDrawer({
                 className="h-7 text-[11px]"
               >
                 {openingThread ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Spinner size="sm" />
                 ) : (
                   <ArrowRight className="h-3 w-3" />
                 )}
@@ -365,45 +367,28 @@ export function StoryViewerDrawer({
 
         {/* Feedback Banner */}
         {(state.banner || detailQuery.error) && (
-          <div
-            className={cn(
-              'flex items-center justify-between gap-2 border-b px-4 py-1.5 text-xs',
-              state.banner?.kind === 'success' && !detailQuery.error
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-destructive/35 bg-destructive/10 text-destructive',
-            )}
+          <Callout
+            variant="banner"
+            tone={state.banner?.kind === 'success' && !detailQuery.error ? 'success' : 'danger'}
+            onDismiss={state.banner ? () => dispatch({ type: 'set_banner', banner: null }) : undefined}
+            className="px-4"
           >
-            <span>
-              {state.banner?.text ||
-                (detailQuery.error instanceof Error ? detailQuery.error.message : 'Failed to load story details')}
-            </span>
-            {state.banner && (
-              <button
-                type="button"
-                onClick={() => dispatch({ type: 'set_banner', banner: null })}
-                className="text-[11px] underline cursor-pointer"
-              >
-                Dismiss
-              </button>
-            )}
-          </div>
+            {state.banner?.text ||
+              (detailQuery.error instanceof Error ? detailQuery.error.message : 'Failed to load story details')}
+          </Callout>
         )}
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
           {detailQuery.isLoading && !detail && (
-            <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Loading story from {PROVIDER_LABELS[target.provider] ?? target.provider}...</span>
-            </div>
+            <LoadingState className="justify-start py-6">
+              Loading story from {PROVIDER_LABELS[target.provider] ?? target.provider}...
+            </LoadingState>
           )}
 
           {/* GitHub Spec Kit tasks.md Progress Panel */}
           {specTasks && specTasks.total > 0 && (
-            <section
-              data-testid="speckit-tasks-progress"
-              className="rounded-lg border border-border/80 bg-background/50 p-3 space-y-2.5"
-            >
+            <Card data-testid="speckit-tasks-progress" variant="inset" padding="md" className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                   <ListChecks className="h-3.5 w-3.5 text-emerald-400" />
@@ -434,7 +419,7 @@ export function StoryViewerDrawer({
                           className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-accent/50 transition-colors cursor-pointer disabled:cursor-default"
                         >
                           {busy ? (
-                            <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                            <Spinner className="mt-0.5 text-primary" />
                           ) : item.status === 'done' ? (
                             <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                           ) : item.status === 'in_progress' ? (
@@ -456,7 +441,7 @@ export function StoryViewerDrawer({
                   })}
                 </ul>
               )}
-            </section>
+            </Card>
           )}
 
           {/* Story Description (Markdown) */}
@@ -479,9 +464,9 @@ export function StoryViewerDrawer({
                 </ReactMarkdown>
               </div>
             ) : (
-              <p className="rounded-lg border border-dashed border-border/70 px-3 py-4 text-xs text-muted-foreground">
+              <EmptyState bordered>
                 No description provided.
-              </p>
+              </EmptyState>
             )}
           </section>
 
@@ -496,48 +481,40 @@ export function StoryViewerDrawer({
               </div>
 
               {commentsError && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-200"
-                >
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <div>
-                    <div className="font-medium">Could not load comments</div>
-                    <div className="text-[11px] opacity-85">{commentsError}</div>
-                  </div>
-                </div>
+                <Callout tone="warning" role="alert" title="Could not load comments">
+                  {commentsError}
+                </Callout>
               )}
 
               {!commentsError && comments.length === 0 && !detailQuery.isLoading && (
-                <p className="rounded-lg border border-dashed border-border/70 px-3 py-3 text-xs text-muted-foreground">
+                <EmptyState bordered>
                   No comments yet. Leave an update below without leaving Conduit.
-                </p>
+                </EmptyState>
               )}
 
               {comments.length > 0 && (
                 <div className="space-y-2">
                   {comments.map((cmt) => (
-                    <article
-                      key={cmt.id}
-                      className="rounded-lg border border-border/70 bg-background/50 p-2.5 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium text-foreground">{cmt.author}</span>
-                        <span className="text-muted-foreground">{formatTimestamp(cmt.created_at)}</span>
-                      </div>
-                      <div className="prose prose-invert prose-xs max-w-none text-xs leading-relaxed text-foreground/90 [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1">
-                        <ReactMarkdown
-                          remarkPlugins={[remarkGfm]}
-                          components={{
-                            a: ({ node: _node, ...props }) => (
-                              <a {...props} target="_blank" rel="noreferrer" />
-                            ),
-                          }}
-                        >
-                          {cmt.body}
-                        </ReactMarkdown>
-                      </div>
-                    </article>
+                    <Card key={cmt.id} asChild variant="inset" padding="md" className="space-y-1">
+                      <article>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-foreground">{cmt.author}</span>
+                          <span className="text-muted-foreground">{formatTimestamp(cmt.created_at)}</span>
+                        </div>
+                        <div className="prose prose-invert prose-xs max-w-none text-xs leading-relaxed text-foreground/90 [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            components={{
+                              a: ({ node: _node, ...props }) => (
+                                <a {...props} target="_blank" rel="noreferrer" />
+                              ),
+                            }}
+                          >
+                            {cmt.body}
+                          </ReactMarkdown>
+                        </div>
+                      </article>
+                    </Card>
                   ))}
                 </div>
               )}
@@ -575,7 +552,7 @@ export function StoryViewerDrawer({
                 disabled={state.submittingComment || !state.commentDraft.trim()}
               >
                 {state.submittingComment ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Spinner />
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}

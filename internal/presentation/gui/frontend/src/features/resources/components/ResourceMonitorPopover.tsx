@@ -2,7 +2,6 @@ import {
   Activity,
   AlertTriangle,
   Bot,
-  Check,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -10,7 +9,6 @@ import {
   Globe,
   HardDrive,
   Layers,
-  Loader2,
   Puzzle,
   RefreshCw,
   Square,
@@ -29,6 +27,11 @@ import type {
 } from '@/shared/api/types';
 import { cn } from '@/shared/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { Callout } from '@/shared/ui/callout';
+import { Card } from '@/shared/ui/card';
+import { Checkbox } from '@/shared/ui/checkbox';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { LoadingState, Spinner } from '@/shared/ui/spinner';
 import {
   cleanupCandidateKey,
   formatAgeDays,
@@ -214,7 +217,7 @@ export function ResourceMonitorPopover({
                 title="Close terminal"
                 className="rounded p-0.5 text-muted-foreground opacity-70 hover:bg-rose-500/15 hover:text-rose-300 hover:opacity-100 cursor-pointer disabled:opacity-40"
               >
-                {isStopping ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
+                {isStopping ? <Spinner size="sm" /> : <X className="h-3 w-3" />}
               </button>
             )}
             {node.can_stop && node.kind === 'agent' && (node.conversation_id || node.bot_id) && (
@@ -226,7 +229,7 @@ export function ResourceMonitorPopover({
                 title="Stop agent session"
                 className="rounded p-0.5 text-muted-foreground opacity-70 hover:bg-rose-500/15 hover:text-rose-300 hover:opacity-100 cursor-pointer disabled:opacity-40"
               >
-                {isStopping ? <Loader2 className="h-3 w-3 animate-spin" /> : <Square className="h-3 w-3" />}
+                {isStopping ? <Spinner size="sm" /> : <Square className="h-3 w-3" />}
               </button>
             )}
           </div>
@@ -271,7 +274,7 @@ export function ResourceMonitorPopover({
           title="View background workspace cleanup progress"
           className="inline-flex items-center gap-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:bg-sky-500/25 cursor-pointer transition-colors"
         >
-          <Loader2 className="h-3 w-3 animate-spin" />
+          <Spinner size="sm" />
           <span>
             Cleaning {activeJob.completed}/{activeJob.total}
           </span>
@@ -389,22 +392,17 @@ export function ResourceMonitorPopover({
           {/* Body */}
           <div className="flex-1 overflow-y-auto p-3">
             {isLoading && !snapshot ? (
-              <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Collecting process metrics...</span>
-              </div>
+              <LoadingState>Collecting process metrics...</LoadingState>
             ) : error && !snapshot ? (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
-                {error}
-              </div>
+              <Callout tone="danger">{error}</Callout>
             ) : !snapshot ? (
-              <div className="py-8 text-center text-xs text-muted-foreground">
+              <EmptyState>
                 Connect to the local Conduit daemon to inspect live CPU, RAM, and PTYs.
-              </div>
+              </EmptyState>
             ) : state.activeTab === 'resources' ? (
               <div className="space-y-3">
                 {/* Summary Memory Bar */}
-                <div className="rounded-lg border border-border/70 bg-background/60 p-2.5 space-y-2">
+                <Card variant="inset" padding="md" className="space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-medium text-foreground">
                       Memory · {formatBytes(totalRSS)}
@@ -445,7 +443,7 @@ export function ResourceMonitorPopover({
                       </span>
                     ))}
                   </div>
-                </div>
+                </Card>
 
                 {/* Hierarchical Process Tree */}
                 <div className="space-y-0.5">
@@ -462,17 +460,14 @@ export function ResourceMonitorPopover({
             ) : state.activeTab === 'ptys' ? (
               <div className="space-y-2">
                 {snapshot.ptys.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-muted-foreground">
+                  <EmptyState>
                     No active terminal PTY sessions. Open the Terminal tab in any thread to start one.
-                  </div>
+                  </EmptyState>
                 ) : (
                   snapshot.ptys.map((pty) => {
                     const isStopping = state.stoppingId === `pty:${pty.id}`;
                     return (
-                      <div
-                        key={pty.id}
-                        className="rounded-lg border border-border/70 bg-background/60 p-2.5 space-y-1.5"
-                      >
+                      <Card key={pty.id} variant="inset" padding="md" className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <Terminal className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
@@ -514,7 +509,7 @@ export function ResourceMonitorPopover({
                               aria-label={`Close PTY ${pty.name}`}
                               className="rounded border border-rose-500/30 px-1.5 py-0.5 text-[10.5px] text-rose-300 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40"
                             >
-                              {isStopping ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Close'}
+                              {isStopping ? <Spinner size="sm" /> : 'Close'}
                             </button>
                           </div>
                         </div>
@@ -533,7 +528,7 @@ export function ResourceMonitorPopover({
                         <div className="truncate font-mono text-[10px] text-muted-foreground/75" title={pty.cwd}>
                           {pty.cwd}
                         </div>
-                      </div>
+                      </Card>
                     );
                   })
                 )}
@@ -542,39 +537,36 @@ export function ResourceMonitorPopover({
               /* Tab 3: Cleanup — Bulk Worktree & Workspace Cleanup (CON-25) */
               <div className="space-y-3">
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-lg border border-border/70 bg-background/60 p-2 text-center">
+                  <Card variant="inset" padding="sm" className="text-center">
                     <div className="font-mono text-sm font-semibold text-foreground">
                       {candidates.length || snapshot.cleanup.total_worktrees}
                     </div>
                     <div className="text-[10px] text-muted-foreground">Total worktrees</div>
-                  </div>
-                  <div className="rounded-lg border border-border/70 bg-background/60 p-2 text-center">
+                  </Card>
+                  <Card variant="inset" padding="sm" className="text-center">
                     <div className="font-mono text-sm font-semibold text-amber-300">
                       {candidates.length > 0
                         ? candidates.filter((c) => c.recommended).length
                         : snapshot.cleanup.stale_worktrees}
                     </div>
                     <div className="text-[10px] text-muted-foreground">Recommended</div>
-                  </div>
-                  <div className="rounded-lg border border-border/70 bg-background/60 p-2 text-center">
+                  </Card>
+                  <Card variant="inset" padding="sm" className="text-center">
                     <div className="font-mono text-sm font-semibold text-muted-foreground">
                       {snapshot.cleanup.archived_threads}
                     </div>
                     <div className="text-[10px] text-muted-foreground">Archived threads</div>
-                  </div>
+                  </Card>
                 </div>
 
                 {/* Multi-select candidate discovery list */}
                 {isLoadingCandidates && candidates.length === 0 ? (
-                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Scanning worktrees across projects...</span>
-                  </div>
+                  <LoadingState>Scanning worktrees across projects...</LoadingState>
                 ) : candidates.length === 0 ? (
                   <div className="space-y-2">
-                    <div className="py-4 text-center text-xs text-muted-foreground">
+                    <EmptyState>
                       No worktrees found to clean up right now.
-                    </div>
+                    </EmptyState>
                     {snapshot.cleanup.projects.length > 0 && (
                       <div className="space-y-1.5">
                         {snapshot.cleanup.projects.map((proj) => (
@@ -673,21 +665,12 @@ export function ResourceMonitorPopover({
                                 : 'border-border/70 bg-background/60 hover:bg-accent/40',
                             )}
                           >
-                            <button
-                              type="button"
-                              role="checkbox"
-                              aria-checked={checked}
+                            <Checkbox
+                              checked={checked}
                               aria-label={`Select ${cand.branch_name || cand.worktree_id}`}
-                              onClick={() => dispatch({ type: 'toggle_cleanup_key', key })}
-                              className={cn(
-                                'mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer',
-                                checked
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-border bg-background',
-                              )}
-                            >
-                              {checked && <Check className="h-3 w-3" />}
-                            </button>
+                              onCheckedChange={() => dispatch({ type: 'toggle_cleanup_key', key })}
+                              className="mt-0.5"
+                            />
 
                             <div className="min-w-0 flex-1 space-y-0.5">
                               <div className="flex items-center justify-between gap-1.5">
@@ -738,16 +721,12 @@ export function ResourceMonitorPopover({
                     </div>
 
                     {/* Options + Bulk Delete Button */}
-                    <div className="rounded-lg border border-border/70 bg-background/60 p-2.5 space-y-2">
+                    <Card variant="inset" padding="md" className="space-y-2">
                       <div className="flex flex-wrap items-center gap-3 text-[11px]">
                         <label className="inline-flex items-center gap-1.5 cursor-pointer text-muted-foreground hover:text-foreground">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={state.deleteBranches}
-                            onChange={(e) =>
-                              dispatch({ type: 'set_delete_branches', value: e.target.checked })
-                            }
-                            className="accent-violet-500"
+                            onCheckedChange={(checked) => dispatch({ type: 'set_delete_branches', value: checked === true })}
                           />
                           <span>Delete local branches</span>
                         </label>
@@ -757,13 +736,9 @@ export function ResourceMonitorPopover({
                             selectedHasDirty ? 'text-amber-300 font-medium' : 'text-muted-foreground hover:text-foreground',
                           )}
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={state.forceDirty}
-                            onChange={(e) =>
-                              dispatch({ type: 'set_force_dirty', value: e.target.checked })
-                            }
-                            className="accent-amber-500"
+                            onCheckedChange={(checked) => dispatch({ type: 'set_force_dirty', value: checked === true })}
                           />
                           <span>Force dirty worktrees</span>
                         </label>
@@ -776,7 +751,7 @@ export function ResourceMonitorPopover({
                         className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-500/90 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
                       >
                         {isStartingCleanup ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <Spinner />
                         ) : (
                           <Trash2 className="h-3.5 w-3.5" />
                         )}
@@ -785,7 +760,7 @@ export function ResourceMonitorPopover({
                           {selectedCandidates.length === 1 ? '' : 's'}
                         </span>
                       </button>
-                    </div>
+                    </Card>
                   </div>
                 )}
               </div>

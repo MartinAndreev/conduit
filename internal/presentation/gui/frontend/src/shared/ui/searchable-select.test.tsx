@@ -1,16 +1,8 @@
 import { useState } from 'react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Dialog, DialogContent, DialogTitle } from './dialog';
 import { SearchableSelect } from './searchable-select';
-
-beforeAll(() => {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-});
 
 const options = (count: number) =>
   Array.from({ length: count }, (_, i) => ({ value: `m${i + 1}`, label: `Model ${i + 1}` }));

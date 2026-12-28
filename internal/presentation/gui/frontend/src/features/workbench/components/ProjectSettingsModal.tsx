@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Check,
   FolderGit2,
   GitBranch,
   GitMerge,
   Link2,
-  Loader2,
   Plus,
   RefreshCw,
   Settings,
@@ -21,6 +19,11 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { pushErrorToast, pushToast } from '@/shared/ui/toast';
+import { Callout } from '@/shared/ui/callout';
+import { Checkbox } from '@/shared/ui/checkbox';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { Field } from '@/shared/ui/field';
+import { LoadingState, Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
 import {
@@ -298,10 +301,7 @@ export function ProjectSettingsModal({
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
             {state.loading ? (
-              <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Loading project settings...</span>
-              </div>
+              <LoadingState>Loading project settings...</LoadingState>
             ) : (
               <>
                 {/* General & Git Defaults */}
@@ -311,12 +311,8 @@ export function ProjectSettingsModal({
                     <span>General & Git</span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label htmlFor="proj-display-name" className="text-[11px] font-medium text-foreground/90">
-                        Display Name
-                      </label>
+                    <Field label="Display Name">
                       <Input
-                        id="proj-display-name"
                         value={state.displayName}
                         onChange={(e) =>
                           dispatch({ type: 'set_field', field: 'displayName', value: e.target.value })
@@ -324,17 +320,16 @@ export function ProjectSettingsModal({
                         placeholder={projectName}
                         className="h-8 text-xs bg-background/80"
                       />
-                    </div>
-                    <div className="space-y-1">
-                      <label
-                        htmlFor="proj-base-branch"
-                        className="flex items-center gap-1 text-[11px] font-medium text-foreground/90"
-                      >
-                        <GitBranch className="h-3 w-3 text-muted-foreground" />
-                        <span>Default Base Branch</span>
-                      </label>
+                    </Field>
+                    <Field
+                      label={
+                        <>
+                          <GitBranch className="h-3 w-3 text-muted-foreground" />
+                          Default Base Branch
+                        </>
+                      }
+                    >
                       <Input
-                        id="proj-base-branch"
                         value={state.defaultBaseBranch}
                         onChange={(e) =>
                           dispatch({ type: 'set_field', field: 'defaultBaseBranch', value: e.target.value })
@@ -342,18 +337,18 @@ export function ProjectSettingsModal({
                         placeholder="main (auto-detected if empty)"
                         className="h-8 text-xs font-mono bg-background/80"
                       />
-                    </div>
+                    </Field>
                   </div>
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="proj-setup-cmd"
-                      className="flex items-center gap-1 text-[11px] font-medium text-foreground/90"
-                    >
-                      <Terminal className="h-3 w-3 text-muted-foreground" />
-                      <span>Worktree Setup Command (optional)</span>
-                    </label>
+                  <Field
+                    optional
+                    label={
+                      <>
+                        <Terminal className="h-3 w-3 text-muted-foreground" />
+                        Worktree Setup Command
+                      </>
+                    }
+                  >
                     <Input
-                      id="proj-setup-cmd"
                       value={state.setupCommand}
                       onChange={(e) =>
                         dispatch({ type: 'set_field', field: 'setupCommand', value: e.target.value })
@@ -361,7 +356,7 @@ export function ProjectSettingsModal({
                       placeholder="e.g. pnpm install"
                       className="h-8 text-xs font-mono bg-background/80"
                     />
-                  </div>
+                  </Field>
                 </section>
 
                 {/* PM Provider Mappings */}
@@ -389,9 +384,9 @@ export function ProjectSettingsModal({
                   </div>
 
                   {state.pmMappings.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-border/70 bg-background/40 px-3 py-3 text-[11px] text-muted-foreground">
+                    <EmptyState bordered>
                       No Linear/Jira/ClickUp mappings yet. Add one (e.g. Linear team <code className="font-mono text-foreground">CON</code> or Jira project <code className="font-mono text-foreground">KOM</code>).
-                    </div>
+                    </EmptyState>
                   ) : (
                     <div className="space-y-2">
                       {state.pmMappings.map((mapping, idx) => {
@@ -475,10 +470,8 @@ export function ProjectSettingsModal({
                     {enabledBots.map((bot) => {
                       const checked = state.selectedBotIds.includes(bot.id);
                       return (
-                        <button
+                        <label
                           key={bot.id}
-                          type="button"
-                          onClick={() => dispatch({ type: 'toggle_bot', botId: bot.id })}
                           className={cn(
                             'flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer',
                             checked
@@ -497,17 +490,8 @@ export function ProjectSettingsModal({
                               @{bot.id}{bot.role ? ` · ${bot.role}` : ''}
                             </div>
                           </div>
-                          <span
-                            className={cn(
-                              'flex h-4 w-4 items-center justify-center rounded border shrink-0',
-                              checked
-                                ? 'border-primary bg-primary text-primary-foreground'
-                                : 'border-border/80 bg-background',
-                            )}
-                          >
-                            {checked && <Check className="h-2.5 w-2.5" />}
-                          </span>
-                        </button>
+                          <Checkbox checked={checked} onCheckedChange={() => dispatch({ type: 'toggle_bot', botId: bot.id })} />
+                        </label>
                       );
                     })}
                   </div>
@@ -549,9 +533,9 @@ export function ProjectSettingsModal({
                       </Button>
                     </div>
                     {worktrees.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-border/60 px-3 py-2.5 text-[11px] text-muted-foreground">
+                      <EmptyState bordered>
                         No isolated thread worktrees created for this project yet.
-                      </div>
+                      </EmptyState>
                     ) : (
                       <div className="divide-y divide-border/50 rounded-lg border border-border/70 bg-background/40">
                         {worktrees.map((wt) => {
@@ -696,9 +680,7 @@ export function ProjectSettingsModal({
                 )}
 
                 {state.error && (
-                  <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                    {state.error}
-                  </div>
+                  <Callout tone="danger">{state.error}</Callout>
                 )}
               </>
             )}
@@ -710,7 +692,7 @@ export function ProjectSettingsModal({
               Cancel
             </Button>
             <Button type="submit" size="sm" disabled={state.loading || state.saving}>
-              {state.saving && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />}
+              {state.saving && <Spinner />}
               <span>Save Settings</span>
             </Button>
           </div>

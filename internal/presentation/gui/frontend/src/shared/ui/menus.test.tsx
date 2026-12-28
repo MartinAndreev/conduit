@@ -12,11 +12,6 @@ import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { HintTooltip, TooltipProvider } from './tooltip';
 
 beforeAll(() => {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
   Element.prototype.scrollIntoView ??= () => {};
 });
 

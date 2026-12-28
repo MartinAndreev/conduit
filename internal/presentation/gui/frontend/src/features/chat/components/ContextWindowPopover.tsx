@@ -1,9 +1,10 @@
 import { useEffect, useReducer, useRef } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Minimize2, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Minimize2, Sparkles } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { Spinner } from '@/shared/ui/spinner';
 import { HarnessGlyph } from '@/features/usage';
 import { cn } from '@/shared/lib/utils';
 import type {
@@ -96,7 +97,7 @@ function ContextRing({ percent, spinning }: { percent: number; spinning?: boolea
   const dashOffset = circumference * (1 - visiblePct / 100);
 
   if (spinning) {
-    return <Loader2 className="h-4 w-4 animate-spin text-sky-400" aria-hidden="true" />;
+    return <Spinner size="lg" className="text-sky-400" />;
   }
 
   return (
@@ -337,7 +338,7 @@ export function ContextWindowPopover({
                     className="h-6 px-2 text-[10.5px]"
                   >
                     {compactingTarget === '__all__' ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <Spinner size="sm" />
                     ) : (
                       <Minimize2 className="h-3 w-3" />
                     )}
@@ -410,7 +411,7 @@ export function ContextWindowPopover({
                             className="h-6 px-2 text-[10.5px] shrink-0"
                           >
                             {rowCompacting ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <Spinner size="sm" />
                             ) : (
                               <Minimize2 className="h-3 w-3" />
                             )}
@@ -495,7 +496,7 @@ export function ContextWindowPopover({
                     className="h-6 px-2.5 text-[11px] shrink-0"
                   >
                     {isCompactingAny ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <Spinner size="sm" />
                     ) : (
                       <Minimize2 className="h-3 w-3" />
                     )}

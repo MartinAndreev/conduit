@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import {
   AtSign,
   Camera,
-  Check,
   Code2,
   Crop,
   Download,
@@ -14,6 +13,8 @@ import {
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
+import { Callout } from '@/shared/ui/callout';
+import { Checkbox } from '@/shared/ui/checkbox';
 import { cn } from '@/shared/lib/utils';
 import type {
   BotGroupDTO,
@@ -476,35 +477,20 @@ export function AnnotationComposerModal({
               className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none"
             />
             {state.sendError && (
-              <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
-                {state.sendError}
-              </div>
+              <Callout tone="danger">{state.sendError}</Callout>
             )}
           </div>
         </div>
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-rail/60 px-4 py-2.5">
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'toggle_include_logs' })}
-            className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            <span
-              className={cn(
-                'flex h-4 w-4 items-center justify-center rounded border',
-                state.includeLogs
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-background',
-              )}
-            >
-              {state.includeLogs && <Check className="h-2.5 w-2.5" />}
-            </span>
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer">
+            <Checkbox checked={state.includeLogs} onCheckedChange={() => dispatch({ type: 'toggle_include_logs' })} />
             <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
             <span>
               Include redacted errors ({errorConsoleCount} console, {errorNetworkCount} network)
             </span>
-          </button>
+          </label>
 
           <div className="flex items-center gap-2">
             {!canSendToChat && (

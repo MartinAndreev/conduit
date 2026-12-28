@@ -1,9 +1,14 @@
 import { useState } from 'react';
-import { Check, Loader2, Lock, Plus, Users } from 'lucide-react';
+import { Lock, Plus, Users } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { Callout } from '@/shared/ui/callout';
+import { Checkbox } from '@/shared/ui/checkbox';
+import { EmptyState } from '@/shared/ui/empty-state';
+import { Field } from '@/shared/ui/field';
+import { Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import type { EffectiveBotProfile } from '@/shared/api/types';
 
@@ -88,25 +93,20 @@ export function NewChatTabPopover({
         </div>
 
         {error && (
-          <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[10.5px] text-destructive">
+          <Callout tone="danger" variant="banner">
             {error}
-          </div>
+          </Callout>
         )}
 
         <div className="max-h-56 space-y-1 overflow-y-auto p-2">
           {bots.length === 0 ? (
-            <div className="py-3 text-center text-[11px] text-muted-foreground">
-              No enabled bots available.
-            </div>
+            <EmptyState>No enabled bots available.</EmptyState>
           ) : (
             bots.map((bot) => {
               const checked = selectedIds.includes(bot.id);
               return (
-                <button
+                <label
                   key={bot.id}
-                  type="button"
-                  disabled={creating}
-                  onClick={() => toggleBot(bot.id)}
                   className={cn(
                     'w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer',
                     checked
@@ -115,16 +115,7 @@ export function NewChatTabPopover({
                   )}
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={cn(
-                        'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-                        checked
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-border bg-background',
-                      )}
-                    >
-                      {checked && <Check className="h-3 w-3" />}
-                    </span>
+                    <Checkbox checked={checked} onCheckedChange={() => toggleBot(bot.id)} disabled={creating} />
                     <Avatar
                       label={bot.avatar || bot.name}
                       src={bot.avatar_image || undefined}
@@ -135,24 +126,21 @@ export function NewChatTabPopover({
                   <span className="font-mono text-[10px] text-muted-foreground shrink-0">
                     {bot.handle}
                   </span>
-                </button>
+                </label>
               );
             })
           )}
         </div>
 
         {selectedIds.length >= 2 && (
-          <div className="border-t border-border/70 px-2.5 py-2 space-y-1 bg-background/40">
-            <label className="block text-[10px] font-medium text-muted-foreground">
-              Group chat name (optional)
-            </label>
+          <Field label="Group chat name" optional className="border-t border-border/70 bg-background/40 px-2.5 py-2">
             <Input
               value={roomName}
               onChange={(e) => setRoomName(e.target.value)}
               placeholder={autoTitle}
               className="h-7 text-[11.5px] bg-background"
             />
-          </div>
+          </Field>
         )}
 
         <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-panel/50 px-2.5 py-2">
@@ -174,7 +162,7 @@ export function NewChatTabPopover({
             className="h-7 px-2.5 text-[11px]"
           >
             {creating ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Spinner size="sm" />
             ) : selectedIds.length >= 2 ? (
               <Users className="h-3 w-3" />
             ) : (

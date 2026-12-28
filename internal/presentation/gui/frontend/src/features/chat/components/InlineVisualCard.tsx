@@ -6,7 +6,6 @@ import {
   GitFork,
   Images,
   LayoutTemplate,
-  Loader2,
   Maximize2,
   RotateCw,
   Shield,
@@ -16,6 +15,7 @@ import {
 import type { DaemonTransport } from '@/shared/api/http';
 import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
 import { HintTooltip } from '@/shared/ui/tooltip';
+import { LoadingState } from '@/shared/ui/spinner';
 import type { InlineVisualDTO, InlineVisualKind } from '../api/queries';
 import { useInlineVisual } from '../hooks/useInlineVisual';
 
@@ -129,10 +129,7 @@ export function InlineVisualCard({
 
       {/* Body */}
       {isLoading ? (
-        <div className="flex h-32 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin text-violet-400" />
-          <span>Loading visual…</span>
-        </div>
+        <LoadingState className="h-32 py-0">Loading visual…</LoadingState>
       ) : error || !visual ? (
         <div className="flex items-center justify-between gap-3 px-3.5 py-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-2 min-w-0">

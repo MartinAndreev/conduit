@@ -1,6 +1,7 @@
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
+import { useFieldControl } from './field-context';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 
 export interface SearchableOption {
@@ -42,6 +43,7 @@ export function SearchableSelect({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const listId = useId();
+  const fieldControl = useFieldControl({});
   const optionId = (index: number) => `${listId}-${index}`;
 
   const selectedOption = useMemo(
@@ -102,6 +104,7 @@ export function SearchableSelect({
           disabled={disabled}
           aria-label={ariaLabel}
           aria-haspopup="listbox"
+          {...fieldControl}
           className={cn(
             'flex h-7 w-full items-center justify-between gap-2 rounded-md border border-input bg-background/90 px-2.5 text-xs text-foreground shadow-2xs transition-colors',
             'hover:border-border/90 hover:bg-accent/30',

@@ -1,19 +1,11 @@
 import { useMemo } from 'react';
-import {
-  Check,
-  ChevronDown,
-  Gauge,
-  Loader2,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  X,
-  Zap,
-} from 'lucide-react';
+import { Check, ChevronDown, Gauge, RefreshCw, RotateCcw, Search, X, Zap } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { EffortSlider } from '@/shared/ui/effort-slider';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import { HintTooltip } from '@/shared/ui/tooltip';
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
+import { Spinner } from '@/shared/ui/spinner';
 import { HarnessGlyph } from '@/features/usage';
 import { useModelSwitcherState } from '../hooks/useModelSwitcherState';
 import { cn } from '@/shared/lib/utils';
@@ -456,7 +448,7 @@ export function ModelSwitcherPopover({
           )}
         >
           {switching ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+            <Spinner className="text-primary" />
           ) : (
             <HarnessGlyph
               harnessId={effectiveSelection?.harness_id ?? initialHarnessId}
@@ -696,52 +688,22 @@ export function ModelSwitcherPopover({
                 <Zap className="h-3 w-3 text-amber-400" />
                 <span>Speed</span>
               </span>
-              <div
-                role="radiogroup"
+              <RadioGroup
+                variant="segmented"
                 aria-label="Speed mode"
-                className="inline-flex items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[10.5px]"
+                value={activeSpeedValue}
+                onValueChange={handleSpeedChange}
               >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={activeSpeedValue === ''}
-                  onClick={() => handleSpeedChange('')}
-                  className={cn(
-                    'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
-                    activeSpeedValue === ''
-                      ? 'bg-accent text-foreground'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  Standard
-                </button>
-                {availableSpeedModes.map((mode) => {
-                  const checked = activeSpeedValue.toLowerCase() === mode.id.toLowerCase();
-                  return (
-                    <HintTooltip
-                      key={mode.id}
-                      label={mode.description || `${mode.label} speed mode`}
-                      side="top"
-                    >
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={checked}
-                        onClick={() => handleSpeedChange(mode.id)}
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
-                          checked
-                            ? 'bg-amber-500/20 text-amber-200'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <Zap className="h-2.5 w-2.5 fill-current" />
-                        <span>{mode.label}</span>
-                      </button>
-                    </HintTooltip>
-                  );
-                })}
-              </div>
+                <RadioGroupItem value="">Standard</RadioGroupItem>
+                {availableSpeedModes.map((mode) => (
+                  <HintTooltip key={mode.id} label={mode.description || `${mode.label} speed mode`} side="top">
+                    <RadioGroupItem value={mode.id} className="aria-checked:bg-amber-500/20 aria-checked:text-amber-200">
+                      <Zap className="h-2.5 w-2.5 fill-current" />
+                      {mode.label}
+                    </RadioGroupItem>
+                  </HintTooltip>
+                ))}
+              </RadioGroup>
             </div>
           )}
 
@@ -751,35 +713,23 @@ export function ModelSwitcherPopover({
                 <Gauge className="h-3 w-3 text-sky-400" />
                 <span>Context</span>
               </span>
-              <div
-                role="radiogroup"
+              <RadioGroup
+                variant="segmented"
                 aria-label="Context window"
-                className="inline-flex items-center rounded-md border border-border/80 bg-background/70 p-0.5 text-[10.5px]"
+                value={String(activeContextWindow)}
+                onValueChange={(tokens) => handleContextWindowChange(Number(tokens))}
               >
-                {contextPresets.map((preset) => {
-                  const checked = activeContextWindow === preset.tokens;
-                  return (
-                    <HintTooltip key={preset.label} label={preset.hint} side="top">
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={checked}
-                        onClick={() => handleContextWindowChange(preset.tokens)}
-                        className={cn(
-                          'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
-                          checked
-                            ? preset.tokens > 0
-                              ? 'bg-sky-500/20 text-sky-200'
-                              : 'bg-accent text-foreground'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {preset.label}
-                      </button>
-                    </HintTooltip>
-                  );
-                })}
-              </div>
+                {contextPresets.map((preset) => (
+                  <HintTooltip key={preset.label} label={preset.hint} side="top">
+                    <RadioGroupItem
+                      value={String(preset.tokens)}
+                      className={cn(preset.tokens > 0 && 'aria-checked:bg-sky-500/20 aria-checked:text-sky-200')}
+                    >
+                      {preset.label}
+                    </RadioGroupItem>
+                  </HintTooltip>
+                ))}
+              </RadioGroup>
             </div>
           )}
 

@@ -9,7 +9,6 @@ import {
   Download,
   ExternalLink,
   Globe,
-  Loader2,
   Lock,
   Monitor,
   MoreHorizontal,
@@ -44,6 +43,8 @@ import {
 } from '@/shared/ui/dropdown-menu';
 import { Input } from '@/shared/ui/input';
 import { HintTooltip } from '@/shared/ui/tooltip';
+import { Callout } from '@/shared/ui/callout';
+import { Spinner } from '@/shared/ui/spinner';
 import { openExternalURL } from '@/shared/lib/openExternal';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
@@ -374,7 +375,7 @@ export function BrowserPanel({
               )}
             >
               {tab.loading ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-violet-400" />
+                <Spinner size="sm" className="text-violet-400" />
               ) : (
                 <Globe className="h-3 w-3 shrink-0 text-sky-400/80" />
               )}
@@ -406,7 +407,7 @@ export function BrowserPanel({
             }}
             className="mb-1 h-6 w-6 shrink-0"
           >
-            {isCreatingTab ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            {isCreatingTab ? <Spinner size="sm" /> : <Plus className="h-3.5 w-3.5" />}
           </Button>
         </HintTooltip>
 
@@ -539,7 +540,7 @@ export function BrowserPanel({
             onClick={handleCaptureScreenshot}
           >
             {isCapturingScreenshot ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Spinner />
             ) : (
               <Camera className="h-3.5 w-3.5" />
             )}
@@ -653,30 +654,24 @@ export function BrowserPanel({
 
       {/* Transient confirmation toast banner */}
       {state.statusBanner && (
-        <div className="flex items-center justify-between border-b border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-200">
-          <span>{state.statusBanner}</span>
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'set_status_banner', message: null })}
-            className="text-emerald-300 hover:text-white cursor-pointer"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
+        <Callout
+          tone="success"
+          variant="banner"
+          onDismiss={() => dispatch({ type: 'set_status_banner', message: null })}
+        >
+          {state.statusBanner}
+        </Callout>
       )}
 
       {/* Error banner if Chromium missing or navigation failed */}
       {state.errorMessage && (
-        <div className="flex items-center justify-between gap-2 border-b border-destructive/40 bg-destructive/12 px-3 py-1.5 text-[11px] text-rose-200">
-          <span className="truncate">{state.errorMessage}</span>
-          <button
-            type="button"
-            onClick={() => dispatch({ type: 'set_error', message: null })}
-            className="text-rose-300 hover:text-white cursor-pointer"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
+        <Callout
+          tone="danger"
+          variant="banner"
+          onDismiss={() => dispatch({ type: 'set_error', message: null })}
+        >
+          {state.errorMessage}
+        </Callout>
       )}
 
       {/* Main Interactive CDP Screencast Viewport */}
@@ -882,7 +877,7 @@ export function BrowserPanel({
             </ContextMenuTrigger>
           ) : (
             <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin text-violet-400" />
+              <Spinner size="xl" className="text-violet-400" />
               <span>Connecting to Chromium CDP screencast...</span>
               <span className="font-mono text-[10.5px] text-muted-foreground/70">{activeTab.url}</span>
             </div>
