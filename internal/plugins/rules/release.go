@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/semver"
 )
 
 type AddressKind string
@@ -167,7 +168,7 @@ func chooseWanted(refs plugins.RemoteRefs, wanted string) ReleaseDecision {
 		return list[index].Commit
 	}
 	names := []string{wanted}
-	if semverRe.MatchString(wanted) {
+	if semver.Valid(wanted) {
 		names = append(names, "v"+wanted)
 	}
 	for _, name := range names {
@@ -184,7 +185,7 @@ func chooseWanted(refs plugins.RemoteRefs, wanted string) ReleaseDecision {
 // tagVersion returns the version in a tag like 1.2.0 or v1.2.0, or "".
 func tagVersion(tag string) string {
 	version := strings.TrimPrefix(tag, "v")
-	if len(tag) > maxNameLength || !semverRe.MatchString(version) || !isRefName(tag) {
+	if len(tag) > maxNameLength || !semver.Valid(version) || !isRefName(tag) {
 		return ""
 	}
 	return version
@@ -196,7 +197,7 @@ func newerTag(a, b string) bool {
 	if stableA != stableB {
 		return stableA
 	}
-	return compareSemver(versionA, versionB) > 0
+	return semver.Compare(versionA, versionB) > 0
 }
 
 type UpdateKind string
@@ -218,7 +219,7 @@ func DecideUpdate(installed plugins.Origin, latest plugins.Release) UpdateDecisi
 		return UpdateDecision{Kind: UpdateIsCurrent, Reason: "same commit"}
 	}
 	before, after := tagVersion(installed.Tag), tagVersion(latest.Tag)
-	if before != "" && after != "" && compareSemver(after, before) < 0 {
+	if before != "" && after != "" && semver.Compare(after, before) < 0 {
 		return UpdateDecision{Kind: UpdateIsCurrent, Reason: "the installed version is newer"}
 	}
 	return UpdateDecision{Kind: UpdateIsNewer, Reason: "another commit"}
