@@ -225,7 +225,7 @@ scenes.social = async () => {
     svg { position: absolute; width: 1180px; left: 400px; top: -275px; }
   </style>
   <svg viewBox="0 0 128 128" fill="none" stroke-width="10" stroke-linecap="round"><path d="M 31 53 A 35 35 0 0 1 92 43" stroke="#9333ea"/><path d="M 97 75 A 35 35 0 0 1 36 85" stroke="#12b8dc"/><circle cx="64" cy="64" r="14" fill="#7c3aed"/></svg>
-  <p><img width="64" src="${data("public/favicon.svg", "image/svg+xml")}">Conduit</p><h1>Your coding agents, on one team</h1>`);
+  <p><img width="64" src="${data("src/assets/logo.svg", "image/svg+xml")}">Conduit</p><h1>Your coding agents, on one team</h1>`);
   await page.evaluate(() => document.fonts.ready);
   await sleep(200);
   await sharp(await page.screenshot()).png({ palette: true, quality: 95 }).toFile(join(site, "public/social.png"));
@@ -248,7 +248,7 @@ scenes.banner = async () => {
       svg { position: absolute; width: 760px; right: -40px; top: -200px; }
     </style>
     <div><svg viewBox="0 0 128 128" fill="none" stroke-width="10" stroke-linecap="round"><path d="M 31 53 A 35 35 0 0 1 92 43" stroke="#9333ea"/><path d="M 97 75 A 35 35 0 0 1 36 85" stroke="#12b8dc"/><circle cx="64" cy="64" r="14" fill="#7c3aed"/></svg>
-    <p><img width="64" src="${data("public/favicon.svg", "image/svg+xml")}">Conduit</p><h1>Your coding agents, on one team</h1></div>`);
+    <p><img width="64" src="${data("src/assets/logo.svg", "image/svg+xml")}">Conduit</p><h1>Your coding agents, on one team</h1></div>`);
     await page.evaluate(() => document.fonts.ready);
     await sleep(200);
     await sharp(await page.screenshot({ omitBackground: true })).png({ palette: true, quality: 95 }).toFile(join(assets, `banner-${theme}.png`));
