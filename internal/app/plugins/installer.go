@@ -346,8 +346,10 @@ func (s *Service) replace(ctx context.Context, current pluginsinfra.DiscoveredPl
 		return err
 	}
 	s.stopHost(ctx, pluginID)
+	s.setMoving(pluginID, true)
 	fail := func(cause error) error {
 		err := errors.Join(cause, s.changeRecord(pluginID, func(record *pluginRecord) { record.Next = nil }))
+		s.setMoving(pluginID, false)
 		s.restart(ctx, pluginID)
 		return notSaved(err)
 	}
@@ -415,6 +417,7 @@ func (s *Service) remove(ctx context.Context, pluginID string) error {
 		if mp != nil {
 			_ = mp.host.Stop(ctx)
 		}
+		s.followEditor()
 		if !linked {
 			err = s.area.Remove(mp.discovered.BaseDir)
 		}
@@ -427,6 +430,7 @@ func (s *Service) remove(ctx context.Context, pluginID string) error {
 			}
 			return nil
 		})
+		s.followEditor()
 		s.restart(ctx, pluginID)
 		return notSaved(errors.Join(err, s.saveState()))
 	}
@@ -562,9 +566,22 @@ func (s *Service) adopt(ctx context.Context, item pluginsinfra.DiscoveredPlugin)
 	})
 	s.stopReplaced(ctx, change)
 	s.saveWithdrawals()
+	s.followEditor()
 	if change.start {
 		s.startDiscovered(ctx, item.Manifest.ID)
 	}
+}
+
+// setMoving takes the plugin away from the editor while its files are replaced.
+// Windows cannot move a folder that a language server still uses.
+func (s *Service) setMoving(pluginID string, moving bool) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		if mp := s.plugins[pluginID]; mp != nil {
+			mp.moving = moving
+		}
+		return nil
+	})
+	s.followEditor()
 }
 
 func (s *Service) stopHost(ctx context.Context, pluginID string) {

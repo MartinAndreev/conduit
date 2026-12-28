@@ -24,7 +24,7 @@ var (
 	ErrGrammarTooLarge = pluginsinfra.ErrFileTooLarge
 )
 
-func (mp *managedPlugin) inUse() bool { return mp.enabled && mp.decision.MayRun() }
+func (mp *managedPlugin) inUse() bool { return mp.enabled && mp.decision.MayRun() && !mp.moving }
 
 // LanguageServers lists the servers of the plugins in use, ordered by plugin
 // id and then as in the manifest. It does not wait for the first scan. The

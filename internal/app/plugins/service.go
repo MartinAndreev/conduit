@@ -53,6 +53,8 @@ type managedPlugin struct {
 	enabled  bool
 	decision domain.ApprovalDecision
 	host     *pluginsinfra.ProcessHost
+	// moving is set while an update replaces the files.
+	moving bool
 }
 
 // Service manages discovery, approvals, isolation, crash recovery, and typed

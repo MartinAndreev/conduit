@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -279,6 +280,42 @@ func TestUpdateWithoutNewRights(t *testing.T) {
 
 	if snap := toolOf(t, f.open()); !snap.Trusted || snap.Version != "1.1.0" {
 		t.Fatalf("after a restart: %+v", snap.Approval)
+	}
+}
+
+// Windows cannot move a folder that a language server still uses, so the editor
+// has to let go of the plugin before the files move.
+func TestEditorLetsGoBeforeFilesMove(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.cfg.AllowLocalRepositories = true
+	var svc *Service
+	var seen []string
+	f.cfg.OnEditorChange = func() {
+		file, _ := os.ReadFile(f.installed("main.js"))
+		seen = append(seen, fmt.Sprintf("%d servers, file %q", len(svc.LanguageServers()), file))
+	}
+	svc = f.open()
+	svc.List()
+	manifest := `{"schema_version":2,"id":"acme.tool","name":"Tool","version":%q,"execution":"declarative",
+		"contributes":{"language_servers":[{"language_id":"zig","extensions":[".zig"],"command":"zls"}]}}`
+	repo := newRepo(t)
+	repo.write("plugin.json", fmt.Sprintf(manifest, "1.0.0"))
+	repo.write("main.js", "one")
+	repo.release("v1.0.0")
+	install(t, svc, repo.dir)
+	repo.write("plugin.json", fmt.Sprintf(manifest, "1.1.0"))
+	repo.write("main.js", "two")
+	repo.release("v1.1.0")
+	if result, err := svc.Update(ctx, toolID, ""); err != nil || result.State != domain.UpdateInstalled {
+		t.Fatalf("update = %+v, %v", result, err)
+	}
+	if err := svc.Remove(ctx, toolID, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`1 servers, file "one"`, `0 servers, file "one"`, `1 servers, file "two"`, `0 servers, file "two"`}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("the editor saw %q, want %q", seen, want)
 	}
 }
 
@@ -573,7 +610,9 @@ func TestInstallRefusals(t *testing.T) {
 			t.Skip(err)
 		}
 	}), domain.InstallInvalidPlugin)
-	wantCode(t, stage(func(r gitRepo) { r.write("plugin.json", strings.Replace(toolManifest("1.0.0", ""), toolID, trackerID, 1)) }), domain.InstallAlreadyInstalled)
+	wantCode(t, stage(func(r gitRepo) {
+		r.write("plugin.json", strings.Replace(toolManifest("1.0.0", ""), toolID, trackerID, 1))
+	}), domain.InstallAlreadyInstalled)
 	_, err := svc.StageInstall(ctx, newRepo(t).dir, "")
 	wantCode(t, err, domain.InstallNoManifest)
 	_, err = svc.StageInstall(ctx, t.TempDir(), "")
