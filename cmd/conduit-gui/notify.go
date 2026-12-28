@@ -12,8 +12,9 @@ import (
 )
 
 // sendNativeDesktopNotification dispatches a native OS notification banner
-// (macOS Notification Center via osascript argv, Linux via notify-send, Windows
-// via PowerShell toast). All user strings are passed strictly as argv parameters
+// (macOS Notification Center, Linux via notify-send, Windows via PowerShell toast).
+// On macOS a binary outside Conduit.app has no identity of its own, so it goes through
+// osascript, and macOS shows that only if Script Editor is allowed. All user strings are passed strictly as argv parameters
 // rather than interpolated into shell/script source.
 func sendNativeDesktopNotification(ctx context.Context, title, subtitle, body string, playSound bool) error {
 	cleanTitle := truncateNotifyText(title, 120)
@@ -28,6 +29,9 @@ func sendNativeDesktopNotification(ctx context.Context, title, subtitle, body st
 
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if handled, err := sendAppNotification(ctx, cleanTitle, cleanSub, cleanBody, playSound); handled {
+		return err
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -58,7 +62,7 @@ end run`
 	case "linux":
 		bin, err := exec.LookPath("notify-send")
 		if err != nil {
-			return nil
+			return fmt.Errorf("notify-send is not installed: %w", err)
 		}
 		fullBody := cleanBody
 		if cleanSub != "" {

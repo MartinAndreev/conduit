@@ -304,48 +304,39 @@ export function classifyDaemonNotification(
   return null;
 }
 
+/** Asks for permission if the system has not asked yet. In a browser, call it from a click. */
+export async function allowDesktopNotifications(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const app = window.go?.main?.App;
+  if (app) {
+    await app.AllowDesktopNotifications?.();
+    return;
+  }
+  if (typeof Notification === 'undefined') throw new Error('This browser does not show notifications.');
+  const permission =
+    Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+  if (permission !== 'granted') throw new Error('This browser blocks notifications from Conduit.');
+}
+
 /**
  * Sends a native OS notification through Wails when running in Conduit Desktop,
  * falling back to the standard Browser Notification API when running in a browser/PWA.
+ * Rejects with the reason when the system does not take it, for example without permission.
  */
-export async function dispatchDesktopNotification(
-  msg: DesktopNotificationMessage,
-  options?: { requestBrowserPermission?: boolean },
-): Promise<boolean> {
-  if (typeof window === 'undefined') return false;
+export async function dispatchDesktopNotification(msg: DesktopNotificationMessage): Promise<void> {
+  if (typeof window === 'undefined') return;
 
-  // 1. Native Wails Desktop bridge (macOS Notification Center / Linux notify-send / Windows toast).
   const nativeSend = window.go?.main?.App?.SendDesktopNotification;
   if (nativeSend) {
-    try {
-      await nativeSend(msg.title, msg.subtitle ?? '', msg.body, msg.playSound ?? true);
-      return true;
-    } catch {
-      return false;
-    }
+    await nativeSend(msg.title, msg.subtitle ?? '', msg.body, msg.playSound ?? true);
+    return;
   }
 
-  // 2. Browser / PWA Notification API fallback.
-  if (typeof Notification === 'undefined') return false;
-  let perm = Notification.permission;
-  if (perm === 'default' && options?.requestBrowserPermission) {
-    try {
-      perm = await Notification.requestPermission();
-    } catch {
-      return false;
-    }
-  }
-  if (perm !== 'granted') return false;
-
-  try {
-    const fullBody = msg.subtitle ? `${msg.subtitle} — ${msg.body}` : msg.body;
-    new Notification(msg.title, {
-      body: fullBody,
-      icon: '/icon-192.png',
-      silent: msg.playSound === false,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  if (typeof Notification === 'undefined') throw new Error('This browser does not show notifications.');
+  if (Notification.permission !== 'granted') throw new Error('This browser blocks notifications from Conduit.');
+  new Notification(msg.title, {
+    body: msg.subtitle ? `${msg.subtitle} — ${msg.body}` : msg.body,
+    icon: '/icon-192.png',
+    silent: msg.playSound === false,
+  });
 }

@@ -31,6 +31,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Switch } from '@/shared/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { pushErrorToast } from '@/shared/ui/toast';
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
@@ -44,6 +45,7 @@ import {
 } from '@/features/settings';
 import { cn, formatTokens } from '@/shared/lib/utils';
 import {
+  allowDesktopNotifications,
   dispatchDesktopNotification,
   type DesktopNotifyWhen,
 } from '@/shared/lib/desktopNotifications';
@@ -1138,15 +1140,16 @@ export function SettingsView({
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      void dispatchDesktopNotification(
-                        {
-                          title: 'Conduit',
-                          subtitle: 'Test notification',
-                          body: 'Desktop notifications are working.',
-                          playSound: prefs.notifySound,
-                        },
-                        { requestBrowserPermission: true },
-                      );
+                      allowDesktopNotifications()
+                        .then(() =>
+                          dispatchDesktopNotification({
+                            title: 'Conduit',
+                            subtitle: 'Test notification',
+                            body: 'Desktop notifications are working.',
+                            playSound: prefs.notifySound,
+                          }),
+                        )
+                        .catch((err: unknown) => pushErrorToast(err, 'Notification was not shown'));
                     }}
                   >
                     <Bell className="h-3.5 w-3.5" />
@@ -1164,14 +1167,10 @@ export function SettingsView({
                       onValueChange={(v) => {
                         const next = v as DesktopNotifyWhen;
                         setPref({ notifyWhen: next });
-                        if (
-                          next !== 'never' &&
-                          typeof window !== 'undefined' &&
-                          !window.go?.main?.App?.SendDesktopNotification &&
-                          typeof Notification !== 'undefined' &&
-                          Notification.permission === 'default'
-                        ) {
-                          void Notification.requestPermission().catch(() => {});
+                        if (next !== 'never') {
+                          allowDesktopNotifications().catch((err: unknown) =>
+                            pushErrorToast(err, 'Notifications are off'),
+                          );
                         }
                       }}
                     >
