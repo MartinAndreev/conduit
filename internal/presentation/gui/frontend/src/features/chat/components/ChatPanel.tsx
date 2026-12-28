@@ -620,6 +620,7 @@ export function ChatPanel({
                 threadSettings={threadSettings}
                 onUpdateThreadSettings={onUpdateThreadSettings}
                 onToggleBotInProject={onToggleBotInProject}
+                locale={locale}
               />
             )}
             {isPaused ? (

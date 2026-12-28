@@ -125,7 +125,9 @@ export function useDaemonEventSync(
       if (env.kind === 'chat.bot_turn_activity' || env.kind === 'chat.bot_turn_started') {
         return;
       }
-      if (env.kind.startsWith('chat.')) {
+      if (env.kind === 'chat.defaults.updated') {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.chatDefaults() });
+      } else if (env.kind.startsWith('chat.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'chat-messages'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'conversation-model'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'conversation-context'] });

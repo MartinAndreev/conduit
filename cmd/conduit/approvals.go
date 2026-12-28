@@ -43,6 +43,7 @@ func (c cliDeps) openLocalOrchestratorServices(ctx context.Context) (*appapprova
 		Store:          store.Chat(),
 		Blobs:          chatinfra.NewAttachmentStore(dataDir),
 		Bots:           botsSvc,
+		Defaults:       projectSettingsAt(dataDir),
 		ApprovalsStore: store.Approvals(),
 		DeferredStore:  store.Assistant(),
 	})

@@ -435,6 +435,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			chatRunner.WorktreeFencer = threadsSvc
 			chatExec.Runner = chatRunner
 			harnessInspector := &workspaceinfra.HarnessInspector{}
+			projectSettingsStore := projectSettingsAt(paths.DataDir)
 			chatSvc := appchat.NewService(appchat.Service{
 				Store:          store.Chat(),
 				Blobs:          chatinfra.NewAttachmentStore(paths.DataDir),
@@ -447,6 +448,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				DeferredStore:  store.Assistant(),
 				PublishLive:    publishLive,
 				DataDir:        paths.DataDir,
+				Defaults:       projectSettingsStore,
 			})
 			threadsSvc.SetNotifier(chatSvc)
 			threadsSvc.SetTurnCanceller(func(cancelCtx context.Context, projectID, threadID string) {
@@ -695,7 +697,6 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetVisuals(visualsSvc)
-			projectSettingsStore := projects.NewSettingsStore(filepath.Join(paths.DataDir, "project-settings.json"))
 			svc.SetProjectSettings(projectSettingsStore)
 			permBridge.AutoApprove = projectAutoApproveAdapter{store: projectSettingsStore}
 			permBridge.AutoApproveNotifier = chatSvc

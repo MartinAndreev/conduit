@@ -109,6 +109,7 @@ type Service struct {
 	NewMarker         func() (render.Marker, error)
 	PublishLive       func(kind string, payload any)
 	DataDir           string
+	Defaults          GroupChatDefaultsPort
 
 	overrides    *modelOverrideStore
 	contextUsage *contextUsageStore
@@ -332,6 +333,9 @@ func (s *Service) OpenGroupChat(ctx context.Context, projectID, threadID string)
 	} else if found {
 		return existing, nil
 	}
+	if err := s.keepInheritedSettings(ctx, pid, tid); err != nil {
+		return domain.Conversation{}, err
+	}
 
 	cid, err := s.newID("chat")
 	if err != nil {
@@ -506,7 +510,11 @@ func (s *Service) GetThreadSettings(ctx context.Context, projectID, threadID str
 	if err != nil {
 		return domain.ThreadSettings{}, err
 	}
-	return domain.DefaultThreadSettings(pid, tid, active), nil
+	defaults, err := s.inheritedGroupDefaults(ctx, pid, tid)
+	if err != nil {
+		return domain.ThreadSettings{}, err
+	}
+	return domain.DefaultThreadSettings(pid, tid, active, defaults), nil
 }
 
 func (s *Service) defaultActiveThreadBots(ctx context.Context, projectID string) ([]bots.BotID, error) {

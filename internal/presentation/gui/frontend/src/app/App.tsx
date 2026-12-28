@@ -16,7 +16,7 @@ import {
   useWorkbenchNavigation,
   WorkbenchShell,
 } from '@/features/workbench';
-import { useBotTurnActivity } from '@/features/chat';
+import { useBotTurnActivity, useChatDefaults } from '@/features/chat';
 import { useRemoteVoicePlayback } from '@/features/voice';
 import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
@@ -38,6 +38,7 @@ export function App() {
   const [nav, dispatch] = useWorkbenchNavigation();
   const { bootstrap, transport, bootError, refetchBootstrap } = useDaemonBootstrap();
   const client = useMemo(() => (transport ? createWorkbenchClient(transport) : null), [transport]);
+  const chatDefaults = useChatDefaults(transport).data;
 
   // Sync locale from daemon bootstrap once available.
   useEffect(() => {
@@ -287,6 +288,7 @@ export function App() {
     <TooltipProvider delayDuration={200}>
       <WorkbenchShell
         daemonTransport={transport}
+        chatDefaults={chatDefaults}
         machineName={bootstrap?.machine_name}
         locale={nav.locale}
         onChangeLocale={(locale) => dispatch({ type: 'set_locale', locale })}
@@ -412,6 +414,7 @@ export function App() {
           selectedBotIds,
           initialThreadTitle,
           defaultAddressing,
+          defaultBotId,
           createIfMissing,
           initGit,
         }) => {
@@ -465,7 +468,7 @@ export function App() {
               title: initialThreadTitle.trim(),
               activeBots: selectedBotIds,
               defaultAddressing,
-              defaultBotId: defaultAddressing === 'default_bot' ? selectedBotIds[0] : undefined,
+              defaultBotId,
             });
             if (created?.thread?.id) {
               dispatch({
@@ -620,7 +623,6 @@ export function App() {
                   payload: {
                     active_bots: botIds,
                     replace_active_bots: true,
-                    default_addressing: 'all',
                   },
                 });
                 dispatch({ type: 'select_chat_mode', mode: 'group', subChatId: subId });

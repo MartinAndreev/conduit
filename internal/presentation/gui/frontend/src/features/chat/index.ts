@@ -1,4 +1,7 @@
-export { createChatQueries, type ChatMessagesPageDTO } from './api/queries';
+export { createChatQueries, useChatDefaults, type ChatMessagesPageDTO } from './api/queries';
+export { useUpdateChatDefaults } from './api/commands';
+export { addressingChoice, decideAddressing, type AddressingChoice } from './model/addressing';
+export { AddressingFields, type AddressingFieldsProps } from './components/AddressingFields';
 export { createChatCommands } from './api/commands';
 export { useChatMessages } from './hooks/useChatMessages';
 export {

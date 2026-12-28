@@ -95,7 +95,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
       projectId: string;
       title: string;
       activeBots?: string[];
-      defaultAddressing?: 'all' | 'default_bot';
+      defaultAddressing?: import('@/shared/api/types').AddressingMode;
       defaultBotId?: string;
     }) => {
       const created = await client!.commands.createThread(projectId, { title, kind: 'free' });
@@ -104,8 +104,11 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
         await client!.commands.updateThreadSettings(projectId, threadId, {
           active_bots: activeBots,
           replace_active_bots: Boolean(activeBots && activeBots.length > 0),
-          default_addressing: defaultAddressing,
-          default_bot_id: defaultAddressing === 'default_bot' ? defaultBotId : '',
+          // Left out, the thread keeps the global setting.
+          ...(defaultAddressing && {
+            default_addressing: defaultAddressing,
+            default_bot_id: defaultAddressing === 'default_bot' ? defaultBotId : '',
+          }),
         });
       }
       return created;

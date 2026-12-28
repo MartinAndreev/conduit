@@ -35,6 +35,7 @@ export const daemonKeys = {
     [...daemonKeys.all, 'file-diff', projectId, worktreeId ?? '', path] as const,
   botHome: (botId: string, scope: 'global' | 'project', projectId?: string) =>
     [...daemonKeys.all, 'bot-home', botId, scope, projectId ?? ''] as const,
+  chatDefaults: () => [...daemonKeys.all, 'chat-defaults'] as const,
   chatMessages: (conversationId: string) =>
     [...daemonKeys.all, 'chat-messages', conversationId] as const,
   conversationModel: (conversationId: string) =>

@@ -45,6 +45,8 @@ func (s *Server) registerChatRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/conversations/{conversationId}/suggest-prompt", s.requireBearer(http.HandlerFunc(s.handleSuggestNextPrompt)))
 	mux.Handle("GET /api/v1/attachments/{attachmentId}", s.requireBearer(http.HandlerFunc(s.handleDownloadAttachment)))
 
+	mux.Handle("GET /api/v1/chat/defaults", s.requireBearer(http.HandlerFunc(s.handleGetChatDefaults)))
+	mux.Handle("PUT /api/v1/chat/defaults", s.requireBearer(http.HandlerFunc(s.handleUpdateChatDefaults)))
 	mux.Handle("GET /api/v1/chat/slash-commands", s.requireBearer(http.HandlerFunc(s.handleListSlashCommands)))
 	mux.Handle("POST /api/v1/chat/pause-all", s.requireBearer(http.HandlerFunc(s.handlePauseGlobalChat)))
 	mux.Handle("POST /api/v1/chat/stop-all", s.requireBearer(http.HandlerFunc(s.handleStopGlobalChat)))

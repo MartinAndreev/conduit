@@ -187,12 +187,24 @@ type ThreadSettings struct {
 	UpdatedAt              time.Time             `json:"updated_at"`
 }
 
-// DefaultThreadSettings returns the spec-016 defaults for a project thread.
-func DefaultThreadSettings(projectID, threadID string, activeBots []bots.BotID) ThreadSettings {
+// GroupChatDefaults is the global choice of who answers a group message without
+// an @mention in chats that have no choice of their own.
+type GroupChatDefaults struct {
+	DefaultAddressing DefaultAddressingMode `json:"default_addressing"`
+	DefaultBotID      bots.BotID            `json:"default_bot_id,omitempty"`
+}
+
+// DefaultThreadSettings returns the defaults for a project thread. A zero
+// defaults value means all, the spec-016 default.
+func DefaultThreadSettings(projectID, threadID string, activeBots []bots.BotID, defaults GroupChatDefaults) ThreadSettings {
+	if defaults.DefaultAddressing == "" {
+		defaults.DefaultAddressing = DefaultAddressAll
+	}
 	return ThreadSettings{
 		ProjectID:         projectID,
 		ThreadID:          threadID,
-		DefaultAddressing: DefaultAddressAll,
+		DefaultAddressing: defaults.DefaultAddressing,
+		DefaultBotID:      defaults.DefaultBotID,
 		ActiveBots:        activeBots,
 		MaxBotHops:        DefaultMaxBotHops,
 		MaxConcurrentBots: DefaultMaxConcurrentThread,

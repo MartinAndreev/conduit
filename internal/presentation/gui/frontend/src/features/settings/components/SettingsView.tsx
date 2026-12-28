@@ -37,6 +37,7 @@ import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
 import { VoiceSettingsPanel } from '@/features/voice';
 import { LanguageServersPanel } from './LanguageServersPanel';
+import { GroupChatDefaultsSection } from './GroupChatDefaultsSection';
 import {
   BRANCH_PREFIX_OPTIONS,
   SETTINGS_NAV_ITEMS,
@@ -424,6 +425,10 @@ export function SettingsView({
                     </SettingRow>
                   </div>
                 </section>
+
+                {daemonTransport && (
+                  <GroupChatDefaultsSection transport={daemonTransport} bots={bots} locale={locale} />
+                )}
 
                 <section className="space-y-2">
                   <h2 className="text-xs font-medium text-muted-foreground">Workspaces</h2>

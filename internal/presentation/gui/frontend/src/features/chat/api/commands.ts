@@ -1,5 +1,8 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
+import { daemonKeys } from '@/shared/api/keys';
 import type {
+  GroupChatDefaultsDTO,
   AttachmentDTO,
   ChatMessageDTO,
   ConversationDTO,
@@ -89,4 +92,17 @@ export function createChatCommands(transport: DaemonTransport) {
         {},
       ),
   };
+}
+
+export function useUpdateChatDefaults(transport: DaemonTransport | null | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: GroupChatDefaultsDTO) => {
+      if (!transport) throw new Error('Daemon unavailable');
+      return transport.request<GroupChatDefaultsDTO>('PUT', '/api/v1/chat/defaults', payload);
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(daemonKeys.chatDefaults(), data);
+    },
+  });
 }

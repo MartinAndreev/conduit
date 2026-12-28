@@ -461,6 +461,13 @@ export interface ChatMessageDTO {
   created_at: string;
 }
 
+export type AddressingMode = 'all' | 'default_bot' | 'explicit_only';
+
+export interface GroupChatDefaultsDTO {
+  default_addressing: AddressingMode;
+  default_bot_id?: string;
+}
+
 export interface ThreadSettingsDTO {
   project_id: string;
   thread_id: string;
@@ -473,7 +480,7 @@ export interface ThreadSettingsDTO {
 }
 
 export interface UpdateThreadSettingsPayload {
-  default_addressing?: 'all' | 'default_bot';
+  default_addressing?: AddressingMode;
   default_bot_id?: string;
   active_bots?: string[];
   replace_active_bots?: boolean;

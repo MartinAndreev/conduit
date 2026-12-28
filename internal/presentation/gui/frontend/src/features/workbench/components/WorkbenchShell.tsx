@@ -103,6 +103,7 @@ import {
   ThreadSettingsDTO,
   TodoDTO,
   UpdateThreadSettingsPayload,
+  GroupChatDefaultsDTO,
   UpsertBotPayload,
   VerificationRunDTO,
   WSConnectionState,
@@ -168,6 +169,7 @@ export interface WorkbenchShellProps {
   onCreateThread?: (projectId: string) => void;
   onArchiveThread?: (projectId: string, threadId: string) => Promise<void> | void;
   onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
+  chatDefaults?: GroupChatDefaultsDTO | null;
   chatMode: 'group' | 'thread_dm';
   activeDMBotId?: string;
   activeSubChatId?: string;
@@ -1860,6 +1862,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           bots={bots}
           onClose={() => setCreateProjectOpen(false)}
           onCreate={props.onCreateProject}
+          chatDefaults={props.chatDefaults}
+          locale={locale}
         />
       )}
 
@@ -1890,6 +1894,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           bots={bots}
           onClose={() => setCreateModalProjectId(null)}
           onCreate={props.onCreateChatRoom}
+          chatDefaults={props.chatDefaults}
+          locale={locale}
         />
       )}
 
