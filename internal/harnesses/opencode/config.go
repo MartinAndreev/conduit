@@ -15,6 +15,8 @@ type CreateSessionRequest struct {
 	Model     provider.ModelSelection
 	Title     string
 	ReadOnly  bool
+	// AsksPermission lets OpenCode ask instead of refusing; ReadOnly wins.
+	AsksPermission bool
 }
 
 type CreateSessionResult struct {

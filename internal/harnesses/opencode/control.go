@@ -16,8 +16,8 @@ import (
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
-// workspacePermissionRules is the session rule set for the only accepted mode:
-// a writable workspace with PermissionDeny (no permission round-trip). OpenCode
+// workspacePermissionRules is the session rule set for a writable workspace
+// with PermissionDeny (no permission round-trip). OpenCode
 // evaluates rules last-match-wins, so the leading allow-all grants in-workspace
 // tools (shell, edit, ...) without asking, overriding an "ask" in user config
 // that would otherwise hang the turn, and the later denies take precedence for
@@ -30,14 +30,28 @@ var workspacePermissionRules = []struct{ action, effect string }{
 	{"question", "deny"},
 }
 
+// askPermissionRules lets a human decide what workspacePermissionRules denies.
+// Questions stay denied: a yes/no card cannot answer them.
+var askPermissionRules = []struct{ action, effect string }{
+	{"*", "allow"},
+	{"external_directory", "ask"},
+	{"webfetch", "ask"},
+	{"websearch", "ask"},
+	{"question", "deny"},
+}
+
 // readOnlyPermissionRules denies file mutations and shell execution in addition
-// to the baseline workspace denials when Workspace.Writable is false.
+// to the baseline workspace denials when Workspace.Writable is false. OpenCode
+// 2 names the command action "shell"; older versions name it "bash". An unknown
+// name is ignored, so both stay listed. "edit" also covers write and patch in
+// OpenCode 2, and child sessions inherit the whole set.
 var readOnlyPermissionRules = []struct{ action, effect string }{
 	{"*", "allow"},
 	{"edit", "deny"},
 	{"write", "deny"},
 	{"patch", "deny"},
 	{"bash", "deny"},
+	{"shell", "deny"},
 	{"external_directory", "deny"},
 	{"webfetch", "deny"},
 	{"websearch", "deny"},
@@ -74,8 +88,11 @@ func (c *cliControl) CreateSession(ctx context.Context, request CreateSessionReq
 	payload.Model.ProviderID, payload.Model.ID, payload.Model.Variant = request.Model.ProviderID, request.Model.ModelID, request.Model.Variant
 	payload.Location.Directory = request.Directory
 	permRules := workspacePermissionRules
-	if request.ReadOnly {
+	switch {
+	case request.ReadOnly:
 		permRules = readOnlyPermissionRules
+	case request.AsksPermission:
+		permRules = askPermissionRules
 	}
 	for _, rule := range permRules {
 		payload.Permissions = append(payload.Permissions, struct {

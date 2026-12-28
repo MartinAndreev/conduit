@@ -18,6 +18,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/boundedtext"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/eventstream"
+	"github.com/MartinAndreev/conduit/internal/harnesses/internal/pendingpermission"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	processruntime "github.com/MartinAndreev/conduit/internal/process"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -64,6 +65,8 @@ type sessionBinding struct {
 	model         provider.ModelSelection
 	contract      provider.ResultContractNegotiation
 	mcpEnabled    bool
+	// asksPermission forwards can_use_tool requests to a human.
+	asksPermission bool
 }
 
 type session struct {
@@ -74,6 +77,10 @@ type session struct {
 	writable      bool
 	model         provider.ModelSelection
 	mcpEnabled    bool
+	// asksPermission forwards can_use_tool requests to a human; permissions
+	// holds the ones that wait for an answer.
+	asksPermission bool
+	permissions    pendingpermission.Set[pendingToolPermission]
 	// capabilities is replaced by initialize before the session is returned
 	// to the caller and is read-only afterwards.
 	capabilities provider.CapabilitySnapshot
@@ -129,25 +136,26 @@ type session struct {
 
 func newSession(config Config, binding sessionBinding, proc processruntime.Process) *session {
 	return &session{
-		config:        config,
-		ref:           binding.ref,
-		nativeSession: binding.nativeSession,
-		workspace:     binding.workspace,
-		writable:      binding.writable,
-		model:         binding.model,
-		mcpEnabled:    binding.mcpEnabled,
-		capabilities:  claudeCapabilitiesForSession(binding.model, "", config.Now(), binding.mcpEnabled, binding.writable),
-		process:       proc,
-		transport:     newTransport(proc, config.MaxLineBytes, config.StderrTailBytes),
-		broker:        eventstream.New(config.EventBuffer),
-		state:         provider.SessionOpening,
-		assignment:    binding.assignment,
-		contract:      binding.contract,
-		closeDone:     make(chan struct{}),
-		exitDone:      make(chan struct{}),
-		warned:        make(map[string]struct{}),
-		released:      make(map[string]struct{}),
-		normalization: newNormalizationState(),
+		config:         config,
+		ref:            binding.ref,
+		nativeSession:  binding.nativeSession,
+		workspace:      binding.workspace,
+		writable:       binding.writable,
+		model:          binding.model,
+		mcpEnabled:     binding.mcpEnabled,
+		asksPermission: binding.asksPermission,
+		capabilities:   claudeCapabilitiesForSession(binding.model, "", config.Now(), binding.mcpEnabled, binding.writable, binding.asksPermission),
+		process:        proc,
+		transport:      newTransport(proc, config.MaxLineBytes, config.StderrTailBytes),
+		broker:         eventstream.New(config.EventBuffer),
+		state:          provider.SessionOpening,
+		assignment:     binding.assignment,
+		contract:       binding.contract,
+		closeDone:      make(chan struct{}),
+		exitDone:       make(chan struct{}),
+		warned:         make(map[string]struct{}),
+		released:       make(map[string]struct{}),
+		normalization:  newNormalizationState(),
 	}
 }
 
@@ -156,6 +164,7 @@ func newSession(config Config, binding sessionBinding, proc processruntime.Proce
 func (s *session) start() {
 	s.transport.onMessage = s.handleMessage
 	s.transport.onControlRequest = s.handleControlRequest
+	s.transport.onControlCancel = s.handleControlCancel
 	s.transport.onClosed = s.handleTransportClosed
 	s.transport.start()
 	go s.observeProcessExit()
@@ -251,7 +260,7 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 }
 
 func (s *session) recordInitializeEvidence(model provider.ModelSelection, response initializeResponse) {
-	s.capabilities = claudeCapabilitiesForSession(model, response.ClaudeCodeVersion, s.config.Now(), s.mcpEnabled, s.writable)
+	s.capabilities = claudeCapabilitiesForSession(model, response.ClaudeCodeVersion, s.config.Now(), s.mcpEnabled, s.writable, s.asksPermission)
 }
 
 func modelListed(model string, response initializeResponse) bool {
@@ -677,10 +686,6 @@ func sameResultContract(a, b provider.ResultContractRef) bool {
 	return true
 }
 
-func (s *session) RespondPermission(context.Context, provider.PermissionResponse) (provider.DeliveryReceipt, error) {
-	return provider.DeliveryReceipt{}, adaptererror.New(provider.OperationRespondPermission, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "permission round-trip (can_use_tool) is deferred")
-}
-
 func (s *session) AnswerQuestion(context.Context, provider.QuestionAnswer) (provider.DeliveryReceipt, error) {
 	return provider.DeliveryReceipt{}, adaptererror.New(provider.OperationAnswerQuestion, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "question round-trip is unsupported")
 }
@@ -992,9 +997,13 @@ func (s *session) handleUnexpectedStop(loss sessionLoss, nativeStatus string, te
 	}
 }
 
-// handleControlRequest rejects control requests sent by claude (for example
-// can_use_tool), which this adapter does not support, so claude never waits.
-func (s *session) handleControlRequest(requestID, subtype string) {
+// handleControlRequest rejects every control request sent by claude that this
+// session does not support, so claude never waits.
+func (s *session) handleControlRequest(requestID, subtype string, request json.RawMessage) {
+	if s.asksPermission && subtype == controlSubtypeCanUseTool {
+		s.handleToolPermission(requestID, request)
+		return
+	}
 	s.emit(provider.ProtocolWarningEvent{
 		Code: "unsupported_control_request", Detail: provider.BoundedText{Text: "native control request rejected"},
 		OffendingNativeKind: "control_request/" + boundedtext.String(subtype, 64).Text,

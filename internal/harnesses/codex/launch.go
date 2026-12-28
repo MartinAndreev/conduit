@@ -123,6 +123,10 @@ func launchArgumentsWithMCP(access projectRootAccess, mcpServers []provider.MCPS
 		prefix := "mcp_servers." + srv.Name
 		args = append(args, "-c", prefix+".command="+strconv.Quote(srv.Command))
 		args = append(args, "-c", prefix+".args="+tomlStringArray(srv.Args))
+		// Conduit's servers show their own approval cards. Without this Codex
+		// asks for every tool that does not declare itself read-only, and with
+		// the "never" policy it refuses such tools.
+		args = append(args, "-c", prefix+`.default_tools_approval_mode="approve"`)
 		if len(srv.Env) > 0 {
 			keys := make([]string, 0, len(srv.Env))
 			for k := range srv.Env {

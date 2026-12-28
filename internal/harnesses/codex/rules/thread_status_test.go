@@ -10,6 +10,10 @@ func TestDecideThreadStatusTransition(t *testing.T) {
 	}{
 		{"open session applies", ThreadStatusFacts{}, ThreadStatusApply},
 		{"closing ignores", ThreadStatusFacts{Closing: true}, ThreadStatusIgnoredWhileEnded},
+		{"idle without a turn applies", ThreadStatusFacts{Idle: true}, ThreadStatusApply},
+		{"active during a turn applies", ThreadStatusFacts{TurnActive: true}, ThreadStatusApply},
+		{"idle before turn/completed ignores", ThreadStatusFacts{Idle: true, TurnActive: true}, ThreadStatusIgnoredDuringTurn},
+		{"closing wins over the turn", ThreadStatusFacts{Closing: true, Idle: true, TurnActive: true}, ThreadStatusIgnoredWhileEnded},
 		{"lost or closed ignores", ThreadStatusFacts{Ended: true}, ThreadStatusIgnoredWhileEnded},
 	}
 	for _, tt := range tests {

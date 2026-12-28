@@ -743,6 +743,8 @@ func (r Runner) observeTurnStream(ctx context.Context, permissions *turnPermissi
 			permissions.NoteAdapterDenial(body)
 		case provider.PermissionRequestedEvent:
 			permissions.Handle(body)
+		case provider.PermissionWithdrawnEvent:
+			permissions.Withdraw(body)
 		}
 
 		journalEv, _, encErr := EncodeProviderEvent(events.RunID(runID), sessionID, ev, redactor, r.now())
@@ -870,7 +872,7 @@ func (r Runner) recordTurnTelemetry(req RunTurnRequest, ids allocatedIDs, out *R
 	}
 	kind := projectstate.TelemetryTurn
 	var errCode string
-	if streamErr != nil || !out.Report.Complete() {
+	if streamErr != nil || !out.Report.HasReply() {
 		kind = projectstate.TelemetryError
 		if streamErr != nil {
 			errCode = "stream_error"

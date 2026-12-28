@@ -199,6 +199,9 @@ func TestTextAssemblerHandlesOpenCodeIdleFailedTerminalReasonsAndUncorrelatedEve
 		if got.Kind != ReportSessionIdle || got.Text != "opencode reply" || got.Complete() {
 			t.Fatalf("got = %+v, want ReportSessionIdle (not complete)", got)
 		}
+		if !got.HasReply() {
+			t.Fatal("the text of an idle session is the bot's answer")
+		}
 		if ext := DecidePostTurnExtraction(got); ext.Kind != ExtractionSkip {
 			t.Fatalf("extraction = %+v, want skip", ext)
 		}
@@ -265,4 +268,29 @@ func TestTextAssemblerHandlesOpenCodeIdleFailedTerminalReasonsAndUncorrelatedEve
 			t.Fatalf("uncorrelated events leaked into turn-1: terminal=%v items=%+v", asm.Terminal(), asm.Facts().Items)
 		}
 	})
+}
+
+func TestIdleSessionHasAReplyOnlyWhenItsTextIsWhole(t *testing.T) {
+	text := []AssembledItem{{ItemID: "i1", Text: "done"}}
+	tests := []struct {
+		name  string
+		facts FinalReportFacts
+		kind  FinalReportKind
+		reply bool
+	}{
+		{"whole text", FinalReportFacts{SessionIdleObserved: true, Items: text}, ReportSessionIdle, true},
+		{"no text", FinalReportFacts{SessionIdleObserved: true}, ReportSessionIdle, false},
+		{"truncated text", FinalReportFacts{SessionIdleObserved: true, Items: []AssembledItem{{ItemID: "i1", Text: "do", Incomplete: true}}}, ReportIncomplete, false},
+		{"event gap", FinalReportFacts{SessionIdleObserved: true, EventGapSeen: true, Items: text}, ReportIncomplete, false},
+		{"native error", FinalReportFacts{SessionIdleObserved: true, NativeTurnErrorSeen: true, Items: text}, ReportTurnIncomplete, false},
+		{"lost session", FinalReportFacts{SessionIdleObserved: true, SessionLost: true, Items: text}, ReportTurnIncomplete, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := DecideFinalReport(tt.facts)
+			if got.Kind != tt.kind || got.HasReply() != tt.reply || got.Complete() {
+				t.Fatalf("report = %+v, reply = %v", got, got.HasReply())
+			}
+		})
+	}
 }

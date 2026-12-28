@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -309,6 +310,24 @@ func TestThreadStatusSystemErrorAndLateIdle(t *testing.T) {
 		if event.Kind() == provider.EventSessionState {
 			t.Fatalf("ignored status published %#v", event.Body())
 		}
+	}
+}
+
+// Codex 0.180 reports the thread idle just before turn/completed.
+func TestIdleBeforeTurnCompletedDoesNotEndObservation(t *testing.T) {
+	s := normalizationSession(t)
+	s.active = provider.Some(provider.TurnRef{AdapterTurnID: "turn-1"})
+	stream := subscribe(t, s)
+	idle := map[string]any{"threadId": "thread-1", "status": map[string]any{"type": "idle"}}
+	send(t, s, "thread/status/changed", idle)
+	send(t, s, "turn/completed", map[string]any{"threadId": "thread-1", "turn": map[string]any{"id": "turn-1", "status": "completed"}})
+	send(t, s, "thread/status/changed", idle)
+	var kinds []provider.EventKind
+	for _, event := range drainEvents(t, s, stream) {
+		kinds = append(kinds, event.Kind())
+	}
+	if want := []provider.EventKind{provider.EventTurnState, provider.EventSessionState}; !slices.Equal(kinds, want) {
+		t.Fatalf("events = %v, want %v", kinds, want)
 	}
 }
 

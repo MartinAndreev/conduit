@@ -350,8 +350,13 @@ func TestForeignResultDoesNotClearActiveTurn(t *testing.T) {
 	}
 	fake.write(resultLine(fake, "completed", string(started.Native.Turn.Value)))
 	receiveUntil(t, stream, isTurnTerminal)
-	if snapshot := observe(t, s); snapshot.ActiveTurn.Present {
-		t.Fatalf("correlated result did not end the turn: %#v", snapshot)
+	// The terminal event is published just before the turn is cleared.
+	deadline := time.Now().Add(2 * time.Second)
+	for observe(t, s).ActiveTurn.Present {
+		if time.Now().After(deadline) {
+			t.Fatal("correlated result did not end the turn")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

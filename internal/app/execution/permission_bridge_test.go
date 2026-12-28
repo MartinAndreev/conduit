@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,9 +21,34 @@ import (
 // permissionSession records what the harness is told.
 type permissionSession struct {
 	*scriptedSession
+	// next yields the events one by one instead of the fixed script.
+	next    []func() provider.ProviderEvent
 	mu      sync.Mutex
 	answers []provider.PermissionDecision
 }
+
+func (s *permissionSession) Events(ctx context.Context, cursor provider.EventCursor) (provider.EventStream, error) {
+	if s.next == nil {
+		return s.scriptedSession.Events(ctx, cursor)
+	}
+	return &steppedEvents{steps: s.next}, nil
+}
+
+// steppedEvents makes each event only when the turn asks for it.
+type steppedEvents struct {
+	steps []func() provider.ProviderEvent
+}
+
+func (e *steppedEvents) Receive(context.Context) (provider.ProviderEvent, error) {
+	if len(e.steps) == 0 {
+		return provider.ProviderEvent{}, io.EOF
+	}
+	step := e.steps[0]
+	e.steps = e.steps[1:]
+	return step(), nil
+}
+
+func (*steppedEvents) Close() error { return nil }
 
 func newPermissionSession() *permissionSession {
 	return &permissionSession{scriptedSession: &scriptedSession{ref: provider.SessionRef{AdapterSessionID: "adapter-sess-1"}}}
@@ -222,6 +248,25 @@ func (p permissionProvider) OpenSession(_ context.Context, req provider.OpenSess
 	return provider.OpenSessionResult{Session: p.session}, nil
 }
 
+// runTurn runs one turn that may ask, after change adjusted the request.
+func (f *permissionFixture) runTurn(change func(req *appexec.RunTurnRequest)) appexec.RunTurnResult {
+	f.t.Helper()
+	runner := newTestRunner(f.t, f.store, memoryinfra.NewWorkspaceSnapshots(nil), time.Now().UTC())
+	runner.PermissionBridge = f.bridge
+	req := permissionMeta
+	req.WorkspaceDir = initWorkspace(f.t)
+	req.Model = provider.ModelSelection{ModelID: "m"}
+	req.PermissionMode = provider.PermissionAsk
+	req.Parts = []provider.InputPart{{Kind: provider.InputInstruction, Text: "deploy"}}
+	req.Memory = appexec.MemoryOptions{Mode: appexec.MemoryModeNone}
+	change(&req)
+	res, err := runner.RunTurn(context.Background(), permissionProvider{f.session}, req)
+	if err != nil {
+		f.t.Fatalf("RunTurn: %v", err)
+	}
+	return res
+}
+
 func TestRunTurnRefusesWithoutACardWhenNobodyMayAnswer(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -239,20 +284,7 @@ func TestRunTurnRefusesWithoutACardWhenNobodyMayAnswer(t *testing.T) {
 				makeEvent(t, 2, "turn-1", provider.ProtocolWarningEvent{Code: provider.WarningPermissionAutoRejected, Detail: provider.BoundedText{Text: "refused by the adapter"}}),
 				makeEvent(t, 3, "turn-1", provider.TurnStateEvent{Previous: provider.TurnActive, Current: provider.TurnNativeTerminal, TerminalReason: "completed"}),
 			}
-			runner := newTestRunner(t, f.store, memoryinfra.NewWorkspaceSnapshots(nil), time.Now().UTC())
-			runner.PermissionBridge = f.bridge
-			req := permissionMeta
-			req.WorkspaceDir = initWorkspace(t)
-			req.Model = provider.ModelSelection{ModelID: "m"}
-			req.PermissionMode = provider.PermissionAsk
-			req.Parts = []provider.InputPart{{Kind: provider.InputInstruction, Text: "deploy"}}
-			req.Memory = appexec.MemoryOptions{Mode: appexec.MemoryModeNone}
-			tc.change(&req)
-
-			res, err := runner.RunTurn(context.Background(), permissionProvider{f.session}, req)
-			if err != nil {
-				t.Fatalf("RunTurn: %v", err)
-			}
+			res := f.runTurn(tc.change)
 			if got := f.session.answered(); len(got) != 1 || got[0] != provider.PermissionDenyOnce {
 				t.Fatalf("harness was told %v", got)
 			}
@@ -284,5 +316,29 @@ func TestDecidePermissionHandling(t *testing.T) {
 		if got := appexec.DecidePermissionHandling(facts).Kind; got != appexec.PermissionAutoDeny {
 			t.Fatalf("%+v = %q", facts, got)
 		}
+	}
+}
+
+func TestWithdrawnRequestClosesItsCardDuringTheTurn(t *testing.T) {
+	f := newPermissionFixture(t)
+	f.session.next = []func() provider.ProviderEvent{
+		func() provider.ProviderEvent { return makeEvent(t, 1, "turn-1", commandRequest("make deploy")) },
+		func() provider.ProviderEvent {
+			f.awaitPending()
+			return makeEvent(t, 2, "turn-1", provider.PermissionWithdrawnEvent{PermissionID: "perm-1"})
+		},
+		func() provider.ProviderEvent {
+			for deadline := time.Now().Add(5 * time.Second); len(f.list(domainapprovals.StatusExpired)) != 1; time.Sleep(2 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Error("the card stayed open during the turn")
+					break
+				}
+			}
+			return makeEvent(t, 3, "turn-1", provider.TurnStateEvent{Previous: provider.TurnActive, Current: provider.TurnNativeTerminal, TerminalReason: "completed"})
+		},
+	}
+	res := f.runTurn(func(*appexec.RunTurnRequest) {})
+	if len(res.DeniedPermissions) != 0 {
+		t.Fatalf("a withdrawn request is not a refusal: %+v", res.DeniedPermissions)
 	}
 }

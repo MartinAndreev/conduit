@@ -64,7 +64,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose
 
 ## Разрешения
 
-Приетият режим за сесия е writable workspace с `PermissionDeny`. Той трябва да
+Основният режим за сесия е writable workspace с `PermissionDeny`. Той трябва да
 е еквивалентен на Codex `workspace-write` с approval `never`.
 
 - Предложение: `--permission-mode acceptEdits` и
@@ -77,8 +77,11 @@ claude -p --input-format stream-json --output-format stream-json --verbose
 - Точните settings ключове и поведението на sandbox трябва да бъдат проверени
   на живо, преди режимът да се обяви за поддържан (виж „Отворени решения“).
   Дотогава `Capabilities` маркира permission поведението като `unknown`.
-- `can_use_tool` (интерактивни разрешения) е отложено. `RespondPermission` и
-  `AnswerQuestion` връщат типизиран unsupported.
+- `PermissionAsk` в writable workspace добавя `--permission-prompt-tool stdio`.
+  Всяко `can_use_tool` става искане за разрешение, а `control_cancel_request` го
+  оттегля. `WebFetch` и `WebSearch` тогава питат, вместо да са изключени.
+  Инструментите за диалог (`AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`) се
+  отказват. `AnswerQuestion` връща типизиран unsupported.
 
 ## Тур, steer и прекъсване
 
@@ -154,7 +157,7 @@ unresolved, събитията са без атрибуция.
 ## Извън пакета
 
 Конфигурационна schema v2 и discovery на `claude`, wiring в app/TUI/GUI,
-resume/fork, `can_use_tool`, MCP конфигурация, фонови задачи като отделни
+resume/fork, MCP конфигурация, фонови задачи като отделни
 турове, compaction събития, избор на effort и fast mode, live тестове в CI.
 
 ## Приемане

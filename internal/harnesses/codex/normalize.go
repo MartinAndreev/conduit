@@ -1,11 +1,9 @@
 package codex
 
 import (
-	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/codex/rules"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
@@ -44,6 +42,8 @@ func (s *session) handleNotification(method string, params json.RawMessage) {
 		s.normalizeModelRerouted(params)
 	case "configWarning":
 		s.normalizeConfigWarning(params)
+	case "serverRequest/resolved":
+		s.withdrawResolvedRequest(params)
 	case "thread/name/updated", "thread/compacted", "turn/plan/updated", "account/rateLimits/updated",
 		"thread/started", "thread/settings/updated", "account/updated", "mcpServer/startupStatus/updated",
 		"remoteControl/status/changed", "item/commandExecution/outputDelta":
@@ -58,16 +58,6 @@ func (s *session) handleNotification(method string, params json.RawMessage) {
 			OffendingNativeKind: method,
 		})
 	}
-}
-
-func (s *session) handleServerRequest(id json.RawMessage, method string, _ json.RawMessage) {
-	s.emit(provider.ProtocolWarningEvent{
-		Code: "unsupported_server_request", Detail: provider.BoundedText{Text: "native server request rejected"},
-		OffendingNativeKind: method,
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_ = s.rpc.rejectRequest(ctx, id, -32601, "Conduit adapter does not support this server request")
 }
 
 func (s *session) normalizeThreadStatus(raw json.RawMessage) {
@@ -103,8 +93,10 @@ func (s *session) normalizeThreadStatus(raw json.RawMessage) {
 	applied := false
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		decision := rules.DecideThreadStatusTransition(rules.ThreadStatusFacts{
-			Closing: s.closing,
-			Ended:   s.state == provider.SessionLost || s.state == provider.SessionClosed,
+			Closing:    s.closing,
+			Ended:      s.state == provider.SessionLost || s.state == provider.SessionClosed,
+			Idle:       next == provider.SessionIdleObserved,
+			TurnActive: s.active.Present,
 		})
 		if decision.Kind != rules.ThreadStatusApply {
 			return nil
@@ -317,8 +309,10 @@ func (s *session) normalizeItem(method string, raw json.RawMessage) {
 		s.emit(provider.CommandCompletedEvent{CommandID: commandID, ExitCode: exit, Output: boundedtext.String(item.AggregatedOutput, maxNativeTextBytes)})
 	case "fileChange":
 		if started {
+			s.rememberFileChange(item)
 			return
 		}
+		delete(s.fileChanges, item.ID)
 		// Only a completed patch is file activity. Failed, declined or still
 		// in-progress patches were not applied; report them without paths. An
 		// absent status predates the field and keeps the archived behaviour.
@@ -337,6 +331,19 @@ func (s *session) normalizeItem(method string, raw json.RawMessage) {
 			s.emit(provider.FileActivityEvent{Operation: fileOperation(string(change.Kind)), NativePath: change.Path})
 		}
 	}
+}
+
+// rememberFileChange keeps the paths of a patch, because its approval request
+// names only the item.
+func (s *session) rememberFileChange(item nativeItem) {
+	paths := make([]string, 0, len(item.Changes))
+	for _, change := range item.Changes {
+		paths = append(paths, change.Path)
+	}
+	if s.fileChanges == nil {
+		s.fileChanges = make(map[string][]string)
+	}
+	s.fileChanges[item.ID] = paths
 }
 
 type textDeltaNotification struct {

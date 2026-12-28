@@ -16,6 +16,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/boundedtext"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/eventstream"
+	"github.com/MartinAndreev/conduit/internal/harnesses/internal/pendingpermission"
 	"github.com/MartinAndreev/conduit/internal/harnesses/opencode/rules"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	processruntime "github.com/MartinAndreev/conduit/internal/process"
@@ -33,6 +34,10 @@ type session struct {
 	server       *ownedServer
 	endpoint     ServerEndpoint
 	extraSecrets func() []string
+	// gate is set in ask mode only; permissions holds the requests that wait
+	// for an answer.
+	gate         *permissionGate
+	permissions  pendingpermission.Set[nativePermission]
 	contract     provider.ResultContractNegotiation
 	capabilities provider.CapabilitySnapshot
 	broker       *eventstream.Broker
@@ -186,7 +191,7 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 		text, imageFiles := splitOpenCodeParts(request.Input)
 		// "--" ends flag parsing so prompt text starting with "-" stays the message.
 		modelArg := s.model.ProviderID + "/" + s.model.ModelID
-		if variant := strings.TrimSpace(s.model.Variant); variant != "" && !strings.EqualFold(variant, "default") {
+		if variant := nativeVariant(s.model.Variant); variant != "" {
 			modelArg += "#" + variant
 		}
 		args := []string{"--session", string(s.nativeSession), "--format", "json", "--model", modelArg}
@@ -194,7 +199,7 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 			args = append(args, "--file", imgPath)
 		}
 		args = append(args, "--", text)
-		proc, err := s.config.Launcher.Start(clientSpec(s.config.ExecutablePath, s.endpoint, s.workspace, "run", args...))
+		proc, err := s.config.Launcher.Start(clientSpec(s.config.ExecutablePath, s.runEndpoint(), s.workspace, "run", args...))
 		if err != nil {
 			return adaptererror.NewWithDetail(provider.OperationStartTurn, provider.ErrorExecutableMissing, provider.RemoteEffectNotSent, "could not start OpenCode", err)
 		}
@@ -290,9 +295,6 @@ func (s *session) handleStartStdinCloseFailure(request provider.StartTurnRequest
 	return adaptererror.Delivery(provider.OperationStartTurn, request.RequestID, true, cause)
 }
 
-func (s *session) RespondPermission(context.Context, provider.PermissionResponse) (provider.DeliveryReceipt, error) {
-	return provider.DeliveryReceipt{}, adaptererror.NewWithDetail(provider.OperationRespondPermission, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, "permission round-trip unsupported", nil)
-}
 func (s *session) AnswerQuestion(context.Context, provider.QuestionAnswer) (provider.DeliveryReceipt, error) {
 	return provider.DeliveryReceipt{}, adaptererror.NewWithDetail(provider.OperationAnswerQuestion, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, "question round-trip unsupported", nil)
 }
@@ -337,6 +339,7 @@ func (s *session) Close(ctx context.Context, request provider.CloseSessionReques
 	if client != nil {
 		clientReleased = s.stopOwnedClient(ctx, client)
 	}
+	s.closePermissionGate()
 	result := provider.CloseSessionResult{HandleClosed: true, ExecutionState: provider.ExecutionUnknown}
 	if server != nil {
 		outcome := server.stopOutcome(ctx)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/opencode/rules"
@@ -34,8 +35,8 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Model.ProviderID == "" || request.Model.ModelID == "" || request.Workspace.Path == "" {
 		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, "workspace directory and exact model are required", nil)
 	}
-	if request.PermissionMode != provider.PermissionDeny {
-		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, "OpenCode adapter requires deny permission mode", nil)
+	if request.PermissionMode != provider.PermissionDeny && request.PermissionMode != provider.PermissionAsk {
+		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, "OpenCode adapter supports the deny and ask permission modes only", nil)
 	}
 	actual, err := negotiate(request.ResultContract)
 	if err != nil {
@@ -58,7 +59,9 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		// nothing is sent to it.
 		return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, info.Reason, infoErr))
 	}
-	created, sent, err := a.config.Control.CreateSession(ctx, CreateSessionRequest{Server: server.endpoint, Directory: request.Workspace.Path, Model: request.Model, Title: "Conduit assignment " + string(request.Assignment.AssignmentID), ReadOnly: !request.Workspace.Writable})
+	// A read-only session must not gain rights through a card.
+	asksPermission := request.Workspace.Writable && request.PermissionMode == provider.PermissionAsk
+	created, sent, err := a.config.Control.CreateSession(ctx, CreateSessionRequest{Server: server.endpoint, Directory: request.Workspace.Path, Model: request.Model, Title: "Conduit assignment " + string(request.Assignment.AssignmentID), ReadOnly: !request.Workspace.Writable, AsksPermission: asksPermission})
 	if errors.Is(err, errSecretInNativeID) {
 		// OpenCode created a session whose ID cannot be used safely.
 		return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectAccepted, errSecretInNativeID.Error(), nil))
@@ -66,7 +69,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if err != nil {
 		return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.Delivery(provider.OperationOpenSession, request.RequestID, sent, err))
 	}
-	if created.ModelVerified && created.Model != request.Model {
+	if created.ModelVerified && !sameNativeModel(created.Model, request.Model) {
 		return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectAccepted, "OpenCode did not verify the exact requested model", nil))
 	}
 	mcpSecrets := extractMCPSecrets(request.MCPServers)
@@ -75,11 +78,31 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		extraSecretsFn = func() []string { return mcpSecrets }
 	}
 	s := &session{config: a.config, ref: provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)}, nativeSession: created.SessionID, assignment: request.Assignment, model: request.Model, workspace: request.Workspace.Path, server: server, endpoint: server.endpoint, extraSecrets: extraSecretsFn, contract: provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual}, capabilities: capabilities(request.Model, a.config.Now(), launchReport(server, info, a.config.host.goos)), broker: eventstream.New(a.config.EventBuffer), state: provider.SessionOpen}
+	if asksPermission {
+		if err := s.openPermissionGate(); err != nil {
+			return provider.OpenSessionResult{}, abortServer(ctx, server, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectAccepted, "could not prepare permission requests", err))
+		}
+	}
 	// SessionOpen is published before the server is watched, so a server loss
 	// is always published after it.
 	s.emit(provider.SessionStateEvent{Previous: provider.SessionOpening, Current: provider.SessionOpen})
 	go s.watchServer(server)
 	return provider.OpenSessionResult{Session: s, Contract: s.contract}, nil
+}
+
+// sameNativeModel compares only what OpenCode knows about a model. It reports a
+// session without a chosen variant as "default" (2.6.7).
+func sameNativeModel(a, b provider.ModelSelection) bool {
+	return a.ProviderID == b.ProviderID && a.ModelID == b.ModelID && nativeVariant(a.Variant) == nativeVariant(b.Variant)
+}
+
+// nativeVariant is empty when OpenCode's own default applies.
+func nativeVariant(variant string) string {
+	variant = strings.TrimSpace(variant)
+	if strings.EqualFold(variant, "default") {
+		return ""
+	}
+	return variant
 }
 
 // launchServer plans the server launch from the host facts, starts it and
@@ -225,7 +248,7 @@ func capabilities(model provider.ModelSelection, at time.Time, report launchFact
 		{Capability: provider.CapabilityTurnInterrupt, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilitySessionResume, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilitySessionObserveState, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "adapter-local partial observation"},
-		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
+		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "session.permission requests; forwarded in ask mode, denied by session rules in deny mode"},
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
