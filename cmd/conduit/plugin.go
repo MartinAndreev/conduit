@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	plugindocs "github.com/MartinAndreev/conduit/docs/plugins"
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	daemonclient "github.com/MartinAndreev/conduit/internal/daemon/client"
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/plugins/rules"
@@ -21,7 +23,7 @@ import (
 )
 
 const (
-	pluginUsage = "Usage: conduit plugin <new|check|dev|list|install|update|remove|logs> [flags]"
+	pluginUsage = "Usage: conduit plugin <new|check|dev|docs|list|install|update|remove|logs> [flags]"
 	// pluginFetchTimeout is a little more than the daemon needs to give up on git.
 	pluginFetchTimeout = 5 * time.Minute
 	pluginLogInterval  = time.Second
@@ -38,7 +40,7 @@ func (c cliDeps) pluginCommand(ctx context.Context, args []string) int {
 		return 0
 	}
 	commands := map[string]func(context.Context, []string) int{
-		"new": c.pluginNew, "check": c.pluginCheck, "dev": c.pluginDev, "list": c.pluginList,
+		"new": c.pluginNew, "check": c.pluginCheck, "dev": c.pluginDev, "docs": c.pluginDocs, "list": c.pluginList,
 		"install": c.pluginInstall, "update": c.pluginUpdate, "remove": c.pluginRemove, "logs": c.pluginLogs,
 	}
 	command, ok := commands[args[0]]
@@ -137,7 +139,7 @@ func (c cliDeps) pluginNew(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.pluginFailed(err)
 	}
-	fmt.Fprintf(c.stdout, "Created %s (%s) in %s\n\nNext:\n  conduit plugin check %s\n  conduit plugin dev %s\n",
+	fmt.Fprintf(c.stdout, "Created %s (%s) in %s\n\nNext:\n  conduit plugin check %s\n  conduit plugin dev %s\n  conduit plugin docs\n",
 		item.Manifest.Name, item.Manifest.ID, item.BaseDir, folder[0], folder[0])
 	return 0
 }
@@ -212,6 +214,22 @@ func (c cliDeps) pluginDev(ctx context.Context, args []string) int {
 		fmt.Fprintln(c.stdout, "Showing its logs. Press Ctrl+C to end; the plugin stays linked.")
 		return c.followLogs(ctx, client, snap.ID)
 	})
+}
+
+func (c cliDeps) pluginDocs(_ context.Context, args []string) int {
+	topic, code := c.pluginFlags("docs", "["+strings.Join(plugindocs.Topics(), "|")+"]", args, 0, 1, nil)
+	if code >= 0 {
+		return code
+	}
+	if len(topic) == 0 {
+		topic = []string{plugindocs.Start}
+	}
+	text, err := plugindocs.Topic(topic[0], buildinfo.Version())
+	if err != nil {
+		return c.pluginFailed(err)
+	}
+	fmt.Fprint(c.stdout, text)
+	return 0
 }
 
 func (c cliDeps) pluginList(ctx context.Context, args []string) int {

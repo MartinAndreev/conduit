@@ -361,6 +361,14 @@ func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error
 	return lock.Acquire(ctx, l.paths)
 }
 
+// offerOwnCommand lets agents and terminals run `conduit` also when only the app
+// is installed. A conduit that the user already has in PATH comes first.
+func offerOwnCommand() {
+	if self, err := os.Executable(); err == nil {
+		_ = os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(self))
+	}
+}
+
 func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("conduit daemon", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -382,6 +390,8 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unsupported daemon argument: %s\n", fs.Arg(0))
 		return 2
 	}
+
+	offerOwnCommand()
 
 	var homeFn func() (string, error)
 	if *homeOverride != "" {

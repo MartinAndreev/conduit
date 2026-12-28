@@ -37,6 +37,9 @@ func TestTemplatesPassTheCheck(t *testing.T) {
 		if len(warnings)+len(problems) > 0 || item.Manifest.Execution != level || item.Manifest.ID != "my-new-plugin" || item.Manifest.Name != "My new plugin" {
 			t.Errorf("%s: %+v %v %v", name, item.Manifest, warnings, problems)
 		}
+		if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); err != nil {
+			t.Errorf("%s: agents get no instructions: %v", name, err)
+		}
 		if _, err := os.Stat(filepath.Join(dir, "package.json")); err == nil {
 			t.Errorf("%s needs packages", name)
 		}
@@ -46,6 +49,26 @@ func TestTemplatesPassTheCheck(t *testing.T) {
 			}
 			return nil
 		})
+	}
+}
+
+func TestTemplatesHaveNoTypeMistakes(t *testing.T) {
+	tsc, err := filepath.Abs("../../presentation/gui/frontend/node_modules/typescript/bin/tsc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tsc); err != nil {
+		t.Skip("the packages of the interface are not installed")
+	}
+	for _, name := range []string{"panel", "html", "process"} {
+		dir := filepath.Join(t.TempDir(), name)
+		if _, err := Create(context.Background(), dir, Options{Template: name}); err != nil {
+			t.Fatal(err)
+		}
+		command := exec.Command("node", tsc, "-p", dir)
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
 	}
 }
 

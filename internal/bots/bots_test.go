@@ -42,6 +42,7 @@ func TestLoadBuiltinCatalog(t *testing.T) {
 	for _, wantSkill := range []SkillID{
 		"architect-researcher",
 		"code-review",
+		"create-plugin",
 		"deep-design",
 		"diagnose-bug",
 		"explain",

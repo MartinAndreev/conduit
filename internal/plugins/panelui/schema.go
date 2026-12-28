@@ -8,11 +8,15 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 )
 
 //go:embed components.json
 var componentsJSON []byte
+
+//go:embed icons.json
+var iconsJSON []byte
 
 type Limits struct {
 	Nodes int `json:"nodes"`
@@ -97,6 +101,17 @@ var load = sync.OnceValue(func() Schema {
 	}
 	return schema
 })
+
+var icons = sync.OnceValue(func() []string {
+	var names []string
+	if err := json.Unmarshal(iconsJSON, &names); err != nil {
+		panic(fmt.Sprintf("panelui: icons.json: %v", err))
+	}
+	return names
+})
+
+// Icons returns the names of the icons that a plugin can use.
+func Icons() []string { return slices.Clone(icons()) }
 
 // Load returns the schema. Callers must not change it.
 func Load() Schema { return load() }

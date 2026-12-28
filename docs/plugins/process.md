@@ -1,0 +1,141 @@
+# A process, agent tools and connections
+
+A plugin with `backend` runs a program of its own with all rights of the user. Use it only when a panel is not enough:
+a database, a device, another program.
+
+```json file=plugin.json
+{
+  "schema_version": 2,
+  "id": "acme.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "execution": "trusted-process",
+  "backend": {
+    "transport": "stdio_jsonrpc",
+    "command": "node",
+    "args": ["server.mjs"],
+    "methods": [
+      { "name": "notes.list", "access": "read" },
+      { "name": "notes.add", "access": "write", "timeout_ms": 20000 }
+    ],
+    "connections": {
+      "allow_write_toggle": true,
+      "fields": [
+        { "id": "address", "label": "Address", "type": "text", "required": true },
+        { "id": "token", "label": "Token", "type": "secret" }
+      ]
+    }
+  },
+  "contributes": {
+    "tools": [
+      {
+        "name": "add_note",
+        "description": "Adds a note to a connection",
+        "access": "write",
+        "method": "notes.add",
+        "input_schema": {
+          "type": "object",
+          "properties": { "connection": { "type": "string" }, "text": { "type": "string" } },
+          "required": ["connection", "text"]
+        }
+      }
+    ]
+  }
+}
+```
+
+```js file=server.mjs
+import { createInterface } from "node:readline";
+
+const connections = new Map();
+const notes = [];
+
+const methods = {
+  "health.ping": () => ({ ok: true }),
+  "connections.open": (connection) => {
+    connections.set(connection.id, connection);
+    return {};
+  },
+  "connections.close": ({ id }) => {
+    connections.delete(id);
+    return {};
+  },
+  "notes.list": () => notes,
+  "notes.add": ({ connection: id, text }) => {
+    const connection = connections.get(id);
+    if (!connection) throw new Error("There is no such connection");
+    if (connection.access !== "write") throw new Error(`${connection.name} is only for reading`);
+    notes.push(text);
+    return { count: notes.length };
+  },
+};
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) continue;
+  Promise.resolve()
+    .then(() => {
+      if (!Object.hasOwn(methods, method)) throw new Error(`unknown method ${method}`);
+      return methods[method](params ?? {});
+    })
+    .then((result) => ({ result }))
+    .catch((error) => ({ error: { code: -32000, message: String(error.message) } }))
+    .then((answer) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...answer })}\n`));
+}
+```
+
+## The protocol
+
+- One JSON-RPC 2.0 message per line: requests on stdin, answers on stdout. An answer may be up to 4 MB.
+- Write nothing else on stdout. Logs go to stderr: they are in Settings and in `conduit plugin logs <id>`.
+- Answer `health.ping`.
+- `$/cancel` with `{ "id": … }` comes without an id when the caller no longer waits. Stop that work.
+- End when stdin closes.
+- A call takes at most 8 seconds, or the `timeout_ms` of the method.
+- Declare every method that a panel or a tool uses. `access` is `read` only when nothing can change.
+
+| Field of `backend` | |
+|---|---|
+| `command`, `args` | a program by name, like `node`, or a file in the plugin folder, like `./bin/tool`. The process starts in the plugin folder |
+| `env_passthrough` | names of variables that the process may see. Names with SECRET, TOKEN, PASSWORD or KEY are refused |
+| `credential_provider`, `credential_env_var` | one saved credential of Conduit, given in that variable |
+| `health_timeout_ms`, `max_restarts` | limits |
+
+The process sees only `PATH`, `HOME` and a few more variables, and `CONDUIT_PLUGIN_ID`. The program in `command` has to be
+on the computer of the user. Say so in the README.
+
+## Agent tools
+
+`contributes.tools` gives a method to agents as `plugin__<id>__<tool>`. A tool with `access: "write"` always asks the
+user first and shows the exact arguments, so keep them readable: one `sql` or `text`, not encoded data. Write in
+`description` when to use the tool and what it returns. Return little: rows with a limit, not a whole table.
+
+## Connections
+
+`connections` lets the user save named connections in Settings. Field types: `text`, `number`, `boolean`, `select` (with
+`options`) and `secret`. Secrets stay in the keychain of the system.
+
+- Conduit sends `connections.open` with `{ id, name, fields, access }` before the first call, and again after a change.
+  `connections.close` comes with `{ id }`.
+- `access` is `read` unless the user allowed changes, which needs `allow_write_toggle`. **The process has to enforce it.**
+  Use a read-only session of the database, not a check of the text of the query.
+- Never return or log the fields. Conduit hides known secrets in answers and logs, but do not count on it.
+- Panels and agents know a connection only by `id` and `name`. Give them a method that lists these two.
+
+## A ready MCP server
+
+```json file=mcp/plugin.json
+{
+  "schema_version": 2,
+  "id": "acme.mcp",
+  "name": "Files over MCP",
+  "version": "1.0.0",
+  "execution": "declarative",
+  "backend": { "transport": "mcp_stdio", "command": "my-mcp-server", "args": ["--stdio"] },
+  "contributes": {}
+}
+```
+
+Agents get the tools that the server lists. A tool counts as reading only when the server marks it with `readOnlyHint`;
+all others ask the user. `contributes.tools` stays empty. A panel calls a tool of the server as a method that is in
+`backend.methods`.

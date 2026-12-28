@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/plugins/panelui"
 	"github.com/MartinAndreev/conduit/internal/plugins/rules"
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
 )
@@ -45,6 +46,11 @@ func checkPanels(files Files, contributes plugins.Contributions) []Problem {
 			continue
 		}
 		problems = append(problems, Build(files, panel.Entry).Problems...)
+	}
+	for _, panel := range contributes.Panels {
+		if panel.Icon != "" && !slices.Contains(panelui.Icons(), panel.Icon) {
+			problems = append(problems, Problem{Severity: SeverityWarning, File: "plugin.json", Message: fmt.Sprintf("panel %q: there is no icon %q; `conduit plugin docs icons` lists them", panel.ID, panel.Icon)})
+		}
 	}
 	for _, renderer := range contributes.Renderers {
 		pages[renderer.Entry] = true

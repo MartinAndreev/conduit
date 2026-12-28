@@ -14,11 +14,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
+	"github.com/MartinAndreev/conduit/internal/plugins/panelui"
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra/panelbundle"
 )
 
-//go:embed templates
+//go:embed templates common
 var templates embed.FS
 
 const templatesDir = "templates"
@@ -61,6 +63,10 @@ func Create(ctx context.Context, dir string, options Options) (pluginsinfra.Disc
 	if err != nil {
 		return none, err
 	}
+	common, err := fs.Sub(templates, "common")
+	if err != nil {
+		return none, err
+	}
 	dir, err = filepath.Abs(dir)
 	if err != nil {
 		return none, err
@@ -80,8 +86,18 @@ func Create(ctx context.Context, dir string, options Options) (pluginsinfra.Disc
 	if len(entries) > 0 {
 		return none, fmt.Errorf("%s is not empty", dir)
 	}
-	if err := write(source, dir, strings.NewReplacer("__PLUGIN_ID__", options.ID, "__PLUGIN_NAME__", options.Name)); err != nil {
-		return none, err
+	names := strings.NewReplacer("__PLUGIN_ID__", options.ID, "__PLUGIN_NAME__", options.Name)
+	for _, files := range []fs.FS{source, common} {
+		if err := write(files, dir, names); err != nil {
+			return none, err
+		}
+	}
+	if options.Template != "language" {
+		for name, content := range map[string]string{"conduit.d.ts": panelui.TypeDefinitions(buildinfo.Version()), "tsconfig.json": panelui.TSConfig} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				return none, err
+			}
+		}
 	}
 	item, _, problems := panelbundle.CheckFolder(ctx, dir)
 	if len(problems) > 0 {
