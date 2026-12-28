@@ -4,7 +4,9 @@ package rules
 
 import (
 	"net/url"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/lsp"
@@ -70,32 +72,21 @@ func DefaultProfiles() []lsp.Profile {
 	}
 }
 
-// MergeProfiles overlays declarative user/plugin profiles on top of defaults by ID.
-func MergeProfiles(base []lsp.Profile, overrides ...[]lsp.Profile) []lsp.Profile {
-	order := make([]string, 0, len(base))
-	byID := make(map[string]lsp.Profile, len(base))
-	add := func(p lsp.Profile) {
-		id := strings.TrimSpace(p.ID)
-		if id == "" || strings.TrimSpace(p.Command) == "" {
-			return
-		}
-		p.ID = id
-		if _, exists := byID[id]; !exists {
-			order = append(order, id)
-		}
-		byID[id] = p
-	}
-	for _, p := range base {
-		add(p)
-	}
-	for _, group := range overrides {
+// MergeProfiles joins groups of profiles, the most important group first. The
+// first profile with an ID wins. The result keeps the order, which also decides
+// which server gets a file.
+func MergeProfiles(groups ...[]lsp.Profile) []lsp.Profile {
+	var out []lsp.Profile
+	seen := make(map[string]bool)
+	for _, group := range groups {
 		for _, p := range group {
-			add(p)
+			p.ID = strings.TrimSpace(p.ID)
+			if p.ID == "" || strings.TrimSpace(p.Command) == "" || seen[p.ID] {
+				continue
+			}
+			seen[p.ID] = true
+			out = append(out, p)
 		}
-	}
-	out := make([]lsp.Profile, 0, len(order))
-	for _, id := range order {
-		out = append(out, byID[id])
 	}
 	return out
 }
@@ -110,7 +101,7 @@ type ServerDecision struct {
 func DecideServer(profile lsp.Profile, matched bool) ServerDecision {
 	switch {
 	case !matched:
-		return ServerDecision{Kind: lsp.ServerNoProfile, Reason: "No LSP profile configured for this file extension"}
+		return ServerDecision{Kind: lsp.ServerNoProfile, Reason: "No LSP profile configured for this file"}
 	case !profile.Installed:
 		return ServerDecision{Kind: lsp.ServerNotInstalled, Reason: profile.Command + " is not installed on PATH"}
 	default:
@@ -119,23 +110,61 @@ func DecideServer(profile lsp.Profile, matched bool) ServerDecision {
 }
 
 // DecideProfileForFile selects the matching LSP profile and canonical LSP
-// languageId for a relative file path.
+// languageId for a relative file path. The first source with a match wins.
+// Within a source it is a whole file name, then the longest extension, then
+// the order of the profiles.
 func DecideProfileForFile(relPath string, profiles []lsp.Profile) (lsp.Profile, string, bool) {
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(relPath)))
-	if ext == "" {
-		return lsp.Profile{}, "", false
-	}
+	name := path.Base(filepath.ToSlash(strings.TrimSpace(relPath)))
+	var best lsp.Profile
+	bestLength := 0
 	for _, p := range profiles {
-		for _, cand := range p.Extensions {
-			if strings.EqualFold(strings.TrimSpace(cand), ext) {
-				return p, languageIDForExt(ext, p), true
-			}
+		if bestLength > 0 && p.Source != best.Source {
+			break
+		}
+		if length := matchedLength(name, p); length > bestLength {
+			best, bestLength = p, length
 		}
 	}
-	return lsp.Profile{}, "", false
+	if bestLength == 0 {
+		return lsp.Profile{}, "", false
+	}
+	return best, languageIDForFile(name, best), true
 }
 
-// DecideProfileForFileWithContent matches by extension first and falls back to
+// matchedLength says how much of a file name a profile matches. A whole name
+// is never shorter than an extension.
+func matchedLength(name string, p lsp.Profile) int {
+	if slices.Contains(p.Filenames, name) {
+		return len(name)
+	}
+	longest := 0
+	for _, candidate := range p.Extensions {
+		extension := strings.ToLower(strings.TrimSpace(candidate))
+		if len(extension) > longest && strings.HasPrefix(extension, ".") && strings.HasSuffix(strings.ToLower(name), extension) {
+			longest = len(extension)
+		}
+	}
+	return longest
+}
+
+// DecideOverlaps lists the files of a profile that another server takes first.
+func DecideOverlaps(profile lsp.Profile, profiles []lsp.Profile) []lsp.FileOverlap {
+	var out []lsp.FileOverlap
+	check := func(files, example string) {
+		if winner, _, ok := DecideProfileForFile(example, profiles); ok && winner.ID != profile.ID {
+			out = append(out, lsp.FileOverlap{Files: files, ServerName: winner.Name})
+		}
+	}
+	for _, extension := range profile.Extensions {
+		check(extension, "file"+extension)
+	}
+	for _, name := range profile.Filenames {
+		check(name, name)
+	}
+	return out
+}
+
+// DecideProfileForFileWithContent matches by file name first and falls back to
 // shebang/header inspection for extensionless executable scripts (e.g. PHP `console`).
 func DecideProfileForFileWithContent(relPath, content string, profiles []lsp.Profile) (lsp.Profile, string, bool) {
 	if p, lang, ok := DecideProfileForFile(relPath, profiles); ok {
@@ -182,7 +211,12 @@ func inferLanguageIDFromContent(content string) string {
 	return ""
 }
 
-func languageIDForExt(ext string, p lsp.Profile) string {
+func languageIDForFile(name string, p lsp.Profile) string {
+	// A plugin names exactly one language for its files.
+	if p.Plugin != nil && len(p.LanguageIDs) > 0 {
+		return p.LanguageIDs[0]
+	}
+	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
 	case ".go":
 		return "go"
@@ -203,6 +237,9 @@ func languageIDForExt(ext string, p lsp.Profile) string {
 	default:
 		if len(p.LanguageIDs) > 0 {
 			return p.LanguageIDs[0]
+		}
+		if ext == "" {
+			return strings.ToLower(name)
 		}
 		return strings.TrimPrefix(ext, ".")
 	}

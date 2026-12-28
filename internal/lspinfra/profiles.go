@@ -13,27 +13,28 @@ import (
 	"github.com/MartinAndreev/conduit/internal/lsp/rules"
 )
 
-// LoadProfiles merges built-in profiles with optional user-owned
-// (~/.conduit/lsp-profiles.json) profiles, and resolves local executable
-// availability. Untrusted repository-local `.conduit/lsp-profiles.json` files
+// LoadProfiles joins the user's own profiles (~/.conduit/lsp-profiles.json),
+// the built-in ones and those of plugins, in this order of importance, and
+// resolves local executable availability. Untrusted repository-local `.conduit/lsp-profiles.json` files
 // are intentionally ignored so opening files in an untrusted repository can
 // never execute arbitrary commands outside the harness sandbox.
-func LoadProfiles(homeDir, _ string) []lsp.Profile {
+func LoadProfiles(homeDir, _ string, fromPlugins []lsp.Profile) []lsp.Profile {
 	var userProfiles []lsp.Profile
 	if homeDir != "" {
-		userProfiles = readProfilesFile(filepath.Join(homeDir, ".conduit", "lsp-profiles.json"), "user")
+		userProfiles = readUserProfiles(filepath.Join(homeDir, ".conduit", "lsp-profiles.json"))
 	}
-	merged := rules.MergeProfiles(rules.DefaultProfiles(), userProfiles, nil)
+	merged := rules.MergeProfiles(userProfiles, rules.DefaultProfiles(), fromPlugins)
 	for i := range merged {
-		if exe, ok := FindServerExecutable(merged[i].Command, homeDir); ok {
+		if exe, ok := findProfileExecutable(merged[i], homeDir); ok {
 			merged[i].Installed = true
 			merged[i].ExecutablePath = exe
 		}
+		merged[i].Overlaps = rules.DecideOverlaps(merged[i], merged)
 	}
 	return merged
 }
 
-func readProfilesFile(path, source string) []lsp.Profile {
+func readUserProfiles(path string) []lsp.Profile {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -41,24 +42,18 @@ func readProfilesFile(path, source string) []lsp.Profile {
 	var wrapper struct {
 		Profiles []lsp.Profile `json:"profiles"`
 	}
+	list := []lsp.Profile{}
 	if json.Unmarshal(data, &wrapper) == nil && len(wrapper.Profiles) > 0 {
-		for i := range wrapper.Profiles {
-			if wrapper.Profiles[i].Source == "" {
-				wrapper.Profiles[i].Source = source
-			}
-		}
-		return wrapper.Profiles
+		list = wrapper.Profiles
+	} else if json.Unmarshal(data, &list) != nil {
+		return nil
 	}
-	var list []lsp.Profile
-	if json.Unmarshal(data, &list) == nil {
-		for i := range list {
-			if list[i].Source == "" {
-				list[i].Source = source
-			}
-		}
-		return list
+	for i := range list {
+		// The order of the servers depends on the source, so the file can't choose it.
+		list[i].Source = "user"
+		list[i].Plugin = nil
 	}
-	return nil
+	return list
 }
 
 // SaveUserProfiles validates and atomically persists user-configured LSP
@@ -94,8 +89,14 @@ func SaveUserProfiles(homeDir string, profiles []lsp.Profile) error {
 			}
 			exts = append(exts, strings.ToLower(e))
 		}
-		if len(exts) == 0 {
-			return fmt.Errorf("lsp profile %q requires at least one file extension", id)
+		filenames := make([]string, 0, len(p.Filenames))
+		for _, rawName := range p.Filenames {
+			if name := strings.TrimSpace(rawName); name != "" {
+				filenames = append(filenames, name)
+			}
+		}
+		if len(exts)+len(filenames) == 0 {
+			return fmt.Errorf("lsp profile %q requires at least one file extension or file name", id)
 		}
 		name := strings.TrimSpace(p.Name)
 		if name == "" {
@@ -118,6 +119,7 @@ func SaveUserProfiles(homeDir string, profiles []lsp.Profile) error {
 			Name:        name,
 			LanguageIDs: langIDs,
 			Extensions:  exts,
+			Filenames:   filenames,
 			Command:     cmd,
 			Args:        args,
 			RootMarkers: p.RootMarkers,

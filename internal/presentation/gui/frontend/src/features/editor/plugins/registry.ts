@@ -32,6 +32,23 @@ export function onPluginLanguagesChange(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+let pluginServers = '';
+const serverListeners = new Set<() => void>();
+
+/** `state` is different whenever plugins add, change or remove language servers. Open editors then ask the daemon again. */
+export function setPluginServers(state: string) {
+  if (state === pluginServers) return;
+  pluginServers = state;
+  serverListeners.forEach((listener) => listener());
+}
+
+export function onPluginServersChange(listener: () => void): () => void {
+  serverListeners.add(listener);
+  return () => serverListeners.delete(listener);
+}
+
+export const getPluginServers = () => pluginServers;
+
 /** A plugin wins over the languages of Conduit, because somebody installed it for that. */
 export function resolveEditorLanguage(language?: string, filePath?: string): CodeLanguage | null {
   const plugin = filePath ? findPluginLanguage(filePath) : null;

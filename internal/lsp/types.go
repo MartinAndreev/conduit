@@ -17,6 +17,7 @@ type Profile struct {
 	Name           string         `json:"name"`
 	LanguageIDs    []string       `json:"language_ids"`
 	Extensions     []string       `json:"extensions"`
+	Filenames      []string       `json:"filenames,omitempty"`
 	Command        string         `json:"command"`
 	Args           []string       `json:"args,omitempty"`
 	RootMarkers    []string       `json:"root_markers,omitempty"`
@@ -26,6 +27,24 @@ type Profile struct {
 	Installed      bool           `json:"installed"`
 	ExecutablePath string         `json:"executable_path,omitempty"`
 	Running        bool           `json:"running,omitempty"`
+	Plugin         *PluginRef     `json:"plugin,omitempty"`
+	Overlaps       []FileOverlap  `json:"overlaps,omitempty"`
+}
+
+// PluginRef names the plugin that a profile comes from.
+type PluginRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Dir is the folder of the plugin and ContentHash identifies its files.
+	Dir         string `json:"-"`
+	ContentHash string `json:"-"`
+}
+
+// FileOverlap names files of a profile that another server takes first.
+type FileOverlap struct {
+	// Files is an extension with its dot, or a whole file name.
+	Files      string `json:"files"`
+	ServerName string `json:"server_name"`
 }
 
 // Position is a 0-based LSP line/character coordinate.

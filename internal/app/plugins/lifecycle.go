@@ -106,6 +106,7 @@ func (s *Service) checkStart(ctx context.Context, pluginID string, host *plugins
 		return err
 	}
 
+	defer s.followEditor()
 	var change hostChange
 	err = lockscope.WithMutexLock(&s.mu, func() error {
 		if _, err := s.startableLocked(pluginID, host); err != nil {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	appcredentials "github.com/MartinAndreev/conduit/internal/app/credentials"
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
@@ -69,6 +70,15 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 		}
 	}`
 	if err := os.WriteFile(filepath.Join(customDir, "plugin.json"), []byte(sampleManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	languageDir := filepath.Join(userPluginsDir, "language")
+	if err := os.CopyFS(languageDir, fstest.MapFS{
+		"plugin.json": {Data: []byte(`{"schema_version":2,"id":"custom.language","name":"Mini","version":"1.0.0","execution":"data",
+			"contributes":{"languages":[{"id":"mini","name":"Mini","extensions":[".mini"],"grammar":"mini.json","scope_name":"source.mini"}]}}`)},
+		"mini.json": {Data: []byte(`{"scopeName":"source.mini"}`)},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,6 +146,24 @@ func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 	if !strings.Contains(string(raw), `"custom.sample"`) || !strings.Contains(string(raw), `"conduit.linear"`) {
 		t.Fatalf("expected built-in and discovered plugin.json in list: %s", raw)
 	}
+
+	// 1b. The grammar of a language is served only while its plugin is enabled.
+	grammar := func(path string, want int, contains string) {
+		t.Helper()
+		if resp, raw := doReq(http.MethodGet, "/api/v1/plugins/"+path+"/grammar", nil); resp.StatusCode != want || !strings.Contains(string(raw), contains) {
+			t.Fatalf("grammar of %s = %d %s, want %d", path, resp.StatusCode, raw, want)
+		}
+	}
+	grammar("custom.language/languages/mini", http.StatusOK, `{"grammar":"{\"scopeName\":\"source.mini\"}"}`)
+	grammar("custom.language/languages/other", http.StatusNotFound, "language_not_found")
+	grammar("custom.language/languages/..%2Fplugin", http.StatusNotFound, "language_not_found")
+	doReq(http.MethodPost, "/api/v1/plugins/custom.language/disable", nil)
+	grammar("custom.language/languages/mini", http.StatusForbidden, "plugin_inactive")
+	doReq(http.MethodPost, "/api/v1/plugins/custom.language/enable", nil)
+	if err := os.WriteFile(filepath.Join(languageDir, "mini.json"), make([]byte, 2<<20+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	grammar("custom.language/languages/mini", http.StatusRequestEntityTooLarge, "grammar_too_large")
 
 	// 2. Disable & re-enable a plugin via CQRS command endpoints (persists to plugins-state.json).
 	resp, raw = doReq(http.MethodPost, "/api/v1/plugins/conduit.linear/disable", nil)

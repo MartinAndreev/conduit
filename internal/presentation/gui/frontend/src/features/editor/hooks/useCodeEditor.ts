@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
@@ -13,6 +13,7 @@ import type {
 } from '@/shared/api/types';
 import { createEditorQueries } from '../api/queries';
 import { createEditorCommands } from '../api/commands';
+import { getPluginServers, onPluginServersChange } from '../plugins/registry';
 
 export interface TabBufferEntry {
   draft: string;
@@ -294,7 +295,8 @@ export function useCodeEditor({
     }
   }, [file?.path, file?.content, file?.preview, state.dirty, state.filePath, state.savedContent]);
 
-  // Debounced LSP document sync for live compiler diagnostics.
+  // Debounced LSP document sync for live compiler diagnostics. A plugin that comes or goes can change the server.
+  const pluginServers = useSyncExternalStore(onPluginServersChange, getPluginServers);
   const syncTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (!api || !projectId || !state.filePath || file?.preview !== 'text') return;
@@ -319,7 +321,7 @@ export function useCodeEditor({
     return () => {
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
-  }, [api, file?.preview, projectId, state.draft, state.filePath, worktreeId]);
+  }, [api, file?.preview, pluginServers, projectId, state.draft, state.filePath, worktreeId]);
 
   const saveMutation = useMutation({
     mutationFn: async (contentToSave: string) => {

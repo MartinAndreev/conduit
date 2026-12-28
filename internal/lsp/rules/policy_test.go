@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/MartinAndreev/conduit/internal/lsp"
@@ -26,6 +27,56 @@ func TestProfileMatchingAndMerge(t *testing.T) {
 	p2, lang2, ok2 := DecideProfileForFile("src/main.zig", merged)
 	if !ok2 || p2.ID != "zig-zls" || lang2 != "zig" {
 		t.Fatalf("expected custom zig profile, got %+v lang=%q ok=%v", p2, lang2, ok2)
+	}
+}
+
+func TestWhichServerGetsAFile(t *testing.T) {
+	fromPlugin := func(id, language string, extensions ...string) lsp.Profile {
+		return lsp.Profile{
+			ID: id, Name: id, LanguageIDs: []string{language}, Extensions: extensions, Command: "x",
+			Source: "plugin", Plugin: &lsp.PluginRef{ID: id},
+		}
+	}
+	user := []lsp.Profile{
+		{ID: "my-python", Name: "Mine", LanguageIDs: []string{"python"}, Extensions: []string{".py"}, Filenames: []string{"SConstruct"}, Command: "x", Source: "user"},
+	}
+	plugins := []lsp.Profile{
+		fromPlugin("a", "template", ".tpl", ".rs"),
+		fromPlugin("b", "blade", ".blade.tpl", ".tpl"),
+		{ID: "gopls", Command: "x", Source: "plugin", Extensions: []string{".gox"}},
+	}
+	plugins[1].Filenames = []string{"Mini.tpl"}
+	merged := MergeProfiles(user, DefaultProfiles(), plugins)
+	for file, want := range map[string][2]string{
+		"a.py":             {"my-python", "python"},
+		"dir/SConstruct":   {"my-python", "python"},
+		"sconstruct":       {},
+		"main.rs":          {"rust-analyzer", "rust"},
+		"a.TPL":            {"a", "template"},
+		"x/page.blade.tpl": {"b", "blade"},
+		"Mini.tpl":         {"b", "blade"},
+		"a.gox":            {},
+		"noextension":      {},
+	} {
+		p, language, ok := DecideProfileForFile(file, merged)
+		if p.ID != want[0] || language != want[1] || ok != (want[0] != "") {
+			t.Errorf("%s: got %q %q %v, want %v", file, p.ID, language, ok, want)
+		}
+	}
+
+	overlaps := map[string][]lsp.FileOverlap{}
+	for _, p := range merged {
+		overlaps[p.ID] = DecideOverlaps(p, merged)
+	}
+	for id, want := range map[string][]lsp.FileOverlap{
+		"my-python": nil,
+		"pyright":   {{Files: ".py", ServerName: "Mine"}},
+		"a":         {{Files: ".rs", ServerName: "Rust (rust-analyzer)"}},
+		"b":         {{Files: ".tpl", ServerName: "a"}},
+	} {
+		if !slices.Equal(overlaps[id], want) {
+			t.Errorf("overlaps of %s = %v, want %v", id, overlaps[id], want)
+		}
 	}
 }
 

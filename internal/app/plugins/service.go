@@ -34,8 +34,10 @@ type Config struct {
 	Credentials *appcredentials.Service
 	Launcher    process.Launcher
 	PublishLive func(kind string, payload any)
-	AutoRestart bool
-	Now         func() time.Time
+	// OnEditorChange runs after the languages or language servers in use change.
+	OnEditorChange func()
+	AutoRestart    bool
+	Now            func() time.Time
 }
 
 type managedPlugin struct {
@@ -54,6 +56,7 @@ type Service struct {
 	creds          *appcredentials.Service
 	launcher       process.Launcher
 	publishLive    func(kind string, payload any)
+	onEditorChange func()
 	autoRestart    bool
 	now            func() time.Time
 
@@ -78,6 +81,8 @@ type Service struct {
 	stateWarning    string
 	warnings        []string
 	closing         bool
+	// editorState is what followEditor saw last.
+	editorState string
 }
 
 // NewService constructs the service and reads the saved choices. It returns
@@ -99,6 +104,7 @@ func NewService(cfg Config) *Service {
 		creds:           cfg.Credentials,
 		launcher:        launcher,
 		publishLive:     cfg.PublishLive,
+		onEditorChange:  cfg.OnEditorChange,
 		autoRestart:     cfg.AutoRestart,
 		now:             nowFn,
 		ctx:             ctx,
@@ -203,6 +209,7 @@ func (s *Service) useDiscovered(ctx context.Context, discovered []pluginsinfra.D
 		_ = h.Stop(ctx)
 	}
 	s.saveWithdrawals()
+	s.followEditor()
 	for _, id := range toStart {
 		s.startDiscovered(ctx, id)
 	}
@@ -323,7 +330,9 @@ func (s *Service) setWanted(pluginID string, enabled bool) (*pluginsinfra.Proces
 	if err != nil {
 		return nil, err
 	}
-	return host, s.saveState()
+	err = s.saveState()
+	s.followEditor()
+	return host, err
 }
 
 // SetEnabled enables or disables a plugin, persisting the choice across restarts.

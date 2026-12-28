@@ -1,6 +1,6 @@
 export { createEditorQueries } from './api/queries';
 export { createEditorCommands } from './api/commands';
-export { setPluginLanguages, type PluginLanguage } from './plugins/registry';
+export { setPluginLanguages, setPluginServers, type PluginLanguage } from './plugins/registry';
 export {
   useCodeEditor,
   codeEditorReducer,

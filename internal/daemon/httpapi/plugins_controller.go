@@ -26,6 +26,28 @@ type pluginsQueryController struct{ server *Server }
 func (c pluginsQueryController) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/plugins", c.server.requireBearer(http.HandlerFunc(c.list)))
 	mux.Handle("GET /api/v1/plugins/{pluginId}", c.server.requireBearer(http.HandlerFunc(c.get)))
+	mux.Handle("GET /api/v1/plugins/{pluginId}/languages/{languageId}/grammar", c.server.requireBearer(http.HandlerFunc(c.grammar)))
+}
+
+func (c pluginsQueryController) grammar(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Plugins()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "plugins_unavailable", appdaemon.ErrPluginsUnavailable.Error())
+		return
+	}
+	grammar, err := svc.Grammar(r.PathValue("pluginId"), r.PathValue("languageId"))
+	switch {
+	case errors.Is(err, appplugins.ErrLanguageNotFound):
+		writeError(w, http.StatusNotFound, "language_not_found", err.Error())
+	case errors.Is(err, appplugins.ErrPluginInactive):
+		writeError(w, http.StatusForbidden, "plugin_inactive", err.Error())
+	case errors.Is(err, appplugins.ErrGrammarTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "grammar_too_large", err.Error())
+	case err != nil:
+		writePluginError(w, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"grammar": grammar})
+	}
 }
 
 func (c pluginsQueryController) list(w http.ResponseWriter, _ *http.Request) {

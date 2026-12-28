@@ -588,9 +588,11 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				Credentials:    credsSvc,
 				// Plugins start in the background while the services that publishLive
 				// uses are still being created, so their events go straight to the bus.
-				PublishLive: func(kind string, payload any) { _, _ = svc.Bus().Publish(kind, payload) },
-				AutoRestart: true,
+				PublishLive:    func(kind string, payload any) { _, _ = svc.Bus().Publish(kind, payload) },
+				OnEditorChange: lspSvc.FollowPlugins,
+				AutoRestart:    true,
 			})
+			lspSvc.UsePlugins(pluginsSvc)
 			pluginsSvc.RegisterBuiltinGitHost("conduit.github", githostinfra.NewGitHubProvider(githostinfra.ProviderOptions{
 				ResolveToken: func(ctx context.Context) (string, error) {
 					resolved, rerr := credsSvc.ResolveSecret(ctx, "github")

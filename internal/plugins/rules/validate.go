@@ -176,13 +176,20 @@ func validateEnvPassthrough(keys []string) error {
 		if !envVarRe.MatchString(key) {
 			return fmt.Errorf("invalid env_passthrough key %q", key)
 		}
-		for _, word := range []string{"SECRET", "TOKEN", "PASSWORD", "KEY"} {
-			if strings.Contains(key, word) {
-				return fmt.Errorf("env_passthrough must not forward sensitive host variable %q (use OS Keychain credential_provider instead)", key)
-			}
+		if IsSecretVariable(key) {
+			return fmt.Errorf("env_passthrough must not forward sensitive host variable %q (use OS Keychain credential_provider instead)", key)
 		}
 	}
 	return nil
+}
+
+// IsSecretVariable reports whether an environment variable looks like it holds
+// a secret, so that no plugin gets it.
+func IsSecretVariable(name string) bool {
+	upper := strings.ToUpper(name)
+	return slices.ContainsFunc([]string{"SECRET", "TOKEN", "PASSWORD", "KEY"}, func(word string) bool {
+		return strings.Contains(upper, word)
+	})
 }
 
 func validateMethods(methods []plugins.MethodSpec) error {

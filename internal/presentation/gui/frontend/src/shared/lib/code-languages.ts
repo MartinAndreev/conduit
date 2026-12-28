@@ -68,6 +68,13 @@ const BUNDLED_BY_FILE_NAME: Array<[RegExp, string]> = [
 
 export type LanguageProblem = 'too_large' | 'invalid' | 'too_slow' | 'failed';
 
+/** Thrown by `load` when the reason is known. */
+export class LanguageLoadError extends Error {
+  constructor(readonly problem: LanguageProblem) {
+    super(problem);
+  }
+}
+
 export interface CodeLanguage {
   /** The same for the same language, so that an editor that already shows it changes nothing. */
   key: string;
@@ -146,10 +153,10 @@ export class LanguageSlot {
       .load((problem) => ifCurrent(() => onProblem?.(problem)))
       .then(
         (extension) => ifCurrent(() => put(extension)),
-        () =>
+        (error: unknown) =>
           ifCurrent(() => {
             put([]);
-            onProblem?.('failed');
+            onProblem?.(error instanceof LanguageLoadError ? error.problem : 'failed');
           }),
       );
   }

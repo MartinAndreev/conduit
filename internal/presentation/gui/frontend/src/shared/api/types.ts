@@ -1065,6 +1065,11 @@ export interface LSPProfileDTO {
   installed: boolean;
   executable_path?: string;
   running?: boolean;
+  filenames?: string[];
+  /** Set for a server that a plugin adds. */
+  plugin?: { id: string; name: string };
+  /** Files that an earlier server takes: an extension, or a whole file name. */
+  overlaps?: Array<{ files: string; server_name: string }>;
 }
 
 export interface LSPPositionDTO {

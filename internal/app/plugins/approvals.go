@@ -68,6 +68,7 @@ func (s *Service) Approve(ctx context.Context, pluginID, contentHash string) (do
 		return domain.RuntimeSnapshot{}, err
 	}
 
+	defer s.followEditor()
 	var change hostChange
 	var previous pluginRecord
 	err = lockscope.WithMutexLock(&s.mu, func() error {
@@ -124,6 +125,7 @@ func (s *Service) Revoke(ctx context.Context, pluginID string) (domain.RuntimeSn
 	if _, err := s.find(pluginID); err != nil {
 		return domain.RuntimeSnapshot{}, err
 	}
+	defer s.followEditor()
 	var host *pluginsinfra.ProcessHost
 	err := lockscope.WithMutexLock(&s.mu, func() error {
 		mp, ok := s.plugins[pluginID]
@@ -203,6 +205,7 @@ func (s *Service) RecordOrigin(ctx context.Context, pluginID string, origin doma
 		}
 		item = &fresh
 	}
+	defer s.followEditor()
 	var change hostChange
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		record := s.records[pluginID]

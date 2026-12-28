@@ -1129,7 +1129,7 @@ export function SettingsView({
 
             {/* ── LANGUAGE SERVERS ── */}
             {activeSection === 'language_servers' && (
-              <LanguageServersPanel transport={daemonTransport} />
+              <LanguageServersPanel transport={daemonTransport} locale={locale} />
             )}
 
             {/* ── NOTIFICATIONS ── */}

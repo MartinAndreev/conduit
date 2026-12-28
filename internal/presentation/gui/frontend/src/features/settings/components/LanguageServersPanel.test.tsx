@@ -86,4 +86,41 @@ describe('LanguageServersPanel', () => {
       );
     });
   });
+
+  it('shows the servers of plugins with their plugin, their order and how to install them', () => {
+    const plugin = { source: 'plugin', installed: false, language_ids: [] };
+    renderWithQuery(
+      <LanguageServersPanel
+        locale="bg"
+        mockProfiles={[
+          { ...plugin, id: 'a/just', name: 'Just (just-lsp)', extensions: [], filenames: ['Justfile'], command: 'just-lsp', install_hint: 'cargo install just-lsp', plugin: { id: 'a', name: 'Just tools' } },
+          { ...plugin, id: 'b/just', name: 'Just (other)', extensions: [], filenames: ['Justfile'], command: 'other', plugin: { id: 'b', name: 'Other' }, overlaps: [{ files: 'Justfile', server_name: 'Just (just-lsp)' }] },
+        ]}
+      />,
+    );
+    expect(screen.getByText('От плъгини (2)')).toBeInTheDocument();
+    expect(screen.getByText('Плъгин: Just tools')).toBeInTheDocument();
+    expect(screen.getByText('cargo install just-lsp')).toBeInTheDocument();
+    expect(screen.getAllByText('Justfile')).toHaveLength(2);
+    expect(screen.getByText('Файловете Justfile отиват първо при Just (just-lsp).')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit Just/ })).toBeNull();
+  });
+
+  it('saves a server that has only file names', async () => {
+    const request = vi.fn(async () => ({ profiles: [] }));
+    renderWithQuery(<LanguageServersPanel transport={{ request } as unknown as DaemonTransport} />);
+    fireEvent.click(screen.getByRole('button', { name: /Add Custom Server/i }));
+    fireEvent.change(screen.getByLabelText('Profile ID'), { target: { value: 'just' } });
+    fireEvent.change(screen.getByLabelText('Executable Command'), { target: { value: 'just-lsp' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Language Server/i }));
+    expect(screen.getByText(/Add a file extension or a file name/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/File Names/), { target: { value: 'Justfile, .justfile' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Language Server/i }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('PUT', '/api/v1/lsp/profiles', {
+        profiles: [expect.objectContaining({ id: 'just', extensions: [], filenames: ['Justfile', '.justfile'] })],
+      }),
+    );
+  });
 });

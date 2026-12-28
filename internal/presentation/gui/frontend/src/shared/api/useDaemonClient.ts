@@ -146,6 +146,7 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
       } else if (env.kind.startsWith('plugin.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.plugins() });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.lspProfiles() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
         void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
       } else if (env.kind.startsWith('kanban.')) {

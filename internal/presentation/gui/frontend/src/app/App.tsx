@@ -17,6 +17,7 @@ import {
   WorkbenchShell,
 } from '@/features/workbench';
 import { useBotTurnActivity, useChatDefaults } from '@/features/chat';
+import { usePluginEditorSupport } from '@/features/plugins';
 import { useRemoteVoicePlayback } from '@/features/voice';
 import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
@@ -39,6 +40,8 @@ export function App() {
   const { bootstrap, transport, bootError, refetchBootstrap } = useDaemonBootstrap();
   const client = useMemo(() => (transport ? createWorkbenchClient(transport) : null), [transport]);
   const chatDefaults = useChatDefaults(transport).data;
+  // The phone app has no editor and may not read plugins.
+  usePluginEditorSupport(bootstrap?.mode === 'remote' ? null : transport);
 
   // Sync locale from daemon bootstrap once available.
   useEffect(() => {

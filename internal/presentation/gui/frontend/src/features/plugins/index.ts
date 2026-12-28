@@ -7,4 +7,5 @@ export {
   type PluginsPlatformUIState,
   type PluginsPlatformAction,
 } from './hooks/usePluginsPlatform';
+export { usePluginEditorSupport } from './hooks/usePluginEditorSupport';
 export { PluginsPlatformPanel, type PluginsPlatformPanelProps } from './components/PluginsPlatformPanel';
