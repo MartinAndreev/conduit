@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
 	"sync"
 	"time"
 
@@ -39,6 +38,7 @@ import (
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	domainchat "github.com/MartinAndreev/conduit/internal/chat"
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
@@ -901,41 +901,12 @@ func (s *Service) Health() HealthStatus {
 		InstanceID:     info.InstanceID,
 		PID:            info.PID,
 		State:          st,
-		Version:        daemonBuildVersion(),
+		Version:        buildinfo.Version(),
 		HeadCursor:     head,
 		ActivePTYCount: activePTYs,
 		StartedAt:      info.StartedAt,
 		UptimeMS:       uptime,
 	}
-}
-
-func daemonBuildVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info == nil {
-		return "0.1.0-dev"
-	}
-	var rev, dirty string
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			if len(s.Value) >= 7 {
-				rev = s.Value[:7]
-			} else {
-				rev = s.Value
-			}
-		case "vcs.modified":
-			if s.Value == "true" {
-				dirty = "-dirty"
-			}
-		}
-	}
-	if rev != "" {
-		return "0.1.0+" + rev + dirty
-	}
-	if info.Main.Version != "" && info.Main.Version != "(devel)" {
-		return info.Main.Version
-	}
-	return "0.1.0-dev"
 }
 
 // RegisterCloser records an owned resource (such as a storage handle) to close

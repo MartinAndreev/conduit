@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # Builds every platform without publishing, so a broken release build shows up before the tag.
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'scripts/package-macos-app.sh'
+      - 'scripts/third-party-notices.mjs'
   workflow_dispatch:
     inputs:
       version:
@@ -17,7 +23,10 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'pull_request' && 'v0.0.0-check' || inputs.version || github.ref_name }}
 
 jobs:
   frontend:
@@ -53,6 +62,23 @@ jobs:
           path: internal/presentation/gui/views/dist
           retention-days: 1
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Collect third-party notices
+        working-directory: .
+        run: node scripts/third-party-notices.mjs
+
+      - name: Upload third-party notices
+        uses: actions/upload-artifact@v4
+        with:
+          name: third-party-notices
+          path: THIRD_PARTY_NOTICES.txt
+          retention-days: 1
+
   build-macos:
     name: macOS (${{ matrix.arch }})
     needs: frontend
@@ -62,7 +88,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-14
+            runner: macos-15
           - arch: amd64
             runner: macos-15-intel
     steps:
@@ -81,12 +107,15 @@ jobs:
           name: frontend-dist
           path: internal/presentation/gui/views/dist
 
+      - name: Download third-party notices
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+
       - name: Resolve release version
         id: ver
         run: |
-          RAW="${{ github.event.inputs.version || github.ref_name }}"
-          echo "tag=${RAW}" >> "$GITHUB_OUTPUT"
-          echo "clean=${RAW#v}" >> "$GITHUB_OUTPUT"
+          echo "clean=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Import Apple Developer ID certificate (optional)
         id: cert
@@ -121,9 +150,11 @@ jobs:
             --sign-identity "${SIGN_ID}" \
             --out-dir "${{ github.workspace }}/dist-release" \
             --dmg
+          test "$(dist-release/conduit --version)" = "conduit ${{ steps.ver.outputs.clean }}"
           # Also publish standalone CLI/daemon tarball for headless/server usage
+          cp LICENSE.md THIRD_PARTY_NOTICES.txt dist-release/
           tar -czf "dist-release/conduit-cli-${{ steps.ver.outputs.clean }}-darwin-${{ matrix.arch }}.tar.gz" \
-            -C dist-release conduit
+            -C dist-release conduit LICENSE.md THIRD_PARTY_NOTICES.txt
 
       - name: Notarize macOS DMG (optional, when Apple credentials configured)
         if: ${{ steps.cert.outputs.signed == 'true' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_SPECIFIC_PASSWORD != '' }}
@@ -170,14 +201,16 @@ jobs:
           name: frontend-dist
           path: internal/presentation/gui/views/dist
 
+      - name: Download third-party notices
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+
       - name: Resolve release version
         id: ver
         shell: pwsh
         run: |
-          $raw = "${{ github.event.inputs.version }}"
-          if (-not $raw) { $raw = "${{ github.ref_name }}" }
-          $clean = $raw.TrimStart('v')
-          Add-Content $env:GITHUB_OUTPUT "tag=$raw"
+          $clean = $env:RELEASE_TAG.TrimStart('v')
           Add-Content $env:GITHUB_OUTPUT "clean=$clean"
 
       - name: Build Windows Desktop GUI and Daemon binaries
@@ -187,8 +220,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           $env:GOOS = "windows"
           $env:GOARCH = "amd64"
-          go build -tags "desktop,production" -ldflags "-s -w -H windowsgui" -o "$stage/conduit-gui.exe" ./cmd/conduit-gui
-          go build -ldflags "-s -w" -o "$stage/conduit.exe" ./cmd/conduit
+          $ldflags = "-s -w -X github.com/MartinAndreev/conduit/internal/buildinfo.version=${{ steps.ver.outputs.clean }}"
+          go build -tags "desktop,production" -ldflags "$ldflags -H windowsgui" -o "$stage/conduit-gui.exe" ./cmd/conduit-gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -ldflags "$ldflags" -o "$stage/conduit.exe" ./cmd/conduit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $reported = & "$stage/conduit.exe" --version
+          if ($reported -ne "conduit ${{ steps.ver.outputs.clean }}") { throw "Unexpected version: $reported" }
+          Copy-Item LICENSE.md, THIRD_PARTY_NOTICES.txt $stage
           Compress-Archive -Path "$stage/*" -DestinationPath "dist-release/Conduit-${{ steps.ver.outputs.clean }}-windows-amd64.zip" -Force
 
       - name: Upload Windows release artifacts
@@ -223,20 +262,26 @@ jobs:
           name: frontend-dist
           path: internal/presentation/gui/views/dist
 
+      - name: Download third-party notices
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+
       - name: Resolve release version
         id: ver
         run: |
-          RAW="${{ github.event.inputs.version || github.ref_name }}"
-          echo "tag=${RAW}" >> "$GITHUB_OUTPUT"
-          echo "clean=${RAW#v}" >> "$GITHUB_OUTPUT"
+          echo "clean=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build Linux Desktop GUI and Daemon tarball
         run: |
           VER="${{ steps.ver.outputs.clean }}"
           STAGE="dist-release/Conduit-${VER}-linux-amd64"
+          LDFLAGS="-s -w -X github.com/MartinAndreev/conduit/internal/buildinfo.version=${VER}"
           mkdir -p "${STAGE}"
-          go build -tags "desktop,production,webkit2_41" -ldflags "-s -w" -o "${STAGE}/conduit-gui" ./cmd/conduit-gui
-          go build -ldflags "-s -w" -o "${STAGE}/conduit" ./cmd/conduit
+          go build -tags "desktop,production,webkit2_41" -ldflags "${LDFLAGS}" -o "${STAGE}/conduit-gui" ./cmd/conduit-gui
+          go build -ldflags "${LDFLAGS}" -o "${STAGE}/conduit" ./cmd/conduit
+          test "$("${STAGE}/conduit" --version)" = "conduit ${VER}"
+          cp LICENSE.md THIRD_PARTY_NOTICES.txt "${STAGE}/"
           cp cmd/conduit-gui/icon.png "${STAGE}/conduit.png"
           cat > "${STAGE}/conduit.desktop" <<'DESKTOP'
           [Desktop Entry]
@@ -260,19 +305,22 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-macos, build-windows, build-linux]
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Resolve tag
         id: ver
         run: |
-          TAG="${{ github.event.inputs.version || github.ref_name }}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "draft=${{ github.event.inputs.draft || 'false' }}" >> "$GITHUB_OUTPUT"
 
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          pattern: release-*
           merge-multiple: true
 
       - name: Generate SHA256SUMS.txt

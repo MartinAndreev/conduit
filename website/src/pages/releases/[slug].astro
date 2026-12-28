@@ -1,7 +1,7 @@
 ---
 import { getCollection, render, type CollectionEntry } from "astro:content";
 import SiteLayout from "../../layouts/SiteLayout.astro";
-import { formatReleaseDate, getPublishedReleases } from "../../lib/releases";
+import { formatReleaseDate, getPublishedReleases, isTerminalOnly } from "../../lib/releases";
 
 export async function getStaticPaths() {
   const entries = getPublishedReleases(await getCollection("releases"));
@@ -24,7 +24,7 @@ const base = import.meta.env.BASE_URL;
         <a href={`${base}releases/`}>Releases</a>, <time datetime={entry.data.publishedAt.toISOString()}>{formatReleaseDate(entry.data.publishedAt)}</time>
       </p>
       <h1>{entry.data.title}</h1>
-      <p>These notes describe the earlier, terminal-only Conduit.</p>
+      {isTerminalOnly(entry) && <p>These notes describe the earlier, terminal-only Conduit.</p>}
     </header>
     <div class="article prose"><Content /></div>
   </article>

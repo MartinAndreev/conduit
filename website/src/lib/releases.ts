@@ -14,6 +14,12 @@ export function getPublishedReleases(
     });
 }
 
+/** The desktop app and the Go rewrite start with v0.8.0. */
+export function isTerminalOnly(entry: ReleaseEntry): boolean {
+  const minor = /^v?0\.(\d+)\./u.exec(entry.data.version ?? "")?.[1];
+  return minor !== undefined && Number(minor) < 8;
+}
+
 export function formatReleaseDate(date: Date): string {
   return new Intl.DateTimeFormat("en", {
     day: "numeric",

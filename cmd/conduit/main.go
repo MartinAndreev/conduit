@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/MartinAndreev/conduit/internal/app/startup"
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/tui"
@@ -26,7 +27,7 @@ func main() {
 	}
 	language := flag.String("lang", "en", "interface language: en or bg")
 	startupMode := flag.Bool("startup", false, "run the startup diagnostics screen instead of connecting to the daemon TUI")
-	version := flag.Bool("version", false, "print the development version")
+	version := flag.Bool("version", false, "print the version")
 	flag.Usage = func() {
 		out := flag.CommandLine.Output()
 		fmt.Fprintln(out, "Conduit — terminal application and headless CLI")
@@ -48,7 +49,7 @@ func main() {
 	}
 	flag.Parse()
 	if *version {
-		fmt.Println("conduit go-rewrite-a (development scaffold)")
+		fmt.Println("conduit " + buildinfo.Version())
 		return
 	}
 	if flag.NArg() != 0 {

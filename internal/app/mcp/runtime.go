@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MartinAndreev/conduit/internal/app/mcp/tools"
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	"github.com/MartinAndreev/conduit/internal/events"
 	"github.com/MartinAndreev/conduit/internal/id"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
@@ -792,7 +793,7 @@ func (a *activeLease) handleConn(conn net.Conn) {
 	}
 
 	srv := protocol.NewServer(a, protocol.Options{
-		Info: protocol.ServerInfo{Name: "conduit-mcp", Version: "0.1.0"},
+		Info: protocol.ServerInfo{Name: "conduit-mcp", Version: buildinfo.Version()},
 	})
 	_ = srv.ServeConn(a.leaseCtx, conn)
 }

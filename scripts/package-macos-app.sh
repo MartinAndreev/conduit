@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${CONDUIT_VERSION:-1.0.0}"
+VERSION="${CONDUIT_VERSION:-0.0.0-dev}"
 ARCH="${CONDUIT_ARCH:-$(uname -m)}"
 SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:--}"
 CREATE_DMG="false"
@@ -65,14 +65,22 @@ ICON_PNG="${ROOT_DIR}/cmd/conduit-gui/icon.png"
 rm -rf "${APP_DIR}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}/bin"
 
+LDFLAGS="-s -w -X github.com/MartinAndreev/conduit/internal/buildinfo.version=${VERSION}"
 echo "Building Conduit Desktop GUI & Daemon (darwin/${GOARCH_VAL}, v${VERSION})..."
 (
   cd "${ROOT_DIR}"
-  GOARCH="${GOARCH_VAL}" go build -tags "desktop,production" -ldflags "-s -w" -o "${MACOS_DIR}/Conduit" ./cmd/conduit-gui
-  GOARCH="${GOARCH_VAL}" go build -ldflags "-s -w" -o "${RESOURCES_DIR}/bin/conduit" ./cmd/conduit
+  GOARCH="${GOARCH_VAL}" go build -tags "desktop,production" -ldflags "${LDFLAGS}" -o "${MACOS_DIR}/Conduit" ./cmd/conduit-gui
+  GOARCH="${GOARCH_VAL}" go build -ldflags "${LDFLAGS}" -o "${RESOURCES_DIR}/bin/conduit" ./cmd/conduit
 )
 cp "${MACOS_DIR}/Conduit" "${OUT_DIR}/conduit-gui"
 cp "${RESOURCES_DIR}/bin/conduit" "${OUT_DIR}/conduit"
+
+cp "${ROOT_DIR}/LICENSE.md" "${RESOURCES_DIR}/LICENSE.md"
+if [[ -f "${ROOT_DIR}/THIRD_PARTY_NOTICES.txt" ]]; then
+  cp "${ROOT_DIR}/THIRD_PARTY_NOTICES.txt" "${RESOURCES_DIR}/THIRD_PARTY_NOTICES.txt"
+else
+  echo "Warning: no THIRD_PARTY_NOTICES.txt. Run scripts/third-party-notices.mjs before you share this build." >&2
+fi
 
 # Generate AppIcon.icns from icon.png when macOS sips + iconutil are available
 if [[ -f "${ICON_PNG}" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
