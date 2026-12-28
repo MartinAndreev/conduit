@@ -14,8 +14,8 @@ export interface KeyValueItem {
 export function KeyValue({ items, className }: { items: KeyValueItem[]; className?: string }) {
   return (
     <dl className={cn('grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-1 text-[11px]', className)}>
-      {items.map(({ label, value, copyText }) => (
-        <div key={label} className="group/item col-span-2 grid grid-cols-subgrid items-start">
+      {items.map(({ label, value, copyText }, index) => (
+        <div key={index} className="group/item col-span-2 grid grid-cols-subgrid items-start">
           <dt className="break-words text-muted-foreground">{label}</dt>
           <dd className="flex min-w-0 items-start gap-1.5 text-foreground/90">
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">

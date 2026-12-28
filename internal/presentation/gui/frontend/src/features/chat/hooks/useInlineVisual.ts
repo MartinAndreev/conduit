@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
+import { onHostThemeChange } from '@/shared/lib/hostTheme';
 import { openExternalURL } from '@/shared/lib/openExternal';
 import { createChatQueries, type InlineVisualDTO } from '../api/queries';
 import {
@@ -98,7 +99,7 @@ export function useInlineVisual({ visualId, transport, initialVisual }: UseInlin
 
   // Forward live host theme/typography changes into active iframes without reload.
   useEffect(() => {
-    if (!visual || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return;
+    if (!visual) return;
     const pushTheme = () => {
       const next = readHostVisualTheme();
       const payload = {
@@ -110,12 +111,7 @@ export function useInlineVisual({ visualId, transport, initialVisual }: UseInlin
       iframeRef.current?.contentWindow?.postMessage(payload, '*');
       fullscreenIframeRef.current?.contentWindow?.postMessage(payload, '*');
     };
-    const observer = new MutationObserver(pushTheme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['style', 'class', 'data-theme'],
-    });
-    return () => observer.disconnect();
+    return onHostThemeChange(pushTheme);
   }, [visual, channel]);
 
   // Handle sandboxed iframe height & external-link messages strictly by source + channel.

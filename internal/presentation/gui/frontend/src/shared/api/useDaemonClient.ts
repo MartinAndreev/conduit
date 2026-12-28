@@ -60,6 +60,7 @@ declare global {
     runtime?: {
       EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
       BrowserOpenURL?: (url: string) => void;
+      ClipboardSetText?: (text: string) => Promise<boolean>;
     };
   }
 }
