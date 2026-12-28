@@ -24,6 +24,8 @@ describe('PluginApprovalDialog', () => {
       'db.execute',
       'Runs a statement',
       'Tables',
+      'Password: a secret, kept in the keychain',
+      'Every connection starts as read only',
       '/home/me/.conduit/plugins/database',
     ]) {
       expect(dialog).toHaveTextContent(text);
@@ -40,6 +42,8 @@ describe('PluginApprovalDialog', () => {
       'Permission. New: Read files of the project',
       'Program. New: sqls',
       'Environment variable. Removed: PGPORT',
+      'Secret it gets with a connection. New: Client key (client_key)',
+      'Connections that can write. New: you can allow writing for a connection',
       'Files in the plugin folder are different',
       'it starts as soon as you allow it',
     ]) {

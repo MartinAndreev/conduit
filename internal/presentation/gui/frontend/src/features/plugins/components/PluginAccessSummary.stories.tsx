@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { databasePlugin } from '../model/samples';
+import { databasePlugin, mcpServerPlugin } from '../model/samples';
 import { PluginAccessSummary } from './PluginAccessSummary';
 
 const meta: Meta<typeof PluginAccessSummary> = {
@@ -19,4 +19,7 @@ export const ContentOnly: Story = {
     },
     locale: 'en',
   },
+};
+export const McpServer: Story = {
+  args: { access: mcpServerPlugin.access, agentTools: mcpServerPlugin.agent_tools, locale: 'en' },
 };

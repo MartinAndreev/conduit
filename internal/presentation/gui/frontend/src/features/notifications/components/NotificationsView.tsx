@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Bell, Check, CheckCheck, ChevronDown, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react';
+import { ApprovalArguments } from '@/shared/ui/approval-arguments';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import {
@@ -10,7 +11,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu';
-import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
 import { suggestAutoApproveRulesForCard } from '@/shared/lib/autoApprovePresets';
 import { formatRelativeTime } from '@/shared/lib/utils';
 import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
@@ -115,11 +115,7 @@ export function NotificationsView({
                 {card.agent_rationale && (
                   <p className="text-[11.5px] text-muted-foreground">{card.agent_rationale}</p>
                 )}
-                {!isHarnessPermission(card) && (
-                  <pre className="max-h-48 overflow-auto rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-muted-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {formatApprovalArgsForDisplay(card.canonical_args_json)}
-                  </pre>
-                )}
+                {!isHarnessPermission(card) && <ApprovalArguments card={card} locale={locale} />}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Button
                     size="sm"

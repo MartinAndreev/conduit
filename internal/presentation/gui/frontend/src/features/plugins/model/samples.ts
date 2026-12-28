@@ -1,4 +1,54 @@
-import type { PluginRuntimeSnapshotDTO, PluginStagedInstallDTO, PluginUpdateCheckDTO } from '@/shared/api/types';
+import type {
+  PluginConnectionDTO,
+  PluginConnectionsSpecDTO,
+  PluginRuntimeSnapshotDTO,
+  PluginStagedInstallDTO,
+  PluginUpdateCheckDTO,
+} from '@/shared/api/types';
+
+const databaseConnections: PluginConnectionsSpecDTO = {
+  fields: [
+    { id: 'host', label: 'Host', type: 'text', required: true },
+    { id: 'port', label: 'Port', type: 'number', default: 5432 },
+    {
+      id: 'ssl_mode',
+      label: 'SSL',
+      type: 'select',
+      options: [
+        { value: 'require', label: 'Always' },
+        { value: 'disable', label: 'Never' },
+      ],
+    },
+    { id: 'pooled', label: 'Through a pooler', type: 'boolean' },
+    { id: 'password', label: 'Password', type: 'secret', required: true },
+    { id: 'client_key', label: 'Client key', type: 'secret' },
+  ],
+  allow_write_toggle: true,
+};
+
+export const sampleConnections: PluginConnectionDTO[] = [
+  {
+    id: 'c1',
+    name: 'Staging',
+    fields: { host: 'staging.example.com', port: 5433, ssl_mode: 'require', pooled: true },
+    secret_fields: ['password', 'client_key'],
+    access: 'write',
+    state: 'open',
+    created_at: '2026-12-01T10:00:00Z',
+    updated_at: '2026-12-01T10:00:00Z',
+  },
+  {
+    id: 'c2',
+    name: 'Production',
+    fields: { host: 'db.example.com', port: 5432 },
+    secret_fields: ['password'],
+    access: 'read',
+    state: 'failed',
+    error: 'password authentication failed',
+    created_at: '2026-12-01T10:00:00Z',
+    updated_at: '2026-12-01T10:00:00Z',
+  },
+];
 
 /** Example plugins for the stories and the tests. */
 export const databasePlugin: PluginRuntimeSnapshotDTO = {
@@ -32,6 +82,7 @@ export const databasePlugin: PluginRuntimeSnapshotDTO = {
       { name: 'db.query', access: 'read' },
       { name: 'db.execute', access: 'write' },
     ],
+    connections: databaseConnections,
     panels: [{ id: 'main', title: 'Tables', location: 'center', kind: 'components', entry: 'panel.tsx' }],
   },
   restart_count: 0,
@@ -43,7 +94,12 @@ export const databasePlugin: PluginRuntimeSnapshotDTO = {
     version: '1.1.0',
     execution: 'trusted-process',
     permissions: ['files.read'],
-    backend: { transport: 'stdio_jsonrpc', command: 'bin/server', args: ['--name', 'a b'] },
+    backend: {
+      transport: 'stdio_jsonrpc',
+      command: 'bin/server',
+      args: ['--name', 'a b'],
+      connections: databaseConnections,
+    },
     contributes: {
       panels: [{ id: 'main', title: 'Tables', location: 'center', kind: 'components', entry: 'panel.tsx' }],
       language_servers: [{ language_id: 'sql', command: 'sqls' }],
@@ -67,8 +123,52 @@ export const changedDatabasePlugin: PluginRuntimeSnapshotDTO = {
       { kind: 'permission', to: 'files.read' },
       { kind: 'process', to: 'sqls' },
       { kind: 'environment', from: 'PGPORT' },
+      { kind: 'connection_secret', to: 'Client key (client_key)' },
+      { kind: 'write_connections', to: 'write' },
       { kind: 'files' },
     ],
+  },
+};
+
+export const runningDatabasePlugin: PluginRuntimeSnapshotDTO = {
+  ...databasePlugin,
+  enabled: true,
+  trusted: true,
+  state: 'running',
+  approval: { kind: 'approved', reason: 'unchanged', content_hash: 'sha256:aaa', origin: { kind: 'manual' } },
+  writable_connections: ['Staging'],
+};
+
+/** An MCP server: its tools are known only while it runs. */
+export const mcpServerPlugin: PluginRuntimeSnapshotDTO = {
+  ...runningDatabasePlugin,
+  id: 'acme.docs',
+  name: 'Docs',
+  description: 'Search in the documentation',
+  writable_connections: undefined,
+  access: {
+    level: 'trusted-process',
+    processes: [{ source: 'backend', command: 'docs-mcp', command_line: 'docs-mcp' }],
+    tools_from_server: true,
+  },
+  agent_tools: [
+    {
+      name: 'plugin__acme_docs__search',
+      plugin_id: 'acme.docs',
+      plugin_name: 'Docs',
+      tool: 'search',
+      access: 'read',
+    },
+    { name: 'plugin__acme_docs__publish', plugin_id: 'acme.docs', plugin_name: 'Docs', tool: 'publish', access: 'write' },
+  ],
+  manifest: {
+    schema_version: 2,
+    id: 'acme.docs',
+    name: 'Docs',
+    version: '1.1.0',
+    execution: 'trusted-process',
+    backend: { transport: 'mcp_stdio', command: 'docs-mcp' },
+    contributes: {},
   },
 };
 

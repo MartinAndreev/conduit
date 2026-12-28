@@ -57,6 +57,7 @@ export const daemonKeys = {
   browserLogs: (tabId: string) => [...daemonKeys.all, 'browser-logs', tabId] as const,
   plugins: () => [...daemonKeys.all, 'plugins'] as const,
   lspProfiles: () => [...daemonKeys.all, 'lsp-profiles'] as const,
+  pluginConnections: (pluginId: string) => [...daemonKeys.plugins(), 'connections', pluginId] as const,
   credentials: () => [...daemonKeys.all, 'credentials'] as const,
   kanbanBoard: (projectId?: string, provider?: string) =>
     [...daemonKeys.all, 'kanban', projectId ?? 'all', provider ?? 'all'] as const,

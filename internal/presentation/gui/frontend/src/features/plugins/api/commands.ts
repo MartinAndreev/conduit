@@ -2,6 +2,9 @@ import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CredentialDescriptorDTO,
   OAuthSessionViewDTO,
+  PluginAccessMode,
+  PluginConnectionDTO,
+  PluginConnectionInputDTO,
   PluginRuntimeSnapshotDTO,
   PluginsListResponseDTO,
   PluginStagedInstallDTO,
@@ -17,6 +20,10 @@ export interface StartOAuthOptions {
 }
 
 const HUMAN = { 'X-Conduit-Actor': 'human' };
+
+const connectionsPath = (pluginId: string, connectionId?: string) =>
+  `/api/v1/plugins/${encodeURIComponent(pluginId)}/connections` +
+  (connectionId ? `/${encodeURIComponent(connectionId)}` : '');
 
 export function createPluginsCommands(transport: DaemonTransport) {
   return {
@@ -37,7 +44,7 @@ export function createPluginsCommands(transport: DaemonTransport) {
         'POST',
         `/api/v1/plugins/${encodeURIComponent(pluginId)}/trust`,
         { content_hash: contentHash },
-        { 'X-Conduit-Actor': 'human' },
+        HUMAN,
       ),
     revokePlugin: (pluginId: string) =>
       transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/revoke`),
@@ -79,6 +86,20 @@ export function createPluginsCommands(transport: DaemonTransport) {
       transport.request<PluginRuntimeSnapshotDTO>('POST', '/api/v1/plugins/development', { path }),
     removePlugin: (pluginId: string, deleteData: boolean) =>
       transport.request<void>('DELETE', `/api/v1/plugins/${encodeURIComponent(pluginId)}?delete_data=${deleteData}`),
+    createConnection: (pluginId: string, input: PluginConnectionInputDTO) =>
+      transport.request<PluginConnectionDTO>('POST', connectionsPath(pluginId), input, HUMAN),
+    updateConnection: (pluginId: string, connectionId: string, input: PluginConnectionInputDTO) =>
+      transport.request<PluginConnectionDTO>('PUT', connectionsPath(pluginId, connectionId), input, HUMAN),
+    deleteConnection: (pluginId: string, connectionId: string) =>
+      transport.request<void>('DELETE', connectionsPath(pluginId, connectionId), undefined, HUMAN),
+    /** `write` is accepted only after the user saw the warning about what can be lost. */
+    setConnectionAccess: (pluginId: string, connectionId: string, access: PluginAccessMode) =>
+      transport.request<PluginConnectionDTO>(
+        'PUT',
+        `${connectionsPath(pluginId, connectionId)}/access`,
+        { access, confirmed: access === 'write' },
+        HUMAN,
+      ),
     saveCredential: (provider: string, account: string, secret: string) =>
       transport.request<CredentialDescriptorDTO>(
         'PUT',

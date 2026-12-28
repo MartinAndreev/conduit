@@ -10,6 +10,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { ApprovalArguments } from '@/shared/ui/approval-arguments';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import {
@@ -22,7 +23,6 @@ import {
 } from '@/shared/ui/dropdown-menu';
 import { approvalLabel, isHarnessPermission } from '@/shared/lib/approvals';
 import { suggestAutoApproveRulesForCard } from '@/shared/lib/autoApprovePresets';
-import { formatApprovalArgsForDisplay } from '@/shared/lib/format-approval-args';
 import { t } from '@/shared/lib/i18n';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import type { ApprovalCardDTO, AutoApproveRuleDTO, Locale } from '@/shared/api/types';
@@ -105,9 +105,7 @@ export function ApprovalTimelineRow({
           </div>
 
           {card && !isHarnessPermission(card) && card.canonical_args_json && (
-            <pre className="max-h-40 overflow-auto rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[10.5px] text-foreground/85 whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {formatApprovalArgsForDisplay(card.canonical_args_json)}
-            </pre>
+            <ApprovalArguments card={card} locale={locale} />
           )}
 
           {entry.rationale && (
@@ -245,9 +243,7 @@ export function ApprovalTimelineRow({
               </pre>
             )}
             {card && !isHarnessPermission(card) && card.canonical_args_json ? (
-              <pre className="max-h-48 overflow-auto rounded bg-black/25 px-2 py-1.5 font-mono text-[10px] text-foreground/80 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                {formatApprovalArgsForDisplay(card.canonical_args_json)}
-              </pre>
+              <ApprovalArguments card={card} locale={locale} />
             ) : entry.argumentsText ? (
               <pre className="max-h-48 overflow-auto rounded bg-black/25 px-2 py-1.5 font-mono text-[10px] text-foreground/80 whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {entry.argumentsText}

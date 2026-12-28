@@ -39,6 +39,7 @@ import { usePluginsPlatform } from '../hooks/usePluginsPlatform';
 import { pluginContributions } from '../model/contributions';
 import { PluginAccessSummary } from './PluginAccessSummary';
 import { PluginApprovalDialog } from './PluginApprovalDialog';
+import { PluginConnections } from './PluginConnections';
 import { PluginBuildProblems } from './PluginDevelopmentLogs';
 import { PluginInstaller } from './PluginInstaller';
 import { PluginSourceDetails } from './PluginSourceDetails';
@@ -185,6 +186,11 @@ export function PluginsPlatformPanel({
                       ) : (
                         <Badge variant={badgeMeta.variant}>{badgeMeta.label}</Badge>
                       )}
+                      {(plugin.writable_connections?.length ?? 0) > 0 && (
+                        <Badge variant="warning">
+                          {text('canWrite', { names: plugin.writable_connections!.join(', ') })}
+                        </Badge>
+                      )}
                       {contributions.map(({ kind, count }) => (
                         <Badge key={kind} variant="outline">
                           {text(`adds.${kind}`, { count })}
@@ -289,7 +295,15 @@ export function PluginsPlatformPanel({
 
               {expanded && (
                 <div className="ml-5 rounded-lg border border-border/80 bg-background/60 p-3 text-[11px] space-y-2">
-                  <PluginAccessSummary access={plugin.access} locale={locale} />
+                  {transport && plugin.trusted && plugin.manifest.backend?.connections && (
+                    <PluginConnections
+                      transport={transport}
+                      plugin={plugin}
+                      spec={plugin.manifest.backend.connections}
+                      locale={locale}
+                    />
+                  )}
+                  <PluginAccessSummary access={plugin.access} agentTools={plugin.agent_tools} locale={locale} />
                   {plugin.approval.kind === 'approved' && (
                     <Button
                       size="sm"

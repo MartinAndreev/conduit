@@ -1426,6 +1426,41 @@ export interface PluginContributionsDTO {
   tools?: PluginToolDTO[];
 }
 
+/** One setting that the user fills in for each connection of a plugin. */
+export interface PluginConnectionFieldDTO {
+  id: string;
+  label: string;
+  type: 'text' | 'number' | 'boolean' | 'select' | 'secret';
+  required?: boolean;
+  options?: Array<{ value: string; label: string }>;
+  default?: string | number | boolean;
+}
+
+export interface PluginConnectionsSpecDTO {
+  fields: PluginConnectionFieldDTO[];
+  allow_write_toggle?: boolean;
+}
+
+/** Secrets never leave the daemon: `secret_fields` only names the ones that are saved. */
+export interface PluginConnectionDTO {
+  id: string;
+  name: string;
+  fields?: Record<string, string | number | boolean>;
+  secret_fields?: string[];
+  access: PluginAccessMode;
+  state: 'closed' | 'opening' | 'open' | 'failed';
+  error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PluginConnectionInputDTO {
+  name: string;
+  fields: Record<string, string | number | boolean>;
+  /** Only new values. A secret that is left out keeps its value, an empty one is removed. */
+  secrets: Record<string, string>;
+}
+
 /** Always schema version 2: the daemon converts older manifests. */
 export interface PluginManifestDTO {
   schema_version: number;
@@ -1450,6 +1485,7 @@ export interface PluginManifestDTO {
     health_timeout_ms?: number;
     max_restarts?: number;
     methods?: PluginMethodDTO[];
+    connections?: PluginConnectionsSpecDTO;
   };
   contributes: PluginContributionsDTO;
 }
@@ -1478,6 +1514,8 @@ export type PluginApprovalChangeKind =
   | 'process'
   | 'write_tool'
   | 'write_method'
+  | 'connection_secret'
+  | 'write_connections'
   | 'credential'
   | 'environment'
   | 'files';
@@ -1517,10 +1555,23 @@ export interface PluginAccessDTO {
   credentials?: Array<{ provider: string; env_var: string }>;
   environment?: string[];
   tools?: Array<{ name: string; description?: string; access: PluginAccessMode; method: string }>;
+  /** An MCP server names its tools only after it starts. */
+  tools_from_server?: boolean;
   methods?: PluginMethodDTO[];
+  connections?: PluginConnectionsSpecDTO;
   panels?: PluginPanelDTO[];
   renderers?: PluginRendererDTO[];
   languages?: PluginLanguageDTO[];
+}
+
+export interface PluginAgentToolDTO {
+  /** The name that agents see. `tool` is the name inside the plugin. */
+  name: string;
+  plugin_id: string;
+  plugin_name: string;
+  tool: string;
+  description?: string;
+  access: PluginAccessMode;
 }
 
 export interface PluginRuntimeSnapshotDTO {
@@ -1547,6 +1598,10 @@ export interface PluginRuntimeSnapshotDTO {
   last_healthy_at?: string;
   started_at?: string;
   stderr_tail?: string[];
+  /** The tools that agents have from the plugin right now. */
+  agent_tools?: PluginAgentToolDTO[];
+  /** The names of the connections that can change data. */
+  writable_connections?: string[];
   manifest: PluginManifestDTO;
   /** Asks for new rights. This version keeps working until a person allows it. */
   waiting_update?: PluginInstallPreviewDTO;

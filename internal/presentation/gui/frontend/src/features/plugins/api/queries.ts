@@ -3,6 +3,7 @@ import type {
   CredentialsListResponseDTO,
   OAuthSessionViewDTO,
   PluginLogsDTO,
+  PluginConnectionDTO,
   PluginRuntimeSnapshotDTO,
   PluginsListResponseDTO,
 } from '@/shared/api/types';
@@ -19,6 +20,11 @@ export function createPluginsQueries(transport: DaemonTransport) {
       ),
     getPluginLogs: (pluginId: string) =>
       transport.request<PluginLogsDTO>('GET', `/api/v1/plugins/${encodeURIComponent(pluginId)}/logs`),
+    listConnections: (pluginId: string) =>
+      transport.request<{ connections: PluginConnectionDTO[] }>(
+        'GET',
+        `/api/v1/plugins/${encodeURIComponent(pluginId)}/connections`,
+      ),
     listCredentials: () => transport.request<CredentialsListResponseDTO>('GET', '/api/v1/credentials'),
     getOAuthStatus: (flowId: string) =>
       transport.request<OAuthSessionViewDTO>('GET', `/api/v1/credentials/oauth/${encodeURIComponent(flowId)}`),

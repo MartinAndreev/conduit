@@ -17,7 +17,7 @@ export function pluginContributions(plugin: PluginRuntimeSnapshotDTO): PluginCon
     { kind: 'servers', count: contributes.language_servers?.length ?? 0 },
     { kind: 'panels', count: contributes.panels?.length ?? 0 },
     { kind: 'renderers', count: contributes.renderers?.length ?? 0 },
-    { kind: 'tools', count: contributes.tools?.length ?? 0 },
+    { kind: 'tools', count: (contributes.tools ?? plugin.agent_tools)?.length ?? 0 },
   ];
   return all.filter((contribution) => contribution.count > 0);
 }

@@ -125,6 +125,7 @@ function describeChange(
   const label = text(`change.${kind}`);
   const named = (value: string) => {
     if (kind === 'level') return text(`level.${value}`);
+    if (kind === 'write_connections') return text('change.writeOffered');
     return kind === 'permission' ? text(`permission.${value}`) : value;
   };
   if (from && to) return `${label}: ${named(from)} → ${named(to)}`;
