@@ -13,8 +13,12 @@ func (s *Service) inheritedGroupDefaults(ctx context.Context, projectID, threadI
 		return domain.GroupChatDefaults{}, nil
 	}
 	defaults, err := s.Defaults.ChatDefaults()
-	if err != nil || s.Store == nil {
-		return defaults, err
+	if err != nil {
+		// Settings shows the error; a damaged settings file must not stop chats from opening.
+		return domain.GroupChatDefaults{}, nil
+	}
+	if s.Store == nil {
+		return defaults, nil
 	}
 	_, found, err := s.Store.FindConversation(ctx, domain.ConversationLookup{
 		Mode:      domain.ModeGroup,

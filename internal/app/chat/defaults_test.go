@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -53,4 +54,17 @@ func TestThreadsInheritGlobalAddressing(t *testing.T) {
 
 	setGlobal(domain.DefaultAddressAll)
 	wantMode("new", domain.DefaultAddressExplicit)
+}
+
+func TestDamagedSettingsFileStillOpensChats(t *testing.T) {
+	h := newTestHarness(t, nil)
+	path := filepath.Join(h.dataDir, "project-settings.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.chatSvc.Defaults = appprojects.NewSettingsStore(path)
+
+	if _, err := h.chatSvc.OpenGroupChat(context.Background(), "proj-1", "thread"); err != nil {
+		t.Fatal(err)
+	}
 }
