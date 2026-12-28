@@ -113,4 +113,22 @@ describe('botTurnActivityReducer', () => {
     state = botTurnActivityReducer(state, { type: 'mark_thread_read', threadKey: 'p1:t1' });
     expect(state.threadUnreadCounts['p1:t1']).toBeUndefined();
   });
+
+  it('keeps a long-running task when many short ones finish after it', () => {
+    let state = INITIAL_BOT_TURN_ACTIVITY_STATE;
+    const update = (taskId: string, status: 'running' | 'completed', now: number) => {
+      state = botTurnActivityReducer(state, {
+        type: 'task_updated', conversationId: 'c1', botId: 'coder', taskId, kind: 'background_command', title: taskId, status, now,
+      });
+    };
+    update('long', 'running', 1);
+    for (let i = 0; i < 20; i += 1) {
+      update(`short-${i}`, 'running', 10 + i);
+      update(`short-${i}`, 'completed', 10 + i);
+    }
+    const tasks = state.tasks.c1;
+    expect(tasks).toHaveLength(16);
+    expect(tasks[0]).toMatchObject({ taskId: 'long', status: 'running', startedAt: 1 });
+    expect(tasks[1].taskId).toBe('short-5');
+  });
 });

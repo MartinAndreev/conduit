@@ -14,6 +14,7 @@ import (
 
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	"github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/botsinfra"
@@ -1041,4 +1042,57 @@ func TestStopConversationCancelsActiveBotTurnAndEmitsCanceledStatus(t *testing.T
 	mu.Lock()
 	defer mu.Unlock()
 	t.Fatalf("expected chat.bot_turn_completed status='canceled', got %q", lastStatus)
+}
+
+func TestRefusedPermissionsAreExplainedInTheChat(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, func(_ context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+		return appchat.BotTurnResult{ReplyText: "done", DeniedPermissions: []appexec.DeniedPermission{
+			{Summary: "Run command: make deploy", Reason: "the turn was started automatically"},
+		}}, nil
+	})
+	conv, err := h.chatSvc.OpenGroupChat(ctx, "proj-1", "thread-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range []appchat.MessageOrigin{appchat.OriginHuman, appchat.OriginAssistant, appchat.OriginSchedule, appchat.OriginAutomation, appchat.OriginWatcher} {
+		if _, err := h.chatSvc.SendMessage(ctx, appchat.SendMessageRequest{ConversationID: conv.ID, Origin: origin, Content: "@coder deploy"}); err != nil {
+			t.Fatalf("SendMessage(%s): %v", origin, err)
+		}
+	}
+	var unattended []bool
+	for _, turn := range h.exec.allTurns() {
+		unattended = append(unattended, turn.Req.Unattended)
+	}
+	if !slices.Equal(unattended, []bool{false, false, true, true, true}) {
+		t.Fatalf("unattended = %v", unattended)
+	}
+	snap, err := h.chatSvc.GetThreadSnapshot(ctx, "proj-1", "thread-1", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Conduit refused @coder without asking you:\n- Run command: make deploy (the turn was started automatically)"
+	if !slices.ContainsFunc(snap.Messages, func(m domain.Message) bool { return m.Content == want }) {
+		t.Fatalf("no notice in %+v", snap.Messages)
+	}
+}
+
+func TestApprovalNoticeStaysInItsPrivateChat(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, nil)
+	dm, err := h.chatSvc.OpenThreadDM(ctx, "proj-1", "thread-1", "architect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	postedTo, _, err := h.chatSvc.PublishApprovalCard(ctx, "proj-1", "thread-1", dm.ID, "Run command: cat private.txt")
+	if err != nil || postedTo != dm.ID {
+		t.Fatalf("posted to %q, %v", postedTo, err)
+	}
+	snap, err := h.chatSvc.GetThreadSnapshot(ctx, "proj-1", "thread-1", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Messages) != 0 {
+		t.Fatalf("private request reached the group chat: %+v", snap.Messages)
+	}
 }

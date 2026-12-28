@@ -21,7 +21,7 @@ type stubChatCards struct {
 	messages []string
 }
 
-func (c *stubChatCards) PublishApprovalCard(_ context.Context, projectID, threadID, content string) (string, string, error) {
+func (c *stubChatCards) PublishApprovalCard(_ context.Context, projectID, threadID, _, content string) (string, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.messages = append(c.messages, content)

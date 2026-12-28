@@ -2,55 +2,57 @@ package execution
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
+	"github.com/MartinAndreev/conduit/internal/id"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
+	"github.com/MartinAndreev/conduit/internal/memory/redaction"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
-
-// ToolHarnessPermission is the reserved approval tool name used when bridging a
-// live harness PermissionRequestedEvent into Conduit's 1-click Approval Card flow.
-const ToolHarnessPermission = domainmcp.ToolName("conduit_harness_permission")
 
 // DefaultPermissionWaitTimeout bounds how long an interactive mid-turn
 // permission request waits for a human click before failing closed with deny.
 const DefaultPermissionWaitTimeout = 5 * time.Minute
 
-// PermissionApprovalCreator is the narrow consumer port satisfied by
-// internal/app/approvals.Service for publishing 1-click Approval Cards.
-type PermissionApprovalCreator interface {
+// ErrPermissionNotWaiting reports a decision on a request that no longer waits.
+var ErrPermissionNotWaiting = errors.New("the bot is no longer waiting for this permission; nothing was allowed")
+
+// PermissionApprovals is the narrow consumer port satisfied by
+// internal/app/approvals.Service for permission cards.
+type PermissionApprovals interface {
 	RequestApproval(ctx context.Context, req domainmcp.ApprovalRequest) (domainmcp.ApprovalPending, error)
+	ExpireApproval(ctx context.Context, approvalID string) error
 }
 
-// PermissionBridge connects live provider.PermissionRequestedEvent emissions
-// from a running harness turn to Conduit's 1-click Approval Card flow.
-// Clicking Approve or Dismiss resolves the waiting channel immediately and
-// delivers session.RespondPermission(PermissionAllowOnce | PermissionDenyOnce)
-// back to the paused harness process.
+// PermissionBridge connects a live harness permission request to Conduit's
+// approval cards: it shows a card, waits for the human and answers the harness.
 type PermissionBridge struct {
-	Approvals   PermissionApprovalCreator
+	Approvals   PermissionApprovals
 	WaitTimeout time.Duration
+	Redactor    redaction.Redactor
+	NewID       func(prefix string) (string, error)
+	Now         func() time.Time
 
-	mu            sync.Mutex
-	waiters       map[string]chan provider.PermissionDecision
-	earlyResolved map[string]provider.PermissionDecision
+	mu      sync.Mutex
+	waiters map[string]chan provider.PermissionDecision
 }
 
 // NewPermissionBridge constructs a PermissionBridge wired to approvals.
-func NewPermissionBridge(approvals PermissionApprovalCreator) *PermissionBridge {
+func NewPermissionBridge(approvals PermissionApprovals) *PermissionBridge {
 	return &PermissionBridge{
-		Approvals:     approvals,
-		WaitTimeout:   DefaultPermissionWaitTimeout,
-		waiters:       make(map[string]chan provider.PermissionDecision),
-		earlyResolved: make(map[string]provider.PermissionDecision),
+		Approvals:   approvals,
+		WaitTimeout: DefaultPermissionWaitTimeout,
+		Redactor:    redaction.Policy{},
+		NewID:       id.New,
+		Now:         time.Now,
+		waiters:     make(map[string]chan provider.PermissionDecision),
 	}
 }
 
@@ -59,53 +61,33 @@ type harnessPermissionArgs struct {
 	PermissionID string `json:"permission_id"`
 	ScopeKind    string `json:"scope_kind,omitempty"`
 	Resource     string `json:"resource,omitempty"`
-	Rationale    string `json:"rationale,omitempty"`
 }
 
-// ResolveApproval delivers a human approval/dismissal decision to any in-flight
-// harness permission request waiting on approvalID. Returns true if a waiter
-// was active and received the decision.
+// ResolveApproval delivers a human decision to the request waiting on
+// approvalID and reports whether one was still waiting.
 func (b *PermissionBridge) ResolveApproval(approvalID string, allow bool) bool {
-	if b == nil {
-		return false
-	}
-	id := strings.TrimSpace(approvalID)
-	if id == "" {
-		return false
-	}
-	dec := provider.PermissionDenyOnce
+	decision := provider.PermissionDenyOnce
 	if allow {
-		dec = provider.PermissionAllowOnce
+		decision = provider.PermissionAllowOnce
 	}
-	var ch chan provider.PermissionDecision
-	recordedEarly := false
+	waiting := false
 	_ = lockscope.WithMutexLock(&b.mu, func() error {
-		ch = b.waiters[id]
-		if ch != nil {
-			delete(b.waiters, id)
+		ch, ok := b.waiters[approvalID]
+		if !ok {
 			return nil
 		}
-		if b.earlyResolved == nil {
-			b.earlyResolved = make(map[string]provider.PermissionDecision)
-		}
-		b.earlyResolved[id] = dec
-		recordedEarly = true
+		// Delivered together with the removal, so stopWaiting sees either the
+		// decision or a waiter that nobody can resolve any more.
+		delete(b.waiters, approvalID)
+		ch <- decision
+		waiting = true
 		return nil
 	})
-	if ch == nil {
-		return recordedEarly
-	}
-	select {
-	case ch <- dec:
-		return true
-	default:
-		return false
-	}
+	return waiting
 }
 
-// ApprovalActionExecutor returns a domainapprovals.ActionExecutor for
-// ToolHarnessPermission so clicking Approve on a mid-turn permission card
-// immediately unblocks the paused harness session.
+// ApprovalActionExecutor returns the executor behind the Approve button of a
+// permission card.
 func (b *PermissionBridge) ApprovalActionExecutor() domainapprovals.ActionExecutor {
 	return permissionApprovalExecutor{bridge: b}
 }
@@ -115,122 +97,111 @@ type permissionApprovalExecutor struct {
 }
 
 func (e permissionApprovalExecutor) ExecuteApprovedAction(_ context.Context, card domainapprovals.ApprovalCard) (domainapprovals.ActionExecutionResult, error) {
-	if e.bridge.ResolveApproval(card.ID, true) {
-		return domainapprovals.ActionExecutionResult{
-			Summary: "Permission granted to running harness session.",
-		}, nil
+	if !e.bridge.ResolveApproval(card.ID, true) {
+		return domainapprovals.ActionExecutionResult{}, ErrPermissionNotWaiting
 	}
-	return domainapprovals.ActionExecutionResult{
-		Summary: "Harness permission request already completed or expired.",
-	}, nil
+	return domainapprovals.ActionExecutionResult{Summary: "Permission granted to running harness session."}, nil
 }
 
-// HandlePermissionRequest publishes a 1-click Approval Card for ev, waits for
-// human resolution (or context cancellation / timeout), and responds to the
-// live harness session via session.RespondPermission.
+// HandlePermissionRequest shows a card for ev, waits for the human and answers
+// the harness. No answer in time, or the end of ctx, denies the request and
+// closes the card. An error means that no card was shown; the harness still got
+// a denial.
 func (b *PermissionBridge) HandlePermissionRequest(
 	ctx context.Context,
 	session provider.Session,
 	meta RunTurnRequest,
 	ev provider.PermissionRequestedEvent,
-) {
-	if b == nil || session == nil {
-		return
-	}
+) error {
 	decision := provider.PermissionDenyOnce
-	defer func() {
-		respCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, _ = session.RespondPermission(respCtx, provider.PermissionResponse{
-			RequestID:    provider.RequestID("perm-" + string(ev.PermissionID)),
-			Session:      session.Ref(),
-			PermissionID: ev.PermissionID,
-			Decision:     decision,
-		})
-	}()
+	defer func() { respondPermission(session, ev.PermissionID, decision) }()
 
-	if b.Approvals == nil {
-		return
+	approvalID, err := b.NewID("apr")
+	if err != nil {
+		return err
+	}
+	request, err := b.approvalRequest(approvalID, session, meta, ev)
+	if err != nil {
+		return err
+	}
+	answer := b.startWaiting(approvalID)
+	if _, err := b.Approvals.RequestApproval(ctx, request); err != nil {
+		b.stopWaiting(approvalID, answer)
+		return fmt.Errorf("create approval card: %w", err)
 	}
 
-	args := harnessPermissionArgs{
+	timer := time.NewTimer(b.WaitTimeout)
+	defer timer.Stop()
+	select {
+	case decision = <-answer:
+		return nil
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	if late, answered := b.stopWaiting(approvalID, answer); answered {
+		decision = late
+		return nil
+	}
+	b.expireCard(approvalID)
+	return nil
+}
+
+func (b *PermissionBridge) approvalRequest(approvalID string, session provider.Session, meta RunTurnRequest, ev provider.PermissionRequestedEvent) (domainmcp.ApprovalRequest, error) {
+	// The card is stored and posted to the chat, so secrets go before anything
+	// is derived from the arguments.
+	argsJSON, err := json.Marshal(harnessPermissionArgs{
 		SessionID:    string(session.Ref().AdapterSessionID),
 		PermissionID: string(ev.PermissionID),
 		ScopeKind:    string(ev.Scope.Kind),
-		Resource:     strings.TrimSpace(ev.Scope.Resource),
-		Rationale:    strings.TrimSpace(ev.Rationale),
-	}
-	argsJSON, err := json.Marshal(args)
-	if err != nil {
-		return
-	}
-	sum := sha256.Sum256(argsJSON)
-	summary := "Allow harness action"
-	if args.ScopeKind != "" && args.Resource != "" {
-		summary = fmt.Sprintf("Allow %s: %s", args.ScopeKind, args.Resource)
-	} else if args.Resource != "" {
-		summary = fmt.Sprintf("Allow %s", args.Resource)
-	} else if args.ScopeKind != "" {
-		summary = fmt.Sprintf("Allow %s", args.ScopeKind)
-	}
-
-	rationale := summary
-	if args.Rationale != "" && args.Rationale != summary {
-		rationale = summary + " — " + args.Rationale
-	}
-
-	pending, err := b.Approvals.RequestApproval(ctx, domainmcp.ApprovalRequest{
-		ProjectID:         strings.TrimSpace(meta.ProjectID),
-		ThreadID:          strings.TrimSpace(meta.ThreadID),
-		BotID:             strings.TrimSpace(meta.BotID),
-		ToolName:          ToolHarnessPermission,
-		CanonicalArgsJSON: string(argsJSON),
-		BindingHash:       hex.EncodeToString(sum[:]),
-		AgentRationale:    rationale,
+		Resource:     b.Redactor.Redact(strings.TrimSpace(ev.Scope.Resource)).Text,
 	})
-	if err != nil || strings.TrimSpace(pending.ApprovalID) == "" {
-		return
+	if err != nil {
+		return domainmcp.ApprovalRequest{}, err
 	}
+	projectID, threadID, botID := strings.TrimSpace(meta.ProjectID), strings.TrimSpace(meta.ThreadID), strings.TrimSpace(meta.BotID)
+	args := string(argsJSON)
+	now := b.Now().UTC()
+	return domainmcp.ApprovalRequest{
+		ApprovalID:        approvalID,
+		ProjectID:         projectID,
+		ThreadID:          threadID,
+		ConversationID:    strings.TrimSpace(meta.ConversationID),
+		BotID:             botID,
+		ToolName:          domainapprovals.ToolHarnessPermission,
+		CanonicalArgsJSON: args,
+		BindingHash:       domainmcp.ComputeApprovalBindingHash(domainapprovals.ToolHarnessPermission, args, projectID, threadID, botID),
+		AgentRationale:    domainapprovals.TruncateUTF8Bytes(strings.TrimSpace(ev.Rationale), domainapprovals.MaxSummaryBytes/2),
+		CreatedAt:         now,
+		ExpiresAt:         now.Add(b.WaitTimeout),
+	}, nil
+}
 
-	ch := make(chan provider.PermissionDecision, 1)
-	alreadyResolved := false
+func (b *PermissionBridge) startWaiting(approvalID string) chan provider.PermissionDecision {
+	answer := make(chan provider.PermissionDecision, 1)
 	_ = lockscope.WithMutexLock(&b.mu, func() error {
-		if dec, ok := b.earlyResolved[pending.ApprovalID]; ok {
-			delete(b.earlyResolved, pending.ApprovalID)
-			decision = dec
-			alreadyResolved = true
-			return nil
-		}
-		if b.waiters == nil {
-			b.waiters = make(map[string]chan provider.PermissionDecision)
-		}
-		b.waiters[pending.ApprovalID] = ch
+		b.waiters[approvalID] = answer
 		return nil
 	})
-	if alreadyResolved {
-		return
-	}
-	defer func() {
-		_ = lockscope.WithMutexLock(&b.mu, func() error {
-			delete(b.waiters, pending.ApprovalID)
-			delete(b.earlyResolved, pending.ApprovalID)
-			return nil
-		})
-	}()
+	return answer
+}
 
-	timeout := b.WaitTimeout
-	if timeout <= 0 {
-		timeout = DefaultPermissionWaitTimeout
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
+// stopWaiting returns the decision that arrived just before waiting ended.
+func (b *PermissionBridge) stopWaiting(approvalID string, answer chan provider.PermissionDecision) (decision provider.PermissionDecision, answered bool) {
+	_ = lockscope.WithMutexLock(&b.mu, func() error {
+		delete(b.waiters, approvalID)
+		return nil
+	})
 	select {
-	case dec := <-ch:
-		decision = dec
-	case <-ctx.Done():
-		decision = provider.PermissionDenyOnce
-	case <-timer.C:
-		decision = provider.PermissionDenyOnce
+	case decision = <-answer:
+		return decision, true
+	default:
+		return "", false
 	}
+}
+
+func (b *PermissionBridge) expireCard(approvalID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), permissionResponseTimeout)
+	defer cancel()
+	// If this fails, the card still ends by its own ExpiresAt.
+	_ = b.Approvals.ExpireApproval(ctx, approvalID)
 }

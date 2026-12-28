@@ -46,6 +46,44 @@ func DecideNativeContextReserve(report provider.NativeContextReport) NativeConte
 	}
 }
 
+// PermissionHandlingKind says who answers a harness permission request.
+type PermissionHandlingKind string
+
+const (
+	PermissionAskHuman PermissionHandlingKind = "ask_human"
+	PermissionAutoDeny PermissionHandlingKind = "auto_deny"
+)
+
+// PermissionHandlingFacts describe the turn that a permission request belongs to.
+type PermissionHandlingFacts struct {
+	Writable    bool
+	Unattended  bool
+	CanAskHuman bool
+}
+
+// PermissionHandlingDecision is the decision of DecidePermissionHandling. Reason
+// is shown to the user when the request is denied.
+type PermissionHandlingDecision struct {
+	Kind   PermissionHandlingKind
+	Reason string
+}
+
+// DecidePermissionHandling lets a human decide only in a writable turn that a
+// human started. A read-only turn must not gain rights through a card, and a
+// scheduled or automated turn has nobody to wait for.
+func DecidePermissionHandling(f PermissionHandlingFacts) PermissionHandlingDecision {
+	switch {
+	case !f.Writable:
+		return PermissionHandlingDecision{Kind: PermissionAutoDeny, Reason: "the bot is read-only here"}
+	case f.Unattended:
+		return PermissionHandlingDecision{Kind: PermissionAutoDeny, Reason: "the turn was started automatically"}
+	case !f.CanAskHuman:
+		return PermissionHandlingDecision{Kind: PermissionAutoDeny, Reason: "approval cards are not available here"}
+	default:
+		return PermissionHandlingDecision{Kind: PermissionAskHuman, Reason: "a human answers with an approval card"}
+	}
+}
+
 // MemoryPathKind is the memory input path chosen for a dispatch command.
 type MemoryPathKind string
 

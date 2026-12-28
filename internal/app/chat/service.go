@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
 	mcptools "github.com/MartinAndreev/conduit/internal/app/mcp/tools"
 	domainapprovals "github.com/MartinAndreev/conduit/internal/approvals"
 	domainassistant "github.com/MartinAndreev/conduit/internal/assistant"
@@ -688,16 +689,19 @@ func (s *Service) GetThreadSnapshot(ctx context.Context, projectID, threadID str
 
 // PublishApprovalCard opens the thread's group chat and appends a durable
 // system card notice for a created or resolved 1-click approval card.
-func (s *Service) PublishApprovalCard(ctx context.Context, projectID, threadID, content string) (string, string, error) {
-	conv, err := s.OpenGroupChat(ctx, projectID, threadID)
+func (s *Service) PublishApprovalCard(ctx context.Context, projectID, threadID, conversationID, content string) (string, string, error) {
+	if conversationID == "" {
+		conv, err := s.OpenGroupChat(ctx, projectID, threadID)
+		if err != nil {
+			return "", "", err
+		}
+		conversationID = conv.ID
+	}
+	msg, err := s.appendSystemMessage(ctx, conversationID, content)
 	if err != nil {
 		return "", "", err
 	}
-	msg, err := s.appendSystemMessage(ctx, conv.ID, content)
-	if err != nil {
-		return "", "", err
-	}
-	return conv.ID, msg.ID, nil
+	return conversationID, msg.ID, nil
 }
 
 // PauseThread pauses a thread's bot routing/hops and optionally cancels active turns.
@@ -1093,6 +1097,7 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 					WorkspaceDir:   ws,
 					ScopeKind:      scopeKind,
 					DisablePooling: true,
+					Unattended:     true,
 					Prompt:         prompt,
 					Parts:          []provider.InputPart{{Kind: provider.InputInstruction, Text: prompt}},
 				})
@@ -1191,6 +1196,11 @@ const (
 	OriginWatcher    MessageOrigin = "watcher"
 	OriginAssistant  MessageOrigin = "assistant"
 )
+
+// Unattended reports whether no human waits for the turns that o starts.
+func (o MessageOrigin) Unattended() bool {
+	return o == OriginAutomation || o == OriginSchedule || o == OriginWatcher
+}
 
 // SendMessageRequest posts a message (with optional attachments or `/`
 // slash command) to a group chat, Thread Private DM, or Global Bot Home Chat.
@@ -1450,14 +1460,14 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 					slog.Error("panic in async chat dispatch", "conversation_id", conv.ID, "panic", rec)
 				}
 			}()
-			botReplies, dErr := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, req.ChainDepth, req.OnEvent)
+			botReplies, dErr := s.dispatchTargetBots(bgCtx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, req.ChainDepth, req.Origin.Unattended(), req.OnEvent)
 			if dErr != nil {
 				slog.Warn("async bot turn dispatch finished with error", "conversation_id", conv.ID, "error", dErr)
 			}
 			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
 				return
 			}
-			_, _, _, _, hopErr := s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+			_, _, _, _, hopErr := s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.Origin.Unattended(), req.OnEvent)
 			if hopErr != nil {
 				slog.Warn("async mention hops finished with error", "conversation_id", conv.ID, "error", hopErr)
 			}
@@ -1466,7 +1476,7 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	}
 
 	// Step 5: Execute targeted bot turns bounded by per-thread & global concurrency limits.
-	botReplies, dispatchErr := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, req.ChainDepth, req.OnEvent)
+	botReplies, dispatchErr := s.dispatchTargetBots(ctx, conv, wsDir, settings, botsByID, routingDec.Targets, userMsg, attachments, deliveryPlans, extraSkills, req.ChainDepth, req.Origin.Unattended(), req.OnEvent)
 	res.BotMessages = append(res.BotMessages, botReplies...)
 
 	// Step 6: In group chat, process explicit @bot/@group mentions in successful bot
@@ -1478,7 +1488,7 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 		var autoPaused bool
 		var pauseReason string
 		var pauseMsg *domain.Message
-		hopReplies, autoPaused, pauseReason, pauseMsg, hopErr = s.processBotReplyMentionHops(ctx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.OnEvent)
+		hopReplies, autoPaused, pauseReason, pauseMsg, hopErr = s.processBotReplyMentionHops(ctx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.Origin.Unattended(), req.OnEvent)
 		res.BotMessages = append(res.BotMessages, hopReplies...)
 		res.ThreadAutoPause = autoPaused
 		res.PauseReason = pauseReason
@@ -1659,7 +1669,7 @@ func (s *Service) AskBot(ctx context.Context, req mcptools.AskBotRequest) (mcpto
 		}, nil
 	}
 
-	replyMsg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, targetProfile, qMsg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, nil)
+	replyMsg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, targetProfile, qMsg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, false, nil)
 	if err != nil {
 		return mcptools.AskBotResult{
 			MessageID: qMsg.ID,
@@ -1793,6 +1803,7 @@ func (s *Service) dispatchTargetBots(
 	plans map[bots.BotID]domain.AttachmentDeliveryDecision,
 	extraSkills []bots.SkillID,
 	hopDepth int,
+	unattended bool,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) ([]domain.Message, error) {
 	maxPerThread := settings.MaxConcurrentBots
@@ -1863,7 +1874,7 @@ func (s *Service) dispatchTargetBots(
 				return
 			}
 			defer release()
-			msg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, effectiveBot, triggerMsg, attachments, plans[bid], extraSkills, hopDepth, parallelWriters, onEvent)
+			msg, err := s.executeSingleBotTurn(runCtx, conv, wsDir, effectiveBot, triggerMsg, attachments, plans[bid], extraSkills, hopDepth, parallelWriters, unattended, onEvent)
 			results[idx] = outcome{msg: msg, err: err}
 		}(i, targetID)
 	}
@@ -1894,6 +1905,7 @@ func (s *Service) executeSingleBotTurn(
 	extraSkills []bots.SkillID,
 	hopDepth int,
 	parallelWriters int,
+	unattended bool,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (outMsg domain.Message, retErr error) {
 	// Serialize concurrent turns for the exact same (conversation, bot) so a
@@ -2192,8 +2204,12 @@ func (s *Service) executeSingleBotTurn(
 		ActiveSkills:        extraSkills,
 		Attachments:         attachments,
 		HopDepth:            hopDepth,
+		Unattended:          unattended,
 		OnEvent:             eventBridge,
 	})
+	if notice := deniedPermissionsNotice(botProfile.ID, turnRes.DeniedPermissions); notice != "" {
+		_, _ = s.appendSystemMessage(context.WithoutCancel(ctx), conv.ID, notice)
+	}
 	if err == nil {
 		maxSeq := triggerMsg.Sequence
 		for _, m := range historyMsgs {
@@ -2299,6 +2315,7 @@ func (s *Service) processBotReplyMentionHops(
 	botsByID map[bots.BotID]bots.EffectiveBotProfile,
 	knownInfo map[bots.BotID]rules.BotRoutingInfo,
 	groupMembers map[bots.GroupID][]bots.BotID,
+	unattended bool,
 	onEvent func(bots.BotID, provider.ProviderEvent),
 ) (allReplies []domain.Message, autoPaused bool, pauseReason string, pauseMsg *domain.Message, err error) {
 	var hopErrs []error
@@ -2412,7 +2429,7 @@ func (s *Service) processBotReplyMentionHops(
 			if stopHopping {
 				return allReplies, autoPaused, pauseReason, pauseMsg, nil
 			}
-			reply, rerr := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[targetID], msg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, onEvent)
+			reply, rerr := s.executeSingleBotTurn(runCtx, conv, wsDir, botsByID[targetID], msg, nil, domain.AttachmentDeliveryDecision{}, nil, hopDec.NextHopCount, 1, unattended, onEvent)
 			release()
 			if rerr != nil {
 				hopErrs = append(hopErrs, rerr)
@@ -2437,6 +2454,28 @@ func (s *Service) NotifyThreadSystemMessage(ctx context.Context, projectID, thre
 	}
 	_, err = s.appendSystemMessage(ctx, conv.ID, message)
 	return err
+}
+
+// deniedPermissionsNotice tells the user what a bot was refused without an
+// approval card, so a half-done answer is not a mystery.
+func deniedPermissionsNotice(botID bots.BotID, denied []appexec.DeniedPermission) string {
+	if len(denied) == 0 {
+		return ""
+	}
+	const maxListed = 10
+	var b strings.Builder
+	fmt.Fprintf(&b, "Conduit refused @%s without asking you:", botID)
+	for i, d := range denied {
+		if i == maxListed {
+			fmt.Fprintf(&b, "\n- and %d more", len(denied)-maxListed)
+			break
+		}
+		fmt.Fprintf(&b, "\n- %s", domain.TruncateUTF8Bytes(d.Summary, 500))
+		if d.Reason != "" {
+			fmt.Fprintf(&b, " (%s)", d.Reason)
+		}
+	}
+	return b.String()
 }
 
 func (s *Service) appendSystemMessage(ctx context.Context, conversationID, content string) (domain.Message, error) {

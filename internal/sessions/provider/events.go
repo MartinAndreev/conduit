@@ -174,6 +174,14 @@ type FileActivityEvent struct {
 	ToolCallID Optional[NativeToolCallID]
 }
 
+// Warning codes for permission requests that an adapter refused on its own.
+const (
+	WarningPermissionAutoRejected  = "permission_auto_rejected"
+	WarningPermissionAutoCancelled = "permission_auto_cancelled"
+)
+
+// PermissionScope says what a harness asks for. Resource is the concrete target
+// for a human to judge: the command line, the paths or the address.
 type PermissionScope struct {
 	Kind     PermissionScopeKind
 	Resource string

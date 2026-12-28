@@ -51,7 +51,10 @@ type Factory struct {
 
 type descriptor struct {
 	supportsReadOnly bool
-	build            func(executable string, opts Options) provider.Provider
+	// asksPermission marks adapters that forward native permission requests and
+	// deliver the answer. The others accept only provider.PermissionDeny.
+	asksPermission bool
+	build          func(executable string, opts Options) provider.Provider
 }
 
 var descriptors = map[configuration.HarnessID]descriptor{
@@ -92,6 +95,7 @@ var descriptors = map[configuration.HarnessID]descriptor{
 	},
 	configuration.FX: {
 		supportsReadOnly: false,
+		asksPermission:   true,
 		build: func(executable string, opts Options) provider.Provider {
 			return fx.New(acp.Config{
 				ExecutablePath: executable,
@@ -101,6 +105,7 @@ var descriptors = map[configuration.HarnessID]descriptor{
 	},
 	configuration.Antigravity: {
 		supportsReadOnly: true,
+		asksPermission:   true,
 		build: func(executable string, opts Options) provider.Provider {
 			return antigravity.New(acp.Config{
 				ExecutablePath: executable,
@@ -132,6 +137,14 @@ func (f Factory) Resolve(id configuration.HarnessID, cfg configuration.Config) (
 // BaselineCapabilities returns the adapter-owned CapabilitySnapshot for id
 // without launching an external harness process, keeping one owner for harness
 // capability declarations (including provider.CapabilityInputImage).
+// PermissionMode narrows the requested mode to what the harness adapter supports.
+func PermissionMode(id configuration.HarnessID, requested provider.PermissionMode) provider.PermissionMode {
+	if requested == provider.PermissionAsk && !descriptors[id].asksPermission {
+		return provider.PermissionDeny
+	}
+	return requested
+}
+
 func (f Factory) BaselineCapabilities(ctx context.Context, id configuration.HarnessID, cfg configuration.Config) (provider.CapabilitySnapshot, error) {
 	prov, err := f.Resolve(id, cfg)
 	if err != nil {

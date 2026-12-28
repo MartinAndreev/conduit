@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -167,10 +168,12 @@ func (s *session) handleAgentRequest(id json.RawMessage, method string, params j
 
 type permissionRequest struct {
 	ToolCall struct {
-		ToolCallID string `json:"toolCallId"`
-		Title      string `json:"title"`
-		Kind       string `json:"kind"`
-		ServerName string `json:"serverName"`
+		ToolCallID string          `json:"toolCallId"`
+		Title      string          `json:"title"`
+		Kind       string          `json:"kind"`
+		ServerName string          `json:"serverName"`
+		Locations  []toolLocation  `json:"locations"`
+		RawInput   json.RawMessage `json:"rawInput"`
 		Meta       struct {
 			MCPServer  string `json:"mcpServer"`
 			ServerName string `json:"serverName"`
@@ -209,26 +212,17 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 		StructuredMCPServer: structuredServer,
 		AllowedMCPServers:   allowedServers,
 	})
-	if s.permissionMode == provider.PermissionAsk && decision.Kind != rules.PermissionAnswerAllowOnce {
-		var allowOpt, rejectOpt string
-		for _, opt := range options {
-			if opt.Kind == "allow_once" && allowOpt == "" && opt.OptionID != "" {
-				allowOpt = opt.OptionID
-			}
-			if opt.Kind == "reject_once" && rejectOpt == "" && opt.OptionID != "" {
-				rejectOpt = opt.OptionID
-			}
-		}
+	allowOpt, rejectOpt := onceOptions(options)
+	// Without an allow_once option a human could approve but nothing would be
+	// allowed, so such a request is refused below like in deny mode.
+	if s.permissionMode == provider.PermissionAsk && decision.Kind != rules.PermissionAnswerAllowOnce && allowOpt != "" {
 		var permID provider.PermissionID
 		_ = lockscope.WithMutexLock(&s.permMu, func() error {
 			s.permSeq++
-			if request.ToolCall.ToolCallID != "" {
-				permID = provider.PermissionID(request.ToolCall.ToolCallID)
-			} else {
+			permID = provider.PermissionID(request.ToolCall.ToolCallID)
+			// One tool call may ask twice; the second must not replace the first.
+			if _, taken := s.pendingPerms[permID]; taken || permID == "" {
 				permID = provider.PermissionID(fmt.Sprintf("acp-perm-%d", s.permSeq))
-			}
-			if s.pendingPerms == nil {
-				s.pendingPerms = make(map[provider.PermissionID]pendingPermission)
 			}
 			s.pendingPerms[permID] = pendingPermission{
 				rpcID:          append(json.RawMessage(nil), id...),
@@ -237,13 +231,14 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 			}
 			return nil
 		})
+		resource, rationale := describePermission(request.ToolCall.Title, request.ToolCall.RawInput, request.ToolCall.Locations)
 		s.emit(provider.PermissionRequestedEvent{
 			PermissionID: permID,
 			Scope: provider.PermissionScope{
 				Kind:     acpPermissionScopeKind(request.ToolCall.Kind),
-				Resource: request.ToolCall.Title,
+				Resource: resource,
 			},
-			Rationale: request.ToolCall.Title,
+			Rationale: rationale,
 		})
 		return
 	}
@@ -254,14 +249,14 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 	answer := struct {
 		Outcome outcome `json:"outcome"`
 	}{Outcome: outcome{Outcome: "cancelled"}}
-	code := "permission_auto_cancelled"
+	code := provider.WarningPermissionAutoCancelled
 	switch decision.Kind {
 	case rules.PermissionAnswerAllowOnce:
 		answer.Outcome = outcome{Outcome: "selected", OptionID: decision.OptionID}
 		code = "permission_mcp_preapproved"
 	case rules.PermissionAnswerRejectOnce:
 		answer.Outcome = outcome{Outcome: "selected", OptionID: decision.OptionID}
-		code = "permission_auto_rejected"
+		code = provider.WarningPermissionAutoRejected
 	}
 	_ = s.rpc.respond(ctx, id, answer)
 	detail := decision.Reason
@@ -269,6 +264,59 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 		detail += ": " + request.ToolCall.Title
 	}
 	s.emit(provider.ProtocolWarningEvent{Code: code, Detail: boundedtext.String(detail, maxNativeErrorBytes), OffendingNativeKind: "session/request_permission"})
+}
+
+func onceOptions(options []rules.PermissionOption) (allow, reject string) {
+	for _, option := range options {
+		if option.Kind == "allow_once" && allow == "" {
+			allow = option.OptionID
+		}
+		if option.Kind == "reject_once" && reject == "" {
+			reject = option.OptionID
+		}
+	}
+	return allow, reject
+}
+
+// describePermission finds what the tool call really touches. The title is
+// written by the agent and may say only "file_mutation", so it is used as the
+// resource only when the input names no command, address or path.
+func describePermission(title string, rawInput json.RawMessage, locations []toolLocation) (resource, rationale string) {
+	var input struct {
+		Command  json.RawMessage `json:"command"`
+		URL      string          `json:"url"`
+		Path     string          `json:"path"`
+		FilePath string          `json:"file_path"`
+	}
+	_ = json.Unmarshal(rawInput, &input) // Input of another shape leaves the fields empty.
+	var command string
+	if json.Unmarshal(input.Command, &command) != nil {
+		var argv []string
+		_ = json.Unmarshal(input.Command, &argv)
+		command = strings.Join(argv, " ")
+	}
+	paths := make([]string, 0, len(locations)+2)
+	for _, path := range append([]string{input.Path, input.FilePath}, locationPaths(locations)...) {
+		if path != "" && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	resource = cmp.Or(command, input.URL, strings.Join(paths, ", "))
+	if resource != "" {
+		return resource, title
+	}
+	if len(rawInput) != 0 && string(rawInput) != "null" {
+		return title, "input: " + string(rawInput)
+	}
+	return title, ""
+}
+
+func locationPaths(locations []toolLocation) []string {
+	paths := make([]string, 0, len(locations))
+	for _, location := range locations {
+		paths = append(paths, location.Path)
+	}
+	return paths
 }
 
 // joinText concatenates text parts with a newline separator.

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/MartinAndreev/conduit/internal/configuration"
+	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
 func TestFactoryCoversAllSupportedHarnesses(t *testing.T) {
@@ -81,5 +82,23 @@ func TestConfiguredExecutablePreference(t *testing.T) {
 	}
 	if got := configuredExecutable(cfg, configuration.OpenCode); got != "" {
 		t.Fatalf("OpenCode executable = %q, want empty", got)
+	}
+}
+
+func TestPermissionModeAsksOnlyWhereTheAdapterCanAnswer(t *testing.T) {
+	want := map[configuration.HarnessID]provider.PermissionMode{
+		configuration.Antigravity: provider.PermissionAsk,
+		configuration.FX:          provider.PermissionAsk,
+		configuration.Claude:      provider.PermissionDeny,
+		configuration.Codex:       provider.PermissionDeny,
+		configuration.OpenCode:    provider.PermissionDeny,
+	}
+	for _, id := range configuration.Supported() {
+		if got := PermissionMode(id, provider.PermissionAsk); got != want[id] {
+			t.Errorf("%s: %q, want %q", id, got, want[id])
+		}
+		if got := PermissionMode(id, provider.PermissionDeny); got != provider.PermissionDeny {
+			t.Errorf("%s: deny became %q", id, got)
+		}
 	}
 }

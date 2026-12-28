@@ -199,9 +199,15 @@ type SessionLease struct {
 // CanonicalArgsJSON (produced and redacted by the owner process), never from
 // untrusted agent text. AgentRationale is displayed separately and labelled.
 type ApprovalRequest struct {
-	LeaseID           LeaseID
-	ProjectID         string
-	ThreadID          string
+	// ApprovalID is optional. A caller that must recognize the human decision
+	// before RequestApproval returns allocates it itself.
+	ApprovalID string
+	LeaseID    LeaseID
+	ProjectID  string
+	ThreadID   string
+	// ConversationID is optional: the chat that shows the card notice. Empty
+	// means the group chat of ThreadID.
+	ConversationID    string
 	BotID             string
 	ToolName          ToolName
 	CanonicalArgsJSON string

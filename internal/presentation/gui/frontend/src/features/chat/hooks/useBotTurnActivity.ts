@@ -111,6 +111,15 @@ function normalizePhase(raw: unknown): BotTurnPhase {
   return 'thinking';
 }
 
+const MAX_TASKS = 16;
+
+/** Drops the oldest finished tasks over the limit; a running task always stays. */
+function boundTasks(tasks: ObservedBotTask[]): ObservedBotTask[] {
+  let excess = tasks.length - MAX_TASKS;
+  if (excess <= 0) return tasks;
+  return tasks.filter((t) => t.status === 'running' || excess-- <= 0);
+}
+
 export function botTurnActivityReducer(
   state: BotTurnActivityState,
   action: BotTurnActivityAction,
@@ -255,7 +264,7 @@ export function botTurnActivityReducer(
       const merged = prev
         ? existing.map((t) => (t.taskId === action.taskId ? nextItem : t))
         : [...existing, nextItem];
-      const bounded = merged.length > 16 ? merged.slice(merged.length - 16) : merged;
+      const bounded = boundTasks(merged);
       return {
         ...state,
         tasks: { ...state.tasks, [action.conversationId]: bounded },

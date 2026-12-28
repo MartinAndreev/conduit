@@ -54,6 +54,9 @@ type BotTurnRequest struct {
 	ActiveSkills   []bots.SkillID
 	Attachments    []domain.Attachment
 	HopDepth       int
+	// Unattended marks a turn that no human started, so nobody can approve what
+	// its harness asks for.
+	Unattended     bool
 	OnEvent        func(provider.ProviderEvent)
 }
 
@@ -68,6 +71,7 @@ type BotTurnResult struct {
 	Usage             domain.TurnTokenUsage
 	ContextReport     *provider.ContextUsageReport
 	RateLimit         *appexec.RateLimitInfo
+	DeniedPermissions []appexec.DeniedPermission
 }
 
 // BotTurnExecutor executes one bot turn against a resolved harness provider.
