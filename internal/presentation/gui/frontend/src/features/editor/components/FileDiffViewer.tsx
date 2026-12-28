@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { highlightSingleLine } from '@/shared/lib/highlight';
 import { cn } from '@/shared/lib/utils';
@@ -178,17 +179,6 @@ export function FileDiffViewer({
     }
   };
 
-  useEffect(() => {
-    if (!pendingClose) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !savingBeforeClose) {
-        setPendingClose(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingClose, savingBeforeClose]);
-
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       {/* Multi-file Editor Tab Strip */}
@@ -206,34 +196,23 @@ export function FileDiffViewer({
 
       {/* Unsaved Changes Confirmation Dialog (works in Wails WKWebView & browsers) */}
       {pendingClose && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Unsaved changes"
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          onClick={() => {
-            if (!savingBeforeClose) setPendingClose(null);
-          }}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Dialog open onOpenChange={(next) => !next && setPendingClose(null)}>
+          <DialogContent dismissible={!savingBeforeClose} className="gap-4 p-5">
             <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/35 bg-amber-500/12 text-amber-300">
                 <AlertTriangle className="h-4.5 w-4.5" />
               </div>
               <div className="min-w-0 space-y-1">
-                <h3 className="text-sm font-semibold text-foreground">
+                <DialogTitle>
                   {pendingClose.kind === 'single'
                     ? 'Save changes before closing?'
                     : `Save changes to ${pendingClose.dirtyPaths.length} files before closing?`}
-                </h3>
-                <p className="text-xs leading-relaxed text-muted-foreground break-all">
+                </DialogTitle>
+                <DialogDescription className="break-all">
                   {pendingClose.kind === 'single'
                     ? `${pendingClose.tabPath} has unsaved edits. Your changes will be lost if you close without saving.`
                     : `The following files have unsaved edits: ${pendingClose.dirtyPaths.join(', ')}`}
-                </p>
+                </DialogDescription>
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -272,8 +251,8 @@ export function FileDiffViewer({
                 )}
               </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* File / Diff Header */}

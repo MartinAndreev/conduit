@@ -10,7 +10,6 @@ export interface TerminalTabsUIState {
   activeTabId: string | null;
   renamingTabId: string | null;
   renameDraft: string;
-  presetMenuOpen: boolean;
   connectionState: 'idle' | 'connecting' | 'live' | 'disconnected' | 'exited' | 'error';
   errorMessage: string | null;
   autoCreatedScopes: Record<string, boolean>;
@@ -21,8 +20,6 @@ export type TerminalTabsUIAction =
   | { type: 'start_rename'; id: string; currentName: string }
   | { type: 'set_rename_draft'; value: string }
   | { type: 'cancel_rename' }
-  | { type: 'toggle_preset_menu' }
-  | { type: 'close_preset_menu' }
   | { type: 'set_connection_state'; state: TerminalTabsUIState['connectionState']; error?: string | null }
   | { type: 'mark_scope_autocreated'; scopeKey: string };
 
@@ -30,7 +27,6 @@ export const initialTerminalTabsUIState: TerminalTabsUIState = {
   activeTabId: null,
   renamingTabId: null,
   renameDraft: '',
-  presetMenuOpen: false,
   connectionState: 'idle',
   errorMessage: null,
   autoCreatedScopes: {},
@@ -46,7 +42,6 @@ export function terminalTabsReducer(
         ...state,
         activeTabId: action.id,
         renamingTabId: null,
-        presetMenuOpen: false,
         errorMessage: null,
       };
     case 'start_rename':
@@ -59,10 +54,6 @@ export function terminalTabsReducer(
       return { ...state, renameDraft: action.value };
     case 'cancel_rename':
       return { ...state, renamingTabId: null, renameDraft: '' };
-    case 'toggle_preset_menu':
-      return { ...state, presetMenuOpen: !state.presetMenuOpen };
-    case 'close_preset_menu':
-      return { ...state, presetMenuOpen: false };
     case 'set_connection_state':
       return {
         ...state,
@@ -349,7 +340,6 @@ export function useTerminalTabs({
 
   const handleCreateTab = useCallback(
     (name?: string) => {
-      dispatch({ type: 'close_preset_menu' });
       createMutation.mutate({ name, shared_with_bots: true });
     },
     [createMutation],

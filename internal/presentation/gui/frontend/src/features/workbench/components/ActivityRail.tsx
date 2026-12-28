@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   Bell,
   BookOpen,
@@ -14,6 +14,14 @@ import {
   RefreshCw,
   Settings,
 } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
@@ -56,25 +64,8 @@ export function ActivityRail({
 }: ActivityRailProps) {
   const alertCount = pendingApprovals + unreadNotifications;
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [menuOpen]);
+  const openSettings = (section: SettingsSectionId) =>
+    onOpenSettingsSection ? onOpenSettingsSection(section) : onSelectSection('settings');
 
   return (
     <nav
@@ -185,14 +176,11 @@ export function ActivityRail({
         })}
 
         {/* Local-first Conduit Utility Menu (Orca bottom-left popover equivalent) */}
-        <div ref={menuRef} className="relative">
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <Tooltip>
             <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={() => setMenuOpen((o) => !o)}
+              <DropdownMenuTrigger
                 aria-label="Conduit menu"
-                aria-expanded={menuOpen}
                 className={cn(
                   'flex h-8 w-8 items-center justify-center rounded-md transition-colors cursor-pointer',
                   menuOpen
@@ -201,93 +189,44 @@ export function ActivityRail({
                 )}
               >
                 <MoreHorizontal className="h-4 w-4" />
-              </button>
+              </DropdownMenuTrigger>
             </TooltipTrigger>
             <TooltipContent side="right">Conduit Menu</TooltipContent>
           </Tooltip>
 
-          {menuOpen && (
-            <div
-              role="menu"
-              aria-label="Conduit quick menu"
-              className="absolute bottom-0 left-11 z-50 w-56 rounded-xl border border-border bg-panel/98 py-1.5 shadow-2xl backdrop-blur-md text-xs"
-            >
-              <div className="px-3 py-1.5 border-b border-border/70">
-                <div className="font-semibold text-foreground">Conduit v2</div>
-                <div className="text-[10.5px] text-muted-foreground">Local-first Multi-Agent Workbench</div>
-              </div>
-
-              <div className="py-1">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenSettingsSection ? onOpenSettingsSection('general') : onSelectSection('settings');
-                  }}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-foreground/90 hover:bg-accent/65 cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Settings className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>Settings</span>
-                  </span>
-                  <span className="font-mono text-[10px] text-muted-foreground">⌘,</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenSettingsSection ? onOpenSettingsSection('shortcuts') : onSelectSection('settings');
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-foreground/90 hover:bg-accent/65 cursor-pointer"
-                >
-                  <Keyboard className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>Keyboard Shortcuts</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenSettingsSection ? onOpenSettingsSection('accounts') : onSelectSection('settings');
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-foreground/90 hover:bg-accent/65 cursor-pointer"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>AI Provider Accounts</span>
-                </button>
-              </div>
-
-              <div className="border-t border-border/70 py-1">
-                <a
-                  href="https://github.com/MartinAndreev/conduit"
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => setMenuOpen(false)}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-foreground/90 hover:bg-accent/65"
-                >
-                  <span>GitHub Repository</span>
-                  <ExternalLink className="h-3 w-3 text-muted-foreground" />
-                </a>
-                {onReconnectWS && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onReconnectWS();
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-foreground/90 hover:bg-accent/65 cursor-pointer"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span>Reconnect Daemon WS</span>
-                  </button>
-                )}
-              </div>
+          <DropdownMenuContent side="right" align="end" aria-label="Conduit quick menu" className="w-56">
+            <div className="border-b border-border/70 px-2 pb-1.5 pt-1">
+              <div className="font-semibold text-foreground">Conduit v2</div>
+              <div className="text-[10.5px] text-muted-foreground">Local-first Multi-Agent Workbench</div>
             </div>
-          )}
-        </div>
+            <DropdownMenuItem className="mt-1" onSelect={() => openSettings('general')}>
+              <Settings />
+              Settings
+              <DropdownMenuShortcut>⌘,</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openSettings('shortcuts')}>
+              <Keyboard />
+              Keyboard Shortcuts
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => openSettings('accounts')}>
+              <KeyRound />
+              AI Provider Accounts
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <a href="https://github.com/MartinAndreev/conduit" target="_blank" rel="noreferrer">
+                GitHub Repository
+                <ExternalLink className="ml-auto" />
+              </a>
+            </DropdownMenuItem>
+            {onReconnectWS && (
+              <DropdownMenuItem onSelect={onReconnectWS}>
+                <RefreshCw />
+                Reconnect Daemon WS
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </nav>
   );

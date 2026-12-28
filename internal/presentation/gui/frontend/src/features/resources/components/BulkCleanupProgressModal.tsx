@@ -1,7 +1,7 @@
-import { createPortal } from 'react-dom';
-import { AlertCircle, CheckCircle2, Clock, FolderGit2, Loader2, Minimize2, Trash2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, FolderGit2, Loader2, Minimize2, Trash2 } from 'lucide-react';
 import type { CleanupJobDTO } from '@/shared/api/types';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { cn } from '@/shared/lib/utils';
 
 export interface BulkCleanupProgressModalProps {
@@ -17,7 +17,7 @@ export function BulkCleanupProgressModal({
   onRunInBackground,
   onClose,
 }: BulkCleanupProgressModalProps) {
-  if (!open || !job || typeof document === 'undefined') return null;
+  if (!open || !job) return null;
 
   const isRunning = job.status === 'running';
   const progressPct =
@@ -29,16 +29,12 @@ export function BulkCleanupProgressModal({
       ? `Cleanup finished with ${job.failed} error${job.failed === 1 ? '' : 's'}`
       : `Deleted ${job.deleted} workspace${job.deleted === 1 ? '' : 's'}`;
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-    >
-      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-border bg-panel text-foreground shadow-2xl">
+  // Closing never stops the cleanup: a running job continues in the background.
+  return (
+    <Dialog open onOpenChange={(next) => !next && (isRunning ? onRunInBackground() : onClose(true))}>
+      <DialogContent size="lg" closeOnOutsideClick={false} className="overflow-hidden bg-panel text-foreground">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
+        <DialogHeader className="border-border/70 px-4">
           <div className="flex items-center gap-2">
             {isRunning ? (
               <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
@@ -47,17 +43,10 @@ export function BulkCleanupProgressModal({
             ) : (
               <Trash2 className="h-4 w-4 text-emerald-400" />
             )}
-            <h2 className="text-sm font-semibold">{title}</h2>
+            <DialogTitle>{title}</DialogTitle>
           </div>
-          <button
-            type="button"
-            onClick={() => (isRunning ? onRunInBackground() : onClose(true))}
-            aria-label="Close cleanup progress"
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+          <DialogCloseButton label="Close cleanup progress" />
+        </DialogHeader>
 
         {/* Progress bar & counter */}
         <div className="border-b border-border/60 bg-background/50 px-4 py-3 space-y-1.5">
@@ -157,8 +146,7 @@ export function BulkCleanupProgressModal({
             )}
           </div>
         </div>
-      </div>
-    </div>,
-    document.body,
+      </DialogContent>
+    </Dialog>
   );
 }

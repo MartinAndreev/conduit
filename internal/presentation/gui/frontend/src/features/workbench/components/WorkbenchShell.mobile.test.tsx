@@ -152,13 +152,13 @@ describe('WorkbenchShell Mobile 360px PWA layout (CON-22 / CON-37)', () => {
 
     // Open sidebar drawer directly from top-left hamburger on Feed
     fireEvent.click(screen.getByRole('button', { name: /Open sidebar menu/i }));
-    expect(screen.getByRole('dialog', { name: /Mobile workspace drawer/i })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Projects, Threads & Bots' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Close mobile drawer/i }));
 
     // Tap Chat tab -> top-left hamburger opens sidebar drawer; Feed button returns to Feed
     fireEvent.click(screen.getByRole('button', { name: /^Chat$/i }));
     fireEvent.click(screen.getByRole('button', { name: /Open sidebar menu/i }));
-    expect(screen.getByRole('dialog', { name: /Mobile workspace drawer/i })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Projects, Threads & Bots' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Close mobile drawer/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /^Feed$/i }));
@@ -166,9 +166,9 @@ describe('WorkbenchShell Mobile 360px PWA layout (CON-22 / CON-37)', () => {
 
     // Open More bottom sheet -> PR Monitor inspector drawer
     fireEvent.click(screen.getByRole('button', { name: /^More$/i }));
-    expect(screen.getByRole('dialog', { name: /More options/i })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'More' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /PR Monitor/i }));
-    expect(screen.getByRole('dialog', { name: /Mobile inspector drawer/i })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'PR Monitor, TODOs & Files' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Close inspector drawer/i }));
 
     // Tap Approvals & Board tabs

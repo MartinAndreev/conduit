@@ -12,11 +12,11 @@ import {
   Settings2,
   Sparkles,
   Wand2,
-  X,
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { Textarea } from '@/shared/ui/input';
 import { ChatPanel, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import type { DaemonTransport } from '@/shared/api/http';
@@ -514,21 +514,12 @@ export function BotHomeView({
 
       {/* SKILL.md Viewer Modal */}
       {inspectedSkill && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Skill ${inspectedSkill.name}`}
-          onClick={() => dispatch({ type: 'inspect_skill', skillId: null })}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <Dialog open onOpenChange={(next) => !next && dispatch({ type: 'inspect_skill', skillId: null })}>
+          <DialogContent size="xl" className="max-h-[82vh] overflow-hidden rounded-2xl">
+            <DialogHeader className="px-4">
               <div className="flex items-center gap-2 min-w-0">
                 <BookOpen className="h-4 w-4 text-violet-400 shrink-0" />
-                <span className="text-xs font-semibold text-foreground truncate">{inspectedSkill.name}</span>
+                <DialogTitle className="truncate text-xs">{inspectedSkill.name}</DialogTitle>
                 {inspectedSkill.slash_command && (
                   <Badge variant="info" className="font-mono text-[10px]">
                     {inspectedSkill.slash_command}
@@ -540,15 +531,8 @@ export function BotHomeView({
                   inspectedSkill.source && <Badge variant="secondary">{inspectedSkill.source}</Badge>
                 )}
               </div>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Close skill viewer"
-                onClick={() => dispatch({ type: 'inspect_skill', skillId: null })}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
+              <DialogCloseButton label="Close skill viewer" />
+            </DialogHeader>
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {inspectedSkill.description && (
                 <p className="text-xs text-muted-foreground leading-relaxed">{inspectedSkill.description}</p>
@@ -571,8 +555,8 @@ export function BotHomeView({
                 </pre>
               </div>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

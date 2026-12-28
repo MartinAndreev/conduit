@@ -104,6 +104,13 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     onSuccess: invalidateCore,
   });
 
+  const archiveThread = useMutation({
+    mutationFn: ({ projectId, threadId }: { projectId: string; threadId: string }) =>
+      client!.commands.archiveThread(projectId, threadId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: daemonKeys.all }),
+    meta: { errorTitle: 'Could not archive the thread' },
+  });
+
   const sendMessage = useMutation({
     mutationFn: ({
       conversationId,
@@ -349,6 +356,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     registerProject,
     updateProjectSettings,
     createThread,
+    archiveThread,
     sendMessage,
     stopConversation,
     setConversationModel,

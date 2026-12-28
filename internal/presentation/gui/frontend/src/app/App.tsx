@@ -542,8 +542,7 @@ export function App() {
         }}
         onArchiveThread={async (projectId, threadId) => {
           if (!client) return;
-          await client.commands.archiveThread(projectId, threadId);
-          await queryClient.invalidateQueries({ queryKey: daemonKeys.all });
+          await mutations.archiveThread.mutateAsync({ projectId, threadId });
           if (
             nav.activeSelection.kind === 'thread' &&
             nav.activeSelection.projectId === projectId &&

@@ -1,5 +1,6 @@
-import { Loader2, ShieldAlert, Sparkles, X, Zap } from 'lucide-react';
+import { Loader2, ShieldAlert, Sparkles, Zap } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import type { CatalogEntryDTO } from '@/shared/api/types';
@@ -24,17 +25,12 @@ export function EventTriggerModal({
   onSubmit,
 }: EventTriggerModalProps) {
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Create event trigger"
-      className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
-    >
-      <div className="flex max-h-[92%] w-full max-w-[940px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
-        <div className="flex items-center justify-between border-b border-border px-5 py-3">
+    <Dialog open onOpenChange={(next) => !next && dispatch({ type: 'set_show_create_rule', open: false })}>
+      <DialogContent size="full" closeOnOutsideClick={false} className="max-h-[92%] overflow-hidden rounded-2xl">
+        <DialogHeader>
           <div className="flex items-center gap-2">
             <Zap className="h-4 w-4 text-amber-400" />
-            <span className="text-xs font-semibold text-foreground">Create Event Trigger</span>
+            <DialogTitle className="text-xs">Create Event Trigger</DialogTitle>
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -45,16 +41,9 @@ export function EventTriggerModal({
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
               <span>Use template</span>
             </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => dispatch({ type: 'set_show_create_rule', open: false })}
-              aria-label="Close event trigger modal"
-            >
-              <X className="h-4 w-4" />
-            </Button>
+            <DialogCloseButton label="Close event trigger modal" />
           </div>
-        </div>
+        </DialogHeader>
 
         {state.ruleError && (
           <div className="border-b border-destructive/30 bg-destructive/10 px-5 py-2 text-xs text-destructive">
@@ -66,6 +55,7 @@ export function EventTriggerModal({
           {/* Left: Rule name + Prompt Template */}
           <div className="flex flex-col p-5 space-y-3 min-h-0 overflow-y-auto">
             <input
+              autoFocus
               value={state.ruleName}
               onChange={(e) => dispatch({ type: 'patch_form', patch: { ruleName: e.target.value } })}
               aria-label="Event trigger name"
@@ -346,7 +336,7 @@ export function EventTriggerModal({
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

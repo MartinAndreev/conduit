@@ -20,12 +20,20 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  X,
   XCircle,
   Zap,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog';
+import {
+  Dialog,
+  DialogCloseButton,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/shared/ui/dialog';
 import { DataTable, createDataTableColumnHelper } from '@/shared/ui/data-table';
 import { Input, Textarea } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
@@ -573,13 +581,15 @@ export function AutomationsView({
     success: rule.trigger_kind !== 'on_ci_failed',
   });
 
-  const handleDryRunRule = async (rule: AutomationRuleDTO) => {
+  const handleDryRunRule = (rule: AutomationRuleDTO) => {
     if (!isLive) return;
     const syntheticEvent = buildSyntheticTestEvent(rule);
-    const res = await ruleMutations.dryRunEvent.mutateAsync(syntheticEvent);
-    dispatchOverlay({
-      type: 'set_dry_run',
-      payload: { rule, event: syntheticEvent, results: res.results ?? [] },
+    ruleMutations.dryRunEvent.mutate(syntheticEvent, {
+      onSuccess: (res) =>
+        dispatchOverlay({
+          type: 'set_dry_run',
+          payload: { rule, event: syntheticEvent, results: res.results ?? [] },
+        }),
     });
   };
 
@@ -1034,15 +1044,10 @@ export function AutomationsView({
 
       {/* Create Schedule Modal */}
       {state.showCreate && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Create scheduled task"
-          className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
-        >
-          <div className="flex max-h-[92%] w-full max-w-[940px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
-            <div className="flex items-center justify-between border-b border-border px-5 py-3">
-              <span className="text-xs font-semibold text-foreground">Create Scheduled Task</span>
+        <Dialog open onOpenChange={(next) => !next && dispatch({ type: 'set_show_create', open: false })}>
+          <DialogContent size="full" closeOnOutsideClick={false} className="max-h-[92%] overflow-hidden rounded-2xl">
+            <DialogHeader>
+              <DialogTitle className="text-xs">Create Scheduled Task</DialogTitle>
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
@@ -1052,16 +1057,9 @@ export function AutomationsView({
                   <Sparkles className="h-3.5 w-3.5 text-violet-300" />
                   <span>Use template</span>
                 </Button>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  onClick={() => dispatch({ type: 'set_show_create', open: false })}
-                  aria-label="Close modal"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
+                <DialogCloseButton label="Close modal" />
               </div>
-            </div>
+            </DialogHeader>
 
             {state.error && (
               <div className="border-b border-destructive/30 bg-destructive/10 px-5 py-2 text-xs text-destructive">
@@ -1073,6 +1071,7 @@ export function AutomationsView({
               {/* Left: Title + Prompt */}
               <div className="flex flex-col p-5 space-y-3 min-h-0">
                 <input
+                  autoFocus
                   value={state.title}
                   onChange={(e) => dispatch({ type: 'patch_form', patch: { title: e.target.value } })}
                   aria-label="Schedule title"
@@ -1345,8 +1344,8 @@ export function AutomationsView({
                 </Button>
               </div>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
       {/* Create Event Trigger Modal (CON-20) */}
       {state.showCreateRule && (
@@ -1362,35 +1361,18 @@ export function AutomationsView({
 
       {/* Dry-Run Evaluation Preview Modal */}
       {overlay.dryRun && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Automation dry-run preview"
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          onClick={() => dispatchOverlay({ type: 'set_dry_run', payload: null })}
-        >
-          <div
-            className="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Dialog open onOpenChange={(next) => !next && dispatchOverlay({ type: 'set_dry_run', payload: null })}>
+          <DialogContent size="lg" className="gap-4 p-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <FlaskConical className="h-4 w-4 text-sky-400" />
-                <h3 className="text-sm font-semibold text-foreground">
-                  Dry-Run Preview — {overlay.dryRun.rule.name}
-                </h3>
+                <DialogTitle>Dry-Run Preview — {overlay.dryRun.rule.name}</DialogTitle>
               </div>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                onClick={() => dispatchOverlay({ type: 'set_dry_run', payload: null })}
-              >
-                <X className="h-3.5 w-3.5" />
-              </Button>
+              <DialogCloseButton label="Close dry-run preview" />
             </div>
-            <p className="text-[11.5px] text-muted-foreground">
+            <DialogDescription className="text-[11.5px]">
               Simulated with zero side effects — no bot turn was started and no tokens were spent.
-            </p>
+            </DialogDescription>
             <div className="max-h-72 space-y-2 overflow-y-auto">
               {overlay.dryRun.results.length === 0 ? (
                 <div className="rounded-lg border border-border/70 bg-background/60 p-3 text-xs text-muted-foreground">
@@ -1423,11 +1405,14 @@ export function AutomationsView({
                 size="sm"
                 variant="outline"
                 disabled={ruleMutations.dispatchEvent.isPending}
-                onClick={async () => {
+                onClick={() => {
                   if (!overlay.dryRun) return;
-                  await ruleMutations.dispatchEvent.mutateAsync(overlay.dryRun.event);
-                  dispatchOverlay({ type: 'set_dry_run', payload: null });
-                  pushToast({ title: 'Triggered live automation event', variant: 'info' });
+                  ruleMutations.dispatchEvent.mutate(overlay.dryRun.event, {
+                    onSuccess: () => {
+                      dispatchOverlay({ type: 'set_dry_run', payload: null });
+                      pushToast({ title: 'Triggered live automation event', variant: 'info' });
+                    },
+                  });
                 }}
               >
                 <Play className="h-3 w-3" />
@@ -1437,24 +1422,15 @@ export function AutomationsView({
                 Close
               </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Edit Schedule Modal */}
       {overlay.editSchedule && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit schedule"
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          onClick={() => dispatchOverlay({ type: 'set_edit_schedule', payload: null })}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-semibold text-foreground">Edit Scheduled Task</h3>
+        <Dialog open onOpenChange={(next) => !next && dispatchOverlay({ type: 'set_edit_schedule', payload: null })}>
+          <DialogContent size="md" closeOnOutsideClick={false} className="gap-3 p-5">
+            <DialogTitle>Edit Scheduled Task</DialogTitle>
             <label className="block space-y-1 text-[11px]">
               <span className="text-muted-foreground">Name</span>
               <Input
@@ -1493,40 +1469,37 @@ export function AutomationsView({
               <Button
                 size="sm"
                 disabled={mutations.update.isPending || !overlay.editSchedule.name.trim()}
-                onClick={async () => {
+                onClick={() => {
                   if (!overlay.editSchedule) return;
-                  await mutations.update.mutateAsync({
-                    id: overlay.editSchedule.id,
-                    name: overlay.editSchedule.name.trim(),
-                    prompt: overlay.editSchedule.prompt.trim(),
-                    target_bot_id: overlay.editSchedule.targetBotId.trim(),
-                    expected_version: overlay.editSchedule.version,
-                  });
-                  dispatchOverlay({ type: 'set_edit_schedule', payload: null });
-                  pushToast({ title: 'Schedule updated', variant: 'success' });
+                  mutations.update.mutate(
+                    {
+                      id: overlay.editSchedule.id,
+                      name: overlay.editSchedule.name.trim(),
+                      prompt: overlay.editSchedule.prompt.trim(),
+                      target_bot_id: overlay.editSchedule.targetBotId.trim(),
+                      expected_version: overlay.editSchedule.version,
+                    },
+                    {
+                      onSuccess: () => {
+                        dispatchOverlay({ type: 'set_edit_schedule', payload: null });
+                        pushToast({ title: 'Schedule updated', variant: 'success' });
+                      },
+                    },
+                  );
                 }}
               >
                 Save Changes
               </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Edit Event Rule Modal */}
       {overlay.editRule && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit event trigger"
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          onClick={() => dispatchOverlay({ type: 'set_edit_rule', payload: null })}
-        >
-          <div
-            className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-semibold text-foreground">Edit Event Trigger</h3>
+        <Dialog open onOpenChange={(next) => !next && dispatchOverlay({ type: 'set_edit_rule', payload: null })}>
+          <DialogContent size="md" closeOnOutsideClick={false} className="gap-3 p-5">
+            <DialogTitle>Edit Event Trigger</DialogTitle>
             <label className="block space-y-1 text-[11px]">
               <span className="text-muted-foreground">Rule Name</span>
               <Input
@@ -1614,74 +1587,58 @@ export function AutomationsView({
               <Button
                 size="sm"
                 disabled={ruleMutations.updateRule.isPending || !overlay.editRule.name.trim()}
-                onClick={async () => {
+                onClick={() => {
                   if (!overlay.editRule) return;
-                  await ruleMutations.updateRule.mutateAsync({
-                    id: overlay.editRule.id,
-                    name: overlay.editRule.name.trim(),
-                    target_bot_id: overlay.editRule.targetBotId.trim(),
-                    prompt_template: overlay.editRule.promptTemplate.trim(),
-                    cooldown_seconds: overlay.editRule.cooldownSeconds,
-                    max_triggers_per_hour: overlay.editRule.maxTriggersPerHour,
-                    max_chain_depth: overlay.editRule.maxChainDepth,
-                  });
-                  dispatchOverlay({ type: 'set_edit_rule', payload: null });
-                  pushToast({ title: 'Event trigger updated', variant: 'success' });
+                  ruleMutations.updateRule.mutate(
+                    {
+                      id: overlay.editRule.id,
+                      name: overlay.editRule.name.trim(),
+                      target_bot_id: overlay.editRule.targetBotId.trim(),
+                      prompt_template: overlay.editRule.promptTemplate.trim(),
+                      cooldown_seconds: overlay.editRule.cooldownSeconds,
+                      max_triggers_per_hour: overlay.editRule.maxTriggersPerHour,
+                      max_chain_depth: overlay.editRule.maxChainDepth,
+                    },
+                    {
+                      onSuccess: () => {
+                        dispatchOverlay({ type: 'set_edit_rule', payload: null });
+                        pushToast({ title: 'Event trigger updated', variant: 'success' });
+                      },
+                    },
+                  );
                 }}
               >
                 Save Changes
               </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Confirm Delete Modal */}
       {overlay.pendingDelete && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm delete"
-          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          onClick={() => dispatchOverlay({ type: 'set_delete', payload: null })}
-        >
-          <div
-            className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-semibold text-foreground">
-              Delete {overlay.pendingDelete.kind === 'schedule' ? 'scheduled task' : 'event trigger'}?
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Are you sure you want to delete <span className="font-medium text-foreground">{overlay.pendingDelete.name}</span>?
-            </p>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => dispatchOverlay({ type: 'set_delete', payload: null })}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={async () => {
-                  if (!overlay.pendingDelete) return;
-                  if (overlay.pendingDelete.kind === 'schedule') {
-                    await mutations.remove.mutateAsync(overlay.pendingDelete.id);
-                  } else {
-                    await ruleMutations.deleteRule.mutateAsync(overlay.pendingDelete.id);
-                  }
-                  dispatchOverlay({ type: 'set_delete', payload: null });
-                  pushToast({ title: 'Deleted successfully', variant: 'success' });
-                }}
-              >
-                Delete
-              </Button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          open
+          title={`Delete ${overlay.pendingDelete.kind === 'schedule' ? 'scheduled task' : 'event trigger'}?`}
+          description={
+            <>
+              Are you sure you want to delete{' '}
+              <span className="font-medium text-foreground">{overlay.pendingDelete.name}</span>?
+            </>
+          }
+          confirmLabel="Delete"
+          destructive
+          onConfirm={async () => {
+            if (!overlay.pendingDelete) return;
+            if (overlay.pendingDelete.kind === 'schedule') {
+              await mutations.remove.mutateAsync(overlay.pendingDelete.id);
+            } else {
+              await ruleMutations.deleteRule.mutateAsync(overlay.pendingDelete.id);
+            }
+            pushToast({ title: 'Deleted successfully', variant: 'success' });
+          }}
+          onClose={() => dispatchOverlay({ type: 'set_delete', payload: null })}
+        />
       )}
     </div>
   );

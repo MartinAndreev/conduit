@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
 import { Badge } from '@/shared/ui/badge';
-import { Button } from '@/shared/ui/button';
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog';
 import { Input } from '@/shared/ui/input';
 import { useSidebarState } from '@/features/workbench';
 import { cn } from '@/shared/lib/utils';
@@ -103,7 +103,6 @@ export function Sidebar({
     threadId: string;
     title: string;
   } | null>(null);
-  const [archiving, setArchiving] = useState(false);
   const { state, dispatch, query: q, filteredBots, filteredGroupChats, filteredProjects } = useSidebarState(
     bots,
     projects,
@@ -705,47 +704,20 @@ export function Sidebar({
       </div>
 
       {pendingArchive && onArchiveThread && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Archive thread"
-          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          onClick={() => {
-            if (!archiving) setPendingArchive(null);
-          }}
-        >
-          <div
-            className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="text-sm font-semibold text-foreground">Archive thread?</div>
-            <p className="text-xs text-muted-foreground leading-relaxed">
+        <ConfirmDialog
+          open
+          title="Archive thread?"
+          description={
+            <>
               <span className="font-medium text-foreground">{pendingArchive.title}</span> will be hidden from the
               sidebar and any active bot turns in this thread will be stopped.
-            </p>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button size="sm" variant="ghost" disabled={archiving} onClick={() => setPendingArchive(null)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={archiving}
-                onClick={async () => {
-                  setArchiving(true);
-                  try {
-                    await onArchiveThread(pendingArchive.projectId, pendingArchive.threadId);
-                    setPendingArchive(null);
-                  } finally {
-                    setArchiving(false);
-                  }
-                }}
-              >
-                {archiving ? 'Archiving…' : 'Archive'}
-              </Button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          confirmLabel="Archive"
+          destructive
+          onConfirm={() => onArchiveThread(pendingArchive.projectId, pendingArchive.threadId)}
+          onClose={() => setPendingArchive(null)}
+        />
       )}
     </aside>
   );
