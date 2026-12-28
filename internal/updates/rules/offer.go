@@ -30,14 +30,16 @@ type OfferDecision struct {
 type OfferFacts struct {
 	Current     string
 	Development bool
-	Release     updates.Release
+	// SourceTime is the time of the commit that a build from source has.
+	SourceTime time.Time
+	Release    updates.Release
 	// AssetName is the package for this computer, or "" when there is none.
 	AssetName string
 	Now       time.Time
 }
 
 // DecideOffer answers whether the user should hear about a release. A build from
-// source has no place in the order of versions, so it hears about every release.
+// source has no place in the order of versions, so the time of its commit counts.
 func DecideOffer(f OfferFacts) OfferDecision {
 	nothing := func(reason string) OfferDecision { return OfferDecision{Kind: OfferNothing, Reason: reason} }
 	next := f.Release.Version
@@ -47,6 +49,9 @@ func DecideOffer(f OfferFacts) OfferDecision {
 	case f.Release.Draft, f.Release.Prerelease, semver.IsPrerelease(next):
 		return nothing("the release is not stable")
 	case f.Development:
+		if !f.SourceTime.IsZero() && !f.Release.SourceTime.IsZero() && !f.Release.SourceTime.After(f.SourceTime) {
+			return nothing("the source of this build is not older")
+		}
 	case !semver.Valid(f.Current):
 		return nothing(fmt.Sprintf("this build has the unknown version %q", f.Current))
 	case semver.Compare(next, f.Current) <= 0:

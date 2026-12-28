@@ -33,9 +33,11 @@ type Release struct {
 	Notes       string
 	PageURL     string
 	PublishedAt time.Time
-	Prerelease  bool
-	Draft       bool
-	Assets      []Asset
+	// SourceTime is the time of the commit that the release is made from.
+	SourceTime time.Time
+	Prerelease bool
+	Draft      bool
+	Assets     []Asset
 }
 
 func (r Release) Asset(name string) (Asset, bool) {

@@ -80,7 +80,9 @@ type releaseAnswer struct {
 	Draft       bool      `json:"draft"`
 	Prerelease  bool      `json:"prerelease"`
 	PublishedAt time.Time `json:"published_at"`
-	Assets      []struct {
+	// CreatedAt is the time of the commit, not of the release.
+	CreatedAt time.Time `json:"created_at"`
+	Assets    []struct {
 		Name   string `json:"name"`
 		State  string `json:"state"`
 		Size   int64  `json:"size"`
@@ -120,6 +122,7 @@ func (g *GitHub) Latest(ctx context.Context, etag string) (LatestRelease, error)
 		Version:     strings.TrimPrefix(answer.TagName, "v"),
 		Notes:       shorten(answer.Body, maxNotesBytes),
 		PublishedAt: answer.PublishedAt,
+		SourceTime:  answer.CreatedAt,
 		Draft:       answer.Draft,
 		Prerelease:  answer.Prerelease,
 	}

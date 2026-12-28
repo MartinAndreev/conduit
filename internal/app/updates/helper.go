@@ -65,6 +65,9 @@ func (h Helper) Run(ctx context.Context) error {
 	}
 	err = h.closeWindows(ctx, installation)
 	if err == nil {
+		err = h.Area.SaveData(dataDir)
+	}
+	if err == nil {
 		err = swapper.Swap()
 	}
 	if err := release(); err != nil {
@@ -146,7 +149,7 @@ func (h Helper) closeWindows(ctx context.Context, installation domain.Installati
 	return err
 }
 
-// startNew leaves the new version running, or the old files in place.
+// startNew leaves the new version running, or the old files and data in place.
 func (h Helper) startNew(ctx context.Context, swapper updatesinfra.Swapper) error {
 	journal := swapper.Journal
 	process, err := updatesinfra.StartDaemon(journal.Installation, journal.Daemon)
@@ -157,9 +160,14 @@ func (h Helper) startNew(ctx context.Context, swapper updatesinfra.Swapper) erro
 		err = errors.Join(errors.New("the new version did not answer"), ignoreFinished(process.Kill()))
 	}
 	// Without the lock the old files still go back: a program that runs keeps its own.
+	// The data waits for the lock, because two versions must not write it.
 	release, lockErr := h.takeDaemon(ctx, journal.Daemon.DataDir, h.StopTimeout)
 	if lockErr == nil {
 		defer func() { _ = release() }()
+		lockErr = h.Area.RestoreData(journal.Daemon.DataDir)
+	}
+	if lockErr != nil {
+		slog.Error("the data stays as the new version left it", "error", lockErr)
 	}
 	return errors.Join(&domain.Error{Problem: domain.ProblemNotStarted, Detail: "the new version did not start", Err: err}, swapper.Undo())
 }

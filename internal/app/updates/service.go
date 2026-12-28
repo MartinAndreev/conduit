@@ -35,6 +35,7 @@ const (
 type Config struct {
 	Version      string
 	Development  bool
+	SourceTime   time.Time
 	Installation domain.Installation
 	DataDir      string
 	Daemon       updatesinfra.DaemonStart
@@ -243,7 +244,8 @@ func (s *Service) Status() Status {
 func (s *Service) offer(latest domain.Release) *Offer {
 	name := rules.AssetName(latest.Version, runtime.GOOS, runtime.GOARCH)
 	decision := rules.DecideOffer(rules.OfferFacts{
-		Current: s.cfg.Version, Development: s.cfg.Development, Release: latest, AssetName: name, Now: s.cfg.Now(),
+		Current: s.cfg.Version, Development: s.cfg.Development, SourceTime: s.cfg.SourceTime,
+		Release: latest, AssetName: name, Now: s.cfg.Now(),
 	})
 	if decision.Kind != rules.OfferNewer {
 		return nil

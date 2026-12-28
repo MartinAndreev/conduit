@@ -336,8 +336,18 @@ func TestHelperStartsTheNewVersion(t *testing.T) {
 func TestHelperGoesBackWhenTheNewVersionDoesNotStart(t *testing.T) {
 	installation, helper, dataDir := preparedUpdate(t, updatestest.Program{Version: "2.0.0", Broken: true})
 	helper.StartTimeout = 2 * time.Second
+	database := filepath.Join(dataDir, "conduit.db")
+	if err := os.WriteFile(database, []byte("old format"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := helper.Run(t.Context()); updates.ProblemOf(err) != updates.ProblemNotStarted {
 		t.Fatalf("got %v", err)
+	}
+	if raw, err := os.ReadFile(database); err != nil || string(raw) != "old format" {
+		t.Errorf("the old version gets the database %q, %v", raw, err)
+	}
+	if _, err := os.Lstat(database + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file of the new version stays: %v", err)
 	}
 	expectOldVersion(t, installation, helper, dataDir, updates.ProblemNotStarted)
 }

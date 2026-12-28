@@ -21,10 +21,13 @@ func main() {
 	case "--version":
 		fmt.Println("conduit " + version)
 	case "daemon":
+		dataDir := os.Args[2]
 		if broken != "" {
+			// Like a version that converts the data and then fails.
+			_ = os.WriteFile(filepath.Join(dataDir, "conduit.db"), []byte("converted"), 0o600)
+			_ = os.WriteFile(filepath.Join(dataDir, "conduit.db-wal"), []byte("new"), 0o600)
 			os.Exit(1)
 		}
-		dataDir := os.Args[2]
 		if err := os.WriteFile(filepath.Join(dataDir, "running-version"), []byte(version), 0o600); err != nil {
 			os.Exit(1)
 		}

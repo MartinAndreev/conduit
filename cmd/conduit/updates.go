@@ -34,6 +34,7 @@ func buildUpdatesService(svc *appdaemon.Service, chatSvc *appchat.Service, dataD
 	return appupdates.NewService(appupdates.Config{
 		Version:      buildinfo.Version(),
 		Development:  buildinfo.IsDevelopment(),
+		SourceTime:   buildinfo.SourceTime(),
 		Installation: installation,
 		DataDir:      dataDir,
 		Daemon:       updatesinfra.DaemonStart{Args: append([]string{"daemon"}, daemonArgs...), WorkDir: workDir, DataDir: dataDir},

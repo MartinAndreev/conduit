@@ -46,6 +46,25 @@ func TestDecideOffer(t *testing.T) {
 	}
 }
 
+func TestBuildFromSourceHearsOnlyAboutNewerSource(t *testing.T) {
+	commit := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		source, release time.Time
+		want            OfferKind
+	}{
+		"newer release":   {commit, commit.Add(time.Second), OfferNewer},
+		"the same commit": {commit, commit, OfferNothing},
+		"newer source":    {commit, commit.Add(-time.Hour), OfferNothing},
+		"unknown source":  {time.Time{}, commit, OfferNewer},
+		"unknown release": {commit, time.Time{}, OfferNewer},
+	} {
+		got := DecideOffer(OfferFacts{Current: "0.0.0-dev", Development: true, SourceTime: tc.source, Release: updates.Release{Version: "0.8.1", SourceTime: tc.release}})
+		if got.Kind != tc.want {
+			t.Errorf("%s: got %+v, want %s", name, got, tc.want)
+		}
+	}
+}
+
 func TestDecideSelfUpdate(t *testing.T) {
 	app := updates.Installation{Kind: updates.InstallMacApp, Root: "/Applications/Conduit.app"}
 	good := SelfUpdateFacts{OS: "darwin", Installation: app, Writable: true, HasPackage: true, WindowOpen: true, CanOpenWindow: true}
