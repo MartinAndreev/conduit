@@ -401,4 +401,67 @@ describe('PRMonitorPanel', () => {
       }),
     );
   });
+
+  it('renders GitHub bot review comments with clean Markdown, severity badges, and collapsible details instead of raw HTML', () => {
+    const monitor: PRMonitorViewDTO = {
+      project_id: 'proj_1',
+      thread_id: 'thr_1',
+      active_branch: 'conduit/deveuro-647',
+      base_branch: 'dev',
+      auth_required: false,
+      synced_at: new Date().toISOString(),
+      remote: { plugin_id: 'conduit.github', provider_name: 'github', host: 'github.com', repo: 'acme/app' },
+      pull_requests: [
+        {
+          provider: 'github',
+          matches_branch: true,
+          unresolved_review_count: 1,
+          pr: {
+            id: '229',
+            number: 229,
+            repo: 'acme/app',
+            title: 'fix(bank): stop paid invoice rematch',
+            state: 'open',
+            draft: false,
+            head_branch: 'conduit/deveuro-647',
+            base_branch: 'dev',
+            has_conflicts: false,
+          },
+          ci: { repo: 'acme/app', ref: 'abc', overall: 'passing', checks: [] },
+          comments: [
+            {
+              id: 'c_greptile',
+              author: 'greptile-apps[bot]',
+              path: 'lib/BankStatements/Email/Services/BankEmailProcessor.php',
+              line: 142,
+              created_at: new Date().toISOString(),
+              body: '<a href=""><img alt="P1" src="https://example.com/p1.svg" align="top"></a> **Confirmed invoices stay open**\n\nFor `ф-ра 123`, auto-close rejects.\n\n<details><summary>Prompt for AI</summary>Check line 142.</details>',
+            },
+          ],
+        },
+      ],
+    };
+
+    render(
+      <PRMonitorPanel
+        projectId="proj_1"
+        threadId="thr_1"
+        monitor={monitor}
+        cachedPullRequests={[]}
+        bots={bots}
+      />,
+    );
+
+    // Raw HTML tags must not be displayed verbatim.
+    expect(screen.queryByText(/<img/i)).not.toBeInTheDocument();
+    expect(screen.getByText('P1')).toBeInTheDocument();
+    expect(screen.getByText('Confirmed invoices stay open')).toBeInTheDocument();
+    expect(screen.getByText('ф-ра 123')).toBeInTheDocument();
+    expect(screen.getByText('lib/BankStatements/Email/Services/BankEmailProcessor.php:142')).toBeInTheDocument();
+
+    // Collapsible details section expands on click.
+    expect(screen.queryByText('Check line 142.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Prompt for AI/i }));
+    expect(screen.getByText('Check line 142.')).toBeInTheDocument();
+  });
 });

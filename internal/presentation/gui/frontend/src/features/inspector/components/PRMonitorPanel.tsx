@@ -57,6 +57,7 @@ import {
   usePRMonitorUIState,
   type MergeMethod,
 } from '../hooks/usePRMonitorUIState';
+import { PRCommentBody } from './PRCommentBody';
 
 export interface PRMonitorPanelProps {
   projectId?: string;
@@ -805,7 +806,7 @@ export function PRMonitorPanel({
                   ) : comments.length === 0 ? (
                     <div className="text-[10.5px] text-muted-foreground/75">No review comments yet</div>
                   ) : (
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    <div className="space-y-2">
                       {comments.map((cmt) => {
                         const replyId = cmt.discussion_id || cmt.id;
                         const key = `cmt:${prKey}:${cmt.id}`;
@@ -813,26 +814,27 @@ export function PRMonitorPanel({
                         return (
                           <div
                             key={cmt.id}
-                            className="rounded border border-border/60 bg-background/55 p-2 space-y-1 text-[10.5px]"
+                            className="rounded-md border border-border/70 bg-background/60 p-2.5 space-y-1.5 text-[11px]"
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-semibold text-foreground/95">@{cmt.author}</span>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-semibold text-foreground/95 truncate">@{cmt.author}</span>
                               {cmt.created_at && (
-                                <span className="text-[9.5px] text-muted-foreground">
+                                <span className="shrink-0 text-[9.5px] text-muted-foreground">
                                   {formatRelativeTime(cmt.created_at)}
                                 </span>
                               )}
                             </div>
                             {cmt.path && (
-                              <div className="font-mono text-[9.5px] text-sky-300/90 truncate">
+                              <div
+                                title={`${cmt.path}${cmt.line ? `:${cmt.line}` : ''}`}
+                                className="font-mono text-[9.5px] text-sky-300/90 break-all leading-snug"
+                              >
                                 {cmt.path}
                                 {cmt.line ? `:${cmt.line}` : ''}
                               </div>
                             )}
-                            <p className="text-foreground/85 whitespace-pre-wrap break-words leading-snug">
-                              {cmt.body}
-                            </p>
-                            <div className="flex items-center gap-2 pt-0.5">
+                            <PRCommentBody body={cmt.body} />
+                            <div className="flex items-center gap-2.5 pt-1 border-t border-border/40">
                               {onReplyComment && (
                                 <button
                                   type="button"
