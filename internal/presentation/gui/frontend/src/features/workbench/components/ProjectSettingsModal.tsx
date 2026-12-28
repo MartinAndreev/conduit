@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Terminal,
   Trash2,
   Users,
@@ -24,8 +25,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { pushErrorToast, pushToast } from '@/shared/ui/toast';
 import { cn } from '@/shared/lib/utils';
 import type { DaemonTransport } from '@/shared/api/http';
+import { AUTO_APPROVE_PRESETS, isPresetApplied } from '@/shared/lib/autoApprovePresets';
 import {
   isBotEnabledForProject,
+  type AutoApproveRuleDTO,
+  type AutoApproveRuleKind,
   type CatalogEntryDTO,
   type EffectiveBotProfile,
   type ProjectPMMappingDTO,
@@ -39,6 +43,7 @@ export interface SaveProjectSettingsInput {
   defaultBaseBranch: string;
   setupCommand: string;
   pmMappings: ProjectPMMappingDTO[];
+  autoApproveRules?: AutoApproveRuleDTO[];
   selectedBotIds: string[];
 }
 
@@ -61,6 +66,7 @@ interface ModalState {
   defaultBaseBranch: string;
   setupCommand: string;
   pmMappings: ProjectPMMappingDTO[];
+  autoApproveRules: AutoApproveRuleDTO[];
   selectedBotIds: string[];
 }
 
@@ -73,6 +79,10 @@ type ModalAction =
   | { type: 'add_mapping' }
   | { type: 'update_mapping'; index: number; patch: Partial<ProjectPMMappingDTO> }
   | { type: 'remove_mapping'; index: number }
+  | { type: 'add_auto_rule'; rule?: AutoApproveRuleDTO }
+  | { type: 'apply_auto_preset'; rules: AutoApproveRuleDTO[] }
+  | { type: 'update_auto_rule'; index: number; patch: Partial<AutoApproveRuleDTO> }
+  | { type: 'remove_auto_rule'; index: number }
   | { type: 'set_saving'; saving: boolean }
   | { type: 'set_error'; error: string | null };
 
@@ -87,6 +97,7 @@ function reducer(state: ModalState, action: ModalAction): ModalState {
         defaultBaseBranch: '',
         setupCommand: '',
         pmMappings: [],
+        autoApproveRules: [],
         selectedBotIds: action.selectedBotIds,
       };
     case 'loaded':
@@ -97,6 +108,9 @@ function reducer(state: ModalState, action: ModalAction): ModalState {
         defaultBaseBranch: action.settings.default_base_branch || '',
         setupCommand: action.settings.setup_command || '',
         pmMappings: action.settings.pm_mappings ? action.settings.pm_mappings.map((m) => ({ ...m })) : [],
+        autoApproveRules: action.settings.auto_approve_rules
+          ? action.settings.auto_approve_rules.map((r) => ({ ...r }))
+          : [],
       };
     case 'load_error':
       return { ...state, loading: false, error: action.error };
@@ -128,6 +142,40 @@ function reducer(state: ModalState, action: ModalAction): ModalState {
         ...state,
         pmMappings: state.pmMappings.filter((_, idx) => idx !== action.index),
       };
+    case 'add_auto_rule':
+      return {
+        ...state,
+        autoApproveRules: [
+          ...state.autoApproveRules,
+          action.rule ?? { kind: 'command', pattern: '', bot_id: '' },
+        ],
+      };
+    case 'apply_auto_preset': {
+      const existingKeys = new Set(
+        state.autoApproveRules.map(
+          (r) => `${r.kind}\x00${(r.bot_id ?? '').toLowerCase()}\x00${r.pattern.trim().toLowerCase()}`,
+        ),
+      );
+      const additions = action.rules.filter(
+        (r) => !existingKeys.has(`${r.kind}\x00${(r.bot_id ?? '').toLowerCase()}\x00${r.pattern.trim().toLowerCase()}`),
+      );
+      return {
+        ...state,
+        autoApproveRules: [...state.autoApproveRules, ...additions.map((r) => ({ ...r }))],
+      };
+    }
+    case 'update_auto_rule':
+      return {
+        ...state,
+        autoApproveRules: state.autoApproveRules.map((r, idx) =>
+          idx === action.index ? { ...r, ...action.patch } : r,
+        ),
+      };
+    case 'remove_auto_rule':
+      return {
+        ...state,
+        autoApproveRules: state.autoApproveRules.filter((_, idx) => idx !== action.index),
+      };
     case 'set_saving':
       return { ...state, saving: action.saving };
     case 'set_error':
@@ -145,6 +193,7 @@ const INITIAL_STATE: ModalState = {
   defaultBaseBranch: '',
   setupCommand: '',
   pmMappings: [],
+  autoApproveRules: [],
   selectedBotIds: [],
 };
 
@@ -255,6 +304,15 @@ export function ProjectSettingsModal({
         }))
         .filter((m) => m.provider && (m.team || m.project_key));
 
+      const cleanedAutoRules = state.autoApproveRules
+        .map((r) => ({
+          kind: r.kind,
+          pattern: r.pattern.trim(),
+          bot_id: r.bot_id?.trim() || undefined,
+          label: r.label?.trim() || undefined,
+        }))
+        .filter((r) => r.pattern && r.pattern !== '*' && r.pattern !== '**');
+
       await Promise.resolve(
         onSave({
           projectId,
@@ -262,6 +320,7 @@ export function ProjectSettingsModal({
           defaultBaseBranch: state.defaultBaseBranch.trim(),
           setupCommand: state.setupCommand.trim(),
           pmMappings: cleanedMappings,
+          autoApproveRules: cleanedAutoRules,
           selectedBotIds: state.selectedBotIds,
         }),
       );
@@ -478,6 +537,141 @@ export function ProjectSettingsModal({
                         </div>
                       );
                     })}
+                  </div>
+                )}
+              </section>
+
+              {/* Auto-Approve Permission Rules */}
+              <section className="space-y-2.5 border-t border-border/60 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Auto-Approve Permission Rules ({state.autoApproveRules.length})</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Automatically approve safe matching commands or network hosts. Guardrails always block{' '}
+                      <code className="font-mono text-foreground/90">gh pr merge</code>, force-push, protected branches,{' '}
+                      <code className="font-mono text-foreground/90">sudo</code>, and{' '}
+                      <code className="font-mono text-foreground/90">~/.conduit</code>.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 px-2 text-[11px] gap-1 shrink-0"
+                    onClick={() => dispatch({ type: 'add_auto_rule' })}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Add rule</span>
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {AUTO_APPROVE_PRESETS.map((preset) => {
+                    const applied = isPresetApplied(state.autoApproveRules, preset);
+                    return (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        size="sm"
+                        variant={applied ? 'secondary' : 'outline'}
+                        className="h-6.5 gap-1 px-2 text-[10.5px]"
+                        disabled={applied}
+                        title={preset.description}
+                        onClick={() => dispatch({ type: 'apply_auto_preset', rules: preset.rules })}
+                      >
+                        {applied ? <Check className="h-3 w-3 text-emerald-400" /> : <Plus className="h-3 w-3" />}
+                        <span>{preset.label}</span>
+                      </Button>
+                    );
+                  })}
+                </div>
+
+                {state.autoApproveRules.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border/70 bg-background/40 px-3 py-2.5 text-[11px] text-muted-foreground">
+                    No auto-approve rules configured. Click a preset above or add a custom pattern (e.g.{' '}
+                    <code className="font-mono text-foreground">gh pr checks *</code> or{' '}
+                    <code className="font-mono text-foreground">github.com</code>).
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                    {state.autoApproveRules.map((rule, idx) => (
+                      <div
+                        key={`${idx}-${rule.kind}`}
+                        className="grid grid-cols-[106px_1fr_114px_auto] items-center gap-1.5 rounded-lg border border-border/70 bg-background/50 p-1.5"
+                      >
+                        <Select
+                          value={rule.kind}
+                          onValueChange={(kind) =>
+                            dispatch({
+                              type: 'update_auto_rule',
+                              index: idx,
+                              patch: { kind: kind as AutoApproveRuleKind },
+                            })
+                          }
+                        >
+                          <SelectTrigger size="sm" aria-label={`Auto-approve kind ${idx + 1}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="command">Command</SelectItem>
+                            <SelectItem value="network">Network</SelectItem>
+                            <SelectItem value="filesystem">Path</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Input
+                          value={rule.pattern}
+                          onChange={(e) =>
+                            dispatch({
+                              type: 'update_auto_rule',
+                              index: idx,
+                              patch: { pattern: e.target.value },
+                            })
+                          }
+                          placeholder={
+                            rule.kind === 'network'
+                              ? 'e.g. github.com or *.github.com'
+                              : rule.kind === 'filesystem'
+                                ? 'e.g. /path/to/repo/*'
+                                : 'e.g. gh pr checks *'
+                          }
+                          aria-label={`Auto-approve pattern ${idx + 1}`}
+                          className="h-7.5 text-[11px] font-mono bg-background/80"
+                        />
+                        <Select
+                          value={rule.bot_id || '__all__'}
+                          onValueChange={(val) =>
+                            dispatch({
+                              type: 'update_auto_rule',
+                              index: idx,
+                              patch: { bot_id: val === '__all__' ? '' : val },
+                            })
+                          }
+                        >
+                          <SelectTrigger size="sm" aria-label={`Auto-approve bot ${idx + 1}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__all__">All bots</SelectItem>
+                            {enabledBots.map((b) => (
+                              <SelectItem key={b.id} value={b.id}>
+                                @{b.id}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <button
+                          type="button"
+                          onClick={() => dispatch({ type: 'remove_auto_rule', index: idx })}
+                          aria-label={`Remove auto-approve rule ${idx + 1}`}
+                          className="rounded p-1.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </section>

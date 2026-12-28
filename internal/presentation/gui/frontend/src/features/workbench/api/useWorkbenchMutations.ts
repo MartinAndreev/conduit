@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { WorkbenchClient } from './client';
 import type {
+  AutoApproveRuleDTO,
   EffectiveBotProfile,
   ModelSelectionDTO,
   NoteDTO,
@@ -72,6 +73,14 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     onSuccess: () => {
       invalidateCore();
       void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+    },
+  });
+
+  const addAutoApproveRule = useMutation({
+    mutationFn: ({ projectId, rule }: { projectId: string; rule: AutoApproveRuleDTO }) =>
+      client!.commands.addAutoApproveRule(projectId, rule),
+    onSuccess: () => {
+      invalidateCore();
     },
   });
 
@@ -355,6 +364,7 @@ export function useWorkbenchMutations(client: WorkbenchClient | null) {
     deleteBot,
     registerProject,
     updateProjectSettings,
+    addAutoApproveRule,
     createThread,
     archiveThread,
     sendMessage,

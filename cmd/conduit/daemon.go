@@ -55,6 +55,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/githostinfra"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	domainplugins "github.com/MartinAndreev/conduit/internal/plugins"
+	domainprojects "github.com/MartinAndreev/conduit/internal/projects"
 	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
 	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
@@ -146,6 +147,22 @@ type chatAssistantDraftGenerator struct {
 func (g chatAssistantDraftGenerator) GenerateText(ctx context.Context, projectID, prompt string) (string, string, error) {
 	text, modelID, _, err := g.chat.RunAssistantPrompt(ctx, projectID, prompt, 45*time.Second)
 	return text, modelID, err
+}
+
+type projectAutoApproveAdapter struct {
+	store *projects.SettingsStore
+}
+
+func (a projectAutoApproveAdapter) CheckAutoApprove(projectID, botID, scopeKind, resource string) (bool, string) {
+	if a.store == nil {
+		return false, ""
+	}
+	cfg := a.store.Get(projectID)
+	m := domainprojects.MatchAutoApproveRule(cfg.AutoApproveRules, botID, scopeKind, resource)
+	if !m.Matched {
+		return false, ""
+	}
+	return true, m.Rule.Pattern
 }
 
 func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
@@ -680,6 +697,8 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			svc.SetVisuals(visualsSvc)
 			projectSettingsStore := projects.NewSettingsStore(filepath.Join(paths.DataDir, "project-settings.json"))
 			svc.SetProjectSettings(projectSettingsStore)
+			permBridge.AutoApprove = projectAutoApproveAdapter{store: projectSettingsStore}
+			permBridge.AutoApproveNotifier = chatSvc
 			kanbanSvc := appkanban.NewService(appkanban.Config{
 				Store:           store.Kanban(),
 				Projects:        projectsSvc,

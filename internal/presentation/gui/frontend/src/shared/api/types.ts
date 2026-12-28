@@ -90,12 +90,23 @@ export interface ProjectPMMappingDTO {
   project_key?: string;
 }
 
+export type AutoApproveRuleKind = 'command' | 'network' | 'filesystem';
+
+export interface AutoApproveRuleDTO {
+  id?: string;
+  kind: AutoApproveRuleKind;
+  pattern: string;
+  bot_id?: string;
+  label?: string;
+}
+
 export interface ProjectSettingsDTO {
   project_id: string;
   display_name?: string;
   default_base_branch?: string;
   setup_command?: string;
   pm_mappings?: ProjectPMMappingDTO[];
+  auto_approve_rules?: AutoApproveRuleDTO[];
   updated_at?: string;
 }
 
@@ -104,6 +115,7 @@ export interface UpdateProjectSettingsPayload {
   default_base_branch?: string;
   setup_command?: string;
   pm_mappings?: ProjectPMMappingDTO[];
+  auto_approve_rules?: AutoApproveRuleDTO[];
 }
 
 export interface CatalogEntryDTO {

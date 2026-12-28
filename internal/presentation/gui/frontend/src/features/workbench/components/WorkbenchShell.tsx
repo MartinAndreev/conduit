@@ -61,6 +61,7 @@ import { openExternalURL } from '@/shared/lib/openExternal';
 import {
   GLOBAL_GROUP_PROJECT_ID,
   type ApprovalCardDTO,
+  type AutoApproveRuleDTO,
   ArtifactDTO,
   AutomationDTO,
   AutomationRunDTO,
@@ -212,6 +213,7 @@ export interface WorkbenchShellProps {
   notifications: NotificationDTO[];
   onApproveCard: (id: string) => void;
   onDismissCard: (id: string) => void;
+  onAlwaysAllowCard?: (card: ApprovalCardDTO, rule: AutoApproveRuleDTO) => void | Promise<unknown>;
   onMarkNotificationRead: (id: string) => void;
   onDismissNotification: (id: string) => void;
   botMemoryDoc: BotMemoryDocument | null;
@@ -700,6 +702,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             notifications={notifications}
             onApproveCard={props.onApproveCard}
             onDismissCard={props.onDismissCard}
+            onAlwaysAllowCard={props.onAlwaysAllowCard}
             onMarkRead={props.onMarkNotificationRead}
             onDismissNotification={props.onDismissNotification}
             locale={locale}
@@ -1210,6 +1213,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       onResumeThread={props.onResumeThread}
                       onApproveCard={props.onApproveCard}
                       onDismissCard={props.onDismissCard}
+                      onAlwaysAllowCard={props.onAlwaysAllowCard}
                       locale={locale}
                     />
                   </div>
@@ -1265,6 +1269,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
                         onDismissCard={props.onDismissCard}
+                        onAlwaysAllowCard={props.onAlwaysAllowCard}
                         locale={locale}
                       />
                     </div>
@@ -1391,6 +1396,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onResumeThread={props.onResumeThread}
                         onApproveCard={props.onApproveCard}
                         onDismissCard={props.onDismissCard}
+                        onAlwaysAllowCard={props.onAlwaysAllowCard}
                         locale={locale}
                       />
                     )}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCardDTO, ChatMessageDTO } from '@/shared/api/types';
 import { buildMergedApprovalTimeline, parseApprovalSystemMessage } from './approvalTimeline';
+import { suggestAutoApproveRulesForCard } from '@/shared/lib/autoApprovePresets';
 
 const baseMsg = (id: string, content: string, created_at: string): ChatMessageDTO => ({
   id,
@@ -73,7 +74,7 @@ describe('buildMergedApprovalTimeline', () => {
     }
   });
 
-  it('maps dismissed, failed, and expired notices to red states', () => {
+  it('maps dismissed, failed, expired, and auto-approved notices accurately', () => {
     expect(parseApprovalSystemMessage('[Approval Dismissed: apr-1] Run command: rm -rf / — unsafe')?.state).toBe(
       'dismissed',
     );
@@ -82,5 +83,39 @@ describe('buildMergedApprovalTimeline', () => {
       parseApprovalSystemMessage('[Approval Expired: apr-3] Run command: bar (not answered while the bot was waiting)')
         ?.state,
     ).toBe('expired');
+    const auto = parseApprovalSystemMessage(
+      '[Approval Auto-Approved: apr-4] Run command: gh pr checks 233 (auto-approved by rule: gh pr checks * | bot: @coder)',
+    );
+    expect(auto?.state).toBe('auto_approved');
+    expect(auto?.botId).toBe('coder');
+    expect(auto?.resolutionNote).toContain('gh pr checks *');
+  });
+
+  it('suggests safe scoped Always allow patterns for harness permission cards and skips dangerous commands', () => {
+    const ghCard: ApprovalCardDTO = {
+      id: 'apr-gh',
+      project_id: 'proj_1',
+      thread_id: 'thr_1',
+      bot_id: 'coder',
+      tool_name: 'conduit_harness_permission',
+      summary: 'Run command: gh pr checks 233',
+      canonical_args_json: '{"scope_kind":"process","resource":"gh pr checks 233 (outside the sandbox)"}',
+      binding_hash: 'sha256:abcd',
+      status: 'pending',
+      created_at: '2026-12-28T17:12:00Z',
+      expires_at: '2026-12-28T17:17:00Z',
+      version: 1,
+    };
+    const opts = suggestAutoApproveRulesForCard(ghCard);
+    expect(opts.map((o) => o.rule)).toEqual([
+      { kind: 'command', pattern: 'gh pr checks *' },
+      { kind: 'command', pattern: 'gh pr checks *', bot_id: 'coder' },
+    ]);
+
+    const mergeCard: ApprovalCardDTO = {
+      ...ghCard,
+      canonical_args_json: '{"scope_kind":"process","resource":"gh pr merge 233 --squash"}',
+    };
+    expect(suggestAutoApproveRulesForCard(mergeCard)).toEqual([]);
   });
 });

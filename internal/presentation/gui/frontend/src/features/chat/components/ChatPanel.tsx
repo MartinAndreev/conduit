@@ -42,6 +42,7 @@ import { t } from '@/shared/lib/i18n';
 import {
   isBotEnabledForProject,
   type ApprovalCardDTO,
+  type AutoApproveRuleDTO,
   type BotGroupDTO,
   type ChatMessageDTO,
   type ConversationContextViewDTO,
@@ -134,6 +135,7 @@ export interface ChatPanelProps {
   onResumeThread?: () => void;
   onApproveCard?: (approvalId: string) => void;
   onDismissCard?: (approvalId: string) => void;
+  onAlwaysAllowCard?: (card: ApprovalCardDTO, rule: AutoApproveRuleDTO) => void | Promise<unknown>;
   activeBots?: ActiveBotTurn[];
   activeTasks?: ObservedBotTask[];
   onClearCompletedTasks?: () => void;
@@ -195,6 +197,7 @@ export function ChatPanel({
   onResumeThread,
   onApproveCard,
   onDismissCard,
+  onAlwaysAllowCard,
   activeBots = [],
   activeTasks = [],
   onClearCompletedTasks,
@@ -905,6 +908,7 @@ export function ChatPanel({
                       locale={locale}
                       onApprove={onApproveCard}
                       onDismiss={onDismissCard}
+                      onAlwaysAllow={onAlwaysAllowCard}
                     />
                   )}
                 </div>

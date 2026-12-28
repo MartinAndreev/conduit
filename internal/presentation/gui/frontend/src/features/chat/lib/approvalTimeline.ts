@@ -1,6 +1,6 @@
 import type { ApprovalCardDTO, ChatMessageDTO } from '@/shared/api/types';
 
-export type MergedApprovalState = 'pending' | 'approved' | 'dismissed' | 'failed' | 'expired';
+export type MergedApprovalState = 'pending' | 'approved' | 'auto_approved' | 'dismissed' | 'failed' | 'expired';
 
 export interface MergedApprovalEntry {
   id: string;
@@ -34,6 +34,7 @@ interface ParsedApprovalNotice {
 
 function classifyNoticeState(kindRaw: string): MergedApprovalState {
   const lower = kindRaw.trim().toLowerCase();
+  if (lower.includes('auto-approved') || lower.includes('auto_approved')) return 'auto_approved';
   if (lower.includes('connector unavailable') || lower.includes('failed')) return 'failed';
   if (lower.includes('expired')) return 'expired';
   if (lower.includes('dismissed')) return 'dismissed';
@@ -60,6 +61,8 @@ function classifyCardState(status: ApprovalCardDTO['status']): MergedApprovalSta
 
 export function approvalStateLabel(state: MergedApprovalState): string {
   switch (state) {
+    case 'auto_approved':
+      return 'Auto-approved';
     case 'approved':
       return 'Approved';
     case 'dismissed':
@@ -77,6 +80,7 @@ export function compactApprovalSummary(raw: string, maxChars = 110): string {
   const cleaned = raw
     .replace(/\s*\(outside the sandbox\)\s*/gi, ' ')
     .replace(/\s*\(approved by [^)]+\)\s*$/i, '')
+    .replace(/\s*\(auto-approved by rule:[^)]+\)\s*$/i, '')
     .replace(/\s*\(not answered while the bot was waiting\)\s*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -125,9 +129,15 @@ export function parseApprovalSystemMessage(content: string): ParsedApprovalNotic
   }
 
   let summary = rest;
+  let botId: string | undefined;
   let resolutionNote: string | undefined;
+  const autoMatch = /\(auto-approved by rule:\s*([^|)]+?)(?:\s*\|\s*bot:\s*@?([^)]+))?\)\s*$/i.exec(summary);
   const approvedByMatch = /\(approved by ([^)]+)\)\s*$/i.exec(summary);
-  if (approvedByMatch) {
+  if (autoMatch) {
+    resolutionNote = `Auto-approved by rule: ${autoMatch[1].trim()}`;
+    if (autoMatch[2]) botId = autoMatch[2].trim().replace(/^@/, '');
+    summary = summary.slice(0, autoMatch.index).trim();
+  } else if (approvedByMatch) {
     resolutionNote = `Approved by ${approvedByMatch[1].trim()}`;
     summary = summary.slice(0, approvedByMatch.index).trim();
   } else if (state === 'dismissed') {
@@ -144,7 +154,7 @@ export function parseApprovalSystemMessage(content: string): ParsedApprovalNotic
     }
   }
 
-  return { id, kindRaw, state, summary, resolutionNote };
+  return { id, kindRaw, state, summary, botId, resolutionNote };
 }
 
 export type MergedTimelineItem =

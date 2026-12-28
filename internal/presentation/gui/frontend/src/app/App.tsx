@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
-import { pushToast } from '@/shared/ui/toast';
+import { pushErrorToast, pushToast } from '@/shared/ui/toast';
 import { daemonKeys } from '@/shared/api/keys';
 import {
   clearLastWorkbenchSelection,
@@ -484,6 +484,7 @@ export function App() {
           defaultBaseBranch,
           setupCommand,
           pmMappings,
+          autoApproveRules,
           selectedBotIds,
         }) => {
           if (!client) return;
@@ -494,6 +495,7 @@ export function App() {
               default_base_branch: defaultBaseBranch || undefined,
               setup_command: setupCommand || undefined,
               pm_mappings: pmMappings,
+              auto_approve_rules: autoApproveRules,
             },
           });
 
@@ -796,6 +798,23 @@ export function App() {
         }}
         onDismissCard={(id) => {
           if (client) mutations.dismissCard.mutate(id);
+        }}
+        onAlwaysAllowCard={async (card, rule) => {
+          if (!client || !card.project_id) return;
+          try {
+            await mutations.addAutoApproveRule.mutateAsync({
+              projectId: card.project_id,
+              rule,
+            });
+            mutations.approveCard.mutate(card.id);
+            pushToast({
+              title: 'Auto-approve rule saved',
+              description: `${rule.kind}: ${rule.pattern}${rule.bot_id ? ` (@${rule.bot_id})` : ' (project)'}`,
+              variant: 'success',
+            });
+          } catch (err) {
+            pushErrorToast(err, 'Failed to save auto-approve rule');
+          }
         }}
         onMarkNotificationRead={(id) => {
           if (client) mutations.markNotificationRead.mutate(id);
