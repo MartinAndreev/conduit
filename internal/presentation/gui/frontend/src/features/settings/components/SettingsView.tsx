@@ -854,6 +854,7 @@ export function SettingsView({
             {(activeSection === 'plugins' || activeSection === 'integrations') && (
               <PluginsPlatformPanel
                 transport={daemonTransport}
+                locale={locale}
                 mode={activeSection}
                 workspaceRoot={activeProject?.project.canonical_path}
                 onOpenTasksHub={onNavigateRail ? () => onNavigateRail('kanban') : undefined}

@@ -1348,12 +1348,9 @@ export interface BrowserContextChatPayload {
 
 export type PluginTransportKind = 'stdio_jsonrpc' | 'mcp_stdio' | 'builtin';
 export type PluginCapability = 'pm' | 'git_host';
-export type PluginUISlot =
-  | 'story_viewer'
-  | 'comment_thread'
-  | 'kanban_card'
-  | 'pr_panel'
-  | 'settings_badge';
+export type PluginExecutionLevel = 'data' | 'declarative' | 'sandboxed-ui' | 'trusted-process';
+export type PluginPermission = 'files.read' | 'clipboard.write' | 'chat.compose';
+export type PluginAccessMode = 'read' | 'write';
 export type PluginLifecycleState =
   | 'discovered'
   | 'ready'
@@ -1364,6 +1361,67 @@ export type PluginLifecycleState =
   | 'stopped'
   | 'disabled';
 
+export interface PluginMethodDTO {
+  name: string;
+  access: PluginAccessMode;
+  timeout_ms?: number;
+}
+
+export interface PluginLanguageDTO {
+  id: string;
+  name: string;
+  extensions?: string[];
+  filenames?: string[];
+  grammar: string;
+  scope_name: string;
+  comments?: { line?: string; block?: string[] };
+  brackets?: string[][];
+}
+
+export interface PluginLanguageServerDTO {
+  language_id: string;
+  command: string;
+  args?: string[];
+  extensions?: string[];
+  filenames?: string[];
+  install_hint?: string;
+}
+
+export interface PluginPanelDTO {
+  id: string;
+  title: string;
+  icon?: string;
+  location: 'center' | 'right';
+  kind: 'components' | 'html';
+  entry: string;
+}
+
+export interface PluginRendererDTO {
+  id: string;
+  title: string;
+  kind: string;
+  extensions?: string[];
+  binary?: boolean;
+  entry: string;
+}
+
+export interface PluginToolDTO {
+  name: string;
+  description?: string;
+  input_schema?: Record<string, unknown>;
+  access: PluginAccessMode;
+  method: string;
+}
+
+export interface PluginContributionsDTO {
+  languages?: PluginLanguageDTO[];
+  language_servers?: PluginLanguageServerDTO[];
+  panels?: PluginPanelDTO[];
+  renderers?: PluginRendererDTO[];
+  tools?: PluginToolDTO[];
+}
+
+/** Always schema version 2: the daemon converts older manifests. */
 export interface PluginManifestDTO {
   schema_version: number;
   id: string;
@@ -1372,6 +1430,9 @@ export interface PluginManifestDTO {
   description?: string;
   author?: string;
   homepage?: string;
+  min_conduit_version?: string;
+  execution: PluginExecutionLevel;
+  permissions?: PluginPermission[];
   builtin?: boolean;
   backend?: {
     transport: PluginTransportKind;
@@ -1380,27 +1441,80 @@ export interface PluginManifestDTO {
     capabilities?: PluginCapability[];
     credential_provider?: string;
     credential_env_var?: string;
+    env_passthrough?: string[];
+    health_timeout_ms?: number;
     max_restarts?: number;
+    methods?: PluginMethodDTO[];
   };
-  ui?: {
-    slots?: PluginUISlot[];
-    sandboxed_panels?: Array<{
-      id: string;
-      title: string;
-      entry: string;
-      csp?: string;
-      permissions?: string[];
-    }>;
-  };
-  editor?: {
-    lsp_profiles?: Array<{
-      language_id: string;
-      command: string;
-      args?: string[];
-      extensions?: string[];
-    }>;
-    codemirror_extensions?: string[];
-  };
+  contributes: PluginContributionsDTO;
+}
+
+export type PluginApprovalReason =
+  | 'builtin'
+  | 'data_only'
+  | 'unchanged'
+  | 'same_repository'
+  | 'development_folder'
+  | 'never_approved'
+  | 'legacy_trust'
+  | 'revoked'
+  | 'content_unknown'
+  | 'origin_changed'
+  | 'repository_changed'
+  | 'level_raised'
+  | 'permissions_added'
+  | 'content_changed';
+
+export type PluginApprovalChangeKind =
+  | 'version'
+  | 'origin'
+  | 'level'
+  | 'permission'
+  | 'process'
+  | 'write_tool'
+  | 'write_method'
+  | 'credential'
+  | 'environment'
+  | 'files';
+
+/** A right that was added has only `to`, one that was removed has only `from`. */
+export interface PluginApprovalChangeDTO {
+  kind: PluginApprovalChangeKind;
+  from?: string;
+  to?: string;
+}
+
+export interface PluginApprovalDTO {
+  kind: 'not_required' | 'approved' | 'required';
+  reason: PluginApprovalReason;
+  changes?: PluginApprovalChangeDTO[];
+  /** Identifies the files behind `access`. The trust call has to send it back. */
+  content_hash?: string;
+  origin: { kind: 'manual' | 'git' | 'dev'; repository?: string; path?: string };
+  approved_version?: string;
+  approved_at?: string;
+}
+
+export interface PluginProcessDTO {
+  source: 'backend' | 'language_server';
+  command: string;
+  args?: string[];
+  command_line: string;
+  language_id?: string;
+}
+
+/** What the plugin wants, in the words of the approval dialog. */
+export interface PluginAccessDTO {
+  level: PluginExecutionLevel;
+  processes?: PluginProcessDTO[];
+  permissions?: PluginPermission[];
+  credentials?: Array<{ provider: string; env_var: string }>;
+  environment?: string[];
+  tools?: Array<{ name: string; description?: string; access: PluginAccessMode; method: string }>;
+  methods?: PluginMethodDTO[];
+  panels?: PluginPanelDTO[];
+  renderers?: PluginRendererDTO[];
+  languages?: PluginLanguageDTO[];
 }
 
 export interface PluginRuntimeSnapshotDTO {
@@ -1413,13 +1527,11 @@ export interface PluginRuntimeSnapshotDTO {
   manifest_path?: string;
   builtin: boolean;
   enabled: boolean;
+  /** True when the plugin may run now. `approval` says why. */
   trusted: boolean;
   state: PluginLifecycleState;
-  layers: {
-    backend: boolean;
-    ui: boolean;
-    editor: boolean;
-  };
+  approval: PluginApprovalDTO;
+  access: PluginAccessDTO;
   pid?: number;
   restart_count: number;
   max_restarts: number;

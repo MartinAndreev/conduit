@@ -26,8 +26,16 @@ export function createPluginsCommands(transport: DaemonTransport) {
         'POST',
         `/api/v1/plugins/${encodeURIComponent(pluginId)}/${enabled ? 'enable' : 'disable'}`,
       ),
-    trustPlugin: (pluginId: string) =>
-      transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/trust`),
+    /** `contentHash` is the one that came with the summary the user saw. */
+    trustPlugin: (pluginId: string, contentHash: string) =>
+      transport.request<PluginRuntimeSnapshotDTO>(
+        'POST',
+        `/api/v1/plugins/${encodeURIComponent(pluginId)}/trust`,
+        { content_hash: contentHash },
+        { 'X-Conduit-Actor': 'human' },
+      ),
+    revokePlugin: (pluginId: string) =>
+      transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/revoke`),
     startPlugin: (pluginId: string) =>
       transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/start`),
     stopPlugin: (pluginId: string) =>
