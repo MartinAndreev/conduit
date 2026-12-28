@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
+	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/voice"
 )
 
@@ -22,8 +24,10 @@ import (
 type ProgressFunc func(status string, downloaded, total int64, percent int)
 
 // Downloader manages on-demand installation and status checks for sherpa-onnx
-// runtime binaries and STT/TTS model directories under dataDir (~/.conduit/voice).
+// runtime binaries and STT/TTS model directories under dataDir (~/.conduit/voice
+// or a user-configured external drive directory).
 type Downloader struct {
+	mu         sync.Mutex
 	DataDir    string
 	HTTPClient *http.Client
 }
@@ -34,6 +38,106 @@ func NewDownloader(dataDir string) *Downloader {
 		DataDir:    dataDir,
 		HTTPClient: &http.Client{},
 	}
+}
+
+// SetDataDir updates the target storage directory safely.
+func (d *Downloader) SetDataDir(dir string) {
+	if clean := strings.TrimSpace(dir); clean != "" {
+		_ = lockscope.WithMutexLock(&d.mu, func() error {
+			d.DataDir = clean
+			return nil
+		})
+	}
+}
+
+func (d *Downloader) activeDataDir() string {
+	var dir string
+	_ = lockscope.WithMutexLock(&d.mu, func() error {
+		dir = d.DataDir
+		return nil
+	})
+	return dir
+}
+
+// ExpandPath resolves leading "~" against the user's home directory and cleans the path.
+func ExpandPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~\\") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				p = home
+			} else {
+				p = filepath.Join(home, p[2:])
+			}
+		}
+	}
+	return filepath.Clean(p)
+}
+
+// CheckStorage resolves the effective voice models directory and checks whether
+// it (and any macOS /Volumes/<name> mount point) is currently available.
+func CheckStorage(defaultDir, configuredDir string) voice.StorageInfo {
+	def := ExpandPath(defaultDir)
+	active := def
+	custom := false
+	if expanded := ExpandPath(configuredDir); expanded != "" && expanded != def {
+		active = expanded
+		custom = true
+	}
+
+	info := voice.StorageInfo{
+		DefaultDir: def,
+		ActiveDir:  active,
+		Custom:     custom,
+		Available:  true,
+	}
+
+	// Guard against creating fake local folders under /Volumes/<Name> when an
+	// external drive is unplugged on macOS.
+	if runtime.GOOS == "darwin" && strings.HasPrefix(active, "/Volumes/") {
+		rest := strings.TrimPrefix(active, "/Volumes/")
+		volName := strings.SplitN(rest, "/", 2)[0]
+		volRoot := filepath.Join("/Volumes", volName)
+		if volName == "" {
+			info.Available = false
+			info.Warning = "Invalid /Volumes path: select a mounted external volume."
+			return info
+		}
+		if st, err := os.Stat(volRoot); err != nil || !st.IsDir() {
+			info.Available = false
+			info.Warning = fmt.Sprintf("External volume %q is not currently mounted. Reconnect the drive or switch storage directory.", volName)
+			return info
+		}
+	}
+
+	if st, err := os.Stat(active); err == nil {
+		if !st.IsDir() {
+			info.Available = false
+			info.Warning = fmt.Sprintf("%s exists and is not a directory.", active)
+		}
+		return info
+	} else if !os.IsNotExist(err) {
+		info.Available = false
+		info.Warning = fmt.Sprintf("Storage directory unavailable: %v", err)
+		return info
+	}
+
+	// Directory does not exist yet: verify the nearest existing ancestor is accessible.
+	ancestor := filepath.Dir(active)
+	for ancestor != "" && ancestor != filepath.Dir(ancestor) {
+		if st, err := os.Stat(ancestor); err == nil {
+			if !st.IsDir() {
+				info.Available = false
+				info.Warning = fmt.Sprintf("Parent path %s is not a directory.", ancestor)
+			}
+			return info
+		}
+		ancestor = filepath.Dir(ancestor)
+	}
+	return info
 }
 
 // RuntimeInstalled reports whether sherpa-onnx-offline or sherpa-onnx-offline-tts
@@ -60,17 +164,18 @@ func RuntimeInstalled(dataDir string) bool {
 
 // InstallDir returns the canonical install path for a catalog model or runtime.
 func (d *Downloader) InstallDir(spec voice.ModelSpec) string {
+	dir := d.activeDataDir()
 	if spec.Kind == voice.ModelKindRuntime {
-		return filepath.Join(d.DataDir, "runtime")
+		return filepath.Join(dir, "runtime")
 	}
-	return filepath.Join(d.DataDir, "models", spec.ID)
+	return filepath.Join(dir, "models", spec.ID)
 }
 
 // IsInstalled checks whether a catalog entry's expected files exist on disk.
 func (d *Downloader) IsInstalled(spec voice.ModelSpec) bool {
 	dir := d.InstallDir(spec)
 	if spec.Kind == voice.ModelKindRuntime {
-		return RuntimeInstalled(d.DataDir)
+		return RuntimeInstalled(d.activeDataDir())
 	}
 	var hasONNX, hasTokens bool
 	_ = filepath.WalkDir(dir, func(p string, entry fs.DirEntry, err error) error {
@@ -128,10 +233,11 @@ func (d *Downloader) Download(ctx context.Context, spec voice.ModelSpec, onProgr
 		return fmt.Errorf("download %s failed with HTTP %d", spec.ID, resp.StatusCode)
 	}
 
-	if err := os.MkdirAll(d.DataDir, 0o755); err != nil {
+	dataDir := d.activeDataDir()
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return err
 	}
-	tmpArchive, err := os.CreateTemp(d.DataDir, "voice-dl-*."+spec.ArchiveType)
+	tmpArchive, err := os.CreateTemp(dataDir, "voice-dl-*."+spec.ArchiveType)
 	if err != nil {
 		return err
 	}
@@ -179,7 +285,7 @@ func (d *Downloader) Download(ctx context.Context, spec voice.ModelSpec, onProgr
 	}
 
 	targetDir := d.InstallDir(spec)
-	stageDir, err := os.MkdirTemp(d.DataDir, "voice-stage-*")
+	stageDir, err := os.MkdirTemp(dataDir, "voice-stage-*")
 	if err != nil {
 		return err
 	}
@@ -200,6 +306,114 @@ func (d *Downloader) Download(ctx context.Context, spec voice.ModelSpec, onProgr
 		onProgress("completed", downloaded, total, 100)
 	}
 	return nil
+}
+
+// Delete removes one installed runtime or model directory inside activeDataDir.
+func (d *Downloader) Delete(spec voice.ModelSpec) error {
+	root := filepath.Clean(d.activeDataDir())
+	target := filepath.Clean(d.InstallDir(spec))
+	if !strings.HasPrefix(target, root+string(filepath.Separator)) {
+		return fmt.Errorf("refusing to delete path outside voice storage root: %s", target)
+	}
+	return os.RemoveAll(target)
+}
+
+// Migrate copies installed runtime/ and models/ directories safely across
+// volumes (avoiding EXDEV rename errors between internal and external disks)
+// and removes the old copies only after the destination copy succeeds.
+func (d *Downloader) Migrate(ctx context.Context, fromDir, toDir string) error {
+	srcRoot := ExpandPath(fromDir)
+	dstRoot := ExpandPath(toDir)
+	if srcRoot == "" || dstRoot == "" || srcRoot == dstRoot {
+		return nil
+	}
+	if strings.HasPrefix(dstRoot+string(filepath.Separator), srcRoot+string(filepath.Separator)) ||
+		strings.HasPrefix(srcRoot+string(filepath.Separator), dstRoot+string(filepath.Separator)) {
+		return fmt.Errorf("%w: source and destination directories cannot overlap", voice.ErrInvalidConfig)
+	}
+	if err := os.MkdirAll(dstRoot, 0o755); err != nil {
+		return fmt.Errorf("create target storage directory: %w", err)
+	}
+
+	for _, sub := range []string{"runtime", "models"} {
+		srcSub := filepath.Join(srcRoot, sub)
+		info, err := os.Stat(srcSub)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		dstSub := filepath.Join(dstRoot, sub)
+		if err := copyDirRecursive(ctx, srcSub, dstSub); err != nil {
+			return fmt.Errorf("migrate %s: %w", sub, err)
+		}
+	}
+
+	// Remove old copies only after every subdirectory migrated cleanly.
+	for _, sub := range []string{"runtime", "models"} {
+		_ = os.RemoveAll(filepath.Join(srcRoot, sub))
+	}
+	return nil
+}
+
+func copyDirRecursive(ctx context.Context, src, dst string) error {
+	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			linkTarget, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			_ = os.Remove(target)
+			return os.Symlink(linkTarget, target)
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode().Perm()|0o600)
+		if err != nil {
+			_ = in.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, in)
+		closeIn := in.Close()
+		closeOut := out.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeIn != nil {
+			return closeIn
+		}
+		return closeOut
+	})
 }
 
 func extractArchive(archivePath, archiveType, destDir string) error {

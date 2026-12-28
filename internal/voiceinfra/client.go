@@ -30,10 +30,11 @@ import (
 // SidecarManager supervises the optional `conduit-voice-sidecar` child process.
 // It never spawns a process until explicitly requested while voice mode is enabled.
 type SidecarManager struct {
-	dataDir    string
-	httpClient *http.Client
+	defaultDataDir string
+	httpClient     *http.Client
 
 	mu           sync.Mutex
+	dataDir      string
 	binaryPath   string
 	cmd          *exec.Cmd
 	baseURL      string
@@ -48,11 +49,46 @@ type SidecarManager struct {
 // NewSidecarManager constructs a lazy sidecar manager rooted at dataDir (~/.conduit/voice).
 func NewSidecarManager(dataDir string) *SidecarManager {
 	return &SidecarManager{
-		dataDir: dataDir,
+		defaultDataDir: dataDir,
+		dataDir:        dataDir,
 		httpClient: &http.Client{
 			Timeout: 90 * time.Second,
 		},
 	}
+}
+
+// SetDataDir switches the active runtime/models directory passed to the sidecar's
+// --data-dir flag. If the directory changed while the sidecar was running, it
+// stops the old process so the next call launches with the updated directory.
+func (m *SidecarManager) SetDataDir(dir string) {
+	clean := strings.TrimSpace(dir)
+	if clean == "" {
+		clean = m.defaultDataDir
+	}
+	var needsStop bool
+	_ = lockscope.WithMutexLock(&m.mu, func() error {
+		if m.dataDir != clean {
+			m.dataDir = clean
+			m.sherpaOK = false
+			needsStop = m.running
+		}
+		return nil
+	})
+	if needsStop {
+		_ = m.Stop()
+	}
+}
+
+func (m *SidecarManager) activeDataDir() string {
+	var dir string
+	_ = lockscope.WithMutexLock(&m.mu, func() error {
+		dir = m.dataDir
+		return nil
+	})
+	if dir == "" {
+		return m.defaultDataDir
+	}
+	return dir
 }
 
 // Probe returns binary discovery + current sidecar runtime health without starting it.
@@ -95,7 +131,7 @@ func (m *SidecarManager) Probe(ctx context.Context, overridePath string) voice.S
 		}
 	}
 	if !sherpa {
-		sherpa = RuntimeInstalled(m.dataDir)
+		sherpa = RuntimeInstalled(m.activeDataDir())
 	}
 
 	return voice.SidecarHealth{
@@ -130,11 +166,12 @@ func (m *SidecarManager) EnsureStarted(ctx context.Context, overridePath string)
 		return err
 	}
 
-	if err := os.MkdirAll(m.dataDir, 0o755); err != nil {
+	dataDir := m.activeDataDir()
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return fmt.Errorf("create voice data dir: %w", err)
 	}
 
-	cmd := exec.Command(binPath, "--listen", "127.0.0.1:0", "--data-dir", m.dataDir)
+	cmd := exec.Command(binPath, "--listen", "127.0.0.1:0", "--data-dir", dataDir)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("sidecar stdout pipe: %w", err)
@@ -463,7 +500,10 @@ func (m *SidecarManager) resolveBinary(overridePath string) string {
 	if p := strings.TrimSpace(overridePath); p != "" {
 		candidates = append(candidates, p)
 	}
-	candidates = append(candidates, filepath.Join(m.dataDir, "bin", exeName))
+	candidates = append(candidates, filepath.Join(m.defaultDataDir, "bin", exeName))
+	if activeDir := m.activeDataDir(); activeDir != "" && activeDir != m.defaultDataDir {
+		candidates = append(candidates, filepath.Join(activeDir, "bin", exeName))
+	}
 	if self, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Join(filepath.Dir(self), exeName))
 	}

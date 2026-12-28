@@ -89,4 +89,55 @@ describe('VoiceSettingsPanel (CON-29)', () => {
       expect(req).toHaveBeenCalledWith('PUT', '/api/v1/voice/config', { muted: true });
     });
   });
+
+  it('supports custom storage path save/move, unmounted drive warning, and inline model delete', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const customStatus: VoiceStatusDTO = {
+      ...enabledStatus,
+      storage: {
+        default_dir: '/Users/test/.conduit/voice',
+        active_dir: '/Users/test/.conduit/voice',
+        custom: false,
+        available: true,
+      },
+      models: [
+        {
+          id: 'whisper-large-v3',
+          name: 'Whisper Large v3 (Best BG/EN)',
+          kind: 'stt',
+          engine: 'whisper',
+          languages: ['bg', 'en'],
+          size_mb: 1018,
+          description: 'Full Whisper Large v3',
+          download_url: 'https://example.invalid/whisper-large-v3.tar.bz2',
+          archive_type: 'tar.bz2',
+          installed: true,
+        },
+      ],
+    };
+    const req = vi.fn().mockResolvedValue(customStatus);
+    const transport = { request: req } as unknown as DaemonTransport;
+
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceSettingsPanel transport={transport} bots={mockBots} initialStatus={customStatus} />
+      </QueryClientProvider>,
+    );
+
+    const dirInput = screen.getByLabelText(/Voice models storage directory/i);
+    fireEvent.change(dirInput, { target: { value: '/Volumes/SSD/conduit-voice' } });
+    fireEvent.click(screen.getByRole('button', { name: /Move Existing Models/i }));
+    await waitFor(() => {
+      expect(req).toHaveBeenCalledWith('POST', '/api/v1/voice/storage/move', {
+        models_dir: '/Volumes/SSD/conduit-voice',
+      });
+    });
+
+    // Inline 2-step delete (no window.confirm).
+    fireEvent.click(screen.getByRole('button', { name: /Delete Whisper Large v3/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Remove$/i }));
+    await waitFor(() => {
+      expect(req).toHaveBeenCalledWith('DELETE', '/api/v1/voice/models/whisper-large-v3');
+    });
+  });
 });

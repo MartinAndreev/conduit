@@ -19,6 +19,7 @@ import (
 
 type stubVoiceSidecar struct{}
 
+func (stubVoiceSidecar) SetDataDir(_ string) {}
 func (stubVoiceSidecar) Probe(_ context.Context, _ string) domainvoice.SidecarHealth {
 	return domainvoice.SidecarHealth{BinaryFound: true, MalgoSupported: true, SherpaAvailable: true}
 }
@@ -39,6 +40,7 @@ func (stubVoiceSidecar) StopLocalPlayback(_ context.Context) error              
 
 type stubVoiceDownloader struct{}
 
+func (stubVoiceDownloader) SetDataDir(_ string) {}
 func (stubVoiceDownloader) AnnotateCatalog(specs []domainvoice.ModelSpec) []domainvoice.ModelSpec {
 	return specs
 }
@@ -46,6 +48,8 @@ func (stubVoiceDownloader) IsInstalled(_ domainvoice.ModelSpec) bool { return tr
 func (stubVoiceDownloader) Download(_ context.Context, _ domainvoice.ModelSpec, _ voiceinfra.ProgressFunc) error {
 	return nil
 }
+func (stubVoiceDownloader) Delete(_ domainvoice.ModelSpec) error                 { return nil }
+func (stubVoiceDownloader) Migrate(_ context.Context, _, _ string) error         { return nil }
 
 func TestVoiceEndpointsRequireOptInAndWorkWhenEnabled(t *testing.T) {
 	homeDir := shortHomeDir(t, "conduit-voice-")
@@ -110,5 +114,24 @@ func TestVoiceEndpointsRequireOptInAndWorkWhenEnabled(t *testing.T) {
 	h.ServeHTTP(recSTT, reqSTT)
 	if recSTT.Code != http.StatusOK {
 		t.Fatalf("POST /voice/transcribe = %d (%s), want 200", recSTT.Code, recSTT.Body.String())
+	}
+
+	// 3. Move storage & delete model endpoints work on valid paths/models.
+	targetDir := filepath.Join(t.TempDir(), "voice-models")
+	moveBody, _ := json.Marshal(map[string]string{"models_dir": targetDir})
+	reqMove := httptest.NewRequest(http.MethodPost, "/api/v1/voice/storage/move", bytes.NewReader(moveBody))
+	reqMove.Header.Set("Authorization", "Bearer "+tok)
+	recMove := httptest.NewRecorder()
+	h.ServeHTTP(recMove, reqMove)
+	if recMove.Code != http.StatusOK {
+		t.Fatalf("POST /voice/storage/move = %d (%s), want 200", recMove.Code, recMove.Body.String())
+	}
+
+	reqDel := httptest.NewRequest(http.MethodDelete, "/api/v1/voice/models/whisper-large-v3", nil)
+	reqDel.Header.Set("Authorization", "Bearer "+tok)
+	recDel := httptest.NewRecorder()
+	h.ServeHTTP(recDel, reqDel)
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("DELETE /voice/models/whisper-large-v3 = %d (%s), want 200", recDel.Code, recDel.Body.String())
 	}
 }

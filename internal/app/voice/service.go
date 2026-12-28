@@ -23,6 +23,7 @@ import (
 
 // SidecarPort abstracts the optional cross-platform speech sidecar process.
 type SidecarPort interface {
+	SetDataDir(dir string)
 	Probe(ctx context.Context, overridePath string) domain.SidecarHealth
 	EnsureStarted(ctx context.Context, overridePath string) error
 	Stop() error
@@ -36,9 +37,12 @@ type SidecarPort interface {
 
 // DownloaderPort abstracts on-demand sherpa-onnx runtime & model downloads.
 type DownloaderPort interface {
+	SetDataDir(dir string)
 	AnnotateCatalog(specs []domain.ModelSpec) []domain.ModelSpec
 	IsInstalled(spec domain.ModelSpec) bool
 	Download(ctx context.Context, spec domain.ModelSpec, onProgress voiceinfra.ProgressFunc) error
+	Delete(spec domain.ModelSpec) error
+	Migrate(ctx context.Context, fromDir, toDir string) error
 }
 
 // Config injects persistence, adapters, live event bus, and remote session probe.
@@ -63,6 +67,7 @@ type UpdateConfigRequest struct {
 	TTSModelEN        *domain.TTSModelID  `json:"tts_model_en,omitempty"`
 	AudioTarget       *domain.AudioTarget `json:"audio_target,omitempty"`
 	SpeechRate        *float64            `json:"speech_rate,omitempty"`
+	ModelsDir         *string             `json:"models_dir,omitempty"`
 	SidecarBinaryPath *string             `json:"sidecar_binary_path,omitempty"`
 	AllowAllBots      *bool               `json:"allow_all_bots,omitempty"`
 	AllowedBots       map[string]bool     `json:"allowed_bots,omitempty"`
@@ -103,6 +108,7 @@ const maxCachedUtterances = 16
 // Service orchestrates Conduit's Experimental Voice Mode.
 type Service struct {
 	statePath        string
+	defaultDataDir   string
 	sidecar          SidecarPort
 	downloader       DownloaderPort
 	hasActiveRemote  func() bool
@@ -156,6 +162,7 @@ func NewService(cfg Config) *Service {
 
 	s := &Service{
 		statePath:        strings.TrimSpace(cfg.StatePath),
+		defaultDataDir:   dataDir,
 		sidecar:          sidecar,
 		downloader:       downloader,
 		hasActiveRemote:  cfg.HasActiveRemote,
@@ -171,6 +178,9 @@ func NewService(cfg Config) *Service {
 		stopCh:           make(chan struct{}),
 	}
 	s.loadPersisted()
+	storage := voiceinfra.CheckStorage(s.defaultDataDir, s.cfg.ModelsDir)
+	s.downloader.SetDataDir(storage.ActiveDir)
+	s.sidecar.SetDataDir(storage.ActiveDir)
 
 	s.wg.Add(1)
 	go s.runQueueWorker()
@@ -205,12 +215,14 @@ func (s *Service) Status(ctx context.Context) domain.Status {
 		return nil
 	})
 
+	storage := voiceinfra.CheckStorage(s.defaultDataDir, cfg.ModelsDir)
 	sidecarHealth := s.sidecar.Probe(ctx, cfg.SidecarBinaryPath)
 	models := s.downloader.AnnotateCatalog(domain.Catalog())
 
 	return domain.Status{
 		Experimental: true,
 		Config:       cfg,
+		Storage:      storage,
 		Sidecar:      sidecarHealth,
 		Recording:    recording,
 		Speaking:     activeCopy != nil,
@@ -228,14 +240,17 @@ func (s *Service) Status(ctx context.Context) domain.Status {
 // Disabling voice mode immediately stops active speech and terminates the sidecar.
 func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (domain.Status, error) {
 	var (
-		next          domain.Config
-		wasEnabled    bool
-		becameMuted   bool
-		becameStopped bool
+		next             domain.Config
+		wasEnabled       bool
+		becameMuted      bool
+		becameStopped    bool
+		modelsDirChanged bool
+		nextStorage      domain.StorageInfo
 	)
 	if err := lockscope.WithMutexLock(&s.mu, func() error {
 		next = domain.NormalizeConfig(s.cfg)
 		wasEnabled = next.Enabled
+		prevModelsDir := next.ModelsDir
 		if req.Enabled != nil {
 			next.Enabled = *req.Enabled
 		}
@@ -263,6 +278,9 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 		if req.SpeechRate != nil {
 			next.SpeechRate = *req.SpeechRate
 		}
+		if req.ModelsDir != nil {
+			next.ModelsDir = strings.TrimSpace(*req.ModelsDir)
+		}
 		if req.SidecarBinaryPath != nil {
 			next.SidecarBinaryPath = strings.TrimSpace(*req.SidecarBinaryPath)
 		}
@@ -279,6 +297,13 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 		if err := domain.ValidateConfig(next); err != nil {
 			return err
 		}
+		if next.ModelsDir != prevModelsDir {
+			nextStorage = voiceinfra.CheckStorage(s.defaultDataDir, next.ModelsDir)
+			if !nextStorage.Available {
+				return fmt.Errorf("%w: %s", domain.ErrStorageUnavailable, nextStorage.Warning)
+			}
+			modelsDirChanged = true
+		}
 		s.cfg = next
 		s.updatedAt = s.now()
 		if wasEnabled && !next.Enabled {
@@ -291,16 +316,127 @@ func (s *Service) UpdateConfig(ctx context.Context, req UpdateConfigRequest) (do
 
 	s.savePersisted(next)
 
-	if becameMuted || becameStopped {
+	if becameMuted || becameStopped || modelsDirChanged {
 		s.StopAll(ctx)
+	}
+	if modelsDirChanged {
+		s.downloader.SetDataDir(nextStorage.ActiveDir)
+		s.sidecar.SetDataDir(nextStorage.ActiveDir)
 	}
 	if becameStopped {
 		_ = s.sidecar.Stop()
-	} else if !wasEnabled && next.Enabled {
+	} else if (!wasEnabled && next.Enabled) || (modelsDirChanged && next.Enabled) {
 		// Warm-start sidecar lazily once the user explicitly enables Experimental Voice Mode
-		// so Settings and Composer immediately see real malgo/sherpa capabilities.
+		// or switches the models directory so Settings and Composer see updated capabilities.
 		_ = s.sidecar.EnsureStarted(ctx, next.SidecarBinaryPath)
 	}
+
+	st := s.Status(ctx)
+	s.publish("voice.status_updated", st)
+	return st, nil
+}
+
+// MoveStorage migrates installed runtime & speech models to targetDir (safe across
+// external volumes), updates models_dir in config, and restarts the sidecar if enabled.
+func (s *Service) MoveStorage(ctx context.Context, targetDir string) (domain.Status, error) {
+	newModelsDir := strings.TrimSpace(targetDir)
+
+	var (
+		cfg        domain.Config
+		hasActive  bool
+	)
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		cfg = domain.NormalizeConfig(s.cfg)
+		for _, job := range s.downloads {
+			if job.Status == "downloading" || job.Status == "extracting" {
+				hasActive = true
+				break
+			}
+		}
+		return nil
+	})
+	if hasActive {
+		return domain.Status{}, fmt.Errorf("%w: wait for active model downloads to finish before moving storage", domain.ErrInvalidConfig)
+	}
+
+	oldStorage := voiceinfra.CheckStorage(s.defaultDataDir, cfg.ModelsDir)
+	newStorage := voiceinfra.CheckStorage(s.defaultDataDir, newModelsDir)
+	if !newStorage.Available {
+		return domain.Status{}, fmt.Errorf("%w: %s", domain.ErrStorageUnavailable, newStorage.Warning)
+	}
+
+	if oldStorage.ActiveDir != newStorage.ActiveDir {
+		s.StopAll(ctx)
+		_ = s.sidecar.Stop()
+		if oldStorage.Available {
+			if err := s.downloader.Migrate(ctx, oldStorage.ActiveDir, newStorage.ActiveDir); err != nil {
+				return domain.Status{}, err
+			}
+		}
+	}
+
+	var next domain.Config
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		next = domain.NormalizeConfig(s.cfg)
+		next.ModelsDir = newModelsDir
+		next = domain.NormalizeConfig(next)
+		s.cfg = next
+		s.updatedAt = s.now()
+		return nil
+	})
+	s.savePersisted(next)
+
+	s.downloader.SetDataDir(newStorage.ActiveDir)
+	s.sidecar.SetDataDir(newStorage.ActiveDir)
+	if next.Enabled {
+		_ = s.sidecar.EnsureStarted(ctx, next.SidecarBinaryPath)
+	}
+
+	st := s.Status(ctx)
+	s.publish("voice.status_updated", st)
+	return st, nil
+}
+
+// DeleteModel removes one installed speech model or runtime from active storage.
+func (s *Service) DeleteModel(ctx context.Context, modelID string) (domain.Status, error) {
+	spec, ok := domain.LookupModel(strings.TrimSpace(modelID))
+	if !ok {
+		return domain.Status{}, fmt.Errorf("%w: %s", domain.ErrUnknownModel, modelID)
+	}
+
+	var (
+		cfg       domain.Config
+		dlRunning bool
+	)
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		cfg = domain.NormalizeConfig(s.cfg)
+		if existing, exists := s.downloads[spec.ID]; exists && (existing.Status == "downloading" || existing.Status == "extracting") {
+			dlRunning = true
+		}
+		return nil
+	})
+	if dlRunning {
+		return domain.Status{}, fmt.Errorf("%w: cannot delete %s while download is in progress", domain.ErrInvalidConfig, spec.ID)
+	}
+
+	storage := voiceinfra.CheckStorage(s.defaultDataDir, cfg.ModelsDir)
+	if !storage.Available {
+		return domain.Status{}, fmt.Errorf("%w: %s", domain.ErrStorageUnavailable, storage.Warning)
+	}
+
+	s.StopAll(ctx)
+	if err := s.downloader.Delete(spec); err != nil {
+		return domain.Status{}, err
+	}
+	if spec.Kind == domain.ModelKindRuntime {
+		_ = s.sidecar.Stop()
+	}
+
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		delete(s.downloads, spec.ID)
+		s.updatedAt = s.now()
+		return nil
+	})
 
 	st := s.Status(ctx)
 	s.publish("voice.status_updated", st)
@@ -535,6 +671,15 @@ func (s *Service) StartModelDownload(modelID string) (domain.DownloadJob, error)
 	spec, ok := domain.LookupModel(strings.TrimSpace(modelID))
 	if !ok {
 		return domain.DownloadJob{}, fmt.Errorf("%w: %s", domain.ErrUnknownModel, modelID)
+	}
+	var cfg domain.Config
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		cfg = domain.NormalizeConfig(s.cfg)
+		return nil
+	})
+	storage := voiceinfra.CheckStorage(s.defaultDataDir, cfg.ModelsDir)
+	if !storage.Available {
+		return domain.DownloadJob{}, fmt.Errorf("%w: %s", domain.ErrStorageUnavailable, storage.Warning)
 	}
 	var job domain.DownloadJob
 	var alreadyRunning bool

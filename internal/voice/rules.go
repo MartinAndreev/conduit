@@ -48,6 +48,7 @@ func NormalizeConfig(in Config) Config {
 	if out.SpeechRate == 0 {
 		out.SpeechRate = def.SpeechRate
 	}
+	out.ModelsDir = strings.TrimSpace(out.ModelsDir)
 	out.SidecarBinaryPath = strings.TrimSpace(out.SidecarBinaryPath)
 	if out.AllowedBots == nil {
 		out.AllowedBots = maps.Clone(def.AllowedBots)
