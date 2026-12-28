@@ -581,13 +581,15 @@ export function AutomationsView({
     success: rule.trigger_kind !== 'on_ci_failed',
   });
 
-  const handleDryRunRule = async (rule: AutomationRuleDTO) => {
+  const handleDryRunRule = (rule: AutomationRuleDTO) => {
     if (!isLive) return;
     const syntheticEvent = buildSyntheticTestEvent(rule);
-    const res = await ruleMutations.dryRunEvent.mutateAsync(syntheticEvent);
-    dispatchOverlay({
-      type: 'set_dry_run',
-      payload: { rule, event: syntheticEvent, results: res.results ?? [] },
+    ruleMutations.dryRunEvent.mutate(syntheticEvent, {
+      onSuccess: (res) =>
+        dispatchOverlay({
+          type: 'set_dry_run',
+          payload: { rule, event: syntheticEvent, results: res.results ?? [] },
+        }),
     });
   };
 
@@ -1403,11 +1405,14 @@ export function AutomationsView({
                 size="sm"
                 variant="outline"
                 disabled={ruleMutations.dispatchEvent.isPending}
-                onClick={async () => {
+                onClick={() => {
                   if (!overlay.dryRun) return;
-                  await ruleMutations.dispatchEvent.mutateAsync(overlay.dryRun.event);
-                  dispatchOverlay({ type: 'set_dry_run', payload: null });
-                  pushToast({ title: 'Triggered live automation event', variant: 'info' });
+                  ruleMutations.dispatchEvent.mutate(overlay.dryRun.event, {
+                    onSuccess: () => {
+                      dispatchOverlay({ type: 'set_dry_run', payload: null });
+                      pushToast({ title: 'Triggered live automation event', variant: 'info' });
+                    },
+                  });
                 }}
               >
                 <Play className="h-3 w-3" />
@@ -1464,17 +1469,23 @@ export function AutomationsView({
               <Button
                 size="sm"
                 disabled={mutations.update.isPending || !overlay.editSchedule.name.trim()}
-                onClick={async () => {
+                onClick={() => {
                   if (!overlay.editSchedule) return;
-                  await mutations.update.mutateAsync({
-                    id: overlay.editSchedule.id,
-                    name: overlay.editSchedule.name.trim(),
-                    prompt: overlay.editSchedule.prompt.trim(),
-                    target_bot_id: overlay.editSchedule.targetBotId.trim(),
-                    expected_version: overlay.editSchedule.version,
-                  });
-                  dispatchOverlay({ type: 'set_edit_schedule', payload: null });
-                  pushToast({ title: 'Schedule updated', variant: 'success' });
+                  mutations.update.mutate(
+                    {
+                      id: overlay.editSchedule.id,
+                      name: overlay.editSchedule.name.trim(),
+                      prompt: overlay.editSchedule.prompt.trim(),
+                      target_bot_id: overlay.editSchedule.targetBotId.trim(),
+                      expected_version: overlay.editSchedule.version,
+                    },
+                    {
+                      onSuccess: () => {
+                        dispatchOverlay({ type: 'set_edit_schedule', payload: null });
+                        pushToast({ title: 'Schedule updated', variant: 'success' });
+                      },
+                    },
+                  );
                 }}
               >
                 Save Changes
@@ -1576,19 +1587,25 @@ export function AutomationsView({
               <Button
                 size="sm"
                 disabled={ruleMutations.updateRule.isPending || !overlay.editRule.name.trim()}
-                onClick={async () => {
+                onClick={() => {
                   if (!overlay.editRule) return;
-                  await ruleMutations.updateRule.mutateAsync({
-                    id: overlay.editRule.id,
-                    name: overlay.editRule.name.trim(),
-                    target_bot_id: overlay.editRule.targetBotId.trim(),
-                    prompt_template: overlay.editRule.promptTemplate.trim(),
-                    cooldown_seconds: overlay.editRule.cooldownSeconds,
-                    max_triggers_per_hour: overlay.editRule.maxTriggersPerHour,
-                    max_chain_depth: overlay.editRule.maxChainDepth,
-                  });
-                  dispatchOverlay({ type: 'set_edit_rule', payload: null });
-                  pushToast({ title: 'Event trigger updated', variant: 'success' });
+                  ruleMutations.updateRule.mutate(
+                    {
+                      id: overlay.editRule.id,
+                      name: overlay.editRule.name.trim(),
+                      target_bot_id: overlay.editRule.targetBotId.trim(),
+                      prompt_template: overlay.editRule.promptTemplate.trim(),
+                      cooldown_seconds: overlay.editRule.cooldownSeconds,
+                      max_triggers_per_hour: overlay.editRule.maxTriggersPerHour,
+                      max_chain_depth: overlay.editRule.maxChainDepth,
+                    },
+                    {
+                      onSuccess: () => {
+                        dispatchOverlay({ type: 'set_edit_rule', payload: null });
+                        pushToast({ title: 'Event trigger updated', variant: 'success' });
+                      },
+                    },
+                  );
                 }}
               >
                 Save Changes

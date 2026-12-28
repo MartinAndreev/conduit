@@ -98,7 +98,7 @@ describe('AutomationsView (CON-19 Scheduled Tasks)', () => {
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
-  it('keeps edits to a schedule after a click outside', async () => {
+  it('keeps edits to a schedule after a click outside and after a failed save', async () => {
     const schedule = {
       id: 's1',
       name: 'Nightly audit',
@@ -125,6 +125,19 @@ describe('AutomationsView (CON-19 Scheduled Tasks)', () => {
     fireEvent.pointerDown(dialog.parentElement as HTMLElement, { button: 0 });
     fireEvent.click(dialog.parentElement as HTMLElement);
     expect(screen.getByLabelText('Prompt')).toHaveValue('Audit twice');
+
+    // A failed save keeps the form and its text. Vitest fails the run if the rejection is left unhandled.
+    let fail = (_error: Error) => {};
+    request.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+    const save = screen.getByRole('button', { name: 'Save Changes' });
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toBeDisabled());
+    fail(new Error('version conflict'));
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.getByLabelText('Prompt')).toHaveValue('Audit twice');
+
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('builds valid CON-20 event trigger payloads and renders untrusted repo trust gate', () => {
