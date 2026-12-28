@@ -21,7 +21,7 @@ var (
 	// ErrLanguageNotFound reports a language that the plugin does not have.
 	ErrLanguageNotFound = errors.New("plugin has no such language")
 	// ErrGrammarTooLarge reports a grammar over the limit of the editor.
-	ErrGrammarTooLarge = pluginsinfra.ErrFileTooLarge
+	ErrGrammarTooLarge = pluginsinfra.ErrPluginFileTooLarge
 )
 
 func (mp *managedPlugin) inUse() bool { return mp.enabled && mp.decision.MayRun() && !mp.moving }

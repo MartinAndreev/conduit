@@ -16,7 +16,7 @@ import (
 	daemonclient "github.com/MartinAndreev/conduit/internal/daemon/client"
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/plugins/rules"
-	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
+	"github.com/MartinAndreev/conduit/internal/pluginsinfra/panelbundle"
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra/scaffold"
 )
 
@@ -158,7 +158,7 @@ func (c cliDeps) pluginCheck(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.pluginFailed(err)
 	}
-	item, warnings, problems := pluginsinfra.CheckFolder(ctx, dir)
+	item, warnings, problems := panelbundle.CheckFolder(ctx, dir)
 	if asJSON {
 		out := map[string]any{"valid": len(problems) == 0, "problems": problems, "warnings": warnings}
 		if item.Manifest.ID != "" {

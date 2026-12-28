@@ -15,26 +15,8 @@ import (
 	"github.com/MartinAndreev/conduit/internal/plugins"
 )
 
-// CheckPanels is the one place where the installer, the development mode and
-// `conduit plugin check` ask whether the panels of a plugin can be built. The
-// bundler is not here yet: call it in this function and return its errors with
-// file and line. It must not run the code of the plugin.
-func CheckPanels(_ context.Context, _ string, _ plugins.Manifest) []plugins.BuildProblem {
-	return nil
-}
-
-// CheckFolder reads a plugin folder like the daemon does, without running
-// anything, and lists its mistakes. The plugin is valid only without mistakes.
-func CheckFolder(ctx context.Context, dir string) (DiscoveredPlugin, []string, []plugins.BuildProblem) {
-	item, warnings, err := LoadPluginDir(ctx, dir, plugins.SourceDev)
-	if err != nil {
-		return DiscoveredPlugin{}, warnings, []plugins.BuildProblem{describeLoadError(dir, err)}
-	}
-	return item, warnings, CheckPanels(ctx, dir, item.Manifest)
-}
-
-// describeLoadError finds the line in plugin.json when the JSON is wrong.
-func describeLoadError(dir string, err error) plugins.BuildProblem {
+// DescribeLoadError finds the line in plugin.json when the JSON is wrong.
+func DescribeLoadError(dir string, err error) plugins.BuildProblem {
 	problem := plugins.BuildProblem{File: manifestName, Message: LoadErrorText(err)}
 	var offset int64
 	var syntax *json.SyntaxError

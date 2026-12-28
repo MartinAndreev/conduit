@@ -14,6 +14,7 @@ import (
 
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
+	"github.com/MartinAndreev/conduit/internal/pluginsinfra/panelbundle"
 )
 
 func TestTemplatesPassTheCheck(t *testing.T) {
@@ -32,7 +33,7 @@ func TestTemplatesPassTheCheck(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		item, warnings, problems := pluginsinfra.CheckFolder(context.Background(), dir)
+		item, warnings, problems := panelbundle.CheckFolder(context.Background(), dir)
 		if len(warnings)+len(problems) > 0 || item.Manifest.Execution != level || item.Manifest.ID != "my-new-plugin" || item.Manifest.Name != "My new plugin" {
 			t.Errorf("%s: %+v %v %v", name, item.Manifest, warnings, problems)
 		}

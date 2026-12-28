@@ -409,6 +409,7 @@ func (s *Service) remove(ctx context.Context, pluginID string) error {
 		delete(s.plugins, pluginID)
 		delete(s.records, pluginID)
 		delete(s.waiting, pluginID)
+		s.endPanelsLocked()
 		return nil
 	})
 	if err != nil {

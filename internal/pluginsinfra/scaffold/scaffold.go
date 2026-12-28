@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
+	"github.com/MartinAndreev/conduit/internal/pluginsinfra/panelbundle"
 )
 
 //go:embed templates
@@ -82,7 +83,7 @@ func Create(ctx context.Context, dir string, options Options) (pluginsinfra.Disc
 	if err := write(source, dir, strings.NewReplacer("__PLUGIN_ID__", options.ID, "__PLUGIN_NAME__", options.Name)); err != nil {
 		return none, err
 	}
-	item, _, problems := pluginsinfra.CheckFolder(ctx, dir)
+	item, _, problems := panelbundle.CheckFolder(ctx, dir)
 	if len(problems) > 0 {
 		return none, fmt.Errorf("the new plugin has a mistake in %s: %s", problems[0].File, problems[0].Message)
 	}

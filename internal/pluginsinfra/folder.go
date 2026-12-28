@@ -47,6 +47,7 @@ var defaultFolderLimits = folderLimits{entries: 20_000, bytes: 256 << 20}
 type folderContent struct {
 	hash     string
 	manifest []byte
+	lines    []folderLine
 }
 
 type folderReader struct {
@@ -79,6 +80,7 @@ func readFolder(ctx context.Context, dir string, limits folderLimits) (folderCon
 		return folderContent{}, ErrNoManifest
 	}
 	reader.out.hash = hashLines(reader.lines)
+	reader.out.lines = reader.lines
 	return reader.out, nil
 }
 

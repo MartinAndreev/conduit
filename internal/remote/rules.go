@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -414,6 +416,8 @@ func DecideRemoteEndpoint(method, rawPath string) (bool, string) {
 		return false, "interactive PTY terminals are not permitted over remote access"
 	case strings.HasPrefix(p, "/api/v1/browser"):
 		return false, "embedded browser control is not permitted over remote access"
+	case isPanelSessionEndpoint(m, p):
+		return true, "allowed"
 	case strings.HasPrefix(p, "/api/v1/plugins"), strings.HasPrefix(p, "/api/v1/credentials"), strings.HasPrefix(p, "/api/v1/oauth"):
 		return false, "plugins, credentials, and OAuth management require local workstation access"
 	case strings.HasPrefix(p, "/api/v1/lsp"):
@@ -500,6 +504,56 @@ func DecideRemoteEndpoint(method, rawPath string) (bool, string) {
 	}
 
 	return false, fmt.Sprintf("endpoint %s %s is not permitted over remote access", m, p)
+}
+
+var (
+	panelSessionPathRe = regexp.MustCompile(`^/api/v1/plugins/[a-z0-9][a-z0-9._-]{1,63}/panel-sessions(?:/([A-Za-z0-9_-]{43})(/call|/check)?)?$`)
+	panelPagePathRe    = regexp.MustCompile(`^/api/v1/plugin-panels/[A-Za-z0-9_-]{43}/.`)
+)
+
+// isPanelSessionEndpoint matches opening, using and closing one plugin panel.
+// Everything else about plugins stays on the workstation.
+func isPanelSessionEndpoint(method, rawPath string) bool {
+	match := panelSessionPathRe.FindStringSubmatch(rawPath)
+	switch {
+	case match == nil:
+		return false
+	case match[1] == "" || match[2] != "":
+		return method == "POST"
+	}
+	return method == "DELETE"
+}
+
+// PanelPageKind classifies DecideRemotePanelPage outcomes.
+type PanelPageKind string
+
+const (
+	PanelPageNo       PanelPageKind = "not_a_panel_page"
+	PanelPageAllowed  PanelPageKind = "allowed"
+	PanelPageRejected PanelPageKind = "rejected"
+)
+
+// PanelPageDecision says whether a request goes through without a device token.
+type PanelPageDecision struct {
+	Kind   PanelPageKind
+	Reason string
+}
+
+// DecideRemotePanelPage recognizes the files of an open plugin panel. A
+// sandboxed frame has no cookies and the origin "null", so the ticket in the
+// path, which only an authenticated device can get, is checked by the daemon in
+// place of the device token.
+func DecideRemotePanelPage(method, rawPath string) PanelPageDecision {
+	if !strings.HasPrefix(rawPath, "/api/v1/plugin-panels/") {
+		return PanelPageDecision{Kind: PanelPageNo, Reason: "another endpoint"}
+	}
+	if method != "GET" && method != "HEAD" {
+		return PanelPageDecision{Kind: PanelPageRejected, Reason: "panel files can only be read"}
+	}
+	if !panelPagePathRe.MatchString(rawPath) || path.Clean(rawPath) != rawPath {
+		return PanelPageDecision{Kind: PanelPageRejected, Reason: "not the address of a panel file"}
+	}
+	return PanelPageDecision{Kind: PanelPageAllowed, Reason: "the ticket is the key"}
 }
 
 // PairRateLimiter defends /api/v1/remote/pair against brute-force token

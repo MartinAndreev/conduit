@@ -190,3 +190,81 @@ func TestServeGuardBlocksForeignHostOriginAndCrossSite(t *testing.T) {
 		t.Fatalf("expected 403 for Sec-Fetch-Site: cross-site, got %d", rec4.Code)
 	}
 }
+
+const (
+	panelPage   = panelPagesPrefix + "ticket/ui/_conduit.html"
+	panelPolicy = "default-src 'none'; sandbox allow-scripts"
+)
+
+func TestPanelPagesKeepTheirOwnPolicyAndGetNoToken(t *testing.T) {
+	var got *http.Request
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		switch r.URL.Path {
+		case panelPagesPrefix + "ticket/redirect":
+			w.Header().Set("Content-Security-Policy", panelPolicy)
+			http.Redirect(w, r, "/api/v1/health", http.StatusFound)
+			return
+		case panelPagesPrefix + "ticket/bare":
+			return
+		}
+		w.Header().Set("Content-Security-Policy", panelPolicy)
+	}))
+	defer daemon.Close()
+	h := newHandler(fstest.MapFS{}, "en", WithServeGuard("127.0.0.1:4173"), WithBootstrapFunc(func() BootstrapConfig {
+		return BootstrapConfig{HTTPURL: daemon.URL, AuthToken: "app-token"}
+	}))
+
+	for _, tt := range []struct {
+		name, method, path, host string
+		status                   int
+		policy                   string
+	}{
+		{name: "page", method: "GET", path: panelPage, status: 200, policy: panelPolicy},
+		{name: "head", method: "HEAD", path: panelPage, status: 200, policy: panelPolicy},
+		{name: "another host", method: "GET", path: panelPage, host: "evil.example", status: 403},
+		{name: "write", method: "POST", path: panelPage, status: 405},
+		{name: "leaves its folder", method: "GET", path: panelPagesPrefix + "ticket/..%2f..%2fhealth", status: 404},
+		{name: "redirect", method: "GET", path: panelPagesPrefix + "ticket/redirect", status: 502},
+		{name: "answer without a policy", method: "GET", path: panelPagesPrefix + "ticket/bare", status: 502},
+		{name: "another endpoint from a frame", method: "GET", path: "/api/v1/health", status: 403},
+		{name: "similar path", method: "GET", path: "/api/v1/plugin-panels", status: 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got = nil
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Host = "127.0.0.1:4173"
+			if tt.host != "" {
+				req.Host = tt.host
+			}
+			// What a browser sends from a sandboxed frame.
+			req.Header.Set("Sec-Fetch-Site", "cross-site")
+			req.Header.Set("Origin", "null")
+			req.Header.Set("Cookie", "session=1")
+			req.Header.Set("Authorization", "Bearer stolen")
+			req.Header.Set("X-Forwarded-Host", "evil.example")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			policy := rec.Header().Values("Content-Security-Policy")
+			if rec.Code != tt.status || len(policy) != 1 {
+				t.Fatalf("status = %d, want %d, policy = %q", rec.Code, tt.status, policy)
+			}
+			if tt.policy == "" {
+				if !strings.HasPrefix(policy[0], "default-src 'self'") {
+					t.Fatalf("policy = %q", policy)
+				}
+				return
+			}
+			if policy[0] != tt.policy {
+				t.Fatalf("policy = %q", policy)
+			}
+			if got.Header.Get("Authorization") != "" || got.Header.Get("Cookie") != "" || got.Header.Get("Origin") != "" {
+				t.Fatalf("headers to the daemon: %v", got.Header)
+			}
+			if forwarded := got.Header.Values("X-Forwarded-Host"); len(forwarded) != 1 || forwarded[0] != "127.0.0.1:4173" {
+				t.Fatalf("X-Forwarded-Host = %q", forwarded)
+			}
+		})
+	}
+}

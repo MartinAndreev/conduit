@@ -104,6 +104,11 @@ type Service struct {
 	editorState string
 	// connectionRevision grows with every change of a connection.
 	connectionRevision uint64
+	panelSessions      map[string]*panelSession
+
+	storage      *pluginsinfra.PluginStorage
+	panelBundles panelBundleCache
+	projectReads chan struct{}
 }
 
 // NewService constructs the service and reads the saved choices. It returns
@@ -143,6 +148,13 @@ func NewService(cfg Config) *Service {
 		builtinGitHosts: make(map[string]domain.GitHostProvider),
 		builtinPMs:      make(map[string]domain.PMProvider),
 		records:         make(map[string]pluginRecord),
+		panelSessions:   make(map[string]*panelSession),
+		projectReads:    make(chan struct{}, maxProjectReads),
+	}
+	if cfg.DataDir != "" {
+		s.storage = pluginsinfra.NewPluginStorage(func(pluginID string) string {
+			return filepath.Join(s.PluginDataDir(pluginID), "panel-storage.json")
+		})
 	}
 	if s.repositories == nil {
 		s.repositories = pluginsinfra.GitSource{WorkDir: s.area.WorkDir(), AllowLocal: cfg.AllowLocalRepositories}
@@ -243,6 +255,7 @@ func (s *Service) useDiscovered(ctx context.Context, discovered []pluginsinfra.D
 			toStop = append(toStop, mp.host)
 			delete(s.plugins, id)
 		}
+		s.endPanelsLocked()
 		s.warnings = warnings
 		return nil
 	})
@@ -366,6 +379,7 @@ func (s *Service) setWanted(pluginID string, enabled bool) (*pluginsinfra.Proces
 		record := s.records[pluginID]
 		record.Enabled = &enabled
 		s.records[pluginID] = record
+		s.endPanelsLocked()
 		host = mp.host
 		return nil
 	})

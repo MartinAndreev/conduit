@@ -31,6 +31,7 @@ func (s *Service) applyLocked(item pluginsinfra.DiscoveredPlugin) hostChange {
 	mp := &managedPlugin{discovered: item, enabled: enabled, decision: decision}
 	s.plugins[id] = mp
 	s.registerCredentialLocked(mp)
+	s.endPanelsLocked()
 
 	runs := enabled && decision.MayRun()
 	if known && existing.discovered.ContentHash == item.ContentHash && reflect.DeepEqual(existing.discovered.Manifest, item.Manifest) {

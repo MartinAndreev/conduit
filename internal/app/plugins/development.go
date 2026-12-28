@@ -13,6 +13,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	domain "github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
+	"github.com/MartinAndreev/conduit/internal/pluginsinfra/panelbundle"
 )
 
 const defaultDevInterval = 400 * time.Millisecond
@@ -140,7 +141,7 @@ func (s *Service) readLinked(ctx context.Context) ([]pluginsinfra.DiscoveredPlug
 // readLink reads one linked folder and keeps what is wrong with it for the
 // author. The plugin is nil when it cannot be used.
 func (s *Service) readLink(ctx context.Context, pluginID, path string) (*pluginsinfra.DiscoveredPlugin, []string, []domain.BuildProblem) {
-	item, warnings, problems := pluginsinfra.CheckFolder(ctx, path)
+	item, warnings, problems := panelbundle.CheckFolder(ctx, path)
 	usable := item.Manifest.ID == pluginID
 	if item.Manifest.ID != "" && !usable {
 		problems = append(problems, domain.BuildProblem{
