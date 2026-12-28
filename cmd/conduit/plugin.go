@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -115,10 +116,27 @@ func (c cliDeps) withPluginDaemon(ctx context.Context, run func(*daemonclient.Cl
 		return c.pluginFailed(err)
 	}
 	defer client.Close()
-	if err := run(client); err != nil {
+	err = run(client)
+	if unknownToDaemon(err) {
+		if health, healthErr := client.Health(ctx); healthErr == nil {
+			err = fmt.Errorf("the Conduit that runs at %s does not know this command. It has version %s and this program %s; update and restart the older one",
+				client.RuntimeInfo().HTTPURL, health.Version, buildinfo.Version())
+		}
+	}
+	if err != nil {
 		return c.pluginFailed(err)
 	}
 	return 0
+}
+
+// unknownToDaemon reports an address that the daemon does not have. It then
+// answers without an error code of its own.
+func unknownToDaemon(err error) bool {
+	var refused *daemonclient.APIError
+	if !errors.As(err, &refused) || refused.Code != http.StatusText(refused.StatusCode) {
+		return false
+	}
+	return refused.StatusCode == http.StatusNotFound || refused.StatusCode == http.StatusMethodNotAllowed
 }
 
 func (c cliDeps) pluginNew(ctx context.Context, args []string) int {

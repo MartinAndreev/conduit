@@ -50,8 +50,21 @@ conduit.onInput(show);
 | `binary` | `true`: `input.content` is an `ArrayBuffer`. Otherwise it is text |
 | `entry` | an `.html` file |
 
-- The viewer gets the opened file. It needs no permission for it.
-- `onInput` runs again when the file changes on the disk.
-- `resize(height)` sets the height inside a chat.
+- The viewer gets the opened file, up to 32 MB. It needs no permission for it.
+- In an editor tab `onInput` runs again when the file changes on the disk. It can also bring the same file again.
+- In a chat the file stays as it was when the card opened. `resize(height)` sets the height there, up to 720.
+- Let the wheel scroll the chat until the user clicks the viewer.
+- A viewer that is not on the screen may be closed at any time and starts again from the beginning. Keep nothing in it.
 - Put text from the file in `textContent`, not in `innerHTML`.
 - All rules for panels with their own page apply, see `conduit plugin docs panels`.
+
+## In a chat
+
+Agents learn from Conduit which files they can show. They write this on its own line, with the path from the root of the
+project. You can type it in a message too:
+
+```
+::conduit-file{path="data/prices.csv" title="Prices" kind="table"}
+```
+
+`title` and `kind` are optional.

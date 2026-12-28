@@ -33,6 +33,9 @@ func Topic(name, version string) (string, error) {
 		return panelui.TypeDefinitions(version), nil
 	case icons:
 		return strings.Join(panelui.Icons(), "\n") + "\n", nil
+	case "html":
+		// The name of a template, whose page is described with the panels.
+		name = "panels"
 	}
 	raw, err := texts.ReadFile(name + ".md")
 	if err != nil {

@@ -15,7 +15,7 @@ var (
 	ErrProjectFileInvalid   = errors.New("invalid path")
 	ErrProjectFileProtected = errors.New("protected file")
 	ErrProjectFileMissing   = errors.New("no such file in the project")
-	ErrProjectFileTooLarge  = errors.New("file is too large for a panel")
+	ErrProjectFileTooLarge  = errors.New("file is too large for a plugin")
 )
 
 // ReadProjectFile reads a file for a panel. The path is checked as it was given
@@ -55,7 +55,7 @@ func ReadProjectFile(ctx context.Context, projectRoot, name string, limit int64)
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, errNotRegular):
 		return nil, fmt.Errorf("%w: %s", ErrProjectFileMissing, name)
 	case errors.Is(err, ErrPluginFileTooLarge):
-		return nil, fmt.Errorf("%w: %s is over %d bytes", ErrProjectFileTooLarge, name, limit)
+		return nil, fmt.Errorf("%w: %s is over %d MB", ErrProjectFileTooLarge, name, limit>>20)
 	case err != nil:
 		return nil, fmt.Errorf("read %s: %w", name, pathless(err))
 	}

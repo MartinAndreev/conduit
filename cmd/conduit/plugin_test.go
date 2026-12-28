@@ -120,6 +120,23 @@ func TestPluginNewAndCheck(t *testing.T) {
 	cli.want(0, []string{"Usage"}, "help")
 }
 
+func TestUnknownToDaemon(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"an older daemon":      {&client.APIError{StatusCode: 405, Code: "Method Not Allowed"}, true},
+		"no such address":      {&client.APIError{StatusCode: 404, Code: "Not Found"}, true},
+		"no such plugin":       {&client.APIError{StatusCode: 404, Code: "plugin_not_found"}, false},
+		"a crash without code": {&client.APIError{StatusCode: 500, Code: "Internal Server Error"}, false},
+		"no error":             {nil, false},
+	} {
+		if got := unknownToDaemon(tc.err); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 func TestPluginCommandsWithADaemon(t *testing.T) {
 	home := startPluginDaemon(t)
 	cli := pluginCLI{t: t, home: home}

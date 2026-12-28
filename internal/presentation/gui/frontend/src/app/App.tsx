@@ -181,6 +181,7 @@ export function App() {
     nav.selectedFilePath,
     nav.selectedDiffPath,
     nav.activeSubChatId,
+    Boolean(localTransport),
   );
   const botHome = useBotHomeContextQuery(
     client,

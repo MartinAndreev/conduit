@@ -154,8 +154,21 @@ conduit.onTheme((theme) => conduit.log(`The theme is ${theme.colorScheme}`));
 ```
 
 - `connect()` returns the commands from above directly: `conduit.toast(…)`, `conduit.files.read(…)`.
-- The colors of the theme are on the page as CSS variables: `--background`, `--foreground`, `--border`, `--primary`…
+- The colors of the theme are on the page as CSS variables, see below.
 - Scripts have to be files, not text in the page. Import with the full file name: `./draw.ts`, not `./draw`.
-- Nothing loads from the internet, also not fonts and images. Put them in the folder.
+- A page loads only files of the plugin folder, and `blob:` and `data:` addresses. Nothing comes from the internet, also
+  not fonts and images.
 - WebAssembly does not work.
 - An endless loop here freezes the whole window of Conduit. Do long work in small steps.
+
+### Colors and fonts
+
+| For | Variables |
+|---|---|
+| surfaces and their text | `--background`, `--foreground`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, each with `-foreground` |
+| states | `--destructive`, `--success`, `--warning` |
+| lines and shape | `--border`, `--input`, `--ring`, `--radius`, `--panel` |
+| charts | `--chart-1` to `--chart-5`, `--diagram-line` |
+| text | `--font-sans`, `--font-mono`, `--conduit-chat-font-size`, `--conduit-code-font-size` |
+
+Conduit has only a dark theme now. Use the variables and `theme.colorScheme`, and a light one will work too.

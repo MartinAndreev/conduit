@@ -101,18 +101,20 @@ func TestAutomaticChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	before := len(fake.Requests())
+	// Its own server: the first one may still count a request that Close cancelled.
+	fake = updatestest.NewGitHub(t, "2.0.0", nil)
+	config.GitHub = updatesinfra.NewGitHub(fake.Transport)
 	service = appupdates.NewService(config)
 	service.Start()
 	defer service.Close()
 	time.Sleep(100 * time.Millisecond)
-	if service.Status().Automatic || len(fake.Requests()) != before {
-		t.Fatal("the checks go on after they were turned off")
+	if after := len(fake.Requests()); service.Status().Automatic || after != 0 {
+		t.Fatalf("%d checks after they were turned off", after)
 	}
 	if status := service.Check(); status.Offer == nil {
 		t.Fatal("a check by hand does not work")
 	}
-	before = len(fake.Requests())
+	before := len(fake.Requests())
 	if _, err := service.SetAutomatic(true); err != nil {
 		t.Fatal(err)
 	}
