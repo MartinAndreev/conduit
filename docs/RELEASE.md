@@ -7,8 +7,8 @@ Conduit ships multi-platform desktop (`Conduit.app`, `Conduit.exe`, `conduit-gui
 Push a semver tag (`vX.Y.Z`) or trigger **Actions → Release → Run workflow**:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 GitHub Actions builds a fresh production frontend bundle once and packages:
@@ -20,6 +20,15 @@ GitHub Actions builds a fresh production frontend bundle once and packages:
 | Windows (`amd64`) | `Conduit-<ver>-windows-amd64.zip` (`conduit-gui.exe` + `conduit.exe`) |
 | Linux (`amd64`) | `Conduit-<ver>-linux-amd64.tar.gz` (`conduit-gui` + `conduit` + `.desktop`) |
 | Checksums | `SHA256SUMS.txt` |
+
+A pushed tag publishes at once. To look at the files first, use **Run workflow** with **draft** on. Don't create the
+release by hand on GitHub: that also pushes the tag, and the release stays without files if a build fails.
+
+Every archive has `LICENSE.md` and `THIRD_PARTY_NOTICES.txt`, which `scripts/third-party-notices.mjs` collects from the
+Go modules and npm packages in the build. The version goes into `conduit --version` and the daemon status through
+`internal/buildinfo`.
+
+A pull request that changes the release workflow or its scripts builds all platforms without publishing.
 
 ## Code Signing & Apple Notarization (Optional)
 

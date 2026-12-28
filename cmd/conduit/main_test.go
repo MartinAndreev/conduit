@@ -31,7 +31,7 @@ func TestInformationalCLI(t *testing.T) {
 	}
 	for _, fixture := range []struct{ arguments, expected string }{
 		{"--lang de --help", "Run without flags"},
-		{"--lang bg --version", "go-rewrite-a"},
+		{"--lang bg --version", "conduit 0.0.0-dev"},
 		{"daemon --help", "headless local daemon"},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

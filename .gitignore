@@ -1,5 +1,6 @@
 /bin/
 /dist/
+/THIRD_PARTY_NOTICES.txt
 /node_modules/
 internal/presentation/gui/frontend/node_modules/
 internal/presentation/gui/frontend/storybook-static/
