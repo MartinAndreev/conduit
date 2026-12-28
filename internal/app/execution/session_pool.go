@@ -2,12 +2,14 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
 	domainexec "github.com/MartinAndreev/conduit/internal/execution"
+	"github.com/MartinAndreev/conduit/internal/execution/dispatch"
 	"github.com/MartinAndreev/conduit/internal/id"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/sessions"
@@ -111,9 +113,10 @@ func (p *SessionPool) HasIdle(key SessionPoolKey) bool {
 	return ok
 }
 
-// CheckoutIdle reserves an existing idle warm session for key, bumping its
-// assignment revision for the next turn. Expired idle sessions are evicted and
-// closed outside the mutex.
+// CheckoutIdle reserves an existing idle warm session for key. The assignment
+// keeps its revision: a new turn runs on the session's stored revision, which
+// only an advanced Steer moves (see TrySteerActive). Expired idle sessions are
+// evicted and closed outside the mutex.
 func (p *SessionPool) CheckoutIdle(key SessionPoolKey) (*PooledSession, bool) {
 	if p == nil {
 		return nil, false
@@ -138,7 +141,6 @@ func (p *SessionPool) CheckoutIdle(key SessionPoolKey) (*PooledSession, bool) {
 		}
 		entry.Busy = true
 		entry.ActiveTurnID = ""
-		entry.Assignment.Revision++
 		entry.LastUsedAt = now
 		checkedOut = entry
 		return nil
@@ -234,7 +236,7 @@ func (p *SessionPool) Release(entry *PooledSession, reusable bool) {
 // or (zero, false, nil) if no active steerable session exists.
 func (p *SessionPool) TrySteerActive(
 	ctx context.Context,
-	dispatch Service,
+	service Service,
 	conversationID, botID string,
 	parts []provider.InputPart,
 ) (DispatchResult, bool, error) {
@@ -273,7 +275,6 @@ func (p *SessionPool) TrySteerActive(
 			curAssign = entry.Assignment
 			nextAssign = entry.Assignment
 			nextAssign.Revision++
-			entry.Assignment = nextAssign
 			turnID = entry.ActiveTurnID
 			break
 		}
@@ -287,7 +288,7 @@ func (p *SessionPool) TrySteerActive(
 	if err != nil {
 		return DispatchResult{}, true, err
 	}
-	res, err := dispatch.Steer(ctx, session, SteerRequest{
+	res, err := service.Steer(ctx, session, SteerRequest{
 		IntentID:  domainexec.IntentID(intentRaw),
 		SessionID: sessionID,
 		Session:   session.Ref(),
@@ -300,7 +301,27 @@ func (p *SessionPool) TrySteerActive(
 		Parts:  parts,
 		Memory: MemoryOptions{Mode: MemoryModeNone},
 	})
+	p.settleSteer(target, nextAssign, res, err)
 	return res, true, err
+}
+
+// settleSteer keeps the pooled assignment equal to the session's stored one
+// after a Steer: it moves to next only when the store advanced. When delivery
+// or its record is uncertain the revisions may differ, so the session is not
+// reused after its current turn.
+func (p *SessionPool) settleSteer(entry *PooledSession, next provider.AssignmentRef, res DispatchResult, err error) {
+	var settlement *dispatch.SettlementError
+	uncertain := errors.As(err, &settlement) || res.Kind == ResultDeliveryUnknown ||
+		res.Dispatch.Outcome.Outcome == domainexec.OutcomeUnknown
+	_ = lockscope.WithMutexLock(&p.mu, func() error {
+		switch {
+		case uncertain:
+			entry.CloseOnRelease = true
+		case err == nil && res.Dispatch.Outcome.Advanced:
+			entry.Assignment = next
+		}
+		return nil
+	})
 }
 
 // EvictConversation removes and closes idle warm sessions belonging to

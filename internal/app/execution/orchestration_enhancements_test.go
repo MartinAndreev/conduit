@@ -181,10 +181,10 @@ func TestSessionPoolReuseAndEviction(t *testing.T) {
 		t.Fatalf("expected 1 idle pooled session")
 	}
 
-	// Checkout bumps Revision to 2.
+	// Checkout keeps the stored revision; only an advanced Steer moves it.
 	checked, ok := pool.CheckoutIdle(key)
-	if !ok || checked != entry || checked.Assignment.Revision != 2 {
-		t.Fatalf("expected warm checkout with revision 2, got ok=%v entry=%+v", ok, checked)
+	if !ok || checked != entry || checked.Assignment.Revision != 1 {
+		t.Fatalf("expected warm checkout with revision 1, got ok=%v entry=%+v", ok, checked)
 	}
 
 	// Release non-reusable evicts and closes.
