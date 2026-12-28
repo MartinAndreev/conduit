@@ -204,6 +204,7 @@ type ChatService interface {
 	ListSlashCommands(ctx context.Context, req appchat.SlashPaletteRequest) ([]domainchat.SlashCommandItem, error)
 	CompactConversation(ctx context.Context, req appchat.CompactRequest) (appchat.CompactResult, error)
 	SuggestNextPrompt(ctx context.Context, req appchat.SuggestNextPromptRequest) (appchat.SuggestNextPromptResult, error)
+	ExtractThreadMemories(ctx context.Context, req appchat.ExtractThreadMemoriesRequest) (appchat.ExtractThreadMemoriesResult, error)
 	SendMessage(ctx context.Context, req appchat.SendMessageRequest) (appchat.SendMessageResult, error)
 	StopConversation(ctx context.Context, conversationID string) (int, error)
 	GetConversationModel(ctx context.Context, conversationID string) (domainchat.ConversationModelView, error)

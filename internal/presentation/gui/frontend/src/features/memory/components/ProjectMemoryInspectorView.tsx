@@ -35,6 +35,7 @@ import {
 export interface ProjectMemoryInspectorViewProps {
   transport?: DaemonTransport | null;
   projectId?: string;
+  threadId?: string;
   worktreeId?: string;
   fallbackRecords?: ProjectMemoryItemDTO[];
   fallbackProposals?: ProposalQueueItemDTO[];
@@ -47,6 +48,7 @@ const CATEGORIES: MemoryCategory[] = ['decision', 'convention', 'constraint', 'f
 export function ProjectMemoryInspectorView({
   transport,
   projectId,
+  threadId,
   worktreeId,
   fallbackRecords,
   fallbackProposals,
@@ -61,7 +63,9 @@ export function ProjectMemoryInspectorView({
     suggestions,
     isBusy,
     isPreviewLoading,
+    isExtracting,
     handleCreate,
+    handleExtract,
     handleApprove,
     handleReject,
     handleMerge,
@@ -73,6 +77,7 @@ export function ProjectMemoryInspectorView({
   } = useProjectMemory({
     transport,
     projectId,
+    threadId,
     worktreeId,
     fallbackRecords,
     fallbackProposals,
@@ -120,11 +125,25 @@ export function ProjectMemoryInspectorView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {statusMessage && (
             <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10.5px] text-emerald-200">
               {statusMessage}
             </span>
+          )}
+          {transport && projectId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={isExtracting || isBusy}
+              onClick={handleExtract}
+              title="Distill durable decisions, conventions, constraints, facts, and gotchas from this thread into Review Queue"
+              className="h-7 gap-1 px-2.5 text-[11px]"
+            >
+              <Sparkles className={cn('h-3 w-3 text-violet-300', isExtracting && 'animate-pulse')} />
+              <span>{isExtracting ? 'Extracting…' : 'Extract from Thread'}</span>
+            </Button>
           )}
           <div className="inline-flex rounded-md border border-border bg-background/80 p-0.5 text-[11px]">
             {tabs.map(({ id, label, icon: Icon, count }) => (

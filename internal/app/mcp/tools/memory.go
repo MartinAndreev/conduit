@@ -35,16 +35,18 @@ func memoryTools() []ToolEntry {
 		},
 		{
 			Spec: mcp.ToolSpec{
-				Name:               mcp.ToolProposeMemory,
-				Description:        "Propose a new project memory record (queued as agent_claim for human review).",
+				Name: mcp.ToolProposeMemory,
+				Description: "Propose a durable shared Project Memory record (queued as agent_claim for human approval in the Memory Inspector). " +
+					"Use whenever you discover an architectural decision, codebase convention, hard constraint, verified domain fact, or non-obvious gotcha/pitfall that future turns or teammates should know. " +
+					"Categories: decision, convention, constraint, fact, gotcha. File source hashes are computed automatically when omitted.",
 				RequiredCapability: mcp.CapMemoryPropose,
 				Scope:              mcp.ToolScopeProject,
 				InputSchema: json.RawMessage(`{
 					"type":"object",
 					"properties":{
-						"category":{"type":"string","enum":["decision","convention","pitfall","architecture","workflow","fact"]},
-						"content":{"type":"string"},
-						"sources":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string"},"path":{"type":"string"},"ref":{"type":"string"},"hash":{"type":"string"}}}},
+						"category":{"type":"string","enum":["decision","convention","constraint","fact","gotcha"]},
+						"content":{"type":"string","description":"Concise, durable factual statement (no transient PR/task status or secrets)"},
+						"sources":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["file","spec","event","assignment"]},"path":{"type":"string"},"ref":{"type":"string"},"hash":{"type":"string"}}}},
 						"project_id":{"type":"string"}
 					},
 					"required":["category","content"],
@@ -179,15 +181,10 @@ func handleProposeMemory(ctx context.Context, ports Ports, lease mcp.SessionLeas
 		return nil, mcp.ErrServiceUnavailable
 	}
 	var args struct {
-		Category  string `json:"category"`
-		Content   string `json:"content"`
-		ProjectID string `json:"project_id"`
-		Sources   []struct {
-			Kind string `json:"kind"`
-			Path string `json:"path"`
-			Ref  string `json:"ref"`
-			Hash string `json:"hash"`
-		} `json:"sources"`
+		Category  string               `json:"category"`
+		Content   string               `json:"content"`
+		ProjectID string               `json:"project_id"`
+		Sources   []rawMemorySourceArg `json:"sources"`
 	}
 	if err := decodeStrictArgs(rawArgs, &args); err != nil {
 		return nil, err
@@ -198,20 +195,13 @@ func handleProposeMemory(ctx context.Context, ports Ports, lease mcp.SessionLeas
 	if lease.RunID == "" || lease.AttemptID == "" || lease.BaseCommit == "" {
 		return nil, &ToolError{Code: "attempt_scope_required", Message: "proposing memory requires an active run, attempt, and base commit"}
 	}
-	sources := make([]memory.RecordSource, 0, len(args.Sources))
-	for _, s := range args.Sources {
-		sources = append(sources, memory.RecordSource{
-			Kind:     memory.SourceKind(s.Kind),
-			Path:     s.Path,
-			Ref:      s.Ref,
-			BlobHash: s.Hash,
-		})
-	}
+	category := normalizeProposedMemoryCategory(args.Category)
+	sources := resolveProposedMemorySources(ctx, ports, lease.ProjectID, args.Sources)
 	res, err := ports.MemoryProposer.CreateRecord(ctx, records.CreateRequest{
 		Producer: memory.ProducerAgentProposal,
 		Actor:    memory.ActorSystem,
 		Author:   lease.BotID,
-		Category: memory.RecordCategory(strings.TrimSpace(args.Category)),
+		Category: category,
 		Content:  args.Content,
 		Scope: memory.Scope{
 			ProjectID:  lease.ProjectID,
@@ -236,4 +226,109 @@ func handleProposeMemory(ctx context.Context, ports Ports, lease mcp.SessionLeas
 		"content_hash": res.ContentHash,
 		"status":       res.Status,
 	}, nil
+}
+
+type rawMemorySourceArg struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+	Ref  string `json:"ref"`
+	Hash string `json:"hash"`
+}
+
+func normalizeProposedMemoryCategory(raw string) memory.RecordCategory {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "decision", "architecture", "design", "tradeoff", "trade-off":
+		return memory.CategoryDecision
+	case "convention", "workflow", "style", "practice", "pattern":
+		return memory.CategoryConvention
+	case "constraint", "rule", "requirement", "limit", "invariant":
+		return memory.CategoryConstraint
+	case "fact":
+		return memory.CategoryFact
+	case "gotcha", "pitfall", "caveat", "trap", "bug", "warning":
+		return memory.CategoryGotcha
+	default:
+		return memory.RecordCategory(strings.TrimSpace(raw))
+	}
+}
+
+func resolveProposedMemorySources(ctx context.Context, ports Ports, projectID string, raw []rawMemorySourceArg) []memory.RecordSource {
+	if len(raw) == 0 {
+		return nil
+	}
+	var snapRef compose.SnapshotRef
+	if ports.SnapshotReader != nil && ports.SnapshotRefFor != nil && strings.TrimSpace(projectID) != "" {
+		snapRef = ports.SnapshotRefFor(projectID)
+	}
+	seenFiles := make(map[string]bool)
+	out := make([]memory.RecordSource, 0, len(raw))
+	for _, s := range raw {
+		kind := memory.SourceKind(strings.ToLower(strings.TrimSpace(s.Kind)))
+		path := strings.TrimSpace(s.Path)
+		ref := strings.TrimSpace(s.Ref)
+		hash := strings.ToLower(strings.TrimSpace(s.Hash))
+		if kind == "" {
+			if path != "" {
+				kind = memory.SourceFile
+			} else if ref != "" {
+				kind = memory.SourceSpec
+			} else {
+				continue
+			}
+		}
+		if kind == memory.SourceFile {
+			if path == "" {
+				path = ref
+			}
+			if path == "" || seenFiles[path] {
+				continue
+			}
+			if !memory.ValidBlobHash(hash) && ports.SnapshotReader != nil && snapRef != "" {
+				if obs, err := ports.SnapshotReader.ObserveFiles(ctx, snapRef, []string{path}); err == nil && len(obs) == 1 && memory.ValidBlobHash(obs[0].Hash) {
+					hash = obs[0].Hash
+				}
+			}
+			if memory.ValidBlobHash(hash) {
+				seenFiles[path] = true
+				out = append(out, memory.RecordSource{
+					Kind:     memory.SourceFile,
+					Path:     path,
+					BlobHash: hash,
+				})
+				continue
+			}
+			// If the workspace file couldn't be hashed (e.g. deleted or outside
+			// repo root), preserve provenance as a spec reference instead of
+			// failing the entire proposal.
+			out = append(out, memory.RecordSource{
+				Kind: memory.SourceSpec,
+				Ref:  path,
+			})
+			continue
+		}
+		switch kind {
+		case memory.SourceSpec, memory.SourceEvent, memory.SourceAssignment:
+			if ref == "" {
+				ref = path
+			}
+			if ref == "" {
+				continue
+			}
+			out = append(out, memory.RecordSource{
+				Kind: kind,
+				Ref:  ref,
+			})
+		default:
+			if ref == "" {
+				ref = path
+			}
+			if ref != "" {
+				out = append(out, memory.RecordSource{
+					Kind: memory.SourceSpec,
+					Ref:  ref,
+				})
+			}
+		}
+	}
+	return out
 }

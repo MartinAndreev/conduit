@@ -114,6 +114,14 @@ func BuiltinSlashCatalog(availableMCP map[string]bool) []SlashCommandItem {
 			ProjectOnly: true,
 		},
 		{
+			Command:     "/extract-memory",
+			Category:    SlashCategoryBuiltin,
+			Name:        "Extract Thread Memories",
+			Description: "Distill durable decisions, conventions, constraints, facts, and gotchas from this thread into Project Memory proposals.",
+			Available:   true,
+			ProjectOnly: true,
+		},
+		{
 			Command:        "/schedule",
 			Category:       SlashCategoryMCP,
 			Name:           "Schedule Task",

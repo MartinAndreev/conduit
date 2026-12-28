@@ -82,5 +82,22 @@ export function createMemoryCommands(transport: DaemonTransport) {
         `/api/v1/projects/${encodeURIComponent(projectId)}/memory/suggestions/${encodeURIComponent(reviewId)}/dismiss`,
         payload,
       ),
+    extractFromThread: (
+      projectId: string,
+      payload?: { thread_id?: string; conversation_id?: string },
+    ) =>
+      transport.request<{
+        project_id: string;
+        thread_id?: string;
+        created: number;
+        skipped: number;
+        model_id?: string;
+        bot_id?: string;
+        summary: string;
+      }>(
+        'POST',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/memory/extract`,
+        payload ?? {},
+      ),
   };
 }

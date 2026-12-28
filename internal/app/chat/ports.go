@@ -127,6 +127,21 @@ type MemoryAuditTrigger interface {
 	TriggerMemoryAudit(ctx context.Context, projectID, workspaceDir string) (summary string, err error)
 }
 
+// MemoryDistillProposal is one candidate durable project memory extracted from
+// a thread conversation by the assistant distiller.
+type MemoryDistillProposal struct {
+	Category string `json:"category"`
+	Content  string `json:"content"`
+	FilePath string `json:"file_path,omitempty"`
+}
+
+// MemoryDistillStore reads existing project memories for deduplication and
+// persists distilled proposals into the Project Memory review queue.
+type MemoryDistillStore interface {
+	ListProjectMemorySummaries(ctx context.Context, projectID string) ([]string, error)
+	RecordDistilledProposals(ctx context.Context, projectID, threadID, author string, items []MemoryDistillProposal) (created int, skipped int, err error)
+}
+
 // DefaultHarnessCapabilityInspector queries the harness registry's adapter-owned
 // CapabilitySnapshot (single owner for supported variants) via SupportFor.
 type DefaultHarnessCapabilityInspector struct {
