@@ -138,6 +138,7 @@ export function projectMemoryReducer(
 export interface UseProjectMemoryOptions {
   transport?: DaemonTransport | null;
   projectId?: string;
+  threadId?: string;
   worktreeId?: string;
   fallbackRecords?: ProjectMemoryItemDTO[];
   fallbackProposals?: ProposalQueueItemDTO[];
@@ -147,6 +148,7 @@ export interface UseProjectMemoryOptions {
 export function useProjectMemory({
   transport,
   projectId,
+  threadId,
   worktreeId,
   fallbackRecords = [],
   fallbackProposals = [],
@@ -343,6 +345,21 @@ export function useProjectMemory({
     onError: (err) => dispatch({ type: 'set_status', message: err instanceof Error ? err.message : 'Preview failed' }),
   });
 
+  const extractMutation = useMutation({
+    mutationFn: async () => {
+      if (!api || !projectId) throw new Error('Daemon unavailable');
+      return api.commands.extractFromThread(projectId, threadId ? { thread_id: threadId } : {});
+    },
+    onSuccess: (res) => {
+      if (res.created > 0) {
+        dispatch({ type: 'set_tab', tab: 'proposals' });
+      }
+      dispatch({ type: 'set_status', message: res.summary });
+      invalidateAll();
+    },
+    onError: (err) => dispatch({ type: 'set_status', message: err instanceof Error ? err.message : 'Extract failed' }),
+  });
+
   const records = api && projectId ? (recordsQuery.data?.records ?? []) : fallbackRecords;
   const proposals = api && projectId ? (proposalsQuery.data?.proposals ?? []) : fallbackProposals;
   const suggestions = api && projectId ? (suggestionsQuery.data?.suggestions ?? []) : fallbackSuggestions;
@@ -371,9 +388,12 @@ export function useProjectMemory({
       archiveMutation.isPending ||
       deleteMutation.isPending ||
       confirmSuggestionMutation.isPending ||
-      dismissSuggestionMutation.isPending,
+      dismissSuggestionMutation.isPending ||
+      extractMutation.isPending,
     isPreviewLoading: previewMutation.isPending,
+    isExtracting: extractMutation.isPending,
     handleCreate: () => createMutation.mutate(),
+    handleExtract: () => extractMutation.mutate(),
     handleApprove: (item: ProposalQueueItemDTO) => approveMutation.mutate(item),
     handleReject: (item: ProposalQueueItemDTO, reason?: string) => rejectMutation.mutate({ item, reason }),
     handleMerge: (items: ProposalQueueItemDTO[]) => mergeMutation.mutate(items),

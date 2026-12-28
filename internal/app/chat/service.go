@@ -97,6 +97,7 @@ type Service struct {
 	ContextLimits     ModelContextLimitPort
 	Runtime           *RuntimeController
 	MemoryAudit       MemoryAuditTrigger
+	MemoryDistill     MemoryDistillStore
 	ApprovalsStore    domainapprovals.Store
 	DeferredStore     domainassistant.Store
 	OnBotTurnFinished func(ctx context.Context, projectID, threadID string, botID bots.BotID, success bool, errText string)
@@ -1788,6 +1789,31 @@ func (s *Service) handleBuiltinSlashCommand(
 			return res, err
 		}
 		sysMsg, serr := s.appendSystemMessage(ctx, conv.ID, summary)
+		if serr != nil {
+			return res, serr
+		}
+		res.SystemMessage = &sysMsg
+		return res, nil
+
+	case "/extract-memory":
+		if s.MemoryDistill == nil {
+			sysMsg, serr := s.appendSystemMessage(ctx, conv.ID, "Memory distillation is not configured in this daemon instance.")
+			if serr != nil {
+				return res, serr
+			}
+			res.SystemMessage = &sysMsg
+			return res, nil
+		}
+		distilled, err := s.ExtractThreadMemories(ctx, ExtractThreadMemoriesRequest{
+			ProjectID:      conv.ProjectID,
+			ThreadID:       conv.ThreadID,
+			ConversationID: conv.ID,
+			Trigger:        "slash",
+		})
+		if err != nil {
+			return res, err
+		}
+		sysMsg, serr := s.appendSystemMessage(ctx, conv.ID, distilled.Summary)
 		if serr != nil {
 			return res, serr
 		}

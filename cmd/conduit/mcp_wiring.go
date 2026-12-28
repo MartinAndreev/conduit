@@ -62,7 +62,7 @@ func buildCLIMCPRuntime(homeDir, resolvedWorkspace string, homeFn func() (string
 		MemoryReader:      store.MemoryReader(),
 		SnapshotReader:    memoryinfra.NewWorkspaceSnapshots(nil),
 		SnapshotRefFor:    func(string) compose.SnapshotRef { return compose.SnapshotRef(resolvedWorkspace) },
-		MemoryProposer:    records.Service{Store: store.MemoryRecords()},
+		MemoryProposer:    records.Service{Store: store.MemoryRecords(), Snapshot: memoryinfra.NewWorkspaceSnapshots(nil)},
 		NoteStore:         store.Notes(),
 		TodoStore:         store.Todos(),
 		HandoverStore:     store.Handovers(),
@@ -196,7 +196,7 @@ func wireDaemonMCPStorePorts(
 			}
 			return compose.SnapshotRef(path)
 		}
-		p.MemoryProposer = records.Service{Store: store.MemoryRecords()}
+		p.MemoryProposer = records.Service{Store: store.MemoryRecords(), Snapshot: memoryinfra.NewWorkspaceSnapshots(nil)}
 		p.NoteStore = store.Notes()
 		p.TodoStore = store.Todos()
 		p.HandoverStore = store.Handovers()

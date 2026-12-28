@@ -633,7 +633,7 @@ func TestDecideSlashCommandAndPalette(t *testing.T) {
 			t.Fatalf("/schedule should be marked unavailable when not enabled")
 		}
 	}
-	for _, want := range []string{"/architect-researcher", "/audit-memory", "/browser", "/compact", "/grill-me", "/pause", "/plan", "/pr-review", "/resume", "/schedule", "/stop"} {
+	for _, want := range []string{"/architect-researcher", "/audit-memory", "/browser", "/compact", "/extract-memory", "/grill-me", "/pause", "/plan", "/pr-review", "/resume", "/schedule", "/stop"} {
 		if !slices.Contains(cmds, want) {
 			t.Fatalf("palette %v missing %q", cmds, want)
 		}
