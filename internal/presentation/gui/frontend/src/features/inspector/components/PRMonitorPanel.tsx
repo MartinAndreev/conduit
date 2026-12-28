@@ -657,12 +657,14 @@ export function PRMonitorPanel({
                     )}
                     {pr.url && (
                       <Button
-                        size="icon-sm"
+                        size="sm"
                         variant="ghost"
+                        className="h-6 gap-1 px-1.5 text-[10px] text-sky-300 hover:bg-sky-500/15 hover:text-sky-200"
                         onClick={() => openExternalURL(pr.url!)}
                         aria-label={`Open PR #${pr.number} in browser`}
-                        title="Open in browser"
+                        title={`Open ${pr.url}`}
                       >
+                        <span>Open</span>
                         <ExternalLink className="h-3 w-3" />
                       </Button>
                     )}
@@ -671,7 +673,23 @@ export function PRMonitorPanel({
 
                 {/* Title & Branch */}
                 <div>
-                  <div className="text-xs font-semibold text-foreground leading-snug">{pr.title}</div>
+                  {pr.url ? (
+                    <a
+                      href={pr.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openExternalURL(pr.url!);
+                      }}
+                      title={`Open PR #${pr.number} in browser`}
+                      className="inline-flex items-start gap-1 text-xs font-semibold text-foreground leading-snug hover:text-sky-300 hover:underline cursor-pointer"
+                    >
+                      <span>{pr.title}</span>
+                    </a>
+                  ) : (
+                    <div className="text-xs font-semibold text-foreground leading-snug">{pr.title}</div>
+                  )}
                   <div className="mt-0.5 font-mono text-[10px] text-muted-foreground truncate">
                     {pr.head_branch} → {pr.base_branch}
                   </div>
@@ -731,7 +749,23 @@ export function PRMonitorPanel({
                                 ) : (
                                   <Clock className="h-3 w-3 shrink-0 text-amber-400" />
                                 )}
-                                <span className="truncate font-medium text-foreground/90">{chk.name}</span>
+                                {chk.details_url ? (
+                                  <a
+                                    href={chk.details_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      openExternalURL(chk.details_url!);
+                                    }}
+                                    title={`Open check: ${chk.name}`}
+                                    className="truncate font-medium text-foreground/90 hover:text-sky-300 hover:underline cursor-pointer"
+                                  >
+                                    {chk.name}
+                                  </a>
+                                ) : (
+                                  <span className="truncate font-medium text-foreground/90">{chk.name}</span>
+                                )}
                               </span>
                               <div className="flex items-center gap-1 shrink-0">
                                 {chk.log_excerpt && (
