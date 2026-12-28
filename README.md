@@ -33,6 +33,8 @@ in to.
 - **Your board.** Issues, pull requests, CI logs and review comments sit next to the threads that work on them.
 - **Work that starts without you.** Run a bot on a schedule or when something happens, such as failed CI.
 - **From your phone.** Pair the web app over Tailscale, local Wi-Fi or a Cloudflare Tunnel.
+- **Plugins.** Add panels, file viewers, languages and tools for the agents. Install them from Git, or
+  [write your own](docs/plugins/start.md) without a build step.
 
 Bots can never merge a pull request. That button is only for people.
 
