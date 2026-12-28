@@ -1,7 +1,7 @@
 # Panels
 
-Every panel runs apart from Conduit. It has no network, no cookies, no `localStorage` and no access to the app. It
-reaches Conduit only through `host`.
+Every panel runs apart from Conduit. It has no cookies, no `localStorage` and no access to the app, and its code cannot
+load or send anything over the network directly. It reaches Conduit only through `host`.
 
 Choose `components` unless you need your own drawing. Such a panel looks like Conduit, follows its theme and cannot
 freeze the window.
@@ -159,8 +159,19 @@ conduit.onTheme((theme) => conduit.log(`The theme is ${theme.colorScheme}`));
 - Scripts have to be files, not text in the page. Import with the full file name: `./draw.ts`, not `./draw`.
 - A page loads only files of the plugin folder, and `blob:` and `data:` addresses. Nothing comes from the internet, also
   not fonts and images.
+- Scripts come only from files, not from `blob:` or `data:`. A worker can start from a `blob:`, and use `importScripts`
+  or `import()` for files of the plugin.
+- A script file cannot give `globalThis` or, outside a module, `Object` another meaning. Conduit refuses to run it.
+- WebRTC does not work.
 - WebAssembly does not work.
 - An endless loop here freezes the whole window of Conduit. Do long work in small steps.
+
+### What a page can still leak
+
+The browser looks up the name of a host before it asks whether a page may connect to it, for example for
+`<link rel="preconnect">`. Nothing in a browser stops that. So a hostile page can send out small pieces of what it reads,
+written in the names of hosts. A panel with `components` cannot do this. Someone who allows a plugin with its own page and
+`files.read` has to trust its author, so use `components` when you can.
 
 ### Colors and fonts
 

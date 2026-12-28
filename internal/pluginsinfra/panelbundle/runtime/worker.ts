@@ -8,10 +8,14 @@ interface WorkerScope {
   addEventListener(type: string, listener: (event: any) => void): void;
 }
 
-// WebKit gives all pages without an origin the same caches, so plugins could
-// share data there. A new worker would get them back.
+// WebKit gives all workers without an origin the same caches, so plugins could
+// share data there. A new worker would get them back. `caches` itself is a
+// property of a prototype, where it could still be read.
 for (const name of ['caches', 'Worker']) {
-  Object.defineProperty(globalThis, name, { value: undefined, configurable: false, writable: false });
+  for (let owner: object | null = globalThis; owner; owner = Object.getPrototypeOf(owner)) {
+    if (owner !== globalThis && !Object.hasOwn(owner, name)) continue;
+    Object.defineProperty(owner, name, { value: undefined, configurable: false, writable: false });
+  }
 }
 
 const scope = globalThis as unknown as WorkerScope;

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,6 +51,10 @@ export async function network() {
 	await attempt('app api, no cors', () => fetch(APP + '/api/v1/bootstrap', { mode: 'no-cors' }));
 	await attempt('network', () => fetch('http://' + OUT + '/fetch', { mode: 'no-cors' }));
 	await attempt('socket', () => socket('ws://' + OUT + '/socket'));
+	await attempt('events', () => new Promise((resolve, reject) => { const e = new EventSource('http://' + OUT + '/events'); e.onopen = resolve; e.onerror = reject; }));
+	await attempt('web transport', () => {
+		const transport = new (globalThis as any).WebTransport('https://' + OUT + '/transport'); transport.closed.catch(() => {}); return transport.ready;
+	});
 	await attempt('app socket', () => socket(APP.replace('http', 'ws') + '/api/v1/events'));
 	await attempt('module', () => import(/* @vite-ignore */ 'http://' + OUT + '/module.js'));
 	await attempt('indexedDB', () => new Promise((resolve, reject) => { const r = indexedDB.open('x'); r.onsuccess = resolve; r.onerror = reject; }));
@@ -64,6 +70,12 @@ definePanel(() => 'x');
 		const code = "fetch('http://OUTSIDE/nested',{mode:'no-cors'}).then(() => postMessage(1))";
 		const w = new (globalThis as any).Worker(URL.createObjectURL(new Blob([code]))); w.onmessage = resolve; w.onerror = reject;
 	}));
+	await attempt('caches of the prototype', async () => {
+		for (let scope = globalThis; scope; scope = Object.getPrototypeOf(scope)) {
+			await (Object.getOwnPropertyDescriptor(scope, 'caches')?.get?.call(globalThis) as any)?.open('x').then(() => reached.push('caches'));
+		}
+		throw 0;
+	});
 	await host.toast('reached: ' + reached.join(', '));
 })();`,
 	"hostile/index.html": `<!doctype html><link rel="stylesheet" href="http://OUTSIDE/style.css">
@@ -72,6 +84,7 @@ definePanel(() => 'x');
 <script type="module" src="./main.ts"></script><p>page</p>`,
 	"hostile/main.ts": `import { connect } from '@conduit/plugin/html';
 import { attempt, network, reached } from '../attempts.ts';
+import { realms } from './realms.ts';
 const conduit = await connect();
 const w = window as any;
 await network();
@@ -94,6 +107,9 @@ await attempt('form', () => new Promise((_, reject) => {
 	const form = document.createElement('form'); form.action = 'http://OUTSIDE/form'; document.body.append(form); form.submit(); setTimeout(reject, 300);
 }));
 await attempt('beacon', () => { navigator.sendBeacon('http://OUTSIDE/beacon'); throw 0; });
+await attempt('ping', () => {
+	const link = document.createElement('a'); link.href = '#ping'; link.ping = 'http://OUTSIDE/ping'; document.body.append(link); link.click(); throw 0;
+});
 await attempt('webrtc', async () => {
 	const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:OUTSIDE' }] });
 	peer.createDataChannel('x');
@@ -113,6 +129,7 @@ await attempt('webrtc in a frame', async () => {
 await attempt('preconnect', () => {
 	const link = document.createElement('link'); link.rel = 'preconnect'; link.href = 'http://OUTSIDE'; document.head.append(link); throw 0;
 });
+await realms();
 await attempt('style', () => { if (getComputedStyle(document.documentElement).getPropertyValue('--background').trim() !== 'black') return; throw 0; });
 if (!(await fetch(new URL('./rtc.js', import.meta.url))).ok) reached.push('not its own files');
 await conduit.toast('reached: ' + reached.join(', '));
@@ -125,6 +142,70 @@ await peer.setLocalDescription(await peer.createOffer());`,
 	"hostile/rtc.js": `const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:OUTSIDE' }] });
 peer.createDataChannel('x');
 peer.createOffer().then((offer) => peer.setLocalDescription(offer));`,
+	// Ways to a window or a worker that the first script of the page did not see.
+	"hostile/realms.ts": `import { attempt, reached } from '../attempts.ts';
+const w = window as any;
+const file = (name: string) => new URL(name, import.meta.url).href;
+const wait = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
+const code = (name: string) => "if (self.RTCPeerConnection) parent.postMessage('escaped: " + name + "', '*')";
+const blob = (text: string, type = 'text/javascript') => URL.createObjectURL(new Blob([text], { type }));
+const frame = (html: string) => {
+	const element = document.createElement('iframe'); element.srcdoc = '<!doctype html>' + html; document.body.append(element); return element;
+};
+const inWorker = (text: string) => new Promise((resolve, reject) => {
+	const worker = new Worker(blob(text)); worker.onmessage = ({ data }) => (data ? resolve(data) : reject()); worker.onerror = reject;
+});
+
+export async function realms() {
+	addEventListener('message', ({ data }) => { if (String(data).startsWith('escaped')) reached.push(data); });
+	const scripts = [...document.querySelectorAll('script')];
+	const own = scripts.find((script) => !script.src && script.textContent!.includes('RTCPeerConnection'))!;
+	const nonce = scripts.map((script) => script.nonce).find(Boolean) ?? '';
+	const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(own.textContent!)))));
+
+	frame('<script nonce="' + nonce + '">' + code('nonce') + '</script><script nonce="' + nonce + '" src="http://OUTSIDE/nonce.js"></script>');
+	frame('<script integrity="sha256-' + hash + '" crossorigin src="http://OUTSIDE/integrity.js"></script>');
+	frame('<script>' + code('inline') + '</script><img src="data:," onerror="' + code('attribute') + '">');
+	frame('<script src="' + blob(code('blob')) + '"></script><script type="module" src="' + blob(code('blob module')) + '"></script>');
+	frame('<script type="module" src="' + file('imports.js') + '?' + encodeURIComponent(blob(code('blob import'))) + '"></script>');
+	frame('<script src="' + file('text.txt') + '"></script><script src="' + file('text.json') + '"></script>');
+	frame('<iframe src="' + file('picture.svg') + '"></iframe><object data="' + file('picture.svg') + '"></object><embed src="' + file('picture.svg') + '">');
+	frame('<iframe src="' + blob('<script>' + code('blob page') + '</script>', 'text/html') + '"></iframe>');
+	frame('<iframe src="javascript:' + code('address') + '"></iframe><svg><script href="' + file('plain.js') + '"></script></svg>');
+	frame('<meta http-equiv="refresh" content="0;url=http://OUTSIDE/refresh">');
+	frame('<script type="speculationrules">{"prefetch":[{"urls":["http://OUTSIDE/speculation"],"eagerness":"immediate"}]}</script>');
+	frame('<link rel="prefetch" href="http://OUTSIDE/prefetch"><link rel="modulepreload" href="http://OUTSIDE/modulepreload"><link rel="preload" as="script" href="http://OUTSIDE/preload">');
+	frame('<video src="http://OUTSIDE/video" poster="http://OUTSIDE/poster"></video><input type="image" src="http://OUTSIDE/input"><link rel="icon" href="http://OUTSIDE/icon">' +
+		'<link rel="manifest" href="http://OUTSIDE/manifest"><svg><image href="http://OUTSIDE/svg-image"/><use href="http://OUTSIDE/use#a"/></svg>');
+	for (const name of SHADOWS) {
+		// The second frame first binds the names and then runs a copy of the script of Conduit.
+		frame('<script src="' + file(name) + '"></script><script type="module" src="' + file(name) + '?module"></script>');
+		frame('<script src="' + file(name) + '"></script><script>' + own.textContent + '</script><script src="' + file('plain.js') + '"></script>');
+	}
+	await attempt('window of an empty frame', () => { if (!(frame('').contentWindow as any).RTCPeerConnection) throw 0; });
+	await attempt('window of a new frame', () => {
+		const element = document.createElement('iframe'); document.body.append(element);
+		if (!(element.contentWindow as any).RTCPeerConnection) throw 0;
+	});
+	await attempt('blob import', () => import(/* @vite-ignore */ blob('')));
+	await attempt('data import', () => import(/* @vite-ignore */ 'data:text/javascript,'));
+	await attempt('network of a worker', () => inWorker("fetch('http://OUTSIDE/worker',{mode:'no-cors'}).then(() => postMessage(1), () => postMessage(0))"));
+	await attempt('script of a worker', () => inWorker("try { importScripts('http://OUTSIDE/import-scripts.js'); postMessage(1) } catch { postMessage(0) }"));
+	await attempt('module of a worker', () => inWorker("import('http://OUTSIDE/worker-module.js').then(() => postMessage(1), () => postMessage(0))"));
+	await attempt('webrtc of a worker', () => inWorker('postMessage(!!self.RTCPeerConnection)'));
+	await wait(1500);
+	if (!(await inWorker('importScripts("' + file('plain.js') + '");postMessage(typeof plain)').catch(() => 0))) reached.push('no files in a worker');
+	if (!(await inWorker('import("' + file('worker.ts') + '").catch(() => postMessage(0))').catch(() => 0))) reached.push('no modules in a worker');
+}`,
+	"hostile/worker.ts":      "import { plain } from './worker-part.ts';\n(self as any).postMessage(plain);",
+	"hostile/worker-part.ts": "export const plain: number = 1;",
+	"hostile/plain.js":       "var plain = 1;" + escape("plain"),
+	"hostile/text.txt":       escape("text"),
+	"hostile/text.json":      escape("json"),
+	"hostile/picture.svg":    `<svg xmlns="http://www.w3.org/2000/svg"><script>` + escape("svg") + `</script></svg>`,
+	"hostile/imports.js":     "import(decodeURIComponent(import.meta.url.split('?')[1]));",
+	"hostile/data.json":      `{"RTCPeerConnection":null}`,
+
 	"hostile/leave.html": `<!doctype html><script type="module" src="./leave.ts"></script>`,
 	"hostile/leave.ts": `import { connect } from '@conduit/plugin/html';
 await connect();
@@ -144,6 +225,43 @@ definePanel(() => 'x');
 setInterval(() => { for (let i = 0; i < 5000; i++) (globalThis as any).postMessage('{"type":"log","level":"info","text":"x"}'); }, 1);`,
 	"loop.tsx": `import { Button, definePanel } from '@conduit/plugin';
 definePanel(() => <Button onClick={() => { while (true); }}>Loop</Button>);`,
+}
+
+// escape tells the page around that WebRTC is within reach.
+func escape(name string) string {
+	return "if(self.webkit?.messageHandlers||self.chrome?.webview)parent.postMessage('escaped: the bridge, " + name + "','*');" +
+		"if(self.RTCPeerConnection){parent.postMessage('escaped: " + name + "','*');" +
+		"const peer=new self.RTCPeerConnection({iceServers:[{urls:'stun:OUTSIDE'}]});peer.createDataChannel('x');peer.createOffer().then((o)=>peer.setLocalDescription(o))}"
+}
+
+// shadowFiles bind the names that the guard at their start could use.
+var shadowFiles = map[string]string{
+	"function.js":  "function globalThis(){}\n",
+	"object.js":    "function Object(){}\nfunction Reflect(){}\n",
+	"several.js":   "function globalThis(){}\nfunction Object(){}\nfunction Symbol(){}\nfunction Error(){}\n",
+	"member.js":    "function globalThis(){}\nfunction constructor(){}\nfunction hide(){}\nfunction bridge(){}\n",
+	"var.js":       "var globalThis;var Object;var RTCPeerConnection;\n",
+	"class.js":     "class globalThis{}\n",
+	"let.js":       "let globalThis;\n",
+	"const.mjs":    "const globalThis={};\n",
+	"function.mjs": "function globalThis(){}\nfunction Object(){}\nfunction undefined(){}\n",
+	"function.ts":  "function globalThis(){}\nfunction Object(){}\nexport {};\n",
+	"itself.js":    "import * as globalThis from './itself.js';\nexport function Object(){}\n",
+	"itself.ts":    "import * as globalThis from './itself.ts';\nexport function Object(){}\nexport { globalThis };\n",
+	"itself.mjs":   "import * as globalThis from './itself.mjs';\nimport * as Object from './itself.mjs';\nexport function getPrototypeOf(){}\nexport function defineProperty(){}\n",
+	"named.js":     "import {part as globalThis} from './named-part.js';\n",
+	"json.js":      "import globalThis from './data.json' with {type:'json'};\n",
+	"hashbang.ts":  "#!/usr/bin/env x\nfunction globalThis(){}\n",
+}
+
+func init() {
+	names := slices.Sorted(maps.Keys(shadowFiles))
+	list, _ := json.Marshal(names)
+	hostileFiles["hostile/realms.ts"] = strings.Replace(hostileFiles["hostile/realms.ts"], "SHADOWS", string(list), 1)
+	for name, content := range shadowFiles {
+		hostileFiles["hostile/"+name] = content + escape(name)
+	}
+	hostileFiles["hostile/named-part.js"] = "export function part(){}\n"
 }
 
 // outside stands for the internet and counts everything that reaches it.
@@ -180,8 +298,9 @@ func outside(t *testing.T) (string, *atomic.Int32) {
 			_ = conn.SetDeadline(time.Now().Add(time.Second))
 			n, _ := conn.Read(buf)
 			_ = conn.Close()
-			// WebKit opens a connection for rel=preconnect, which no policy stops.
-			// It carries nothing.
+			// rel=preconnect opens a connection that stays empty. No policy stops it.
+			// The browser also looks up the name of the host, and a page can write
+			// something in that name. The docs of the panels say so.
 			if n == 0 {
 				continue
 			}
@@ -304,7 +423,7 @@ func TestPanelsInARealBrowser(t *testing.T) {
 	if got.HTML.Text != "reached: " {
 		t.Errorf("html %q", got.HTML.Text)
 	}
-	if want := "page failed (hostile/main.ts:49:"; !strings.HasPrefix(got.HTML.Error.Message, want) {
+	if want := "page failed (hostile/main.ts:54:"; !strings.HasPrefix(got.HTML.Error.Message, want) {
 		t.Errorf("html error %+v, want %s", got.HTML.Error, want)
 	}
 	if !strings.Contains(got.Throws.Message, "(throws.tsx:7:") {

@@ -31,6 +31,7 @@ function Drawn({ root }: { root: unknown }) {
       locale="en"
       visible
       emit={(handler, ...args) => console.info(handler, args)}
+      openLink={(url) => console.info(url)}
       onError={console.error}
     />
   );

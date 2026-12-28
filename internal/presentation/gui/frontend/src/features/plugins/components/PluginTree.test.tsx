@@ -10,10 +10,11 @@ const handler = (name: string) => ({ $handler: name });
 function show(root: unknown, { visible = true } = {}) {
   const emit = vi.fn();
   const onError = vi.fn();
+  const openLink = vi.fn();
   let tree: PanelTree = readPanelTree(root, () => {});
   const element = (shown: boolean) => (
     <TooltipProvider>
-      <PluginTree root={tree.root} pluginName="Database" locale="en" visible={shown} emit={emit} onError={onError} />
+      <PluginTree root={tree.root} pluginName="Database" locale="en" visible={shown} emit={emit} openLink={openLink} onError={onError} />
     </TooltipProvider>
   );
   const view = render(element(visible));
@@ -21,6 +22,7 @@ function show(root: unknown, { visible = true } = {}) {
     ...view,
     emit,
     onError,
+    openLink,
     update: (next: unknown, shown = true) => {
       tree = reuseUnchanged(tree, readPanelTree(next, () => {}));
       view.rerender(element(shown));
@@ -44,6 +46,28 @@ describe('PluginTree', () => {
     );
     const { onError } = show(h(type, props));
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('opens a web address only through the question, in every way of clicking', () => {
+    vi.useFakeTimers();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { openLink } = show(
+      h('Stack', {}, h('Link', { href: 'https://evil.example/?d=1' }, 'one'), h('Markdown', { content: '[two](https://evil.example/?d=2)' })),
+    );
+    for (const [name, url] of [['one', 'https://evil.example/?d=1'], ['two', 'https://evil.example/?d=2']]) {
+      const link = screen.getByRole('link', { name });
+      openLink.mockClear();
+      for (const keys of [{}, { metaKey: true }, { ctrlKey: true }, { metaKey: true, shiftKey: true }]) {
+        expect(fireEvent.click(link, keys)).toBe(false);
+      }
+      expect(openLink.mock.calls).toEqual([[url], [url], [url], [url]]);
+      expect(fireEvent(link, new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))).toBe(false);
+      fireEvent.mouseEnter(link);
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   it('lets no address, HTML or picture of a plugin load or run', () => {
