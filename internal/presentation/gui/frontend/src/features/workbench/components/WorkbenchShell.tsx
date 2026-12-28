@@ -64,6 +64,7 @@ import { BrowserPanel } from '@/features/browser';
 import { NotesEditorView } from '@/features/notes';
 import { ProjectMemoryInspectorView } from '@/features/memory';
 import { RemoteAccessPanel } from '@/features/remote';
+import { UpdateIndicator } from '@/features/updates';
 import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
@@ -125,6 +126,8 @@ import {
 
 export interface WorkbenchShellProps {
   daemonTransport?: DaemonTransport | null;
+  /** Empty on a phone, which may not update Conduit. */
+  updatesTransport?: DaemonTransport | null;
   machineName?: string;
   locale: Locale;
   onChangeLocale: (locale: Locale) => void;
@@ -785,6 +788,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             wsState={wsState}
             wsCursor={props.wsCursor}
             daemonTransport={props.daemonTransport ?? null}
+            updatesTransport={props.updatesTransport ?? null}
             initialSection={settingsSection}
             onReconnectWS={props.onReconnectWS}
             onRefreshQuota={props.onRefreshQuota}
@@ -2064,6 +2068,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 onOpenProjectWorktrees={(projectId) => setSettingsProjectId(projectId)}
               />
               <KeepAwakePopover transport={props.daemonTransport} />
+              <UpdateIndicator transport={props.updatesTransport} version={props.health?.version} locale={locale} />
             </div>
           }
         />

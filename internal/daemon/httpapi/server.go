@@ -263,6 +263,7 @@ func (s *Server) routes() http.Handler {
 	registerAutomationControllers(s, mux)
 	registerRemoteControllers(s, mux)
 	registerWatcherControllers(s, mux)
+	registerUpdateControllers(s, mux)
 	mux.Handle("POST /api/v1/ws-tickets", s.requireBearer(http.HandlerFunc(s.handleIssueWSTicket)))
 	mux.Handle("POST /api/v1/shutdown", s.requireBearer(http.HandlerFunc(s.handleShutdown)))
 	mux.HandleFunc("GET /api/v1/events", s.handleEventsWS)

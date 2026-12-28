@@ -1191,11 +1191,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			})
 			svc.SetVoice(voiceSvc)
 			svc.RegisterCloser(voiceSvc)
+			updatesSvc := buildUpdatesService(svc, chatSvc, paths.DataDir, args)
+			svc.SetUpdates(updatesSvc)
+			svc.RegisterCloser(updatesSvc)
 			// Start background loops ONLY after all services (including watchersSvc)
 			// are wired so early callbacks never race on nil pointers (B4).
 			assistantSvc.StartTimerLoop(2 * time.Second)
 			schedulesSvc.StartLoop(15 * time.Second)
 			watchersSvc.StartLoop(5 * time.Second)
+			updatesSvc.Start()
 			fsWatcher := appworkspace.NewProjectWatcher(func(watchCtx context.Context) []appworkspace.WatchedRoot {
 				cat, cerr := projectsSvc.ReadCatalog(watchCtx)
 				if cerr != nil {

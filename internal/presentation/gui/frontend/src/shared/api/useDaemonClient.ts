@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DaemonTransport } from '@/shared/api/http';
 import { DaemonEventStream } from '@/shared/api/ws';
-import type { DaemonBootstrapConfig, DaemonEnvelope, WSConnectionState } from '@/shared/api/types';
+import type {
+  DaemonBootstrapConfig,
+  DaemonEnvelope,
+  UpdateProgressDTO,
+  UpdateStatusDTO,
+  WSConnectionState,
+} from '@/shared/api/types';
 import { daemonKeys } from './keys';
 
 declare global {
@@ -186,6 +192,14 @@ export function useDaemonEventSync(
       } else if (env.kind.startsWith('project.settings.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+      } else if (env.kind === 'updates.updated') {
+        const progress = env.payload as unknown as UpdateProgressDTO | null;
+        if (progress?.phase === 'downloading') {
+          // Several come every second, and each one has all that changed.
+          queryClient.setQueryData<UpdateStatusDTO>(daemonKeys.updates(), (old) => old && { ...old, progress });
+        } else {
+          void queryClient.invalidateQueries({ queryKey: daemonKeys.updates() });
+        }
       } else if (env.kind === 'system.awake_updated') {
         if (env.payload) {
           queryClient.setQueryData(daemonKeys.systemAwake(), env.payload);

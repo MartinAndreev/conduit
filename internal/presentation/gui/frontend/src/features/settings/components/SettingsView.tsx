@@ -35,6 +35,7 @@ import { pushErrorToast } from '@/shared/ui/toast';
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
+import { UpdatesSection } from '@/features/updates';
 import { VoiceSettingsPanel } from '@/features/voice';
 import { LanguageServersPanel } from './LanguageServersPanel';
 import { GroupChatDefaultsSection } from './GroupChatDefaultsSection';
@@ -78,6 +79,7 @@ export interface SettingsViewProps {
   wsState: WSConnectionState;
   wsCursor: number;
   daemonTransport?: DaemonTransport | null;
+  updatesTransport?: DaemonTransport | null;
   initialSection?: SettingsSectionId;
   onReconnectWS?: () => void;
   onRefreshQuota?: () => void;
@@ -160,6 +162,7 @@ export function SettingsView({
   wsState,
   wsCursor,
   daemonTransport = null,
+  updatesTransport = null,
   initialSection,
   onReconnectWS,
   onRefreshQuota,
@@ -425,6 +428,8 @@ export function SettingsView({
                     </SettingRow>
                   </div>
                 </section>
+
+                {updatesTransport && <UpdatesSection transport={updatesTransport} locale={locale} />}
 
                 {daemonTransport && (
                   <GroupChatDefaultsSection transport={daemonTransport} bots={bots} locale={locale} />

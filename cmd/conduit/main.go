@@ -13,6 +13,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/tui"
+	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 )
 
 func main() {
@@ -25,6 +26,8 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "mcp-bridge" {
 		os.Exit(runMCPBridgeCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == updatesinfra.HelperCommand {
+		os.Exit(runUpdateHelper(os.Args[2:], os.Stdout, os.Stderr))
 	if len(os.Args) > 1 && os.Args[1] == "help" {
 		os.Args[1] = "--help"
 	}

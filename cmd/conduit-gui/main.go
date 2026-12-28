@@ -301,6 +301,8 @@ func main() {
 		return
 	}
 
+	installation := prepareInstallation()
+
 	var initializer bridge.Initializer = startup.Service{
 		Repository: startupinfra.Files{},
 		Detector:   startupinfra.Detector{},
@@ -377,6 +379,10 @@ func main() {
 			browserBridge.SetContext(ctx)
 			nativeWebView.SetContext(ctx)
 			wsBridge.Start(ctx)
+			go closeForUpdate(ctx, installation, func() {
+				forceClose.Store(true)
+				runtime.Quit(ctx)
+			})
 		},
 		OnShutdown: func(context.Context) {
 			nativeWebView.CloseAll()

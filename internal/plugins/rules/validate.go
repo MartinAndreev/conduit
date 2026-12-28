@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/semver"
 )
 
 const (
@@ -44,7 +45,6 @@ var (
 	iconRe         = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	extensionRe    = regexp.MustCompile(`^\.[A-Za-z0-9_+#-][A-Za-z0-9_+#.-]{0,31}$`)
 	scopeNameRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_+.-]{0,127}$`)
-	semverRe       = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
 	envVarRe       = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{1,63}$`)
 
 	validCapabilities = []plugins.ProviderCapability{plugins.CapabilityPM, plugins.CapabilityGitHost}
@@ -89,10 +89,10 @@ func validateIdentity(m plugins.Manifest) error {
 	if err := requireLabel("plugin name", m.Name); err != nil {
 		return err
 	}
-	if !semverRe.MatchString(m.Version) || len(m.Version) > maxNameLength {
+	if !semver.Valid(m.Version) || len(m.Version) > maxNameLength {
 		return fmt.Errorf("invalid plugin version %q: must be semver (e.g. 1.0.0)", m.Version)
 	}
-	if m.MinConduitVersion != "" && !semverRe.MatchString(m.MinConduitVersion) {
+	if m.MinConduitVersion != "" && !semver.Valid(m.MinConduitVersion) {
 		return fmt.Errorf("invalid min_conduit_version %q: must be semver (e.g. 1.0.0)", m.MinConduitVersion)
 	}
 	if !isPlainText(m.Description) || utf8.RuneCountInString(m.Description) > maxDescriptionLength {

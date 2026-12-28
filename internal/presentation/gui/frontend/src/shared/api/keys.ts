@@ -77,4 +77,5 @@ export const daemonKeys = {
   remoteStatus: () => [...daemonKeys.all, 'remote', 'status'] as const,
   machines: () => [...daemonKeys.all, 'remote', 'machines'] as const,
   voiceStatus: () => [...daemonKeys.all, 'voice', 'status'] as const,
+  updates: () => [...daemonKeys.all, 'updates'] as const,
 };
