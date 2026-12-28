@@ -13,9 +13,11 @@ import (
 type STTModelID string
 
 const (
-	STTModelParakeetV3   STTModelID = "parakeet-tdt-0.6b-v3-int8"
-	STTModelWhisperSmall STTModelID = "whisper-small"
-	STTModelWhisperTurbo STTModelID = "whisper-turbo"
+	STTModelParakeetV3    STTModelID = "parakeet-tdt-0.6b-v3-int8"
+	STTModelWhisperSmall  STTModelID = "whisper-small"
+	STTModelWhisperTurbo  STTModelID = "whisper-turbo"
+	STTModelWhisperMedium STTModelID = "whisper-medium"
+	STTModelWhisperLarge3 STTModelID = "whisper-large-v3"
 )
 
 // TTSModelID identifies a supported text-to-speech model in sherpa-onnx.
@@ -69,6 +71,7 @@ var (
 	ErrUtteranceNotFound   = errors.New("voice utterance audio not found or expired")
 	ErrRecordingInProgress = errors.New("microphone recording is already in progress")
 	ErrNotRecording        = errors.New("no microphone recording is currently active")
+	ErrStorageUnavailable  = errors.New("configured voice models directory is not mounted or accessible")
 )
 
 const (
@@ -92,6 +95,7 @@ type Config struct {
 	TTSModelEN        TTSModelID        `json:"tts_model_en"`
 	AudioTarget       AudioTarget       `json:"audio_target"`
 	SpeechRate        float64           `json:"speech_rate"`
+	ModelsDir         string            `json:"models_dir,omitempty"`
 	SidecarBinaryPath string            `json:"sidecar_binary_path,omitempty"`
 	AllowAllBots      bool              `json:"allow_all_bots"`
 	AllowedBots       map[string]bool   `json:"allowed_bots"`
@@ -171,10 +175,21 @@ type Utterance struct {
 	CreatedAt      time.Time       `json:"created_at"`
 }
 
+// StorageInfo reports where voice runtime & models are stored and whether
+// the configured directory (e.g. an external SSD) is currently mounted.
+type StorageInfo struct {
+	DefaultDir string `json:"default_dir"`
+	ActiveDir  string `json:"active_dir"`
+	Custom     bool   `json:"custom"`
+	Available  bool   `json:"available"`
+	Warning    string `json:"warning,omitempty"`
+}
+
 // Status is the wire read model for GET/PUT /api/v1/voice/status and WS events.
 type Status struct {
 	Experimental   bool          `json:"experimental"`
 	Config         Config        `json:"config"`
+	Storage        StorageInfo   `json:"storage"`
 	Sidecar        SidecarHealth `json:"sidecar"`
 	Recording      bool          `json:"recording"`
 	Speaking       bool          `json:"speaking"`

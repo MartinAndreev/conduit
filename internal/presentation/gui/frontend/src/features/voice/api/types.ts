@@ -1,7 +1,9 @@
 export type VoiceSTTModelID =
   | 'parakeet-tdt-0.6b-v3-int8'
   | 'whisper-small'
-  | 'whisper-turbo';
+  | 'whisper-turbo'
+  | 'whisper-medium'
+  | 'whisper-large-v3';
 
 export type VoiceTTSModelID =
   | 'vits-coqui-bg-cv'
@@ -19,6 +21,7 @@ export interface VoiceConfigDTO {
   tts_model_en: VoiceTTSModelID;
   audio_target: VoiceAudioTarget;
   speech_rate: number;
+  models_dir?: string;
   sidecar_binary_path?: string;
   allow_all_bots: boolean;
   allowed_bots: Record<string, boolean>;
@@ -75,9 +78,18 @@ export interface VoiceUtteranceDTO {
   created_at: string;
 }
 
+export interface VoiceStorageInfoDTO {
+  default_dir: string;
+  active_dir: string;
+  custom: boolean;
+  available: boolean;
+  warning?: string;
+}
+
 export interface VoiceStatusDTO {
   experimental: boolean;
   config: VoiceConfigDTO;
+  storage?: VoiceStorageInfoDTO;
   sidecar: VoiceSidecarHealthDTO;
   recording: boolean;
   speaking: boolean;
@@ -106,6 +118,7 @@ export interface UpdateVoiceConfigPayload {
   tts_model_en?: VoiceTTSModelID;
   audio_target?: VoiceAudioTarget;
   speech_rate?: number;
+  models_dir?: string;
   sidecar_binary_path?: string;
   allow_all_bots?: boolean;
   allowed_bots?: Record<string, boolean>;

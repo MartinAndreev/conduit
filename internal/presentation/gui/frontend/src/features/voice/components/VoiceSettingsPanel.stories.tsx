@@ -10,14 +10,21 @@ const enabledSample: VoiceStatusDTO = {
     enabled: true,
     muted: false,
     language: 'auto',
-    stt_model: 'parakeet-tdt-0.6b-v3-int8',
+    stt_model: 'whisper-large-v3',
     tts_model_bg: 'vits-coqui-bg-cv',
     tts_model_en: 'kokoro-en-v0_19',
     audio_target: 'auto',
     speech_rate: 1.0,
+    models_dir: '/Volumes/ExternalSSD/conduit-voice',
     allow_all_bots: false,
     allowed_bots: { assistant: true, reviewer: true },
     bot_voices: { assistant: '0' },
+  },
+  storage: {
+    default_dir: '/Users/demo/.conduit/voice',
+    active_dir: '/Volumes/ExternalSSD/conduit-voice',
+    custom: true,
+    available: true,
   },
   sidecar: {
     binary_found: true,
@@ -93,5 +100,22 @@ export const EnabledReady: Story = {
   args: {
     bots: mockBots,
     initialStatus: enabledSample,
+  },
+};
+
+export const ExternalDriveUnmounted: Story = {
+  args: {
+    bots: mockBots,
+    initialStatus: {
+      ...enabledSample,
+      storage: {
+        default_dir: '/Users/demo/.conduit/voice',
+        active_dir: '/Volumes/ExternalSSD/conduit-voice',
+        custom: true,
+        available: false,
+        warning:
+          'External volume "ExternalSSD" is not currently mounted. Reconnect the drive or switch storage directory.',
+      },
+    },
   },
 };

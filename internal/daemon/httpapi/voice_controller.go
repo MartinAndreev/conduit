@@ -16,7 +16,9 @@ import (
 func registerVoiceControllers(s *Server, mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/voice/status", s.requireBearer(http.HandlerFunc(s.handleGetVoiceStatus)))
 	mux.Handle("PUT /api/v1/voice/config", s.requireBearer(http.HandlerFunc(s.handleUpdateVoiceConfig)))
+	mux.Handle("POST /api/v1/voice/storage/move", s.requireBearer(http.HandlerFunc(s.handleMoveVoiceStorage)))
 	mux.Handle("POST /api/v1/voice/models/download", s.requireBearer(http.HandlerFunc(s.handleDownloadVoiceModel)))
+	mux.Handle("DELETE /api/v1/voice/models/{modelId}", s.requireBearer(http.HandlerFunc(s.handleDeleteVoiceModel)))
 	mux.Handle("POST /api/v1/voice/record/start", s.requireBearer(http.HandlerFunc(s.handleVoiceRecordStart)))
 	mux.Handle("POST /api/v1/voice/record/stop", s.requireBearer(http.HandlerFunc(s.handleVoiceRecordStop)))
 	mux.Handle("POST /api/v1/voice/transcribe", s.requireBearer(http.HandlerFunc(s.handleVoiceTranscribe)))
@@ -75,6 +77,42 @@ func (s *Server) handleDownloadVoiceModel(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (s *Server) handleMoveVoiceStorage(w http.ResponseWriter, r *http.Request) {
+	voiceSvc := s.service.Voice()
+	if voiceSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "voice service is not configured")
+		return
+	}
+	var req struct {
+		ModelsDir string `json:"models_dir"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "invalid storage move request")
+		return
+	}
+	st, err := voiceSvc.MoveStorage(r.Context(), req.ModelsDir)
+	if err != nil {
+		writeVoiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleDeleteVoiceModel(w http.ResponseWriter, r *http.Request) {
+	voiceSvc := s.service.Voice()
+	if voiceSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "voice_unavailable", "voice service is not configured")
+		return
+	}
+	modelID := strings.TrimSpace(r.PathValue("modelId"))
+	st, err := voiceSvc.DeleteModel(r.Context(), modelID)
+	if err != nil {
+		writeVoiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleVoiceRecordStart(w http.ResponseWriter, r *http.Request) {
@@ -293,6 +331,8 @@ func writeVoiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "voice_recording_state", err.Error())
 	case errors.Is(err, domainvoice.ErrUtteranceNotFound):
 		writeError(w, http.StatusNotFound, "utterance_not_found", err.Error())
+	case errors.Is(err, domainvoice.ErrStorageUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "voice_storage_unavailable", err.Error())
 	case errors.Is(err, domainvoice.ErrSidecarUnavailable),
 		errors.Is(err, domainvoice.ErrModelNotInstalled):
 		writeError(w, http.StatusServiceUnavailable, "voice_sidecar_unavailable", err.Error())

@@ -64,4 +64,25 @@ func TestDownloaderExtractsTarGzAndMarksInstalled(t *testing.T) {
 	if !dl.IsInstalled(spec) {
 		t.Fatal("expected model installed after download")
 	}
+
+	// Migrate to a new directory and verify source cleaned + destination installed.
+	dstDir := t.TempDir()
+	if err := dl.Migrate(context.Background(), dir, dstDir); err != nil {
+		t.Fatalf("Migrate failed: %v", err)
+	}
+	dl.SetDataDir(dstDir)
+	if !dl.IsInstalled(spec) {
+		t.Fatal("expected model installed at destination after Migrate")
+	}
+	if NewDownloader(dir).IsInstalled(spec) {
+		t.Fatal("expected old model directory removed after Migrate")
+	}
+
+	// Delete removes the installed model cleanly.
+	if err := dl.Delete(spec); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+	if dl.IsInstalled(spec) {
+		t.Fatal("expected model uninstalled after Delete")
+	}
 }

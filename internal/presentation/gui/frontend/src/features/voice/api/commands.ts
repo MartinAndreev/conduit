@@ -33,6 +33,31 @@ export function useVoiceMutations(transport: DaemonTransport | null | undefined)
     onSuccess: () => void invalidate(),
   });
 
+  const moveStorage = useMutation({
+    mutationFn: (modelsDir: string) => {
+      if (!transport) throw new Error('Daemon unavailable');
+      return transport.request<VoiceStatusDTO>('POST', '/api/v1/voice/storage/move', {
+        models_dir: modelsDir,
+      });
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(daemonKeys.voiceStatus(), data);
+    },
+  });
+
+  const deleteModel = useMutation({
+    mutationFn: (modelId: string) => {
+      if (!transport) throw new Error('Daemon unavailable');
+      return transport.request<VoiceStatusDTO>(
+        'DELETE',
+        `/api/v1/voice/models/${encodeURIComponent(modelId)}`,
+      );
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(daemonKeys.voiceStatus(), data);
+    },
+  });
+
   const setMuted = useMutation({
     mutationFn: (muted: boolean) => {
       if (!transport) throw new Error('Daemon unavailable');
@@ -86,6 +111,8 @@ export function useVoiceMutations(transport: DaemonTransport | null | undefined)
   return {
     updateConfig,
     downloadModel,
+    moveStorage,
+    deleteModel,
     setMuted,
     stopSpeaking,
     testVoice,

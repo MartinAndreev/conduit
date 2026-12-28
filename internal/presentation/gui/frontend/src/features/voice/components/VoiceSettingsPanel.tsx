@@ -1,12 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowRightLeft,
   CheckCircle2,
   Download,
   FlaskConical,
+  FolderOpen,
+  HardDrive,
   Loader2,
   Mic,
   Play,
+  RotateCcw,
   Square,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -74,9 +80,90 @@ export function VoiceSettingsPanel({
 
   const status = statusQuery.data ?? initialStatus ?? DEFAULT_OFFLINE_STATUS;
   const cfg = status.config;
+  const storage = status.storage;
+  const storageAvailable = storage?.available ?? true;
+  const activeStorageDir = storage?.active_dir || cfg.models_dir || '~/.conduit/voice';
+
+  const [storageDraft, setStorageDraft] = useState(cfg.models_dir ?? '');
+  const [pickingDir, setPickingDir] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setStorageDraft(cfg.models_dir ?? '');
+  }, [cfg.models_dir]);
+
+  const hasNativePicker = Boolean(typeof window !== 'undefined' && window.go?.main?.App?.PickDirectory);
+  const storageBusy = mutations.moveStorage.isPending || mutations.updateConfig.isPending;
   const disabledControls = !transport || mutations.updateConfig.isPending;
 
   const downloadsByModel = Object.fromEntries(status.downloads.map((d) => [d.model_id, d]));
+
+  const handleBrowseStorageDir = async () => {
+    const picker = typeof window !== 'undefined' ? window.go?.main?.App?.PickDirectory : undefined;
+    if (!picker || pickingDir || storageBusy) return;
+    setPickingDir(true);
+    try {
+      const picked = await picker();
+      if (picked && picked.trim()) {
+        setStorageDraft(picked.trim());
+      }
+    } catch (err) {
+      pushToast({
+        title: 'Failed to pick directory',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      });
+    } finally {
+      setPickingDir(false);
+    }
+  };
+
+  const handleSaveStoragePath = async (targetDir: string) => {
+    try {
+      await mutations.updateConfig.mutateAsync({ models_dir: targetDir.trim() });
+      pushToast({
+        title: targetDir.trim() ? 'Updated voice models directory' : 'Reset to default voice directory',
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Failed to update storage directory',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleMoveStorage = async (targetDir: string) => {
+    try {
+      await mutations.moveStorage.mutateAsync(targetDir.trim());
+      pushToast({
+        title: 'Moved voice models successfully',
+        description: targetDir.trim() || storage?.default_dir || '~/.conduit/voice',
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Failed to move voice models',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleDeleteModel = async (modelId: string, name: string) => {
+    try {
+      await mutations.deleteModel.mutateAsync(modelId);
+      setConfirmDeleteId(null);
+      pushToast({ title: `Removed ${name}`, variant: 'success' });
+    } catch (err) {
+      pushToast({
+        title: `Failed to delete ${name}`,
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'error',
+      });
+    }
+  };
 
   const handleUpdate = async (patch: Parameters<typeof mutations.updateConfig.mutateAsync>[0]) => {
     try {
@@ -285,7 +372,7 @@ export function VoiceSettingsPanel({
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-foreground">STT Model (Speech-to-Text)</div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">
-                    Parakeet v3 recommended; Whisper Small/Turbo available for BG+EN dev jargon
+                    Parakeet v3 is fast; Whisper Medium / Large v3 give much higher Bulgarian + mixed BG/EN accuracy
                   </div>
                 </div>
                 <Select
@@ -293,13 +380,15 @@ export function VoiceSettingsPanel({
                   disabled={disabledControls}
                   onValueChange={(v) => void handleUpdate({ stt_model: v as VoiceSTTModelID })}
                 >
-                  <SelectTrigger size="sm" aria-label="STT model" className="w-56">
+                  <SelectTrigger size="sm" aria-label="STT model" className="w-60">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="parakeet-tdt-0.6b-v3-int8">Parakeet TDT v3 (0.6B INT8)</SelectItem>
                     <SelectItem value="whisper-small">Whisper Small (INT8)</SelectItem>
                     <SelectItem value="whisper-turbo">Whisper Turbo (INT8)</SelectItem>
+                    <SelectItem value="whisper-medium">Whisper Medium (Full · ~1.8 GB)</SelectItem>
+                    <SelectItem value="whisper-large-v3">Whisper Large v3 (Best BG/EN · ~1.0 GB)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -369,6 +458,122 @@ export function VoiceSettingsPanel({
             </div>
           </section>
 
+          {/* Models Storage Directory (Internal or External SSD) */}
+          <section className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-medium text-muted-foreground">Models Storage Directory</h2>
+              <div className="flex items-center gap-1.5">
+                {!storageAvailable ? (
+                  <Badge variant="destructive" className="gap-1">
+                    <AlertTriangle className="h-3 w-3" />
+                    <span>Drive Unmounted</span>
+                  </Badge>
+                ) : storage?.custom ? (
+                  <Badge variant="info" className="gap-1">
+                    <HardDrive className="h-3 w-3" />
+                    <span>Custom / External</span>
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary" className="gap-1">
+                    <HardDrive className="h-3 w-3" />
+                    <span>Default</span>
+                  </Badge>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+              <div className="space-y-1">
+                <div className="text-xs font-medium text-foreground">
+                  Where sherpa-onnx runtime & speech models are stored
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  Active: <code className="font-mono text-foreground/90 break-all">{activeStorageDir}</code>. Point this to an external SSD to keep large Whisper models off your internal disk.
+                </div>
+              </div>
+
+              {!storageAvailable && storage?.warning && (
+                <div className="flex flex-col gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
+                    <span>{storage.warning}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!transport || storageBusy}
+                    onClick={() => void handleSaveStoragePath('')}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Reset to Default</span>
+                  </Button>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Input
+                  value={storageDraft}
+                  onChange={(e) => setStorageDraft(e.target.value)}
+                  placeholder={storage?.default_dir || '~/.conduit/voice (or /Volumes/ExternalSSD/conduit-voice)'}
+                  aria-label="Voice models storage directory"
+                  disabled={!transport || storageBusy}
+                  className="h-8 flex-1 font-mono text-xs"
+                />
+                {hasNativePicker && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!transport || storageBusy || pickingDir}
+                    onClick={() => void handleBrowseStorageDir()}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span>{pickingDir ? 'Opening…' : 'Browse…'}</span>
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={!transport || storageBusy || storageDraft.trim() === (cfg.models_dir ?? '').trim()}
+                  onClick={() => void handleSaveStoragePath(storageDraft)}
+                >
+                  <span>Save Path</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!transport || storageBusy || storageDraft.trim() === (cfg.models_dir ?? '').trim()}
+                  onClick={() => void handleMoveStorage(storageDraft)}
+                >
+                  {mutations.moveStorage.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ArrowRightLeft className="h-3.5 w-3.5" />
+                  )}
+                  <span>Move Existing Models</span>
+                </Button>
+                {(storage?.custom || Boolean(cfg.models_dir)) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={!transport || storageBusy}
+                    onClick={() => void handleSaveStoragePath('')}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset to Default</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </section>
+
           {/* On-Demand Runtime & Model Downloads (grouped by Runtime / STT / TTS) */}
           {status.models.length > 0 && (() => {
             const missingRecommended = status.models.filter((m) => m.recommended && !m.installed);
@@ -399,7 +604,7 @@ export function VoiceSettingsPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-xs font-medium text-muted-foreground">
-                      Runtime & On-Demand Models (~/.conduit/voice)
+                      Runtime & On-Demand Models ({activeStorageDir})
                     </h2>
                     <p className="text-[11px] text-muted-foreground/80">
                       Recommended pack installs 1 Runtime + Parakeet STT + BG Voice + EN Voice.
@@ -410,7 +615,7 @@ export function VoiceSettingsPanel({
                       type="button"
                       size="sm"
                       variant="secondary"
-                      disabled={!transport}
+                      disabled={!transport || !storageAvailable}
                       onClick={() => {
                         for (const m of missingRecommended) {
                           void handleDownload(m.id, m.name);
@@ -478,16 +683,55 @@ export function VoiceSettingsPanel({
                                     </span>
                                   </Badge>
                                 ) : model.installed ? (
-                                  <Badge variant="success" className="gap-1">
-                                    <CheckCircle2 className="h-3 w-3" />
-                                    <span>Installed</span>
-                                  </Badge>
+                                  <div className="flex items-center gap-1.5">
+                                    {confirmDeleteId === model.id ? (
+                                      <>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="destructive"
+                                          disabled={!transport || mutations.deleteModel.isPending}
+                                          onClick={() => void handleDeleteModel(model.id, model.name)}
+                                        >
+                                          <span>Remove</span>
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          disabled={mutations.deleteModel.isPending}
+                                          onClick={() => setConfirmDeleteId(null)}
+                                        >
+                                          <span>Cancel</span>
+                                        </Button>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Badge variant="success" className="gap-1">
+                                          <CheckCircle2 className="h-3 w-3" />
+                                          <span>Installed</span>
+                                        </Badge>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          disabled={!transport || !storageAvailable}
+                                          aria-label={`Delete ${model.name}`}
+                                          title={`Remove ${model.name} from disk`}
+                                          onClick={() => setConfirmDeleteId(model.id)}
+                                          className="px-1.5 text-muted-foreground hover:text-rose-300"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </>
+                                    )}
+                                  </div>
                                 ) : (
                                   <Button
                                     type="button"
                                     size="sm"
                                     variant="outline"
-                                    disabled={!transport}
+                                    disabled={!transport || !storageAvailable}
                                     onClick={() => void handleDownload(model.id, model.name)}
                                   >
                                     <Download className="h-3.5 w-3.5" />

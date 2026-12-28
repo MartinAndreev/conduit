@@ -133,6 +133,7 @@ func BuildSTTArgs(modelDir, modelID, language string) ([]string, error) {
 			"--whisper-encoder=" + encoder,
 			"--whisper-decoder=" + decoder,
 			"--tokens=" + tokens,
+			"--whisper-task=transcribe",
 			"--num-threads=4",
 		}
 		if language == "bg" || language == "en" {
