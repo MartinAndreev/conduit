@@ -3,6 +3,7 @@ package panelbundle
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -36,9 +37,16 @@ const (
 	// every frame. A page can also start scripts in an iframe with srcdoc, so the
 	// first page alone is not enough. WebKit does not let pages change
 	// window.webkit, so its contents go too.
-	realmGuard = "{const hide=(o,...names)=>{for(const n of names)try{Object.defineProperty(o,n,{value:undefined,configurable:false,writable:false})}catch{}};" +
-		"const bridge=globalThis.webkit;if(bridge)hide(Object.getPrototypeOf(bridge),'messageHandlers'),hide(bridge,'messageHandlers');" +
-		"hide(globalThis,'RTCPeerConnection','webkitRTCPeerConnection','webkit','chrome')}"
+	//
+	// The file after the guard can give every name another meaning before the
+	// guard runs: `function globalThis(){}`, or an import of itself. So the guard
+	// uses one name from outside, and only an object that has the real Object can
+	// be the window. Nothing but code that already ran could make another one.
+	realmGuard = "{const stop='Conduit does not run this file: ';if(globalThis.Object!==({}).constructor)throw stop+'it changes the meaning of globalThis or Object';" +
+		"const g=globalThis,O=g.Object,hide=(o,...names)=>{for(const n of names)try{O.defineProperty(o,n,{value:void 0,configurable:false,writable:false})}catch{}};" +
+		"const bridge=g.webkit;if(bridge)hide(O.getPrototypeOf(bridge),'messageHandlers'),hide(bridge,'messageHandlers');" +
+		"hide(g,'RTCPeerConnection','webkitRTCPeerConnection','webkit','chrome');" +
+		"if(g.RTCPeerConnection||g.webkitRTCPeerConnection||g.webkit?.messageHandlers||g.chrome?.webview)throw stop+'its window is not isolated'}"
 )
 
 var (
@@ -57,7 +65,7 @@ func HTMLRuntimeModule() []byte { return htmlRuntime() }
 // EntryAddress is the name under which the browser loads the entry of an html panel.
 func EntryAddress(entry string) string { return path.Join(path.Dir(entry), entryPage) }
 
-// NewNonce returns a value for the CSP of one page.
+// NewNonce returns a value for the CSP of one frame page.
 func NewNonce() string {
 	var raw [18]byte
 	_, _ = rand.Read(raw[:])
@@ -104,10 +112,10 @@ func IsPage(name string) bool {
 }
 
 // PrepareAsset returns a file of an html panel in the form that a browser runs.
-func PrepareAsset(name string, content []byte, basePath, nonce string) []byte {
+func PrepareAsset(name string, content []byte, basePath string) []byte {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".html", ".htm":
-		return Page(content, basePath, nonce)
+		return Page(content, basePath)
 	case ".ts":
 		return TypeScriptModule(name, content)
 	case ".js", ".mjs":
@@ -120,12 +128,17 @@ func PrepareAsset(name string, content []byte, basePath, nonce string) []byte {
 // Page prepares an html page of a plugin: it adds the script that receives the
 // first message of the app and makes `@conduit/plugin/html` known. basePath is
 // the address of the plugin folder and ends with a slash.
-func Page(source []byte, basePath, nonce string) []byte {
-	imports, _ := json.Marshal(map[string]any{"imports": map[string]string{htmlModule: basePath + HTMLRuntime}})
-	added := fmt.Appendf(nil, "<script nonce=\"%s\">%s%s</script><script type=\"importmap\" nonce=\"%s\">%s</script>",
-		nonce, realmGuard, scriptText(bootScript()), nonce, imports)
+func Page(source []byte, basePath string) []byte {
+	boot, imports := pageScripts(basePath)
+	added := fmt.Appendf(nil, "<script>%s</script><script type=\"importmap\">%s</script>", boot, imports)
 	at := afterDoctype(source)
 	return bytes.Join([][]byte{source[:at], added, source[at:]}, nil)
+}
+
+// pageScripts returns the only scripts that may stand inside an html page.
+func pageScripts(basePath string) (boot, imports []byte) {
+	imports, _ = json.Marshal(map[string]any{"imports": map[string]string{htmlModule: basePath + HTMLRuntime}})
+	return append([]byte(realmGuard), scriptText(bootScript())...), imports
 }
 
 // afterDoctype finds the first place where a script does not switch the page
@@ -188,13 +201,24 @@ func TypeScriptModule(name string, source []byte) []byte {
 
 var errNoOrigin = errors.New("the address of the page is not valid")
 
-// PagePolicy returns the Content-Security-Policy of a page. host and basePath
-// are where the browser sees the plugin folder; basePath ends with a slash.
-func PagePolicy(kind PageKind, nonce, host, basePath string) (string, error) {
-	common := "default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; sandbox allow-scripts; worker-src blob:; "
-	if kind == PageFrame {
-		return common + "script-src 'nonce-" + nonce + "' blob:; connect-src 'none'", nil
-	}
+const commonPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; sandbox allow-scripts; worker-src blob:; "
+
+// FramePolicy returns the Content-Security-Policy of the page around a
+// `components` panel. Code of the plugin runs only in its worker, where it
+// cannot read the nonce.
+func FramePolicy(nonce string) string {
+	return commonPolicy + "script-src 'nonce-" + nonce + "' blob:; connect-src 'none'"
+}
+
+// PagePolicy returns the Content-Security-Policy of an html page of a plugin.
+// host and basePath are where the browser sees the plugin folder; basePath ends
+// with a slash.
+//
+// The scripts of Conduit are allowed by their hashes, because a page can read a
+// nonce and put it on its own scripts. But a hash and a nonce also allow a
+// script from any address: `integrity` with the same hash is enough to send a
+// request. So a second policy, after the comma, allows only the folder.
+func PagePolicy(host, basePath string) (string, error) {
 	if !hostRe.MatchString(host) || !basePathRe.MatchString(basePath) {
 		return "", errNoOrigin
 	}
@@ -202,16 +226,13 @@ func PagePolicy(kind PageKind, nonce, host, basePath string) (string, error) {
 	// The scheme is written out, because WebKit cannot fill it in for a page
 	// without an origin. http covers https too.
 	folder := "http://" + host + basePath + " wails://" + host + basePath
-	return common + "script-src 'nonce-" + nonce + "' " + folder + " blob:; connect-src " + folder + " blob: data:; " +
-		"style-src " + folder + " 'unsafe-inline'; img-src " + folder + " blob: data:; font-src " + folder + " data:; media-src " + folder + " blob: data:", nil
+	boot, imports := pageScripts(basePath)
+	return commonPolicy + "script-src " + hashSource(boot) + " " + hashSource(imports) + " " + folder + "; connect-src " + folder + " blob: data:; " +
+		"style-src " + folder + " 'unsafe-inline'; img-src " + folder + " blob: data:; font-src " + folder + " data:; media-src " + folder + " blob: data:, " +
+		"worker-src blob:; script-src " + folder + " 'unsafe-inline'", nil
 }
 
-// PageKind says whose code a page runs.
-type PageKind string
-
-const (
-	// PageFrame is the page of Conduit around the worker of a panel.
-	PageFrame PageKind = "frame"
-	// PagePlugin is an html page of the plugin.
-	PagePlugin PageKind = "plugin"
-)
+func hashSource(script []byte) string {
+	sum := sha256.Sum256(script)
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}

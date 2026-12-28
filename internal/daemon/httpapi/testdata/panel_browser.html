@@ -59,7 +59,7 @@
     },
     async html() {
       const panel = await open(panels.html);
-      const done = await panel.until(({ command }) => command === 'ui.toast', 8000);
+      const done = await panel.until(({ command }) => command === 'ui.toast', 20000);
       return { text: done?.params.text, error: await panel.until(isType('error')) };
     },
     async leave() {

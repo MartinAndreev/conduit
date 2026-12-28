@@ -56,7 +56,8 @@ conduit.onInput(show);
 - Let the wheel scroll the chat until the user clicks the viewer.
 - A viewer that is not on the screen may be closed at any time and starts again from the beginning. Keep nothing in it.
 - Put text from the file in `textContent`, not in `innerHTML`.
-- All rules for panels with their own page apply, see `conduit plugin docs panels`.
+- All rules for panels with their own page apply, see `conduit plugin docs panels`. Its code cannot load or send anything
+  directly, but a hostile viewer could still leak small pieces of the file through the names of hosts that it looks up.
 
 ## In a chat
 

@@ -327,11 +327,10 @@ func (s *Service) PanelAsset(ticket, name string, place PanelPlace) (PanelAsset,
 		return PanelAsset{}, err
 	}
 
-	nonce := panelbundle.NewNonce()
 	if session.view.Kind == domain.PanelComponents {
-		return s.panelFrame(session, name, nonce)
+		return s.panelFrame(session, name)
 	}
-	policy, err := panelbundle.PagePolicy(panelbundle.PagePlugin, nonce, place.Host, place.BasePath)
+	policy, err := panelbundle.PagePolicy(place.Host, place.BasePath)
 	if err != nil {
 		return PanelAsset{}, panelError(PanelInvalidRequest, "%v", err)
 	}
@@ -350,23 +349,20 @@ func (s *Service) PanelAsset(ticket, name string, place PanelPlace) (PanelAsset,
 	if !panelbundle.IsPage(name) {
 		asset.Policy = panelbundle.StaticPolicy
 	}
-	asset.Content = panelbundle.PrepareAsset(name, content, place.BasePath, nonce)
+	asset.Content = panelbundle.PrepareAsset(name, content, place.BasePath)
 	return asset, nil
 }
 
-func (s *Service) panelFrame(session *panelSession, name, nonce string) (PanelAsset, error) {
+func (s *Service) panelFrame(session *panelSession, name string) (PanelAsset, error) {
 	if name != panelbundle.FramePage {
 		return PanelAsset{}, panelError(PanelFileNotFound, "no such file")
-	}
-	policy, err := panelbundle.PagePolicy(panelbundle.PageFrame, nonce, "", "")
-	if err != nil {
-		return PanelAsset{}, err
 	}
 	bundle := s.panelBundles.get(session.files, session.view.Entry)
 	if bundle.Stale {
 		s.endPanel(session)
 	}
-	return PanelAsset{Name: name, Content: panelbundle.Frame(bundle, nonce), Policy: policy}, nil
+	nonce := panelbundle.NewNonce()
+	return PanelAsset{Name: name, Content: panelbundle.Frame(bundle, nonce), Policy: panelbundle.FramePolicy(nonce)}, nil
 }
 
 func (s *Service) panelFile(session *panelSession, name string) ([]byte, error) {

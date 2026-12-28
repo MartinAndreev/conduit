@@ -2,10 +2,13 @@ package panelbundle
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -240,8 +243,8 @@ func TestPagePutsItsScriptsAfterTheDoctype(t *testing.T) {
 		"<!-- never closed":                           "",
 		"":                                            "",
 	} {
-		page := string(Page([]byte(source), "/api/v1/plugin-panels/T/", "N"))
-		if !strings.HasPrefix(page, want+`<script nonce="N">`) || !strings.HasSuffix(page, "</script>"+strings.TrimPrefix(source, want)) {
+		page := string(Page([]byte(source), "/api/v1/plugin-panels/T/"))
+		if !strings.HasPrefix(page, want+"<script>{const ") || !strings.HasSuffix(page, "</script>"+strings.TrimPrefix(source, want)) {
 			t.Errorf("%q became %.80q", source, page)
 		}
 		if !strings.Contains(page, `{"imports":{"@conduit/plugin/html":"/api/v1/plugin-panels/T/_conduit/html.js"}}`) {
@@ -251,11 +254,9 @@ func TestPagePutsItsScriptsAfterTheDoctype(t *testing.T) {
 }
 
 func TestPagePolicy(t *testing.T) {
-	frame, err := PagePolicy(PageFrame, "N", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	page, err := PagePolicy(PagePlugin, "N", "wails.localhost:34115", "/api/v1/plugin-panels/T/")
+	const folder = "/api/v1/plugin-panels/T/"
+	frame := FramePolicy("N")
+	page, err := PagePolicy("wails.localhost:34115", folder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,17 +275,48 @@ func TestPagePolicy(t *testing.T) {
 	if !strings.Contains(frame, "script-src 'nonce-N' blob:;") || !strings.Contains(frame, "connect-src 'none'") {
 		t.Errorf("frame policy = %q", frame)
 	}
-	if !strings.Contains(page, "connect-src http://wails.localhost:34115/api/v1/plugin-panels/T/ wails://wails.localhost:34115/api/v1/plugin-panels/T/ blob: data:;") {
+
+	from := "http://wails.localhost:34115" + folder + " wails://wails.localhost:34115" + folder
+	if !strings.Contains(page, "connect-src "+from+" blob: data:;") || strings.Contains(page, "nonce") {
 		t.Errorf("page policy = %q", page)
 	}
+	// Both have to agree: the hashes for scripts in the page, the folder for files.
+	first, second, _ := strings.Cut(page, ", ")
+	if second != "worker-src blob:; script-src "+from+" 'unsafe-inline'" {
+		t.Errorf("second policy = %q", second)
+	}
+	scripts := regexp.MustCompile("(?s)<script[^>]*>(.*?)</script>").FindAllStringSubmatch(string(Page(nil, folder)), -1)
+	var hashes []string
+	for _, script := range scripts {
+		sum := sha256.Sum256([]byte(script[1]))
+		hashes = append(hashes, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+	}
+	if len(hashes) != 2 || !strings.Contains(first, "; script-src "+strings.Join(hashes, " ")+" "+from+"; ") {
+		t.Errorf("first policy = %q, want the hashes %v", first, hashes)
+	}
+
 	for _, host := range []string{"", "*", "a b", "a;script-src *", "a/b", "a,b", "a'b", "a\nb", "host:port"} {
-		if policy, err := PagePolicy(PagePlugin, "N", host, "/x/"); err == nil {
+		if policy, err := PagePolicy(host, "/x/"); err == nil {
 			t.Errorf("host %q gives %q", host, policy)
 		}
 	}
 	for _, host := range []string{"127.0.0.1:8080", "[::1]:80", "a-b.example.com"} {
-		if _, err := PagePolicy(PagePlugin, "N", host, "/x/"); err != nil {
+		if _, err := PagePolicy(host, "/x/"); err != nil {
 			t.Errorf("host %q: %v", host, err)
+		}
+	}
+}
+
+func TestEveryScriptOfAPageStartsWithTheGuard(t *testing.T) {
+	for name, source := range map[string]string{
+		"a.js": "function globalThis(){}", "A.JS": "x()", "a.mjs": "import './b.js'", "a.ts": "import './b.ts'; 'use strict'; x()", "b.ts": "#!/bin/x\nx()",
+	} {
+		code := string(PrepareAsset(name, []byte(source), "/x/"))
+		if strings.HasPrefix(code, "#!") {
+			_, code, _ = strings.Cut(code, "\n")
+		}
+		if !strings.HasPrefix(code, realmGuard) {
+			t.Errorf("%s: %.120s", name, code)
 		}
 	}
 }
