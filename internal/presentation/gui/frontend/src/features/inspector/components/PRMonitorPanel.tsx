@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Sparkles,
   Terminal,
   XCircle,
 } from 'lucide-react';
@@ -38,6 +39,8 @@ import type {
   CICheckDTO,
   CreateOrUpdatePRPayload,
   EffectiveBotProfile,
+  GeneratePRDraftDTO,
+  GeneratePRDraftPayload,
   HumanMergeIntentDTO,
   HumanMergePRPayload,
   MergeIntentPayload,
@@ -66,6 +69,7 @@ export interface PRMonitorPanelProps {
   bots?: EffectiveBotProfile[];
   onRefresh?: () => void;
   onCreateOrUpdatePR?: (targetProjectId: string, payload: CreateOrUpdatePRPayload) => Promise<unknown>;
+  onGeneratePRDraft?: (targetProjectId: string, payload: GeneratePRDraftPayload) => Promise<GeneratePRDraftDTO>;
   onReplyComment?: (targetProjectId: string, number: number, payload: ReplyPRCommentPayload) => Promise<unknown>;
   onPrepareMergeIntent?: (
     targetProjectId: string,
@@ -135,6 +139,7 @@ export function PRMonitorPanel({
   bots = [],
   onRefresh,
   onCreateOrUpdatePR,
+  onGeneratePRDraft,
   onReplyComment,
   onPrepareMergeIntent,
   onMergePRHuman,
@@ -185,6 +190,48 @@ export function PRMonitorPanel({
         draft: detail.pr.draft,
       },
     });
+  };
+
+  const handleGenerateDraft = async () => {
+    const form = state.form;
+    if (!onGeneratePRDraft || !form || state.formGenerating || state.formSubmitting) return;
+    if (form.targetProjectId !== resolvedProjectId) {
+      dispatch({ type: 'reset_context' });
+      return;
+    }
+    const capturedKey = contextKey;
+    dispatch({ type: 'set_form_generating', generating: true });
+    dispatch({ type: 'set_feedback', error: null, notice: null });
+    try {
+      const draft = await onGeneratePRDraft(form.targetProjectId, {
+        thread_id: form.targetThreadId,
+        worktree_id: form.targetWorktreeId,
+        head_branch: form.headBranch.trim() || undefined,
+        base_branch: form.baseBranch.trim() || undefined,
+        current_title: form.title.trim() || undefined,
+        current_body: form.body.trim() || undefined,
+      });
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({
+        type: 'update_form',
+        patch: {
+          ...(draft.title?.trim() ? { title: draft.title.trim() } : {}),
+          ...(draft.body?.trim() ? { body: draft.body.trim() } : {}),
+        },
+      });
+      dispatch({
+        type: 'set_feedback',
+        error: null,
+        notice: draft.model_id ? `Autofilled with Assistant (${draft.model_id})` : 'Autofilled with Assistant',
+      });
+    } catch (err) {
+      if (!isCurrentContext(capturedKey)) return;
+      dispatch({ type: 'set_feedback', error: err instanceof Error ? err.message : String(err), notice: null });
+    } finally {
+      if (isCurrentContext(capturedKey)) {
+        dispatch({ type: 'set_form_generating', generating: false });
+      }
+    }
   };
 
   const handleSubmitForm = async (e: React.FormEvent) => {
@@ -450,18 +497,38 @@ export function PRMonitorPanel({
           onSubmit={handleSubmitForm}
           className="rounded-md border border-primary/40 bg-card p-2.5 space-y-2 text-[11px]"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-foreground">
               {state.form.number ? `Edit PR #${state.form.number}` : 'New Pull Request'}
             </span>
-            <label className="inline-flex items-center gap-1.5 text-[10.5px] text-muted-foreground cursor-pointer">
-              <Switch
-                checked={state.form.draft}
-                onCheckedChange={(draft) => dispatch({ type: 'update_form', patch: { draft } })}
-                aria-label="Draft PR"
-              />
-              <span>Draft</span>
-            </label>
+            <div className="flex items-center gap-2">
+              {onGeneratePRDraft && (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  className="h-6 w-6 text-violet-300 hover:bg-violet-500/15 hover:text-violet-200"
+                  disabled={state.formGenerating || state.formSubmitting}
+                  onClick={() => void handleGenerateDraft()}
+                  aria-label="Autofill PR title and description with Assistant"
+                  title="Autofill title & description with Assistant"
+                >
+                  {state.formGenerating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              )}
+              <label className="inline-flex items-center gap-1.5 text-[10.5px] text-muted-foreground cursor-pointer">
+                <Switch
+                  checked={state.form.draft}
+                  onCheckedChange={(draft) => dispatch({ type: 'update_form', patch: { draft } })}
+                  aria-label="Draft PR"
+                />
+                <span>Draft</span>
+              </label>
+            </div>
           </div>
           <Input
             value={state.form.title}
@@ -471,11 +538,11 @@ export function PRMonitorPanel({
             className="h-7 text-[11px]"
           />
           <Textarea
-            rows={3}
+            rows={8}
             value={state.form.body}
             onChange={(e) => dispatch({ type: 'update_form', patch: { body: e.target.value } })}
             placeholder="Summary & verification notes..."
-            className="text-[11px]"
+            className="min-h-[160px] max-h-[60vh] resize-y text-[11px] leading-relaxed"
           />
           <div className="grid grid-cols-2 gap-1.5">
             <Input

@@ -84,6 +84,7 @@ type Config struct {
 	Remotes        RemoteDetectorPort
 	Plugins        GitHostRegistryPort
 	Cache          PRCachePort
+	DraftGenerator DraftGeneratorPort
 	PublishLive    func(kind string, payload any)
 	Now            func() time.Time
 	MergeIntentTTL time.Duration
@@ -105,6 +106,7 @@ type Service struct {
 	remotes        RemoteDetectorPort
 	plugins        GitHostRegistryPort
 	cache          PRCachePort
+	draftGenerator DraftGeneratorPort
 	publishLive    func(kind string, payload any)
 	now            func() time.Time
 	mergeIntentTTL time.Duration
@@ -129,6 +131,7 @@ func NewService(cfg Config) *Service {
 		remotes:        cfg.Remotes,
 		plugins:        cfg.Plugins,
 		cache:          cfg.Cache,
+		draftGenerator: cfg.DraftGenerator,
 		publishLive:    cfg.PublishLive,
 		now:            nowFn,
 		mergeIntentTTL: ttl,

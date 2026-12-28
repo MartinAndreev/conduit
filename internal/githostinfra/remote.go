@@ -187,6 +187,80 @@ func (GitRemoteDetector) DefaultBaseBranch(ctx context.Context, repoRoot string)
 	return "main"
 }
 
+// PRDiffSummary captures bounded Git context (commits, stat, diff, and working
+// tree status) between baseBranch and headBranch for AI PR draft generation.
+type PRDiffSummary struct {
+	BaseRef    string
+	HeadRef    string
+	Commits    string
+	DiffStat   string
+	DiffPatch  string
+	StatusHint string
+}
+
+// PRDiffContext inspects local Git history and diff between baseBranch and
+// headBranch in repoRoot, bounding output sizes for fast LLM summarization.
+func (GitRemoteDetector) PRDiffContext(ctx context.Context, repoRoot, baseBranch, headBranch string) (PRDiffSummary, error) {
+	repoRoot = strings.TrimSpace(repoRoot)
+	baseBranch = strings.TrimSpace(baseBranch)
+	headBranch = strings.TrimSpace(headBranch)
+	if repoRoot == "" {
+		return PRDiffSummary{}, fmt.Errorf("repo root is required")
+	}
+	if strings.HasPrefix(baseBranch, "-") || strings.HasPrefix(headBranch, "-") {
+		return PRDiffSummary{}, fmt.Errorf("invalid branch name")
+	}
+
+	baseRef := baseBranch
+	if baseRef != "" {
+		if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+baseRef); err == nil {
+			baseRef = "origin/" + baseRef
+		} else if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+baseRef); err != nil {
+			baseRef = ""
+		}
+	}
+	headRef := headBranch
+	if headRef != "" {
+		if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+headRef); err != nil {
+			headRef = "HEAD"
+		}
+	} else {
+		headRef = "HEAD"
+	}
+
+	var commits, stat, patch string
+	if baseRef != "" {
+		commits, _ = runGit(ctx, repoRoot, "log", "--no-merges", "-n", "30", "--pretty=format:%h %s%n%b", baseRef+".."+headRef)
+		stat, _ = runGit(ctx, repoRoot, "diff", "--stat", baseRef+"..."+headRef)
+		patch, _ = runGit(ctx, repoRoot, "diff", "--unified=2", baseRef+"..."+headRef)
+	} else {
+		commits, _ = runGit(ctx, repoRoot, "log", "--no-merges", "-n", "10", "--pretty=format:%h %s%n%b", headRef)
+		stat, _ = runGit(ctx, repoRoot, "show", "--stat", "--pretty=format:", headRef)
+	}
+	statusOut, _ := runGit(ctx, repoRoot, "status", "--short")
+
+	return PRDiffSummary{
+		BaseRef:    baseRef,
+		HeadRef:    headRef,
+		Commits:    truncateUTF8(strings.TrimSpace(commits), 4000),
+		DiffStat:   truncateUTF8(strings.TrimSpace(stat), 4000),
+		DiffPatch:  truncateUTF8(strings.TrimSpace(patch), 12000),
+		StatusHint: truncateUTF8(strings.TrimSpace(statusOut), 1000),
+	}, nil
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes || maxBytes <= 0 {
+		return s
+	}
+	cut := s[:maxBytes]
+	// Avoid splitting a multi-byte UTF-8 rune.
+	for len(cut) > 0 && (cut[len(cut)-1]&0xC0) == 0x80 {
+		cut = cut[:len(cut)-1]
+	}
+	return cut + "\n… (truncated)"
+}
+
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
