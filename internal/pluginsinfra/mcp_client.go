@@ -98,6 +98,7 @@ func (h *ProcessHost) setServerTools(conn *rpcConn, tools []plugins.ServerTool) 
 	var current bool
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		if current = h.conn == conn; current {
+			h.toolMemory.settle(tools, h.manifest.Backend.Methods)
 			h.tools = tools
 			h.state = plugins.StateRunning
 		}
@@ -155,6 +156,7 @@ type mcpTool struct {
 	Annotations struct {
 		ReadOnlyHint    *bool `json:"readOnlyHint"`
 		DestructiveHint *bool `json:"destructiveHint"`
+		OpenWorldHint   *bool `json:"openWorldHint"`
 	} `json:"annotations"`
 }
 
@@ -194,6 +196,7 @@ func (h *ProcessHost) listServerTools(ctx context.Context, conn *rpcConn) ([]plu
 			tool := plugins.ServerTool{
 				Name: listed.Name, Description: listed.Description, InputSchema: listed.InputSchema,
 				ReadOnlyHint: listed.Annotations.ReadOnlyHint, DestructiveHint: listed.Annotations.DestructiveHint,
+				OpenWorldHint: listed.Annotations.OpenWorldHint,
 			}
 			problem := rules.ServerToolProblem(tool)
 			if names[tool.Name] {

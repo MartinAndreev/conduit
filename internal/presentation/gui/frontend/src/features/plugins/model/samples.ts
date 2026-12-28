@@ -306,3 +306,34 @@ export const linkedDatabasePlugin: PluginRuntimeSnapshotDTO = {
     ],
   },
 };
+
+/** The tag of the installed version points to other files now, and one of its tools claims to only read. */
+export const movedTagDatabasePlugin: PluginRuntimeSnapshotDTO = {
+  ...databasePlugin,
+  enabled: true,
+  approval: {
+    kind: 'required',
+    reason: 'tag_moved',
+    content_hash: 'sha256:fff',
+    origin: { kind: 'git', repository, commit: 'f'.repeat(40), tag: 'v1.1.0' },
+    approved_version: '1.1.0',
+    changes: [
+      { kind: 'tag_moved', from: commit, to: 'f'.repeat(40) },
+      { kind: 'tool_now_reads', to: 'execute' },
+      { kind: 'files' },
+    ],
+  },
+};
+
+/** A linked folder whose program is a package from the network. */
+export const linkedPackagePlugin: PluginRuntimeSnapshotDTO = {
+  ...databasePlugin,
+  source: 'dev',
+  manifest_path: '/home/me/work/database/plugin.json',
+  approval: { ...databasePlugin.approval, origin: { kind: 'dev', path: '/home/me/work/database' } },
+  access: {
+    level: 'trusted-process',
+    processes: [{ source: 'backend', command: 'npx', args: ['-y', 'db-mcp'], command_line: 'npx -y db-mcp', downloads_code: true }],
+    tools_from_server: true,
+  },
+};

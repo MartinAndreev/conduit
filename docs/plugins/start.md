@@ -28,13 +28,19 @@ conduit plugin dev my-plugin
 `check` reads the folder, builds the panels and lists mistakes with file and line. It never runs the plugin.
 
 `dev` links the folder to the running Conduit. Conduit loads it again each time a file is saved, and the command shows
-the logs. `--once` links it and ends. To stop, run `conduit plugin remove <id>`; the folder stays.
+the logs. `--once` links it and ends. To stop, run `conduit plugin remove <id>`; the folder stays. A plugin with saved
+connections can be removed only in the app, because their passwords go with it.
 
 ## Allow it
 
 Conduit asks before it uses a plugin with a panel or a process: **Settings → Plugins → Review**. Only a person can
 allow a plugin, in the app. While you work on a linked folder, Conduit asks again only when `plugin.json` wants more
-than before.
+than before. So every later change of the files, also one by an agent, runs without a question. **Remove the link when you
+are done.**
+
+The app and the `conduit` command keep the promise that a person allows a plugin. They cannot keep it against a program that
+already runs with the rights of the user. An agent in a harness without a sandbox (opencode on Linux and Windows, fx) is such
+a program: it could talk to Conduit directly.
 
 ## Topics
 

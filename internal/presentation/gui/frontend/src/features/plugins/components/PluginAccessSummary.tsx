@@ -31,6 +31,7 @@ export function PluginAccessSummary({ access, agentTools, locale }: PluginAccess
             <span className="text-muted-foreground">
               {text(`process.${process.source}`, { language: process.language_id ?? '' })}
             </span>
+            {process.downloads_code && <p className="text-warning">{text('process.downloads')}</p>}
           </li>
         ))}
       </Section>

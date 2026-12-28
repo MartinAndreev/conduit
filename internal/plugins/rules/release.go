@@ -128,7 +128,8 @@ func isRefName(name string) bool {
 func IsCommit(value string) bool { return fullCommitRe.MatchString(value) }
 
 // ChooseRelease picks the commit for the version that was asked for: a tag,
-// with or without its v, a branch or a full commit id. Without a version it is
+// with or without its v, a branch or a full commit id. A commit id that a tag or
+// a branch points to counts as that tag or branch. Without a version it is
 // the newest release, then the newest pre-release, then the default branch.
 func ChooseRelease(refs plugins.RemoteRefs, wanted string) ReleaseDecision {
 	if wanted != "" {
@@ -158,7 +159,7 @@ func chooseWanted(refs plugins.RemoteRefs, wanted string) ReleaseDecision {
 		return ReleaseDecision{Kind: ReleaseInvalidVersion, Reason: "the version is not a tag, a branch or a full commit id"}
 	}
 	if IsCommit(wanted) {
-		return ReleaseDecision{Kind: ReleaseFound, Reason: "commit", Release: plugins.Release{Commit: wanted}}
+		return ReleaseDecision{Kind: ReleaseFound, Reason: "commit", Release: nameCommit(refs, wanted)}
 	}
 	named := func(list []plugins.RemoteRef, name string) string {
 		index := slices.IndexFunc(list, func(ref plugins.RemoteRef) bool { return ref.Name == name && IsCommit(ref.Commit) })
@@ -180,6 +181,32 @@ func chooseWanted(refs plugins.RemoteRefs, wanted string) ReleaseDecision {
 		return ReleaseDecision{Kind: ReleaseFound, Reason: "branch", Release: plugins.Release{Commit: commit, Branch: wanted}}
 	}
 	return ReleaseDecision{Kind: ReleaseUnknown, Reason: "the repository has no tag or branch " + wanted}
+}
+
+// nameCommit finds the tag or the branch that points to commit. Without one the
+// commit can come from a fork or a pull request: hosts serve those from the
+// address of the main repository too.
+func nameCommit(refs plugins.RemoteRefs, commit string) plugins.Release {
+	points := func(ref plugins.RemoteRef) bool { return ref.Commit == commit && isRefName(ref.Name) }
+	var newest string
+	for _, tag := range refs.Tags {
+		if points(tag) && tagVersion(tag.Name) != "" && (newest == "" || newerTag(tag.Name, newest)) {
+			newest = tag.Name
+		}
+	}
+	if newest != "" {
+		return plugins.Release{Commit: commit, Tag: newest}
+	}
+	if i := slices.IndexFunc(refs.Tags, points); i >= 0 {
+		return plugins.Release{Commit: commit, Tag: refs.Tags[i].Name}
+	}
+	if refs.Head == commit && isRefName(refs.DefaultBranch) {
+		return plugins.Release{Commit: commit, Branch: refs.DefaultBranch}
+	}
+	if i := slices.IndexFunc(refs.Branches, points); i >= 0 {
+		return plugins.Release{Commit: commit, Branch: refs.Branches[i].Name}
+	}
+	return plugins.Release{Commit: commit}
 }
 
 // tagVersion returns the version in a tag like 1.2.0 or v1.2.0, or "".
@@ -205,6 +232,8 @@ type UpdateKind string
 const (
 	UpdateIsNewer   UpdateKind = "newer"
 	UpdateIsCurrent UpdateKind = "current"
+	// UpdateTagMoved is the installed tag on another commit. It needs a new approval.
+	UpdateTagMoved UpdateKind = "tag_moved"
 )
 
 type UpdateDecision struct {
@@ -217,6 +246,9 @@ type UpdateDecision struct {
 func DecideUpdate(installed plugins.Origin, latest plugins.Release) UpdateDecision {
 	if installed.Commit == latest.Commit {
 		return UpdateDecision{Kind: UpdateIsCurrent, Reason: "same commit"}
+	}
+	if installed.Tag != "" && installed.Tag == latest.Tag {
+		return UpdateDecision{Kind: UpdateTagMoved, Reason: "the tag points to another commit now"}
 	}
 	before, after := tagVersion(installed.Tag), tagVersion(latest.Tag)
 	if before != "" && after != "" && semver.Compare(after, before) < 0 {
@@ -242,11 +274,32 @@ type PlacementDecision struct {
 func DecidePlacement(installed, next plugins.ApprovalKind) PlacementDecision {
 	switch {
 	case next != plugins.ApprovalRequired:
-		return PlacementDecision{Kind: PlaceNow, Reason: "no new rights"}
+		return PlacementDecision{Kind: PlaceNow, Reason: "it needs no approval"}
 	case installed == plugins.ApprovalRequired:
 		return PlacementDecision{Kind: PlaceNow, Reason: "the installed version waits for approval too"}
 	}
-	return PlacementDecision{Kind: PlaceAfterItsAllowed, Reason: "new rights"}
+	return PlacementDecision{Kind: PlaceAfterItsAllowed, Reason: "it needs an approval"}
+}
+
+type RemovalKind string
+
+const (
+	RemovalAllowed    RemovalKind = "allowed"
+	RemovalNeedsHuman RemovalKind = "needs_human"
+)
+
+type RemovalDecision struct {
+	Kind   RemovalKind
+	Reason string
+}
+
+// DecideRemoval says who may remove a plugin. Its connections and their
+// passwords go with it, and only a person may delete those.
+func DecideRemoval(connections int, byHuman bool) RemovalDecision {
+	if connections > 0 && !byHuman {
+		return RemovalDecision{Kind: RemovalNeedsHuman, Reason: "the plugin has saved connections"}
+	}
+	return RemovalDecision{Kind: RemovalAllowed, Reason: "nothing that only a person may delete, or a person asks"}
 }
 
 // reservedNameRe matches names that Windows keeps for devices.

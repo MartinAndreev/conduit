@@ -54,6 +54,7 @@ type ProcessHost struct {
 	now           func() time.Time
 
 	loadConnections ConnectionLoader
+	toolMemory      *ToolMemory
 
 	mu               sync.Mutex
 	generation       uint64
@@ -87,8 +88,10 @@ type HostOptions struct {
 	OnChange func(pluginID, detail string)
 	// LoadConnections is called after every start, once the process runs.
 	LoadConnections ConnectionLoader
-	ExtraEnv        []string
-	Now             func() time.Time
+	// ToolMemory is shared by all hosts that a plugin gets. Nil starts a new one.
+	ToolMemory *ToolMemory
+	ExtraEnv   []string
+	Now        func() time.Time
 }
 
 // NewProcessHost constructs an isolated process host for manifest.
@@ -100,6 +103,10 @@ func NewProcessHost(manifest plugins.Manifest, opts HostOptions) *ProcessHost {
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	toolMemory := opts.ToolMemory
+	if toolMemory == nil {
+		toolMemory = NewToolMemory()
 	}
 	return &ProcessHost{
 		manifest:      manifest,
@@ -115,6 +122,7 @@ func NewProcessHost(manifest plugins.Manifest, opts HostOptions) *ProcessHost {
 		secrets:       newRedactor(nil),
 
 		loadConnections: opts.LoadConnections,
+		toolMemory:      toolMemory,
 	}
 }
 
@@ -128,7 +136,18 @@ func (h *ProcessHost) HasOutOfProcessRuntime() bool {
 // Start spawns the plugin child process in isolation with a scoped environment
 // and begins draining stdout (JSON-RPC) and stderr (redacted ring buffer).
 // Built-in descriptor-only manifests transition honestly to StateReady (not fake StateRunning).
+// It is for an action of a person: an MCP server may describe its tools anew.
 func (h *ProcessHost) Start(ctx context.Context) error {
+	return h.start(ctx, false)
+}
+
+// Resume is Start without a person, after a scan, an update or a crash. The
+// tools of an MCP server do not get looser by it.
+func (h *ProcessHost) Resume(ctx context.Context) error {
+	return h.start(ctx, true)
+}
+
+func (h *ProcessHost) start(ctx context.Context, keepToolMemory bool) error {
 	if !h.HasOutOfProcessRuntime() {
 		now := h.now()
 		return lockscope.WithMutexLock(&h.mu, func() error {
@@ -154,6 +173,9 @@ func (h *ProcessHost) Start(ctx context.Context) error {
 		h.state = plugins.StateStarting
 		h.stopping = false
 		h.lastError = ""
+		if !keepToolMemory {
+			h.toolMemory.Forget()
+		}
 		return nil
 	})
 	if err != nil {
@@ -351,7 +373,7 @@ func (h *ProcessHost) restartInternal(ctx context.Context, automatic bool) error
 		}
 		return nil
 	})
-	return h.Start(ctx)
+	return h.start(ctx, automatic)
 }
 
 // AutoRestartCount returns how many automatic crash restarts occurred since the

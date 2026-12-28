@@ -4,7 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DaemonAPIError, type DaemonTransport } from '@/shared/api/http';
 import type { PluginRuntimeSnapshotDTO } from '@/shared/api/types';
 import { TooltipProvider } from '@/shared/ui/tooltip';
-import { changedDatabasePlugin, databasePlugin, samplePlugins } from '../model/samples';
+import {
+  changedDatabasePlugin,
+  databasePlugin,
+  linkedPackagePlugin,
+  movedTagDatabasePlugin,
+  samplePlugins,
+  stagedDatabase,
+} from '../model/samples';
+import { reviewOf, type ReviewedPlugin } from '../model/installer';
 import { PluginApprovalDialog } from './PluginApprovalDialog';
 import { PluginsPlatformPanel } from './PluginsPlatformPanel';
 
@@ -49,6 +57,46 @@ describe('PluginApprovalDialog', () => {
     ]) {
       expect(dialog).toHaveTextContent(text);
     }
+  });
+
+  const LATER = 'Later versions from this repository install without asking';
+  const FOLDER = 'also one by an agent, runs with your rights without asking';
+  const NOBODY = 'it may be from someone else';
+  const show = (plugin: ReviewedPlugin) => {
+    render(<PluginApprovalDialog plugin={plugin} locale="en" onApprove={noop} onClose={noop} />);
+    return screen.getByRole('dialog');
+  };
+
+  it('says what an approval of a repository covers', () => {
+    const dialog = show(reviewOf(stagedDatabase.preview));
+    expect(dialog).toHaveTextContent(LATER);
+    expect(dialog).toHaveTextContent('could also read passwords that other programs or plugins keep');
+    for (const text of [FOLDER, NOBODY, 'downloads the code']) expect(dialog).not.toHaveTextContent(text);
+  });
+
+  it('warns about a commit that no tag or branch points to', () => {
+    const { preview } = stagedDatabase;
+    const origin = { ...preview.approval.origin, tag: undefined };
+    expect(show(reviewOf({ ...preview, approval: { ...preview.approval, origin } }))).toHaveTextContent(NOBODY);
+  });
+
+  it('warns about a tag that moved and a tool that no longer asks', () => {
+    const dialog = show(movedTagDatabasePlugin);
+    for (const text of ['The tag v1.1.0 points to another commit', 'or someone else did', 'Tool that no longer counts as writing: execute']) {
+      expect(dialog).toHaveTextContent(text);
+    }
+  });
+
+  it('warns about later changes in a linked folder and about code that is downloaded', () => {
+    const dialog = show(linkedPackagePlugin);
+    expect(dialog).toHaveTextContent(FOLDER);
+    expect(dialog).toHaveTextContent('It downloads the code at each start');
+    expect(dialog).not.toHaveTextContent(LATER);
+  });
+
+  it.each([movedTagDatabasePlugin, linkedPackagePlugin])('has the warnings in Bulgarian', (plugin) => {
+    render(<PluginApprovalDialog plugin={plugin} locale="bg" onApprove={noop} onClose={noop} />);
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/plugins\.|The tag|Every later/);
   });
 
   it('is translated', () => {

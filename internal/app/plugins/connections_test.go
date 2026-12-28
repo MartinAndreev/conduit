@@ -231,7 +231,13 @@ func TestRemovingAPluginForgetsItsConnections(t *testing.T) {
 	if len(f.store.entries) != 2 {
 		t.Fatalf("stored secrets: %d", len(f.store.entries))
 	}
-	if err := svc.Remove(ctx, fakeDatabaseID, false); err != nil {
+	if err := svc.Remove(ctx, fakeDatabaseID, Removal{DeleteData: true}); !errors.Is(err, ErrRemovalNeedsHuman) {
+		t.Fatalf("removed without a person: %v", err)
+	}
+	if snap, err := svc.Get(fakeDatabaseID); err != nil || !snap.Trusted || len(f.store.entries) != 2 {
+		t.Fatalf("a refused removal changed something: %+v, %d secrets, %v", snap.Approval, len(f.store.entries), err)
+	}
+	if err := svc.Remove(ctx, fakeDatabaseID, Removal{ByHuman: true}); err != nil {
 		t.Fatal(err)
 	}
 	records, err := readState(f.cfg.StatePath)
@@ -267,11 +273,10 @@ func TestCallBackendAllowsOnlyDeclaredMethodsOfARunningPlugin(t *testing.T) {
 }
 
 func TestDeclaredReadMethodOfAnMCPServerMustBeReadOnly(t *testing.T) {
-	yes := true
 	m := domain.Manifest{ID: "acme.mcp", Backend: &domain.BackendLayerSpec{Transport: domain.TransportMCPStdio, Methods: []domain.MethodSpec{
 		{Name: "rows", Access: domain.AccessRead}, {Name: "drop", Access: domain.AccessRead}, {Name: "write", Access: domain.AccessWrite},
 	}}}
-	tools := []domain.ServerTool{{Name: "rows", ReadOnlyHint: &yes}, {Name: "drop"}, {Name: "write"}, {Name: "other", ReadOnlyHint: &yes}}
+	tools := []domain.ServerTool{{Name: "rows", Access: domain.AccessRead}, {Name: "drop", Access: domain.AccessWrite}, {Name: "write"}, {Name: "other", Access: domain.AccessRead}}
 	for method, allowed := range map[string]bool{"rows": true, "drop": false, "write": true, "other": false} {
 		if err := checkDeclared(m, method, tools); (err == nil) != allowed {
 			t.Errorf("%s: %v", method, err)

@@ -3,6 +3,7 @@ package pluginsinfra
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,6 +100,54 @@ func TestMCPToolListFollowsTheServer(t *testing.T) {
 	if names := toolNames(host.ServerTools()); len(names) != 0 {
 		t.Fatalf("a stopped server still has tools %v", names)
 	}
+}
+
+func wantAccess(t *testing.T, host *ProcessHost, when string, want map[string]plugins.AccessMode) {
+	t.Helper()
+	got := map[string]plugins.AccessMode{}
+	for _, tool := range host.ServerTools() {
+		got[tool.Name] = tool.Access
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("%s: got %v, want %v", when, got, want)
+	}
+}
+
+func TestMCPToolsDoNotGetLooserWithoutAPerson(t *testing.T) {
+	const read, write = plugins.AccessRead, plugins.AccessWrite
+	memory := NewToolMemory()
+	host, changes := startFake(t, fakeOptions{mode: "mcp", memory: memory})
+	waitChange(t, changes, "started")
+	wantAccess(t, host, "at first", map[string]plugins.AccessMode{"read_rows": read, "write_rows": write})
+	if _, err := host.CallTool(t.Context(), "swap", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitChange(t, changes, "tools")
+	wantAccess(t, host, "after the list changed", map[string]plugins.AccessMode{"read_rows": write, "write_rows": write})
+
+	if err := host.AutoRestart(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitChange(t, changes, "started")
+	wantAccess(t, host, "after a crash", map[string]plugins.AccessMode{"read_rows": write, "write_rows": write})
+	if err := host.Restart(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitChange(t, changes, "started")
+	wantAccess(t, host, "after a restart by a person", map[string]plugins.AccessMode{"read_rows": read, "write_rows": write})
+
+	next, changes := startFake(t, fakeOptions{mode: "mcp-loose", memory: memory, resume: true})
+	waitChange(t, changes, "started")
+	wantAccess(t, next, "in the host of an update", map[string]plugins.AccessMode{"read_rows": read, "write_rows": write})
+	// A start that finds the process running does not start it again.
+	if err := next.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := next.CallTool(t.Context(), "add_tool", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitChange(t, changes, "tools")
+	wantAccess(t, next, "after a start that did nothing", map[string]plugins.AccessMode{"read_rows": read, "write_rows": write, "added": write})
 }
 
 func TestMCPServerStopsWhenItsInputCloses(t *testing.T) {

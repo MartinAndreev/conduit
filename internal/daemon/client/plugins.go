@@ -64,6 +64,8 @@ func (c *Client) UpdatePlugin(ctx context.Context, pluginID, version string) (pl
 	return out, err
 }
 
+// RemovePlugin does not remove a plugin with saved connections. Only a person can
+// do that, in the app.
 func (c *Client) RemovePlugin(ctx context.Context, pluginID string, deleteData bool) error {
 	return c.doJSON(ctx, http.MethodDelete, pluginPath(pluginID, "?delete_data="+strconv.FormatBool(deleteData)), nil, nil)
 }

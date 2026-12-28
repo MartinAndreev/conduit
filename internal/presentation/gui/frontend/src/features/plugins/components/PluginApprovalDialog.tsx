@@ -13,7 +13,7 @@ import {
 } from '@/shared/ui/dialog';
 import { KeyValue } from '@/shared/ui/key-value';
 import { Spinner } from '@/shared/ui/spinner';
-import type { ReviewedPlugin } from '../model/installer';
+import { approvalRisks, type ReviewedPlugin } from '../model/installer';
 import { PluginAccessSummary } from './PluginAccessSummary';
 
 export interface PluginApprovalDialogProps {
@@ -43,6 +43,7 @@ export function PluginApprovalDialog({
   const { origin } = approval;
   const changes = approval.approved_version ? (approval.changes ?? []) : [];
   const needsApproval = approval.kind === 'required';
+  const risks = approvalRisks(plugin);
   const folder = plugin.manifest_path?.replace(/[\\/]plugin\.json$/, '');
 
   const facts = (
@@ -76,13 +77,18 @@ export function PluginApprovalDialog({
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {filesChanged && <Callout tone="danger">{text('filesChanged')}</Callout>}
           <DialogDescription>{text(`reason.${approval.reason}`)}</DialogDescription>
+          {risks.unnamedCommit && <Callout tone="danger">{text('risk.unnamedCommit')}</Callout>}
+          {risks.tagMoved && <Callout tone="danger">{text('risk.tagMoved', { tag: origin.tag ?? '' })}</Callout>}
           {/* Whether to trust an author starts with where the files come from. */}
           {installing && facts}
           {(access.processes?.length ?? 0) > 0 && (
             <Callout tone="warning" title={text('process.warningTitle')}>
               {text('process.warning')}
+              {risks.keychain && <p className="mt-1.5">{text('process.keychain')}</p>}
             </Callout>
           )}
+          {risks.development && <Callout tone="warning">{text('risk.development')}</Callout>}
+          {risks.laterVersions && <Callout>{text('risk.git')}</Callout>}
           {(access.panels?.length ?? 0) + (access.renderers?.length ?? 0) > 0 && (
             <Callout>{text('panel.note')}</Callout>
           )}
@@ -128,6 +134,7 @@ function describeChange(
     if (kind === 'write_connections') return text('change.writeOffered');
     return kind === 'permission' ? text(`permission.${value}`) : value;
   };
+  if (kind === 'tool_now_reads' || kind === 'method_now_reads') return `${label}: ${to}`;
   if (from && to) return `${label}: ${named(from)} → ${named(to)}`;
   if (to) return `${label}. ${text('change.added', { value: named(to) })}`;
   if (from) return `${label}. ${text('change.removed', { value: named(from) })}`;

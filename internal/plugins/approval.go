@@ -43,6 +43,14 @@ type Grants struct {
 	WriteConnections  bool     `json:"write_connections,omitempty"`
 }
 
+// Reads names what runs without a question, because the plugin says that it only reads.
+type Reads struct {
+	Tools   []string
+	Methods []string
+	// ServerDecides: a tool that the manifest does not name can count as reading too.
+	ServerDecides bool
+}
+
 // ApprovalFacts describe the plugin as it is on disk now.
 type ApprovalFacts struct {
 	PluginID    string
@@ -52,6 +60,7 @@ type ApprovalFacts struct {
 	ContentHash string
 	Origin      Origin
 	Grants      Grants
+	Reads       Reads
 }
 
 // Approval is the stored decision of a human. A withdrawn approval allows
@@ -64,7 +73,9 @@ type Approval struct {
 	Origin      Origin         `json:"origin"`
 	Grants      Grants         `json:"grants"`
 	ApprovedAt  time.Time      `json:"approved_at"`
-	Withdrawn   *Withdrawal    `json:"withdrawn,omitempty"`
+	// Tags are the commits of the tags that ran under an approval, to notice one that moves.
+	Tags      map[string]string `json:"tags,omitempty"`
+	Withdrawn *Withdrawal       `json:"withdrawn,omitempty"`
 }
 
 type Withdrawal struct {
@@ -96,8 +107,11 @@ const (
 	ReasonContentUnknown    ApprovalReason = "content_unknown"
 	ReasonOriginChanged     ApprovalReason = "origin_changed"
 	ReasonRepositoryChanged ApprovalReason = "repository_changed"
+	ReasonUnnamedCommit     ApprovalReason = "unnamed_commit"
+	ReasonTagMoved          ApprovalReason = "tag_moved"
 	ReasonLevelRaised       ApprovalReason = "level_raised"
 	ReasonPermissionsAdded  ApprovalReason = "permissions_added"
+	ReasonWriteNowReads     ApprovalReason = "write_now_reads"
 	ReasonContentChanged    ApprovalReason = "content_changed"
 )
 
@@ -117,6 +131,12 @@ const (
 
 	ChangeConnectionSecret ApprovalChangeKind = "connection_secret"
 	ChangeWriteConnections ApprovalChangeKind = "write_connections"
+
+	// ChangeTagMoved has the commit of the tag before and now.
+	ChangeTagMoved ApprovalChangeKind = "tag_moved"
+	// These two have only To: something that agents had to ask for before.
+	ChangeToolNowReads   ApprovalChangeKind = "tool_now_reads"
+	ChangeMethodNowReads ApprovalChangeKind = "method_now_reads"
 )
 
 // ApprovalChange is one difference from the last approval. A right that was
@@ -164,6 +184,8 @@ type ProcessAccess struct {
 	Args        []string      `json:"args,omitempty"`
 	CommandLine string        `json:"command_line"`
 	LanguageID  string        `json:"language_id,omitempty"`
+	// DownloadsCode: the program can fetch what it runs at every start.
+	DownloadsCode bool `json:"downloads_code,omitempty"`
 }
 
 type CredentialAccess struct {

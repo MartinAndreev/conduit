@@ -293,11 +293,17 @@ func (c cliDeps) pluginList(ctx context.Context, args []string) int {
 
 func (c cliDeps) pluginInstall(ctx context.Context, args []string) int {
 	var version string
+	var yes bool
 	address, code := c.pluginFlags("install", "<https or ssh address of a Git repository>", args, 1, 1, func(fs *flag.FlagSet) {
 		fs.StringVar(&version, "version", "", "tag, branch or full commit id (default: the newest version tag)")
+		fs.BoolVar(&yes, "yes", false, "do not ask")
 	})
 	if code >= 0 {
 		return code
+	}
+	if !yes && !c.isInteractive() {
+		fmt.Fprintln(c.stderr, "install needs --yes when nobody can answer a question")
+		return 2
 	}
 	return c.withPluginDaemon(ctx, func(client *daemonclient.Client) error {
 		staged, err := client.PreviewPlugin(ctx, address[0], version)
@@ -306,7 +312,10 @@ func (c cliDeps) pluginInstall(ctx context.Context, args []string) int {
 		}
 		printPlugin(c.stdout, staged.Preview.Manifest, staged.Preview.Access)
 		fmt.Fprintf(c.stdout, "From:       %s\n", describeOrigin(staged.Preview.Approval.Origin, false))
-		if c.isInteractive() && !c.confirm("Install it?") {
+		if warning := approvalWarnings[originReason(staged.Preview.Approval.Origin)]; warning != "" {
+			fmt.Fprintf(c.stdout, "Warning: %s\n", warning)
+		}
+		if !yes && !c.confirm("Install it?") {
 			return errors.Join(errors.New("not installed"), client.CancelPluginInstall(ctx, staged.InstallID))
 		}
 		snap, err := client.InstallPlugin(ctx, staged)
@@ -363,8 +372,11 @@ func (c cliDeps) pluginUpdate(ctx context.Context, args []string) int {
 				}
 			case check.State == plugins.UpdateAvailable:
 				fmt.Fprintf(c.stdout, "%s: %s -> %s\n", check.PluginID, describeRelease(check.Current), describeRelease(*check.Latest))
+				if check.TagMoved {
+					fmt.Fprintf(c.stdout, "Warning: %s\n", approvalWarnings[plugins.ReasonTagMoved])
+				}
 			case check.State == plugins.UpdateWaiting:
-				fmt.Fprintf(c.stdout, "%s: %s wants new rights. %s\n", check.PluginID, describeRelease(*check.Latest), approveInApp)
+				fmt.Fprintf(c.stdout, "%s: %s waits for approval. %s\n", check.PluginID, describeRelease(*check.Latest), approveInApp)
 			default:
 				fmt.Fprintf(c.stdout, "%s: up to date, %s\n", check.PluginID, describeRelease(check.Current))
 			}
@@ -380,7 +392,11 @@ func (c cliDeps) updateOne(ctx context.Context, client *daemonclient.Client, plu
 	}
 	switch result.State {
 	case plugins.UpdateWaiting:
-		fmt.Fprintf(c.stdout, "%s: version %s wants new rights, so version %s stays for now. %s\n", pluginID, result.Plugin.WaitingUpdate.Manifest.Version, result.Plugin.Version, approveInApp)
+		waiting := result.Plugin.WaitingUpdate
+		fmt.Fprintf(c.stdout, "%s: version %s needs an approval, so version %s stays for now. %s\n", pluginID, waiting.Manifest.Version, result.Plugin.Version, approveInApp)
+		if warning := approvalWarnings[waiting.Approval.Reason]; warning != "" {
+			fmt.Fprintf(c.stdout, "Warning: %s\n", warning)
+		}
 	case plugins.UpdateInstalled:
 		fmt.Fprintf(c.stdout, "%s: updated to version %s\n", pluginID, result.Plugin.Version)
 	default:
@@ -557,6 +573,21 @@ func describeOrigin(origin plugins.Origin, builtin bool) string {
 	return "folder on this computer"
 }
 
+var approvalWarnings = map[plugins.ApprovalReason]string{
+	plugins.ReasonUnnamedCommit: "no tag or branch of the repository points to this commit, so it may be from someone else.",
+	plugins.ReasonTagMoved:      "the tag points to another commit than before. The author or someone else moved it.",
+	plugins.ReasonWriteNowReads: "something that agents had to ask for now says that it only reads, so they would use it without asking.",
+}
+
+// originReason finds the unnamed commit also in a first install, where the
+// reason for the approval is another one.
+func originReason(origin plugins.Origin) plugins.ApprovalReason {
+	if rules.IsUnnamedCommit(origin) {
+		return plugins.ReasonUnnamedCommit
+	}
+	return ""
+}
+
 var levelWords = map[plugins.ExecutionLevel]string{
 	plugins.LevelData:           "content only; Conduit does not ask before it is used",
 	plugins.LevelDeclarative:    "starts programs that are already installed on the computer",
@@ -580,6 +611,9 @@ func printPlugin(out io.Writer, manifest plugins.Manifest, access plugins.Access
 	line("Level", fmt.Sprintf("%s: %s", access.Level, levelWords[access.Level]))
 	for _, process := range access.Processes {
 		line("Starts", process.CommandLine)
+		if process.DownloadsCode {
+			line("Downloads", "this program can download the code that it runs again at every start")
+		}
 	}
 	for _, permission := range access.Permissions {
 		line("May", permissionWords[permission])

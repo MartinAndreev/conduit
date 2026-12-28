@@ -101,6 +101,8 @@ type UpdateCheck struct {
 	State    UpdateState `json:"state"`
 	Current  Release     `json:"current"`
 	Latest   *Release    `json:"latest,omitempty"`
+	// TagMoved: the installed tag points to another commit now.
+	TagMoved bool        `json:"tag_moved,omitempty"`
 	Code     InstallCode `json:"code,omitempty"`
 	Detail   string      `json:"detail,omitempty"`
 }

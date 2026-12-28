@@ -252,6 +252,10 @@ func writePluginError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "plugin_untrusted", err.Error())
 		return
 	}
+	if errors.Is(err, appplugins.ErrRemovalNeedsHuman) {
+		writeError(w, http.StatusForbidden, "human_approval_required", err.Error())
+		return
+	}
 	if errors.Is(err, appplugins.ErrPluginChanged) {
 		writeError(w, http.StatusConflict, "plugin_changed", err.Error())
 		return

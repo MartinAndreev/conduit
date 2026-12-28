@@ -36,7 +36,7 @@ func DescribeAccess(m plugins.Manifest) plugins.AccessSummary {
 		if b.Transport != plugins.TransportBuiltin {
 			out.Processes = append(out.Processes, plugins.ProcessAccess{
 				Source: plugins.ProcessBackend, Command: b.Command, Args: b.Args,
-				CommandLine: CommandLine(b.Command, b.Args),
+				CommandLine: CommandLine(b.Command, b.Args), DownloadsCode: DecideProgram(b.Command, b.Args).Kind == ProgramDownloadsCode,
 			})
 		}
 		if b.CredentialProvider != "" {
@@ -51,10 +51,36 @@ func DescribeAccess(m plugins.Manifest) plugins.AccessSummary {
 		out.Processes = append(out.Processes, plugins.ProcessAccess{
 			Source: plugins.ProcessLanguageServer, Command: server.Command, Args: server.Args,
 			CommandLine: CommandLine(server.Command, server.Args), LanguageID: server.LanguageID,
+			DownloadsCode: DecideProgram(server.Command, server.Args).Kind == ProgramDownloadsCode,
 		})
 	}
 	for _, tool := range m.Contributes.Tools {
 		out.Tools = append(out.Tools, plugins.ToolAccess{Name: tool.Name, Description: tool.Description, Access: tool.Access, Method: tool.Method})
+	}
+	return out
+}
+
+// writeToolMethod stands between the tool and its method in Grants.WriteTools.
+// The name of a tool has no spaces.
+const writeToolMethod = " ("
+
+func writeToolName(granted string) string {
+	name, _, _ := strings.Cut(granted, writeToolMethod)
+	return name
+}
+
+// ReadsOf lists what a plugin declares as only reading.
+func ReadsOf(access plugins.AccessSummary) plugins.Reads {
+	out := plugins.Reads{ServerDecides: access.ToolsFromServer}
+	for _, tool := range access.Tools {
+		if tool.Access != plugins.AccessWrite {
+			out.Tools = append(out.Tools, tool.Name)
+		}
+	}
+	for _, method := range access.Methods {
+		if method.Access != plugins.AccessWrite {
+			out.Methods = append(out.Methods, method.Name)
+		}
 	}
 	return out
 }
@@ -74,7 +100,7 @@ func GrantsOf(access plugins.AccessSummary) plugins.Grants {
 	out.Environment = slices.Clone(access.Environment)
 	for _, tool := range access.Tools {
 		if tool.Access == plugins.AccessWrite {
-			out.WriteTools = append(out.WriteTools, tool.Name+" ("+tool.Method+")")
+			out.WriteTools = append(out.WriteTools, tool.Name+writeToolMethod+tool.Method+")")
 		}
 	}
 	for _, method := range access.Methods {

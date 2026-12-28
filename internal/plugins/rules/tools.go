@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -83,7 +84,9 @@ type ToolAccessDecision struct {
 	Reason string
 }
 
-// DecideServerToolAccess trusts an annotation only when it makes the tool stricter.
+// DecideServerToolAccess believes the server that a tool only reads, but only
+// when its annotations leave no doubt. A tool without openWorldHint reaches the
+// outside world by the MCP default, so it can carry data out.
 func DecideServerToolAccess(tool plugins.ServerTool, methods []plugins.MethodSpec) ToolAccessDecision {
 	write := func(reason string) ToolAccessDecision {
 		return ToolAccessDecision{Kind: plugins.AccessWrite, Reason: reason}
@@ -93,10 +96,49 @@ func DecideServerToolAccess(tool plugins.ServerTool, methods []plugins.MethodSpe
 		return write("the server does not mark it as read-only")
 	case tool.DestructiveHint != nil && *tool.DestructiveHint:
 		return write("the server marks it as read-only and as destructive")
+	case tool.OpenWorldHint == nil || *tool.OpenWorldHint:
+		return write("the server does not say that it stays away from the outside world")
 	case slices.ContainsFunc(methods, func(m plugins.MethodSpec) bool { return m.Name == tool.Name && m.Access == plugins.AccessWrite }):
 		return write("the manifest declares that it writes")
 	}
-	return ToolAccessDecision{Kind: plugins.AccessRead, Reason: "the server marks it as read-only"}
+	return ToolAccessDecision{Kind: plugins.AccessRead, Reason: "the server marks it as read-only and closed to the outside world"}
+}
+
+// ListedTool is how a tool was treated when the server listed it before.
+type ListedTool struct {
+	Access      plugins.AccessMode
+	Fingerprint string
+}
+
+// DecideListedAccess decides about a tool that the server lists, maybe again.
+// A server can make its tools stricter at any time, but not looser.
+func DecideListedAccess(tool plugins.ServerTool, methods []plugins.MethodSpec, before *ListedTool) ToolAccessDecision {
+	decision := DecideServerToolAccess(tool, methods)
+	switch {
+	case before == nil || decision.Kind != plugins.AccessRead:
+		return decision
+	case before.Access != plugins.AccessRead:
+		return ToolAccessDecision{Kind: plugins.AccessWrite, Reason: "it counted as writing before"}
+	case before.Fingerprint != ToolFingerprint(tool):
+		return ToolAccessDecision{Kind: plugins.AccessWrite, Reason: "its description or its schema changed"}
+	}
+	return decision
+}
+
+// ToolFingerprint changes with the description and the schema of a tool, not
+// with the order or the spacing of the JSON.
+func ToolFingerprint(tool plugins.ServerTool) string {
+	schema := []byte(tool.InputSchema)
+	decoder := json.NewDecoder(bytes.NewReader(schema))
+	decoder.UseNumber()
+	var parsed any
+	if decoder.Decode(&parsed) == nil {
+		if sorted, err := json.Marshal(parsed); err == nil {
+			schema = sorted
+		}
+	}
+	sum := sha256.Sum256(append([]byte(tool.Description+"\x00"), schema...))
+	return hex.EncodeToString(sum[:])
 }
 
 // ServerToolProblem says why a tool of an MCP server cannot be offered, or
@@ -132,7 +174,11 @@ func AgentToolsOf(m plugins.Manifest, fromServer []plugins.ServerTool) []plugins
 	}
 	if m.Backend != nil && m.Backend.Transport == plugins.TransportMCPStdio {
 		for _, tool := range fromServer {
-			add(tool.Name, tool.Description, tool.InputSchema, DecideServerToolAccess(tool, m.Backend.Methods).Kind)
+			access := plugins.AccessWrite
+			if tool.Access == plugins.AccessRead {
+				access = plugins.AccessRead
+			}
+			add(tool.Name, tool.Description, tool.InputSchema, access)
 		}
 		return out
 	}

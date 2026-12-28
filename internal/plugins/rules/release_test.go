@@ -80,7 +80,10 @@ func TestChooseRelease(t *testing.T) {
 		"tag without its v":             {tags: tags("v1.0.0", "v2.0.0"), wanted: "1.0.0", kind: ReleaseFound, want: plugins.Release{Commit: commitOf("1"), Tag: "v1.0.0"}},
 		"any tag by name":               {tags: tags("latest"), wanted: "latest", kind: ReleaseFound, want: plugins.Release{Commit: commitOf("1"), Tag: "latest"}},
 		"branch":                        {wanted: "next", kind: ReleaseFound, want: plugins.Release{Commit: commitOf("b"), Branch: "next"}},
-		"commit":                        {wanted: commitOf("c"), kind: ReleaseFound, want: plugins.Release{Commit: commitOf("c")}},
+		"commit of nobody":              {tags: tags("v1.0.0"), wanted: commitOf("c"), kind: ReleaseFound, want: plugins.Release{Commit: commitOf("c")}},
+		"commit of a tag":               {tags: tags("latest", "v1.0.0"), wanted: commitOf("2"), kind: ReleaseFound, want: plugins.Release{Commit: commitOf("2"), Tag: "v1.0.0"}},
+		"commit of a branch":            {wanted: commitOf("b"), kind: ReleaseFound, want: plugins.Release{Commit: commitOf("b"), Branch: "next"}},
+		"commit of the default branch":  {wanted: head, kind: ReleaseFound, want: plugins.Release{Commit: head, Branch: "main"}},
 		"unknown":                       {wanted: "9.9.9", kind: ReleaseUnknown},
 		"option":                        {tags: tags("--upload-pack=id"), wanted: "--upload-pack=id", kind: ReleaseInvalidVersion},
 		"refspec":                       {wanted: "main:refs/heads/x", kind: ReleaseInvalidVersion},
@@ -108,7 +111,7 @@ func TestDecideUpdate(t *testing.T) {
 		"same commit":      {plugins.Release{Commit: commitOf("1"), Tag: "v1.3.0"}, UpdateIsCurrent},
 		"newer tag":        {plugins.Release{Commit: commitOf("2"), Tag: "v1.3.0"}, UpdateIsNewer},
 		"older tag":        {plugins.Release{Commit: commitOf("2"), Tag: "v1.1.0"}, UpdateIsCurrent},
-		"tag that moved":   {plugins.Release{Commit: commitOf("2"), Tag: "v1.2.0"}, UpdateIsNewer},
+		"tag that moved":   {plugins.Release{Commit: commitOf("2"), Tag: "v1.2.0"}, UpdateTagMoved},
 		"tags disappeared": {plugins.Release{Commit: commitOf("2"), Branch: "main"}, UpdateIsNewer},
 	} {
 		if got := DecideUpdate(installed, tc.latest); got.Kind != tc.want || got.Reason == "" {
@@ -130,6 +133,31 @@ func TestDecidePlacement(t *testing.T) {
 	} {
 		if got := DecidePlacement(tc.installed, tc.next); got.Kind != tc.want {
 			t.Errorf("%s then %s: %+v", tc.installed, tc.next, got)
+		}
+	}
+}
+
+func TestCommitWithManyNamesTakesTheNewestVersion(t *testing.T) {
+	same := func(names ...string) (refs []plugins.RemoteRef) {
+		for _, name := range names {
+			refs = append(refs, plugins.RemoteRef{Name: name, Commit: commitOf("1")})
+		}
+		return refs
+	}
+	refs := plugins.RemoteRefs{Tags: same("latest", "v1.0.0", "v1.1.0"), Branches: same("main")}
+	if got := ChooseRelease(refs, commitOf("1")).Release.Tag; got != "v1.1.0" {
+		t.Errorf("tag = %q", got)
+	}
+}
+
+func TestDecideRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		connections int
+		byHuman     bool
+		want        RemovalKind
+	}{{0, false, RemovalAllowed}, {0, true, RemovalAllowed}, {1, true, RemovalAllowed}, {1, false, RemovalNeedsHuman}} {
+		if got := DecideRemoval(tc.connections, tc.byHuman); got.Kind != tc.want || got.Reason == "" {
+			t.Errorf("%d connections, by a person %t: %+v", tc.connections, tc.byHuman, got)
 		}
 	}
 }

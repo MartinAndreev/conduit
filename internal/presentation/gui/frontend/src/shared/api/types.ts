@@ -1508,8 +1508,11 @@ export type PluginApprovalReason =
   | 'content_unknown'
   | 'origin_changed'
   | 'repository_changed'
+  | 'unnamed_commit'
+  | 'tag_moved'
   | 'level_raised'
   | 'permissions_added'
+  | 'write_now_reads'
   | 'content_changed';
 
 export type PluginApprovalChangeKind =
@@ -1522,11 +1525,14 @@ export type PluginApprovalChangeKind =
   | 'write_method'
   | 'connection_secret'
   | 'write_connections'
+  | 'tag_moved'
+  | 'tool_now_reads'
+  | 'method_now_reads'
   | 'credential'
   | 'environment'
   | 'files';
 
-/** A right that was added has only `to`, one that was removed has only `from`. */
+/** A right that was added has only `to`, one that was removed has only `from`. What now only reads has only `to`. */
 export interface PluginApprovalChangeDTO {
   kind: PluginApprovalChangeKind;
   from?: string;
@@ -1551,6 +1557,8 @@ export interface PluginProcessDTO {
   args?: string[];
   command_line: string;
   language_id?: string;
+  /** The program can fetch what it runs at every start. */
+  downloads_code?: boolean;
 }
 
 /** What the plugin wants, in the words of the approval dialog. */
@@ -1640,6 +1648,8 @@ export interface PluginUpdateCheckDTO {
   state: 'up_to_date' | 'available' | 'waiting' | 'failed';
   current: PluginReleaseDTO;
   latest?: PluginReleaseDTO;
+  /** The installed tag points to another commit now. */
+  tag_moved?: boolean;
   code?: string;
   detail?: string;
 }

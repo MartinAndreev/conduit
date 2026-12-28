@@ -36,7 +36,8 @@ func requiredLevel(m plugins.Manifest) (plugins.ExecutionLevel, string) {
 		}
 	}
 	for _, server := range m.Contributes.LanguageServers {
-		raise(commandLevel(server.Command), fmt.Sprintf("the language server %q", server.Command))
+		level, why := commandLevel(server.Command, server.Args)
+		raise(level, fmt.Sprintf("the language server %q%s", server.Command, why))
 	}
 	if len(m.Contributes.Panels) > 0 {
 		raise(plugins.LevelSandboxedUI, "a panel")
@@ -47,7 +48,8 @@ func requiredLevel(m plugins.Manifest) (plugins.ExecutionLevel, string) {
 	if m.Backend != nil {
 		switch m.Backend.Transport {
 		case plugins.TransportMCPStdio:
-			raise(commandLevel(m.Backend.Command), fmt.Sprintf("the MCP server %q", m.Backend.Command))
+			level, why := commandLevel(m.Backend.Command, m.Backend.Args)
+			raise(level, fmt.Sprintf("the MCP server %q%s", m.Backend.Command, why))
 		default:
 			raise(plugins.LevelTrustedProcess, "a backend process")
 		}
@@ -55,9 +57,12 @@ func requiredLevel(m plugins.Manifest) (plugins.ExecutionLevel, string) {
 	return level, reason
 }
 
-func commandLevel(command string) plugins.ExecutionLevel {
-	if ClassifyCommand(command).Kind == CommandOnPath {
-		return plugins.LevelDeclarative
+func commandLevel(command string, args []string) (plugins.ExecutionLevel, string) {
+	if ClassifyCommand(command).Kind != CommandOnPath {
+		return plugins.LevelTrustedProcess, ""
 	}
-	return plugins.LevelTrustedProcess
+	if program := DecideProgram(command, args); program.Kind != ProgramInstalled {
+		return plugins.LevelTrustedProcess, " " + program.Reason + ", so it"
+	}
+	return plugins.LevelDeclarative, ""
 }

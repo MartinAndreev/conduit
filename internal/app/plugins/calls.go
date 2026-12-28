@@ -71,8 +71,8 @@ func checkDeclared(m domain.Manifest, method string, fromServer []domain.ServerT
 	}
 	// The human approved a method that reads. The server may say otherwise.
 	for _, tool := range fromServer {
-		if tool.Name == method && rules.DecideServerToolAccess(tool, nil).Kind != domain.AccessRead {
-			return refuse("is declared for reading, but the server does not mark the tool as read-only")
+		if tool.Name == method && tool.Access != domain.AccessRead {
+			return refuse("is declared for reading, but the tool of the server counts as writing; see \"conduit plugin docs process\"")
 		}
 	}
 	return nil

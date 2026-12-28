@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/lockscope"
@@ -24,6 +25,7 @@ var (
 )
 
 func approvalFacts(item pluginsinfra.DiscoveredPlugin, record *domain.OriginRecord) domain.ApprovalFacts {
+	access := rules.DescribeAccess(item.Manifest)
 	return domain.ApprovalFacts{
 		PluginID:    item.Manifest.ID,
 		Version:     item.Manifest.Version,
@@ -31,7 +33,8 @@ func approvalFacts(item pluginsinfra.DiscoveredPlugin, record *domain.OriginReco
 		Level:       item.Manifest.Execution,
 		ContentHash: item.ContentHash,
 		Origin:      rules.ResolveOrigin(record, item.BaseDir, item.ContentHash),
-		Grants:      rules.GrantsOf(rules.DescribeAccess(item.Manifest)),
+		Grants:      rules.GrantsOf(access),
+		Reads:       rules.ReadsOf(access),
 	}
 }
 
@@ -40,11 +43,21 @@ func approvalFacts(item pluginsinfra.DiscoveredPlugin, record *domain.OriginReco
 func (s *Service) decideLocked(item pluginsinfra.DiscoveredPlugin) domain.ApprovalDecision {
 	s.settleNextLocked(item)
 	record := s.records[item.Manifest.ID]
-	decision := rules.DecideApproval(approvalFacts(item, record.Origin), record.Approval)
+	facts := approvalFacts(item, record.Origin)
+	decision := rules.DecideApproval(facts, record.Approval)
 	if decision.Kind == domain.ApprovalRequired && record.Approval != nil && record.Approval.Withdrawn == nil {
 		record.Approval = s.withdrawn(*record.Approval, decision.Reason)
 		s.records[item.Manifest.ID] = record
 		s.unsaved = true
+	}
+	if decision.Kind == domain.ApprovalGranted {
+		if tags := rules.KnownTags(facts.Origin, record.Approval); !maps.Equal(tags, record.Approval.Tags) {
+			approval := *record.Approval
+			approval.Tags = tags
+			record.Approval = &approval
+			s.records[item.Manifest.ID] = record
+			s.unsaved = true
+		}
 	}
 	return decision
 }
@@ -87,7 +100,7 @@ func (s *Service) Approve(ctx context.Context, pluginID, contentHash string) (do
 		facts := approvalFacts(item, s.records[pluginID].Origin)
 		previous = s.records[pluginID]
 		record := previous
-		record.Approval = s.newApproval(facts)
+		record.Approval = s.newApproval(facts, previous.Approval)
 		s.records[pluginID] = record
 		mp.decision = s.decideLocked(item)
 		s.registerCredentialLocked(mp)
@@ -110,10 +123,10 @@ func (s *Service) Approve(ctx context.Context, pluginID, contentHash string) (do
 		return domain.RuntimeSnapshot{}, err
 	}
 	s.emit("plugin.updated", pluginID, "approved")
-	return s.startEnabled(ctx, pluginID)
+	return s.startEnabled(ctx, pluginID, (*pluginsinfra.ProcessHost).Start)
 }
 
-func (s *Service) newApproval(facts domain.ApprovalFacts) *domain.Approval {
+func (s *Service) newApproval(facts domain.ApprovalFacts, before *domain.Approval) *domain.Approval {
 	return &domain.Approval{
 		PluginID:    facts.PluginID,
 		Version:     facts.Version,
@@ -122,6 +135,7 @@ func (s *Service) newApproval(facts domain.ApprovalFacts) *domain.Approval {
 		Origin:      facts.Origin,
 		Grants:      facts.Grants,
 		ApprovedAt:  s.now(),
+		Tags:        rules.KnownTags(facts.Origin, before),
 	}
 }
 

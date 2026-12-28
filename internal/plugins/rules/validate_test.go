@@ -145,15 +145,17 @@ func TestDecideLevel(t *testing.T) {
 		manifest plugins.Manifest
 		want     plugins.ExecutionLevel
 	}{
-		"language":             {plugins.Manifest{Contributes: plugins.Contributions{Languages: []plugins.LanguageSpec{{}}}}, plugins.LevelData},
-		"language server":      {plugins.Manifest{Contributes: server("zls")}, plugins.LevelDeclarative},
-		"language server path": {plugins.Manifest{Contributes: server("bin/zls")}, plugins.LevelTrustedProcess},
-		"mcp program":          {plugins.Manifest{Backend: backend(plugins.TransportMCPStdio, "npx")}, plugins.LevelDeclarative},
-		"mcp file":             {plugins.Manifest{Backend: backend(plugins.TransportMCPStdio, "./server")}, plugins.LevelTrustedProcess},
-		"mcp windows file":     {plugins.Manifest{Backend: backend(plugins.TransportMCPStdio, `bin\server.exe`)}, plugins.LevelTrustedProcess},
-		"json-rpc program":     {plugins.Manifest{Backend: backend(plugins.TransportStdioJSONRPC, "node")}, plugins.LevelTrustedProcess},
-		"panel":                {plugins.Manifest{Contributes: plugins.Contributions{Panels: []plugins.PanelSpec{{}}}}, plugins.LevelSandboxedUI},
-		"renderer":             {plugins.Manifest{Contributes: plugins.Contributions{Renderers: []plugins.RendererSpec{{}}}}, plugins.LevelSandboxedUI},
+		"language":                 {plugins.Manifest{Contributes: plugins.Contributions{Languages: []plugins.LanguageSpec{{}}}}, plugins.LevelData},
+		"language server":          {plugins.Manifest{Contributes: server("zls")}, plugins.LevelDeclarative},
+		"language server path":     {plugins.Manifest{Contributes: server("bin/zls")}, plugins.LevelTrustedProcess},
+		"mcp program":              {plugins.Manifest{Backend: backend(plugins.TransportMCPStdio, "github-mcp-server")}, plugins.LevelDeclarative},
+		"mcp package":              {plugins.Manifest{Backend: backend(plugins.TransportMCPStdio, "npx")}, plugins.LevelTrustedProcess},
+		"server in an interpreter": {plugins.Manifest{Contributes: server("python3.13")}, plugins.LevelTrustedProcess},
+		"mcp file":                 {plugins.Manifest{Backend: backend(plugins.TransportMCPStdio, "./server")}, plugins.LevelTrustedProcess},
+		"mcp windows file":         {plugins.Manifest{Backend: backend(plugins.TransportMCPStdio, `bin\server.exe`)}, plugins.LevelTrustedProcess},
+		"json-rpc program":         {plugins.Manifest{Backend: backend(plugins.TransportStdioJSONRPC, "node")}, plugins.LevelTrustedProcess},
+		"panel":                    {plugins.Manifest{Contributes: plugins.Contributions{Panels: []plugins.PanelSpec{{}}}}, plugins.LevelSandboxedUI},
+		"renderer":                 {plugins.Manifest{Contributes: plugins.Contributions{Renderers: []plugins.RendererSpec{{}}}}, plugins.LevelSandboxedUI},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.manifest.Execution = tc.want
@@ -165,6 +167,55 @@ func TestDecideLevel(t *testing.T) {
 				t.Fatalf("a higher level was refused: %+v", got)
 			}
 		})
+	}
+}
+
+func TestDecideProgram(t *testing.T) {
+	for line, want := range map[string]ProgramKind{
+		"gopls":                             ProgramInstalled,
+		"zls":                               ProgramInstalled,
+		"gleam lsp":                         ProgramInstalled,
+		"rust-analyzer":                     ProgramInstalled,
+		"typescript-language-server":        ProgramInstalled,
+		"pyright-langserver --stdio":        ProgramInstalled,
+		"nodemon":                           ProgramInstalled,
+		"node server.mjs":                   ProgramRunsCode,
+		"NODE.EXE server.mjs":               ProgramRunsCode,
+		"node. server.mjs":                  ProgramRunsCode,
+		"nodejs server.mjs":                 ProgramRunsCode,
+		"python -m server":                  ProgramRunsCode,
+		"python3.13 server.py":              ProgramRunsCode,
+		"python3.13t.exe server.py":         ProgramRunsCode,
+		"pwsh -File server.ps1":             ProgramRunsCode,
+		"/bin/sh -c ./server":               ProgramRunsCode,
+		"env node server.mjs":               ProgramRunsCode,
+		"java -jar server.jar":              ProgramRunsCode,
+		"dotnet server.dll":                 ProgramRunsCode,
+		"cargo r":                           ProgramRunsCode,
+		"bun server.ts":                     ProgramRunsCode,
+		"bun x server":                      ProgramDownloadsCode,
+		"go run example.com/server@latest":  ProgramDownloadsCode,
+		"deno run jsr:@acme/server":         ProgramDownloadsCode,
+		"npx -y server@latest":              ProgramDownloadsCode,
+		"npx.cmd -y server":                 ProgramDownloadsCode,
+		"uvx server":                        ProgramDownloadsCode,
+		"docker run -i server":              ProgramDownloadsCode,
+		"cmd /c npx -y server":              ProgramDownloadsCode,
+		`C:\nodejs\npx.cmd -y server`:       ProgramDownloadsCode,
+		"env A=1 /usr/local/bin/npx server": ProgramDownloadsCode,
+	} {
+		words := strings.Fields(line)
+		if got := DecideProgram(words[0], words[1:]); got.Kind != want || got.Reason == "" {
+			t.Errorf("%s: %+v, want %s", line, got, want)
+		}
+	}
+	if got := DecideProgram("sh", []string{"-c", "cd x;npx -y server"}); got.Kind != ProgramDownloadsCode {
+		t.Errorf("a package runner in a script: %+v", got)
+	}
+	access := DescribeAccess(plugins.Manifest{Backend: &plugins.BackendLayerSpec{Transport: plugins.TransportMCPStdio, Command: "npx"},
+		Contributes: plugins.Contributions{LanguageServers: []plugins.LanguageServerSpec{{Command: "zls"}, {Command: "uvx"}}}})
+	if p := access.Processes; !p[0].DownloadsCode || p[1].DownloadsCode || !p[2].DownloadsCode {
+		t.Errorf("the summary does not say what downloads: %+v", p)
 	}
 }
 

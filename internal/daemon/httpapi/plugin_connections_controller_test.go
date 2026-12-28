@@ -125,4 +125,15 @@ func TestPluginConnectionsController(t *testing.T) {
 	}
 	request(http.StatusNoContent, http.MethodDelete, one, nil)
 	request(http.StatusNotFound, http.MethodDelete, one, nil)
+
+	request(http.StatusOK, http.MethodPost, "/connections", input("a", password))
+	actor = ""
+	if raw := request(http.StatusForbidden, http.MethodDelete, "?delete_data=true", nil); !strings.Contains(string(raw), "human_approval_required") {
+		t.Fatalf("got %s", raw)
+	}
+	if raw := request(http.StatusOK, http.MethodGet, "/connections", nil); !strings.Contains(string(raw), `"Main"`) {
+		t.Fatalf("got %s", raw)
+	}
+	actor = "human"
+	request(http.StatusNoContent, http.MethodDelete, "", nil)
 }
