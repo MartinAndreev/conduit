@@ -57,7 +57,7 @@ type folderLine struct {
 }
 
 // readFolder hashes the paths and contents under dir. It leaves out only the
-// `.git` at the top, and refuses links that leave the folder or enter `.git`.
+// `.git` at the top and the `.DS_Store` files that Finder writes, and refuses links that leave the folder or enter `.git`.
 func readFolder(ctx context.Context, dir string, limits folderLimits) (folderContent, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -106,7 +106,7 @@ func (r *folderReader) readDir(ctx context.Context, dir string, depth int) error
 	for {
 		entries, readErr := handle.ReadDir(256)
 		for _, entry := range entries {
-			if dir == "." && entry.Name() == ".git" {
+			if dir == "." && entry.Name() == ".git" || entry.Name() == ".DS_Store" && entry.Type().IsRegular() {
 				continue
 			}
 			if err := r.readEntry(ctx, path.Join(dir, entry.Name()), depth); err != nil {

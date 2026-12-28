@@ -63,9 +63,9 @@ func TestFolderHash(t *testing.T) {
 	if base != read(second) {
 		t.Fatal("the same files give different hashes")
 	}
-	writeFiles(t, first, map[string]string{".git/HEAD": "x"})
+	writeFiles(t, first, map[string]string{".git/HEAD": "x", ".DS_Store": "x", "a/.DS_Store": "x"})
 	if read(first) != base {
-		t.Fatal(".git changed the hash")
+		t.Fatal(".git or .DS_Store changed the hash")
 	}
 
 	for name, change := range map[string]map[string]string{

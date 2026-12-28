@@ -1,0 +1,298 @@
+{
+  "version": 1,
+  "limits": {"nodes": 5000, "depth": 32, "bytes": 2097152},
+  "types": {
+    "TreeNode": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "label": {"type": "string", "required": true}, "icon": {"type": "string"}, "badge": {"type": "string"}, "hasChildren": {"type": "boolean"}, "children": {"type": "array", "items": {"type": "ref", "ref": "TreeNode"}}}}
+  },
+  "components": {
+    "Fragment": {
+      "children": "nodes",
+      "props": {}
+    },
+    "Stack": {
+      "children": "nodes",
+      "props": {
+        "gap": {"type": "enum", "values": ["none", "xs", "sm", "md", "lg", "xl"]},
+        "align": {"type": "enum", "values": ["start", "center", "end", "stretch", "baseline"]},
+        "justify": {"type": "enum", "values": ["start", "center", "end", "between", "around"]},
+        "wrap": {"type": "boolean"}
+      }
+    },
+    "Row": {
+      "children": "nodes",
+      "props": {
+        "gap": {"type": "enum", "values": ["none", "xs", "sm", "md", "lg", "xl"]},
+        "align": {"type": "enum", "values": ["start", "center", "end", "stretch", "baseline"]},
+        "justify": {"type": "enum", "values": ["start", "center", "end", "between", "around"]},
+        "wrap": {"type": "boolean"}
+      }
+    },
+    "Grid": {
+      "children": "nodes",
+      "props": {
+        "columns": {"type": "enum", "values": [1, 2, 3, 4, 6, "auto"]},
+        "gap": {"type": "enum", "values": ["none", "xs", "sm", "md", "lg", "xl"]},
+        "align": {"type": "enum", "values": ["start", "center", "end", "stretch", "baseline"]}
+      }
+    },
+    "Card": {
+      "children": "nodes",
+      "props": {
+        "title": {"type": "string"},
+        "description": {"type": "string"},
+        "tone": {"type": "enum", "values": ["default", "muted"]}
+      }
+    },
+    "Tabs": {
+      "children": "nodes",
+      "props": {
+        "value": {"type": "string", "required": true},
+        "onChange": {"type": "handler", "args": ["string"], "required": true},
+        "items": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "label": {"type": "string", "required": true}, "badge": {"type": "string"}}}, "required": true}
+      }
+    },
+    "Separator": {
+      "children": "none",
+      "props": {}
+    },
+    "Split": {
+      "children": "nodes",
+      "props": {
+        "direction": {"type": "enum", "values": ["horizontal", "vertical"]},
+        "initialRatio": {"type": "number"},
+        "minRatio": {"type": "number"}
+      }
+    },
+    "Collapsible": {
+      "children": "nodes",
+      "props": {
+        "title": {"type": "string", "required": true},
+        "defaultOpen": {"type": "boolean"},
+        "open": {"type": "boolean"},
+        "onChange": {"type": "handler", "args": ["boolean"]}
+      }
+    },
+    "Table": {
+      "children": "none",
+      "props": {
+        "columns": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "header": {"type": "string", "required": true}, "align": {"type": "enum", "values": ["start", "end"]}, "width": {"type": "number"}, "sortable": {"type": "boolean"}, "mono": {"type": "boolean"}}}, "required": true},
+        "rows": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "cells": {"type": "record", "values": {"type": "node"}, "required": true}}}, "required": true},
+        "sort": {"type": "object", "fields": {"column": {"type": "string", "required": true}, "direction": {"type": "enum", "values": ["asc", "desc"], "required": true}}},
+        "onSort": {"type": "handler", "args": ["object"]},
+        "selection": {"type": "enum", "values": ["none", "single", "multiple"]},
+        "selected": {"type": "array", "items": {"type": "string"}},
+        "onSelect": {"type": "handler", "args": ["string[]"]},
+        "onOpen": {"type": "handler", "args": ["string"]},
+        "hasMore": {"type": "boolean"},
+        "onLoadMore": {"type": "handler", "args": []},
+        "loading": {"type": "boolean"},
+        "empty": {"type": "string"},
+        "height": {"type": "number"}
+      }
+    },
+    "Tree": {
+      "children": "none",
+      "props": {
+        "nodes": {"type": "array", "items": {"type": "ref", "ref": "TreeNode"}, "required": true},
+        "expanded": {"type": "array", "items": {"type": "string"}},
+        "onExpand": {"type": "handler", "args": ["string", "boolean"]},
+        "selected": {"type": "string"},
+        "onSelect": {"type": "handler", "args": ["string"]},
+        "loadingIds": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "KeyValue": {
+      "children": "none",
+      "props": {
+        "items": {"type": "array", "items": {"type": "object", "fields": {"label": {"type": "string", "required": true}, "value": {"type": "node", "required": true}}}, "required": true}
+      }
+    },
+    "Badge": {
+      "children": "nodes",
+      "props": {
+        "tone": {"type": "enum", "values": ["default", "muted", "info", "success", "warning", "danger"]}
+      }
+    },
+    "Progress": {
+      "children": "none",
+      "props": {
+        "value": {"type": "number"},
+        "tone": {"type": "enum", "values": ["default", "success", "warning", "danger"]},
+        "size": {"type": "enum", "values": ["sm", "md"]}
+      }
+    },
+    "Button": {
+      "children": "nodes",
+      "props": {
+        "tone": {"type": "enum", "values": ["default", "primary", "danger", "ghost"]},
+        "size": {"type": "enum", "values": ["sm", "md"]},
+        "disabled": {"type": "boolean"},
+        "loading": {"type": "boolean"},
+        "icon": {"type": "string"},
+        "onClick": {"type": "handler", "args": []}
+      }
+    },
+    "Input": {
+      "children": "none",
+      "props": {
+        "value": {"type": "string"},
+        "onChange": {"type": "handler", "args": ["string"]},
+        "onSubmit": {"type": "handler", "args": ["string"]},
+        "placeholder": {"type": "string"},
+        "type": {"type": "enum", "values": ["text", "number", "password"]},
+        "disabled": {"type": "boolean"}
+      }
+    },
+    "Textarea": {
+      "children": "none",
+      "props": {
+        "value": {"type": "string"},
+        "onChange": {"type": "handler", "args": ["string"]},
+        "rows": {"type": "number"},
+        "placeholder": {"type": "string"},
+        "disabled": {"type": "boolean"}
+      }
+    },
+    "Select": {
+      "children": "none",
+      "props": {
+        "value": {"type": "string"},
+        "onChange": {"type": "handler", "args": ["string"]},
+        "options": {"type": "array", "items": {"type": "object", "fields": {"value": {"type": "string", "required": true}, "label": {"type": "string", "required": true}, "description": {"type": "string"}}}, "required": true},
+        "placeholder": {"type": "string"},
+        "searchable": {"type": "boolean"},
+        "disabled": {"type": "boolean"}
+      }
+    },
+    "Switch": {
+      "children": "none",
+      "props": {
+        "checked": {"type": "boolean"},
+        "onChange": {"type": "handler", "args": ["boolean"]},
+        "label": {"type": "string"},
+        "disabled": {"type": "boolean"}
+      }
+    },
+    "Checkbox": {
+      "children": "none",
+      "props": {
+        "checked": {"type": "boolean"},
+        "onChange": {"type": "handler", "args": ["boolean"]},
+        "label": {"type": "string"},
+        "disabled": {"type": "boolean"}
+      }
+    },
+    "RadioGroup": {
+      "children": "none",
+      "props": {
+        "value": {"type": "string"},
+        "onChange": {"type": "handler", "args": ["string"]},
+        "options": {"type": "array", "items": {"type": "object", "fields": {"value": {"type": "string", "required": true}, "label": {"type": "string", "required": true}, "description": {"type": "string"}}}, "required": true},
+        "disabled": {"type": "boolean"}
+      }
+    },
+    "Field": {
+      "children": "nodes",
+      "props": {
+        "label": {"type": "string", "required": true},
+        "hint": {"type": "string"},
+        "error": {"type": "string"},
+        "required": {"type": "boolean"}
+      }
+    },
+    "Heading": {
+      "children": "nodes",
+      "props": {
+        "level": {"type": "enum", "values": [1, 2, 3, 4]}
+      }
+    },
+    "Text": {
+      "children": "nodes",
+      "props": {
+        "tone": {"type": "enum", "values": ["default", "muted", "accent", "success", "warning", "danger"]},
+        "size": {"type": "enum", "values": ["xs", "sm", "md", "lg"]},
+        "weight": {"type": "enum", "values": ["normal", "medium", "semibold", "bold"]},
+        "truncate": {"type": "boolean"},
+        "inline": {"type": "boolean"}
+      }
+    },
+    "Code": {
+      "children": "text",
+      "props": {
+        "block": {"type": "boolean"},
+        "language": {"type": "string"}
+      }
+    },
+    "Markdown": {
+      "children": "none",
+      "props": {
+        "content": {"type": "string", "required": true}
+      }
+    },
+    "Link": {
+      "children": "nodes",
+      "props": {
+        "href": {"type": "string", "required": true}
+      }
+    },
+    "Icon": {
+      "children": "none",
+      "props": {
+        "name": {"type": "string", "required": true}
+      }
+    },
+    "EmptyState": {
+      "children": "nodes",
+      "props": {
+        "icon": {"type": "string"},
+        "title": {"type": "string", "required": true},
+        "description": {"type": "string"}
+      }
+    },
+    "Callout": {
+      "children": "nodes",
+      "props": {
+        "tone": {"type": "enum", "values": ["info", "success", "warning", "danger"]},
+        "title": {"type": "string"}
+      }
+    },
+    "Spinner": {
+      "children": "none",
+      "props": {
+        "label": {"type": "string"}
+      }
+    },
+    "ConfirmDialog": {
+      "children": "none",
+      "props": {
+        "open": {"type": "boolean", "required": true},
+        "title": {"type": "string", "required": true},
+        "description": {"type": "string"},
+        "confirmLabel": {"type": "string"},
+        "danger": {"type": "boolean"},
+        "onConfirm": {"type": "handler", "args": [], "required": true},
+        "onCancel": {"type": "handler", "args": [], "required": true}
+      }
+    },
+    "Menu": {
+      "children": "none",
+      "props": {
+        "label": {"type": "string", "required": true},
+        "icon": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "label": {"type": "string", "required": true}, "icon": {"type": "string"}, "danger": {"type": "boolean"}, "disabled": {"type": "boolean"}}}, "required": true},
+        "onSelect": {"type": "handler", "args": ["string"], "required": true}
+      }
+    },
+    "CodeEditor": {
+      "children": "none",
+      "props": {
+        "value": {"type": "string"},
+        "onChange": {"type": "handler", "args": ["string"]},
+        "language": {"type": "string"},
+        "readOnly": {"type": "boolean"},
+        "height": {"type": "number"},
+        "onSubmit": {"type": "handler", "args": ["string"]}
+      }
+    }
+  }
+}
