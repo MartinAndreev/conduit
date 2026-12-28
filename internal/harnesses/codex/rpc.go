@@ -204,6 +204,19 @@ func (c *rpcClient) rejectRequest(ctx context.Context, id json.RawMessage, code 
 	return err
 }
 
+// respond answers a request sent by the App Server.
+func (c *rpcClient) respond(ctx context.Context, id json.RawMessage, result any) (bool, error) {
+	encoded, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  any             `json:"result"`
+	}{JSONRPC: "2.0", ID: id, Result: result})
+	if err != nil {
+		return false, err
+	}
+	return c.dispatch(ctx, append(encoded, '\n'))
+}
+
 func (c *rpcClient) dispatch(ctx context.Context, payload []byte) (bool, error) {
 	job := writeJob{payload: payload, result: make(chan error, 1)}
 	select {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/eventstream"
+	"github.com/MartinAndreev/conduit/internal/harnesses/internal/pendingpermission"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	processruntime "github.com/MartinAndreev/conduit/internal/process"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -34,6 +35,14 @@ type session struct {
 	process      processruntime.Process
 	rpc          *rpcClient
 	broker       *eventstream.Broker
+	workspace    string
+	// asksPermission forwards approval requests to a human; permissions holds
+	// the ones that wait for an answer.
+	asksPermission bool
+	permissions    pendingpermission.Set[pendingApproval]
+	// fileChanges holds the paths of started patches by item ID. Only the
+	// transport's reader goroutine uses it.
+	fileChanges map[string][]string
 	// launchHash is the launch configuration hash of this session's App Server.
 	launchHash string
 
@@ -110,12 +119,16 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 		CWD                   string   `json:"cwd"`
 		Model                 string   `json:"model,omitempty"`
 		ApprovalPolicy        string   `json:"approvalPolicy"`
+		ApprovalsReviewer     string   `json:"approvalsReviewer,omitempty"`
 		Ephemeral             bool     `json:"ephemeral"`
 		RuntimeWorkspaceRoots []string `json:"runtimeWorkspaceRoots"`
 	}{
 		CWD: request.Workspace.Path, Model: request.Model.ModelID,
 		ApprovalPolicy: string(s.config.Approval), Ephemeral: s.config.Ephemeral,
 		RuntimeWorkspaceRoots: []string{request.Workspace.Path},
+	}
+	if s.asksPermission {
+		params.ApprovalPolicy, params.ApprovalsReviewer = string(ApprovalOnRequest), approvalsReviewerUser
 	}
 	result, sent, err := s.rpc.call(ctx, "thread/start", params, nil)
 	if err != nil {
@@ -409,10 +422,6 @@ func (s *session) reconcileLateTurn(request provider.StartTurnRequest, reply rpc
 	if committed.err != nil {
 		s.emit(provider.ProtocolWarningEvent{Code: "late_turn_start_invalid", Detail: provider.BoundedText{Text: "late turn/start response was invalid"}})
 	}
-}
-
-func (s *session) RespondPermission(context.Context, provider.PermissionResponse) (provider.DeliveryReceipt, error) {
-	return provider.DeliveryReceipt{}, adaptererror.New(provider.OperationRespondPermission, provider.ErrorCapabilityUnknown, provider.RemoteEffectNotSent, nil, "permission round-trip is not fixture-backed")
 }
 
 func (s *session) AnswerQuestion(context.Context, provider.QuestionAnswer) (provider.DeliveryReceipt, error) {

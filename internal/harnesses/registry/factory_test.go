@@ -1,7 +1,9 @@
 package registry
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/MartinAndreev/conduit/internal/configuration"
@@ -85,20 +87,17 @@ func TestConfiguredExecutablePreference(t *testing.T) {
 	}
 }
 
-func TestPermissionModeAsksOnlyWhereTheAdapterCanAnswer(t *testing.T) {
-	want := map[configuration.HarnessID]provider.PermissionMode{
-		configuration.Antigravity: provider.PermissionAsk,
-		configuration.FX:          provider.PermissionAsk,
-		configuration.Claude:      provider.PermissionDeny,
-		configuration.Codex:       provider.PermissionDeny,
-		configuration.OpenCode:    provider.PermissionDeny,
-	}
+func TestEveryAdapterCanAskAHumanForPermission(t *testing.T) {
 	for _, id := range configuration.Supported() {
-		if got := PermissionMode(id, provider.PermissionAsk); got != want[id] {
-			t.Errorf("%s: %q, want %q", id, got, want[id])
+		capabilities, err := Factory{}.BaselineCapabilities(context.Background(), id, configuration.Config{})
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
 		}
-		if got := PermissionMode(id, provider.PermissionDeny); got != provider.PermissionDeny {
-			t.Errorf("%s: deny became %q", id, got)
+		found := slices.ContainsFunc(capabilities.Items, func(o provider.CapabilityObservation) bool {
+			return o.Capability == provider.CapabilityPermissionRoundTrip && o.Support == provider.SupportSupported
+		})
+		if !found {
+			t.Errorf("%s does not declare the permission round-trip", id)
 		}
 	}
 }

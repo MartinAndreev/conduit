@@ -42,8 +42,9 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Workspace.Path == "" || request.Model.ModelID == "" {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, nil, "workspace path and explicit model ID are required")
 	}
-	if request.PermissionMode != provider.PermissionDeny || a.config.Approval != ApprovalNever {
-		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "this adapter slice supports deny/never permissions only")
+	knownMode := request.PermissionMode == provider.PermissionDeny || request.PermissionMode == provider.PermissionAsk
+	if !knownMode || a.config.Approval != ApprovalNever {
+		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "Codex adapter supports the deny and ask permission modes, and takes the approval policy from them")
 	}
 	access, profile, ok := permissionProfileFor(a.config.Sandbox, request.Workspace.Writable)
 	if !ok {
@@ -76,21 +77,24 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	}
 	hash := launchConfigHashFor(access, mcpEnabled)
 	s := &session{
-		config:       a.config,
-		ref:          provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)},
-		assignment:   request.Assignment,
-		model:        request.Model,
-		contract:     provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
-		launchHash:   hash,
-		capabilities: codexCapabilities(request.Model, "", hash, a.config.Now()),
-		process:      proc,
-		broker:       eventstream.New(a.config.EventBuffer),
-		state:        provider.SessionOpening,
-		exitDone:     make(chan struct{}),
-		closeDone:    make(chan struct{}),
-		textVersions: make(map[string]uint64),
-		textBytes:    make(map[string]uint64),
-		warnedNative: make(map[string]struct{}),
+		config:     a.config,
+		ref:        provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)},
+		assignment: request.Assignment,
+		model:      request.Model,
+		contract:   provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
+		workspace:  request.Workspace.Path,
+		// A read-only session must not gain rights through a card.
+		asksPermission: access == projectRootsWrite && request.PermissionMode == provider.PermissionAsk,
+		launchHash:     hash,
+		capabilities:   codexCapabilities(request.Model, "", hash, a.config.Now()),
+		process:        proc,
+		broker:         eventstream.New(a.config.EventBuffer),
+		state:          provider.SessionOpening,
+		exitDone:       make(chan struct{}),
+		closeDone:      make(chan struct{}),
+		textVersions:   make(map[string]uint64),
+		textBytes:      make(map[string]uint64),
+		warnedNative:   make(map[string]struct{}),
 	}
 	s.rpc = newRPCClient(proc)
 	s.rpc.onClosed = s.handleTransportClosed
@@ -161,7 +165,7 @@ func codexCapabilities(model provider.ModelSelection, harnessVersion, launchHash
 		{Capability: provider.CapabilityTurnInterrupt, Support: provider.SupportSupported, Evidence: provider.EvidenceDeclared, Targeting: provider.TargetNativeTurnID},
 		{Capability: provider.CapabilitySessionResume, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilitySessionObserveState, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "adapter-local partial observation"},
-		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportUnknown, Evidence: provider.EvidenceDeclared},
+		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "App Server approval requests; forwarded in ask mode, never sent by Codex in deny mode"},
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnknown, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportSupported, Evidence: provider.EvidenceLiveObserved, Detail: fixture},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},

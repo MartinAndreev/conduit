@@ -50,6 +50,13 @@ func (d FinalReportDecision) Complete() bool {
 	return d.Kind == ReportFinalPhase || d.Kind == ReportLastAssistantItem
 }
 
+// HasReply reports whether Text may be shown as the bot's answer. A session that
+// went idle proves less than a native turn end, so its text is shown but never
+// used for memory extraction. OpenCode ends every turn this way.
+func (d FinalReportDecision) HasReply() bool {
+	return d.Complete() || (d.Kind == ReportSessionIdle && strings.TrimSpace(d.Text) != "")
+}
+
 // FinalReportFacts are the assembled facts of one turn's event stream.
 type FinalReportFacts struct {
 	TurnTerminal        bool
@@ -114,7 +121,16 @@ func DecideFinalReport(f FinalReportFacts) FinalReportDecision {
 	}
 
 	if !f.TurnTerminal {
-		if f.SessionIdleObserved {
+		if f.SessionIdleObserved && !f.NativeTurnErrorSeen {
+			if f.EventGapSeen || selected.Incomplete {
+				return FinalReportDecision{
+					Kind:           ReportIncomplete,
+					Reason:         "session reached idle, but its text was only partly observed",
+					Text:           selected.Text,
+					ItemID:         selected.ItemID,
+					TerminalReason: f.TerminalReason,
+				}
+			}
 			return FinalReportDecision{
 				Kind:           ReportSessionIdle,
 				Reason:         "session reached idle without native turn terminal proof",

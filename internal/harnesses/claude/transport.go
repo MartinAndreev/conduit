@@ -49,9 +49,8 @@ type writeJob struct {
 type inboundEnvelope struct {
 	Type      string `json:"type"`
 	RequestID string `json:"request_id"`
-	Request   struct {
-		Subtype string `json:"subtype"`
-	} `json:"request"`
+	// Request stays raw: only its subtype is needed for routing.
+	Request  json.RawMessage `json:"request"`
 	Response *struct {
 		Subtype   string          `json:"subtype"`
 		RequestID string          `json:"request_id"`
@@ -84,7 +83,9 @@ type transport struct {
 
 	// Handlers run on the reader goroutine in wire order. Set them before start.
 	onMessage        func(messageType string, line []byte)
-	onControlRequest func(requestID, subtype string)
+	onControlRequest func(requestID, subtype string, request json.RawMessage)
+	// onControlCancel reports that claude gave up on its own control request.
+	onControlCancel func(requestID string)
 	// onClosed is called once, outside transport locks, when the transport
 	// stops (reader EOF/error, a malformed or oversized line, a failed write).
 	onClosed func(error)
@@ -204,6 +205,22 @@ func (t *transport) rejectControlRequest(ctx context.Context, requestID, message
 	return err
 }
 
+// answerControlRequest answers a control_request sent by claude.
+func (t *transport) answerControlRequest(ctx context.Context, requestID string, answer any) (bool, error) {
+	response := struct {
+		Type     string `json:"type"`
+		Response struct {
+			Subtype   string `json:"subtype"`
+			RequestID string `json:"request_id"`
+			Response  any    `json:"response"`
+		} `json:"response"`
+	}{Type: "control_response"}
+	response.Response.Subtype = "success"
+	response.Response.RequestID = requestID
+	response.Response.Response = answer
+	return t.send(ctx, response)
+}
+
 // awaitWrite waits for the writer's outcome. A job still queued when the
 // transport stops reports the terminal error, so no caller waits forever.
 func (t *transport) awaitWrite(ctx context.Context, job writeJob) error {
@@ -279,10 +296,16 @@ func (t *transport) route(envelope inboundEnvelope, line []byte) {
 		}
 	case "control_request":
 		if t.onControlRequest != nil {
-			t.onControlRequest(envelope.RequestID, envelope.Request.Subtype)
+			var request struct {
+				Subtype string `json:"subtype"`
+			}
+			_ = json.Unmarshal(envelope.Request, &request) // An unreadable request has no supported subtype.
+			t.onControlRequest(envelope.RequestID, request.Subtype, envelope.Request)
 		}
 	case "control_cancel_request":
-		// Cancels a native control request this adapter already rejected.
+		if t.onControlCancel != nil {
+			t.onControlCancel(envelope.RequestID)
+		}
 	default:
 		if t.onMessage != nil {
 			t.onMessage(envelope.Type, line)

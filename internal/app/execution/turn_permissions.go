@@ -33,12 +33,15 @@ type turnPermissions struct {
 	inFlight sync.WaitGroup
 	mu       sync.Mutex
 	denied   []DeniedPermission
+	// waiting ends the wait of one request that the harness withdrew.
+	waiting map[provider.PermissionID]context.CancelFunc
 }
 
 func (r Runner) newTurnPermissions(ctx context.Context, session provider.Session, req RunTurnRequest, writable bool) *turnPermissions {
 	turnCtx, cancel := context.WithCancel(ctx)
 	return &turnPermissions{
 		ctx: turnCtx, cancel: cancel, bridge: r.PermissionBridge, session: session, req: req,
+		waiting: make(map[provider.PermissionID]context.CancelFunc),
 		handling: DecidePermissionHandling(PermissionHandlingFacts{
 			Writable: writable, Unattended: req.Unattended, CanAskHuman: r.PermissionBridge != nil,
 		}),
@@ -47,11 +50,17 @@ func (r Runner) newTurnPermissions(ctx context.Context, session provider.Session
 
 // Handle answers ev without blocking the event stream.
 func (t *turnPermissions) Handle(ev provider.PermissionRequestedEvent) {
+	ctx, stopWaiting := context.WithCancel(t.ctx)
+	_ = lockscope.WithMutexLock(&t.mu, func() error {
+		t.waiting[ev.PermissionID] = stopWaiting
+		return nil
+	})
 	t.inFlight.Go(func() {
+		defer stopWaiting()
 		reason := t.handling.Reason
 		if t.handling.Kind == PermissionAskHuman {
-			err := t.bridge.HandlePermissionRequest(t.ctx, t.session, t.req, ev)
-			if err == nil || t.ctx.Err() != nil {
+			err := t.bridge.HandlePermissionRequest(ctx, t.session, t.req, ev)
+			if err == nil || ctx.Err() != nil {
 				return
 			}
 			reason = "the approval card could not be shown: " + err.Error()
@@ -62,6 +71,16 @@ func (t *turnPermissions) Handle(ev provider.PermissionRequestedEvent) {
 			Summary: domainapprovals.HarnessPermissionSummary(string(ev.Scope.Kind), ev.Scope.Resource),
 			Reason:  reason,
 		})
+	})
+}
+
+// Withdraw closes the card of a request that the harness no longer waits for.
+func (t *turnPermissions) Withdraw(ev provider.PermissionWithdrawnEvent) {
+	_ = lockscope.WithMutexLock(&t.mu, func() error {
+		if stopWaiting, ok := t.waiting[ev.PermissionID]; ok {
+			stopWaiting()
+		}
+		return nil
 	})
 }
 

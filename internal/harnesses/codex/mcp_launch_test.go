@@ -30,6 +30,9 @@ func TestLaunchArgumentsWithMCPUsesEnvVarsNotArgvAndIsolatesRuntimeRoot(t *testi
 	if !strings.Contains(joined, `mcp_servers.conduit.env_vars=["CONDUIT_MCP_TOKEN"]`) {
 		t.Fatalf("missing mcp_servers.conduit.env_vars in %s", joined)
 	}
+	if !strings.Contains(joined, `mcp_servers.conduit.default_tools_approval_mode="approve"`) {
+		t.Fatalf("Codex would refuse Conduit's own tools: %s", joined)
+	}
 	if !strings.Contains(joined, `"/tmp/cnd-501-abcd"="none"`) || !strings.Contains(joined, `"/tmp/cnd-501-abcd/1-aa/s1"="write"`) {
 		t.Fatalf("expected runtime root deny and session dir allow in sandbox profile: %s", joined)
 	}

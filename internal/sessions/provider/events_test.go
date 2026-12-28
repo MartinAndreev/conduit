@@ -50,6 +50,7 @@ func TestEveryEventBodyHasAStableKind(t *testing.T) {
 		{provider.CommandCompletedEvent{}, provider.EventCommandCompleted},
 		{provider.FileActivityEvent{}, provider.EventFileActivity},
 		{provider.PermissionRequestedEvent{}, provider.EventPermissionRequested},
+		{provider.PermissionWithdrawnEvent{}, provider.EventPermissionWithdrawn},
 		{provider.QuestionAskedEvent{}, provider.EventQuestionAsked},
 		{provider.ControlReceiptEvent{}, provider.EventControlReceipt},
 		{provider.ResultCandidateEvent{}, provider.EventResultCandidate},

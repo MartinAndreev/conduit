@@ -233,7 +233,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			SpeedMode:           target.SpeedMode,
 			ContextWindowTokens: target.ContextWindowTokens,
 		},
-		PermissionMode:     registry.PermissionMode(target.HarnessID, e.PermissionMode),
+		PermissionMode:     e.PermissionMode,
 		ConversationID:     req.Conversation.ID,
 		Unattended:         req.Unattended,
 		Parts:              parts,
@@ -274,7 +274,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 			DeniedPermissions: runRes.DeniedPermissions,
 		}, fmt.Errorf("bot turn dispatch %s: %s", runRes.Dispatch.Kind, runRes.Dispatch.Reason)
 	}
-	if !runRes.Report.Complete() {
+	if !runRes.Report.HasReply() {
 		detail := runRes.Report.Reason
 		if lastNativeError != "" {
 			detail = fmt.Sprintf("%s (%s)", detail, lastNativeError)

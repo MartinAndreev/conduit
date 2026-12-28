@@ -20,6 +20,7 @@ const (
 	EventCommandCompleted    EventKind = "command_completed"
 	EventFileActivity        EventKind = "file_activity"
 	EventPermissionRequested EventKind = "permission_requested"
+	EventPermissionWithdrawn EventKind = "permission_withdrawn"
 	EventQuestionAsked       EventKind = "question_asked"
 	EventControlReceipt      EventKind = "control_receipt"
 	EventResultCandidate     EventKind = "result_candidate"
@@ -193,6 +194,12 @@ type PermissionRequestedEvent struct {
 	Rationale    string
 }
 
+// PermissionWithdrawnEvent says that the harness no longer waits for an answer
+// to a request it made earlier. An answer would allow nothing.
+type PermissionWithdrawnEvent struct {
+	PermissionID PermissionID
+}
+
 type QuestionChoice struct {
 	ID    string
 	Label string
@@ -262,6 +269,7 @@ func (CommandOutputEvent) providerEventBody()       {}
 func (CommandCompletedEvent) providerEventBody()    {}
 func (FileActivityEvent) providerEventBody()        {}
 func (PermissionRequestedEvent) providerEventBody() {}
+func (PermissionWithdrawnEvent) providerEventBody() {}
 func (QuestionAskedEvent) providerEventBody()       {}
 func (ControlReceiptEvent) providerEventBody()      {}
 func (ResultCandidateEvent) providerEventBody()     {}
@@ -295,6 +303,8 @@ func eventKindOf(body EventBody) (EventKind, bool) {
 		return EventFileActivity, true
 	case PermissionRequestedEvent:
 		return EventPermissionRequested, true
+	case PermissionWithdrawnEvent:
+		return EventPermissionWithdrawn, true
 	case QuestionAskedEvent:
 		return EventQuestionAsked, true
 	case ControlReceiptEvent:

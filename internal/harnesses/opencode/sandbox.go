@@ -34,6 +34,7 @@ const (
 	executablePlaceholder    = "<opencode>"
 	conduitDirPlaceholder    = "<conduit-dir>"
 	resolvedConduitDirHolder = "<conduit-dir-resolved>"
+	workspacePlaceholder     = "<workspace-in-conduit-dir>"
 )
 
 // sandboxHost supplies the host facts for the sandbox decision. Tests inject
@@ -157,8 +158,12 @@ func planServerLaunchWithMCP(executable, dir, password string, facts rules.Sandb
 			placeholders = append(placeholders, resolvedConduitDirHolder)
 		}
 	}
+	workspaceAllow := workspaceException(denied, dir, evalSymlinks)
+	if workspaceAllow != "" {
+		placeholders = append(placeholders, workspacePlaceholder)
+	}
 	if len(mcpServers) == 0 {
-		path, args := launchVector(executable, denied)
+		path, args := launchVectorWithMCP(executable, denied, workspaceAllow, nil, nil)
 		return serverLaunch{
 			spec:       processruntime.Spec{Path: path, Args: args, Dir: dir, Env: []string{serverPasswordEnv + "=" + password}},
 			sandbox:    decision,
@@ -201,7 +206,7 @@ func planServerLaunchWithMCP(executable, dir, password string, facts rules.Sandb
 		}
 	}
 
-	path, args := launchVectorWithMCP(executable, denied, mcpDeny, mcpAllow)
+	path, args := launchVectorWithMCP(executable, denied, workspaceAllow, mcpDeny, mcpAllow)
 	env := []string{serverPasswordEnv + "=" + password}
 	if cfgContent := buildOpenCodeMCPConfig(mcpServers); cfgContent != "" {
 		env = append(env, "OPENCODE_CONFIG_CONTENT="+cfgContent)
@@ -214,11 +219,46 @@ func planServerLaunchWithMCP(executable, dir, password string, facts rules.Sandb
 	}, nil
 }
 
-func launchVectorWithMCP(executable string, denied, mcpDeny, mcpAllow []string) (string, []string) {
+// workspaceException is the profile text that gives the agent its own workspace
+// back when it lies inside a denied directory; without it OpenCode cannot work
+// in Conduit's worktrees at all. It is empty when no exception applies.
+func workspaceException(denied []string, workspace string, evalSymlinks func(string) (string, error)) string {
+	if len(denied) == 0 {
+		return ""
+	}
+	if evalSymlinks != nil {
+		// Seatbelt matches resolved paths. An unresolvable workspace keeps its
+		// literal path, which then matches at most itself.
+		if resolved, err := evalSymlinks(workspace); err == nil {
+			workspace = resolved
+		}
+	}
+	for _, protected := range denied {
+		decision := rules.DecideWorkspaceException(rules.WorkspaceExceptionFacts{ProtectedPath: protected, Workspace: workspace})
+		if decision.Kind != rules.WorkspaceInside {
+			continue
+		}
+		var text strings.Builder
+		for _, parent := range decision.Parents {
+			text.WriteString("(allow file-read-metadata (literal \"" + parent + "\"))\n")
+		}
+		text.WriteString("(allow file-read* file-write* (subpath \"" + workspace + "\"))\n")
+		return text.String()
+	}
+	return ""
+}
+
+// launchVectorWithMCP orders the profile so that the last matching rule wins:
+// the workspace is given back from the protected directory, but never from the
+// denied MCP runtime root.
+func launchVectorWithMCP(executable string, denied []string, workspaceAllow string, mcpDeny, mcpAllow []string) (string, []string) {
 	if len(denied) == 0 && len(mcpDeny) == 0 {
 		return executable, append([]string(nil), serveArguments...)
 	}
-	profile := seatbeltProfile(append(slices.Clone(denied), mcpDeny...)...)
+	profile := seatbeltProfile(denied...) + workspaceAllow
+	for _, path := range mcpDeny {
+		profile += "(deny file-read* file-write* (subpath \"" + path + "\"))\n"
+	}
 	for _, allow := range mcpAllow {
 		profile += "(allow file-read* file-write* (subpath \"" + allow + "\"))\n"
 	}

@@ -110,8 +110,14 @@ storage, result acceptance, CLI wiring, or live model calls.
   policy. Codex has no `thread/start` field that disables server-side model
   rerouting; a `model/rerouted` notification emits a `model_rerouted` warning
   and attributes the active turn's later usage to the new model until the next
-  `turn/start`. This slice accepts only deny/never permission policy because
-  permission round-trips are not fixture-backed.
+  `turn/start`. `PermissionDeny` sends approval policy `never`. `PermissionAsk`
+  in a writable workspace sends `on-request` with the user as reviewer: command,
+  file-change and tool approvals become permission requests, and
+  `serverRequest/resolved` withdraws one that no longer waits.
+- Codex 0.180 reports the thread `idle` just before `turn/completed`. An idle
+  status during an active turn is ignored; `turn/completed` ends the turn.
+- Conduit's own MCP servers start with `default_tools_approval_mode = approve`,
+  because Conduit applies its own approvals to them.
 - `turn/start` sends text inputs and the negotiated native `outputSchema`.
   Shape enforcement is recorded as a native observation; semantic correctness
   and completion remain outside the adapter.
@@ -176,11 +182,22 @@ storage, result acceptance, CLI wiring, or live model calls.
   selection. A turn runs an owned JSONL CLI observer bound to that native
   session and workspace; the prompt follows `--` so text starting with `-` is
   never parsed as a flag.
-- The only accepted mode (writable workspace, `PermissionDeny`) sends an
+- `PermissionDeny` in a writable workspace sends an
   explicit session rule set, last match wins: allow `*`, then deny
   `external_directory`, `webfetch`, `websearch` and `question`. An `ask` in the
   user's OpenCode config therefore cannot hang the turn on an unanswerable
   request, matching Codex `workspace-write` with approval `never`.
+- `PermissionAsk` in a writable workspace uses `ask` for the same actions except
+  `question`. `opencode run` rejects every open request at once and has no option
+  to leave it open, so the run client connects through a loopback proxy that
+  holds back only that answer. The human decision goes to the session's own
+  server. OpenCode drops parallel requests together with a rejected one; these
+  are withdrawn.
+- A read-only workspace also denies `edit`, `write`, `patch` and commands. The
+  command action is `shell` in OpenCode 2 and `bash` in older versions.
+- On macOS the server's sandbox denies `~/.conduit`. A workspace inside it (a
+  Conduit worktree) is given back to its own session only; the folders above it
+  expose metadata, nothing else.
 - Tool outcome is a technical rule (`rules.DecideToolOutcome`): a completed
   shell tool with a known nonzero `state.metadata.exit` is failed; an errored
   tool with `Tool execution aborted` or `metadata.interrupted` is cancelled.

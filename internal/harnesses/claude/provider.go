@@ -50,8 +50,8 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Workspace.Path == "" || request.Model.ModelID == "" {
 		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, nil, "workspace path and explicit model ID are required")
 	}
-	if request.PermissionMode != provider.PermissionDeny {
-		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "Claude adapter supports deny permission mode only")
+	if request.PermissionMode != provider.PermissionDeny && request.PermissionMode != provider.PermissionAsk {
+		return provider.OpenSessionResult{}, adaptererror.New(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, nil, "Claude adapter supports deny and ask permission modes only")
 	}
 	actual, err := negotiateResultContract(request.ResultContract)
 	if err != nil {
@@ -76,6 +76,9 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	}
 	mcpEnabled := len(request.MCPServers) > 0
 	writable := request.Workspace.Writable
+	// A read-only session keeps its launch in every mode: a card must not give
+	// it rights that it was opened without.
+	asksPermission := writable && request.PermissionMode == provider.PermissionAsk
 	proc, err := a.config.Launcher.Start(processruntime.Spec{
 		Path:       a.config.ExecutablePath,
 		Args: launchArgumentsForSession(
@@ -87,6 +90,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 			schema,
 			request.MCPServers,
 			writable,
+			asksPermission,
 			request.Workspace.Path,
 		),
 		Dir:        request.Workspace.Path,
@@ -112,6 +116,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		model:         request.Model,
 		contract:      provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
 		mcpEnabled:    mcpEnabled,
+		asksPermission: asksPermission,
 	}, proc)
 	s.start()
 
@@ -149,10 +154,10 @@ func claudeCapabilities(model provider.ModelSelection, harnessVersion string, ob
 }
 
 func claudeCapabilitiesForLaunch(model provider.ModelSelection, harnessVersion string, observedAt time.Time, mcpEnabled bool) provider.CapabilitySnapshot {
-	return claudeCapabilitiesForSession(model, harnessVersion, observedAt, mcpEnabled, true)
+	return claudeCapabilitiesForSession(model, harnessVersion, observedAt, mcpEnabled, true, false)
 }
 
-func claudeCapabilitiesForSession(model provider.ModelSelection, harnessVersion string, observedAt time.Time, mcpEnabled, writable bool) provider.CapabilitySnapshot {
+func claudeCapabilitiesForSession(model provider.ModelSelection, harnessVersion string, observedAt time.Time, mcpEnabled, writable, asksPermission bool) provider.CapabilitySnapshot {
 	const fixtureOnly = "synthesized fixture shapes; not observed live with a logged-in claude"
 	items := []provider.CapabilityObservation{
 		{Capability: provider.CapabilityEventText, Support: provider.SupportUnknown, Evidence: provider.EvidenceFixtureVerified, Detail: fixtureOnly},
@@ -165,7 +170,7 @@ func claudeCapabilitiesForSession(model provider.ModelSelection, harnessVersion 
 		{Capability: provider.CapabilityTurnInterrupt, Support: provider.SupportSupported, Evidence: provider.EvidenceLiveObserved, Targeting: provider.TargetSessionLease, Detail: "interrupt control response is a receipt; only a later result proves the stop"},
 		{Capability: provider.CapabilitySessionResume, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilitySessionObserveState, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "adapter-local partial observation"},
-		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared, Detail: "can_use_tool is deferred; equivalence of acceptEdits, sandboxed Bash and disallowed web tools to deny mode is unverified"},
+		{Capability: provider.CapabilityPermissionRoundTrip, Support: provider.SupportSupported, Evidence: provider.EvidenceFixtureVerified, Detail: "can_use_tool; forwarded in ask mode. Equivalence of acceptEdits, sandboxed Bash and disallowed web tools to deny mode is unverified"},
 		{Capability: provider.CapabilityQuestionRoundTrip, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
 		{Capability: provider.CapabilityResultNativeSchema, Support: provider.SupportUnknown, Evidence: provider.EvidenceFixtureVerified, Detail: "--json-schema structured_output was not observed live"},
 		{Capability: provider.CapabilityEventsNativeReplay, Support: provider.SupportUnsupported, Evidence: provider.EvidenceDeclared},
@@ -174,7 +179,7 @@ func claudeCapabilitiesForSession(model provider.ModelSelection, harnessVersion 
 	return provider.CapabilitySnapshot{
 		ProviderName: providerName, AdapterVersion: adapterVersion, HarnessVersion: harnessVersion,
 		ProtocolVersion: protocolVersion, Model: model, ObservedAt: observedAt, Items: items,
-		NativeContext: nativeContextReportForSession(harnessVersion, runtime.GOOS, mcpEnabled, writable),
+		NativeContext: nativeContextReportForSession(harnessVersion, runtime.GOOS, mcpEnabled, writable, asksPermission),
 	}
 }
 
@@ -183,15 +188,15 @@ func claudeCapabilitiesForSession(model provider.ModelSelection, harnessVersion 
 // empty version, as in Inspect or before initialize, matches no evidence.
 // platform is the host GOOS; protected paths evidence binds to it.
 func nativeContextReport(harnessVersion, platform string) provider.NativeContextReport {
-	return nativeContextReportForSession(harnessVersion, platform, false, true)
+	return nativeContextReportForSession(harnessVersion, platform, false, true, false)
 }
 
 func nativeContextReportForLaunch(harnessVersion, platform string, mcpEnabled bool) provider.NativeContextReport {
-	return nativeContextReportForSession(harnessVersion, platform, mcpEnabled, true)
+	return nativeContextReportForSession(harnessVersion, platform, mcpEnabled, true, false)
 }
 
-func nativeContextReportForSession(harnessVersion, platform string, mcpEnabled, writable bool) provider.NativeContextReport {
-	configHash := launchConfigHashForSession(mcpEnabled, writable)
+func nativeContextReportForSession(harnessVersion, platform string, mcpEnabled, writable, asksPermission bool) provider.NativeContextReport {
+	configHash := launchConfigHashForSession(mcpEnabled, writable, asksPermission)
 	evidence := rules.NativeContextEvidence()
 	return provider.NewNativeContextReport(
 		func(source provider.NativeContextSource) provider.NativeContextDecision {

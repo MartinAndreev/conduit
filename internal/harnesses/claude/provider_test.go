@@ -156,12 +156,12 @@ func TestOpenSessionRefusesMissingLoginAndReapsProcess(t *testing.T) {
 func TestOpenSessionValidatesBeforeLaunch(t *testing.T) {
 	fake := newFakeClaude(t)
 	adapter := New(testConfig(fake))
-	ask := openRequest(t, noneContract)
-	ask.PermissionMode = provider.PermissionAsk
+	unknownMode := openRequest(t, noneContract)
+	unknownMode.PermissionMode = "allow_all"
 	noModel := openRequest(t, noneContract)
 	noModel.Model.ModelID = ""
 	nativeOnly := openRequest(t, provider.ResultContractRef{Requested: provider.SchemaNative})
-	for name, request := range map[string]provider.OpenSessionRequest{"ask": ask, "no model": noModel, "native without schema": nativeOnly} {
+	for name, request := range map[string]provider.OpenSessionRequest{"unknown mode": unknownMode, "no model": noModel, "native without schema": nativeOnly} {
 		if _, err := adapter.OpenSession(context.Background(), request); err == nil {
 			t.Fatalf("%s: open succeeded", name)
 		}
