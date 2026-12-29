@@ -10,6 +10,7 @@ import (
 
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	"github.com/MartinAndreev/conduit/internal/buildinfo"
+	"github.com/MartinAndreev/conduit/internal/daemoninfra/shellenv"
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/tui"
@@ -28,6 +29,12 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == updatesinfra.HelperCommand {
 		os.Exit(runUpdateHelper(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == shellenv.Command {
+		if err := shellenv.Print(os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "help" {
 		os.Args[1] = "--help"

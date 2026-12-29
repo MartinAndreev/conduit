@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { App } from './App';
+import { LocalDaemonGate } from '@/features/daemon';
+import { CrashBoundary } from '@/shared/ui/crash-screen';
 import { ToastViewport } from '@/shared/ui/toast';
 import { createAppQueryClient } from '@/shared/lib/query-client';
 import { applyStoredAppearancePrefs } from '@/shared/lib/appearance';
@@ -37,7 +39,11 @@ const queryClient = createAppQueryClient();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <CrashBoundary locale="en">
+        <LocalDaemonGate>
+          <App />
+        </LocalDaemonGate>
+      </CrashBoundary>
       <ToastViewport />
     </QueryClientProvider>
   </StrictMode>,

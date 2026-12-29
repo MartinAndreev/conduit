@@ -32,6 +32,7 @@ import { Button } from '@/shared/ui/button';
 import { Switch } from '@/shared/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { pushErrorToast } from '@/shared/ui/toast';
+import { useWindowVersion, versionLine } from '@/features/daemon';
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
@@ -173,6 +174,7 @@ export function SettingsView({
   const { state, dispatch, filteredNavItems } = useSettingsState(initialSection);
   const { activeSection, selectedProjectId, searchQuery, prefs } = state;
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const version = versionLine(useWindowVersion(), health?.version);
 
   const observations = startup?.snapshot.observations ?? [];
   const activeProject = projects.find((p) => p.project.id === selectedProjectId) ?? projects[0] ?? null;
@@ -392,7 +394,7 @@ export function SettingsView({
                   <div className="rounded-xl border border-border bg-card divide-y divide-border/70">
                     <SettingRow
                       title="Local Go Daemon"
-                      description={`${health?.version ? `v${health.version} · ` : ''}Instance ${health?.instance_id || 'local'} · PID ${health?.pid ?? '—'} · Event cursor #${wsCursor}`}
+                      description={`${version ? `${version} · ` : ''}Instance ${health?.instance_id || 'local'} · PID ${health?.pid ?? '—'} · Event cursor #${wsCursor}`}
                     >
                       <div className="flex items-center gap-2">
                         <Badge variant={wsState === 'connected' ? 'success' : 'warning'}>{wsState}</Badge>

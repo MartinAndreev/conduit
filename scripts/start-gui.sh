@@ -34,4 +34,6 @@ esac
 cd "$repo_dir"
 mkdir -p bin
 CGO_ENABLED=1 go build -tags "$tags" -o bin/conduit-gui ./cmd/conduit-gui
+# The window starts the daemon that lies beside it.
+go build -o bin/conduit ./cmd/conduit
 exec "$repo_dir/bin/conduit-gui" "$@"

@@ -14,6 +14,25 @@ import (
 	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
 )
 
+func TestResourceSnapshotFindsTheWindowOfADevelopmentBuild(t *testing.T) {
+	svc := NewService(Config{
+		DaemonPID: 1000,
+		CollectMetrics: func(context.Context) (sysinfo.SystemMemory, map[int]sysinfo.ProcessStat, error) {
+			return sysinfo.SystemMemory{}, map[int]sysinfo.ProcessStat{
+				1000: {PID: 1000, PPID: 1, RSSBytes: 40, Command: "/bin/conduit"},
+				1001: {PID: 1001, PPID: 1, RSSBytes: 120, Command: "/repo/bin/Conduit Dev.app/Contents/MacOS/Conduit"},
+			}, nil
+		},
+	})
+	snapshot, err := svc.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.TotalRSSBytes != 160 {
+		t.Fatalf("the window is not counted: %+v", snapshot)
+	}
+}
+
 func TestResourceSnapshotAggregatesCategoriesTreePTYsAndCleanup(t *testing.T) {
 	evicted := 0
 	svc := NewService(Config{

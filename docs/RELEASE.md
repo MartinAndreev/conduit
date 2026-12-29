@@ -35,6 +35,11 @@ the version in the tag, the checksums, the folders inside the archives and the b
 these changes, the copies that people have can't update any more. Only a release that is neither a draft nor a
 pre-release is offered.
 
+A build without a version (`scripts/package-macos-app.sh` without `--version`) is `Conduit Dev.app` with its own bundle
+id, so Spotlight and the Dock don't open it in place of the installed Conduit. Both use the data in `~/.conduit`.
+
+The window of the macOS disk image is described in [`scripts/dmg/README.md`](../scripts/dmg/README.md).
+
 ## Code Signing & Apple Notarization (Optional)
 
 The release pipeline **works out of the box without any paid certificates** using ad-hoc signing (`codesign --sign -`) on macOS. End users on unsigned builds can bypass Gatekeeper once with:

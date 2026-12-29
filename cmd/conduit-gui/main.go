@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/app/localdaemon"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/presentation/gui/bridge"
@@ -46,6 +47,8 @@ type App struct {
 	browserBridge *browserWSBridge
 	nativeWebView *nativeWebViewManager
 	unsavedFiles  atomic.Bool
+	localDaemon   *localdaemon.Service
+	locale        i18n.Locale
 }
 
 func (a *App) Start() bridge.State                 { return a.bridge.Start() }
@@ -66,6 +69,8 @@ func (a *App) WSState() string {
 	return "disconnected"
 }
 func (a *App) ReconnectWS() {
+	// The daemon may be gone and not only the connection.
+	a.StartLocalDaemon()
 	if a.wsBridge != nil {
 		a.wsBridge.TriggerReconnect()
 	}
@@ -354,7 +359,14 @@ func main() {
 	termBridge := newTerminalWSBridge(resolveBoot)
 	browserBridge := newBrowserWSBridge(resolveBoot)
 	nativeWebView := newNativeWebViewManager()
+	localDaemon, err := newLocalDaemon(installation, *daemonURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	app := &App{
+		localDaemon:   localDaemon,
+		locale:        locale,
 		bridge:        b,
 		bootstrap:     resolveBoot,
 		wsBridge:      wsBridge,
@@ -363,7 +375,7 @@ func main() {
 		nativeWebView: nativeWebView,
 	}
 
-	err := wails.Run(&options.App{
+	err = wails.Run(&options.App{
 		Title:            "Conduit",
 		Width:            1380,
 		Height:           840,
@@ -401,6 +413,8 @@ func main() {
 			termBridge.SetContext(ctx)
 			browserBridge.SetContext(ctx)
 			nativeWebView.SetContext(ctx)
+			app.watchLocalDaemon()
+			app.StartLocalDaemon()
 			wsBridge.Start(ctx)
 			go closeForUpdate(ctx, installation, app.unsavedFiles.Load, func() {
 				forceClose.Store(true)

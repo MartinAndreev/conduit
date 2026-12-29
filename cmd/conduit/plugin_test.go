@@ -42,7 +42,7 @@ func startPluginDaemon(t *testing.T) string {
 		_ = daemon.Wait()
 	})
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(25 * time.Millisecond) {
-		if c, ok := probeHealthyDaemon(context.Background(), filepath.Join(home, ".conduit", "daemon.json")); ok {
+		if c, _, ok := client.DiscoverRunning(context.Background(), filepath.Join(home, ".conduit", "daemon.json")); ok {
 			c.Close()
 			return home
 		}

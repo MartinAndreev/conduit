@@ -29,6 +29,20 @@ export interface DaemonBootstrapConfig {
   machine_name?: string;
 }
 
+/** Whether the desktop window has a daemon that it can work with. */
+export interface LocalDaemonDTO {
+  state: 'starting' | 'ready' | 'other_version' | 'failed';
+  app_version: string;
+  daemon_version?: string;
+  can_restart: boolean;
+  /** Missing when the daemon can't tell. */
+  work?: { agents: number; terminals: number };
+  problem?: 'no_program' | 'not_started' | 'no_answer' | 'not_stopped';
+  detail?: string;
+  log_file?: string;
+  locale?: Locale;
+}
+
 export interface HealthStatus {
   instance_id: string;
   pid: number;

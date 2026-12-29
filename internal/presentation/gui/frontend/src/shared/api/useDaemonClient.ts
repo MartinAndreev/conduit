@@ -5,6 +5,7 @@ import { DaemonEventStream } from '@/shared/api/ws';
 import type {
   DaemonBootstrapConfig,
   DaemonEnvelope,
+  LocalDaemonDTO,
   UpdateProgressDTO,
   UpdateStatusDTO,
   WSConnectionState,
@@ -17,6 +18,9 @@ declare global {
       main?: {
         App?: {
           DaemonBootstrap?: () => Promise<DaemonBootstrapConfig>;
+          LocalDaemon?: () => Promise<LocalDaemonDTO>;
+          StartLocalDaemon?: () => Promise<void>;
+          RestartLocalDaemon?: () => Promise<void>;
           WSState?: () => Promise<string>;
           ReconnectWS?: () => Promise<void>;
           Start?: () => Promise<unknown>;
@@ -89,6 +93,7 @@ async function resolveBootstrap(): Promise<DaemonBootstrapConfig> {
 }
 
 export function useDaemonBootstrap() {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: daemonKeys.bootstrap(),
     queryFn: resolveBootstrap,
@@ -102,6 +107,23 @@ export function useDaemonBootstrap() {
     }
     return new DaemonTransport(query.data);
   }, [query.data]);
+
+  // A daemon that started again has another key, and what the old one said is not true any more.
+  const key = query.data?.auth_token;
+  const lastKey = useRef(key);
+  useEffect(() => {
+    const changed = Boolean(lastKey.current && key && lastKey.current !== key);
+    lastKey.current = key;
+    if (!changed) return;
+    // Later, because the queries get the new transport only after this render.
+    const timer = window.setTimeout(() => {
+      void queryClient.invalidateQueries({
+        queryKey: daemonKeys.all,
+        predicate: ({ queryKey }) => queryKey[1] !== daemonKeys.bootstrap()[1],
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [key, queryClient]);
 
   return {
     bootstrap: query.data ?? null,
