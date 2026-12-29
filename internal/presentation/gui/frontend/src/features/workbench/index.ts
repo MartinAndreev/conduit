@@ -4,6 +4,7 @@ export {
   useThreadContextQuery,
   useBotHomeContextQuery,
 } from './api/useWorkbenchQueries';
+export { keptWorktreesNotice } from './model/archivedThread';
 export { useWorkbenchMutations } from './api/useWorkbenchMutations';
 export { useWorkbenchLayout, workbenchLayoutReducer } from './hooks/useWorkbenchLayout';
 export {

@@ -101,6 +101,9 @@ type DeleteWorktreeRequest struct {
 	HumanConfirmed   bool   `json:"human_confirmed,omitempty"`
 	DeleteBranch     bool   `json:"delete_branch,omitempty"`
 	RepoRootOverride string `json:"repo_root_override,omitempty"`
+	// OnlyIfSaved deletes the folder only when its branch, which stays, has all of
+	// the work. It never forces Git.
+	OnlyIfSaved bool `json:"-"`
 }
 
 // DeleteWorktreeResult reports the deletion decision and cleaned up counts.
@@ -1039,9 +1042,14 @@ func (s *Service) DeleteWorktree(ctx context.Context, req DeleteWorktreeRequest)
 	activeSessions := s.activeSessionCount(wt.ID)
 	repoRoot, repoErr := s.resolveProjectRepoRoot(ctx, pid, req.RepoRootOverride)
 
+	if repoErr != nil && req.OnlyIfSaved {
+		return DeleteWorktreeResult{}, repoErr
+	}
+
 	var (
 		isMissing      bool
 		dirty          bool
+		detached       bool
 		unpushed       int
 		unmergedParent int
 	)
@@ -1053,6 +1061,7 @@ func (s *Service) DeleteWorktree(ctx context.Context, req DeleteWorktreeRequest)
 		isMissing = !obs.DirectoryExists
 		dirty = obs.Dirty
 		if !isMissing && obs.IsValidGitWorktree {
+			detached = obs.BranchName == ""
 			if obs.HasUpstream {
 				unpushed = obs.UnpushedCommits
 			} else if wt.Role != projectstate.WorktreeChild && wt.BaseBranch != "" {
@@ -1078,7 +1087,9 @@ func (s *Service) DeleteWorktree(ctx context.Context, req DeleteWorktreeRequest)
 		Dirty:                     dirty,
 		UnpushedCommits:           unpushed,
 		UnmergedIntoParentCommits: unmergedParent,
-		HumanConfirmed:            req.HumanConfirmed,
+		HumanConfirmed:            req.HumanConfirmed && !req.OnlyIfSaved,
+		BranchStays:               req.OnlyIfSaved && !req.DeleteBranch,
+		DetachedHead:              detached,
 	})
 
 	res := DeleteWorktreeResult{

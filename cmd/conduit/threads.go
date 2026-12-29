@@ -295,6 +295,9 @@ func (c cliDeps) threadsArchiveCommand(ctx context.Context, args []string) int {
 		return writeCLIJSON(c.stdout, c.stderr, th)
 	}
 	fmt.Fprintf(c.stdout, "archived thread %s\n", th.ID)
+	for _, wt := range th.KeptWorktrees {
+		fmt.Fprintf(c.stdout, "kept worktree %s (%s): %s\n", wt.Branch, wt.Reason, wt.Path)
+	}
 	return 0
 }
 

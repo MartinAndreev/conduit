@@ -345,6 +345,31 @@ func TestDecideChildMergeBackAndCleanup(t *testing.T) {
 	}
 }
 
+func TestDeletionThatKeepsTheBranch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*rules.WorktreeDeletionFacts)
+		want   rules.WorktreeDeletionKind
+		reason rules.KeptReason
+	}{
+		"nothing to lose":       {func(*rules.WorktreeDeletionFacts) {}, rules.DeletionAllowedClean, ""},
+		"commits on the branch": {func(f *rules.WorktreeDeletionFacts) { f.UnpushedCommits, f.UnmergedIntoParentCommits = 2, 1 }, rules.DeletionAllowedClean, ""},
+		"changes":               {func(f *rules.WorktreeDeletionFacts) { f.Dirty = true }, rules.DeletionRequiresHumanConfirmation, rules.KeptUnsaved},
+		"on no branch":          {func(f *rules.WorktreeDeletionFacts) { f.DetachedHead = true }, rules.DeletionRequiresHumanConfirmation, rules.KeptUnsaved},
+		"a kept child":          {func(f *rules.WorktreeDeletionFacts) { f.ChildCount = 1 }, rules.DeletionBlockedHasChildren, rules.KeptForChild},
+		"a working bot":         {func(f *rules.WorktreeDeletionFacts) { f.ActiveSessions = 1 }, rules.DeletionBlockedActiveSession, rules.KeptInUse},
+	} {
+		facts := rules.WorktreeDeletionFacts{WorktreeID: "wt", Role: "child", Found: true, BranchStays: true}
+		tc.change(&facts)
+		got := rules.DecideWorktreeDeletionSafety(facts)
+		if got.Kind != tc.want {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if tc.reason != "" && rules.KeptReasonOf(got.Kind) != tc.reason {
+			t.Errorf("%s: reason %s", name, rules.KeptReasonOf(got.Kind))
+		}
+	}
+}
+
 func TestDecideWorktreeDeletionSafety(t *testing.T) {
 	base := rules.WorktreeDeletionFacts{
 		WorktreeID: "wt_1",

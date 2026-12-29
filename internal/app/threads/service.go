@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,23 @@ const (
 	EventWorktreeDeleted   = "worktree.deleted"
 	EventWorktreeReconcile = "worktree.reconciled"
 )
+
+// stoppedSessionTimeout is how long archiving waits for bots that it stopped.
+const stoppedSessionTimeout = 5 * time.Second
+
+// ArchiveThreadResult is the archived thread and what is left of it on the disk.
+type ArchiveThreadResult struct {
+	domain.Thread
+	KeptWorktrees []KeptWorktree `json:"kept_worktrees,omitempty"`
+}
+
+// KeptWorktree is a worktree that archiving did not delete.
+type KeptWorktree struct {
+	WorktreeID string           `json:"worktree_id"`
+	Branch     string           `json:"branch"`
+	Path       string           `json:"path"`
+	Reason     rules.KeptReason `json:"reason"`
+}
 
 // ThreadNotifier posts system notices into a thread's group chat (e.g. when a
 // child worktree merge-back encounters conflicts).
@@ -438,15 +457,15 @@ func (s *Service) PromoteThread(ctx context.Context, req PromoteThreadRequest) (
 }
 
 // ArchiveThread marks an active thread as archived, stops any running turns,
-// and cleans up the thread's git worktrees (children first, then integration)
-// while preserving git branches.
-func (s *Service) ArchiveThread(ctx context.Context, projectID, threadID string) (domain.Thread, error) {
+// and deletes the folders of its worktrees. A folder with work that is not on its
+// branch stays, and the result names it.
+func (s *Service) ArchiveThread(ctx context.Context, projectID, threadID string) (ArchiveThreadResult, error) {
 	if s.store == nil {
-		return domain.Thread{}, fmt.Errorf("%w: thread store is not configured", domain.ErrInvalidRequest)
+		return ArchiveThreadResult{}, fmt.Errorf("%w: thread store is not configured", domain.ErrInvalidRequest)
 	}
 	th, err := s.store.GetThread(ctx, strings.TrimSpace(projectID), strings.TrimSpace(threadID))
 	if err != nil {
-		return domain.Thread{}, err
+		return ArchiveThreadResult{}, err
 	}
 	alreadyArchived := th.Status == domain.ThreadStatusArchived
 	var cancelFn func(context.Context, string, string)
@@ -466,47 +485,68 @@ func (s *Service) ArchiveThread(ctx context.Context, projectID, threadID string)
 		th.UpdatedAt = now
 		saved, err = s.store.UpdateThread(ctx, th, th.Version)
 		if err != nil {
-			return domain.Thread{}, err
+			return ArchiveThreadResult{}, err
 		}
 	}
 
-	s.cleanupArchivedThreadWorktrees(ctx, saved.ProjectID, saved.ID)
+	kept := s.removeArchivedWorktrees(ctx, saved.ProjectID, saved.ID)
 	if refreshed, gerr := s.store.GetThread(ctx, saved.ProjectID, saved.ID); gerr == nil {
 		saved = refreshed
 	}
 	if !alreadyArchived {
 		s.emit(EventThreadArchived, saved)
 	}
-	return saved, nil
+	return ArchiveThreadResult{Thread: saved, KeptWorktrees: kept}, nil
 }
 
-// cleanupArchivedThreadWorktrees removes all worktrees attached to an archived
-// thread (child worktrees first, then integration worktree), keeping local git
-// branches intact so open PRs and commit history remain untouched.
-func (s *Service) cleanupArchivedThreadWorktrees(ctx context.Context, projectID, threadID string) {
+// removeArchivedWorktrees removes the folders of an archived thread, children
+// first, and returns the ones that stay. The branches always stay. Archiving is
+// not a permission to lose work, so nothing is forced here.
+func (s *Service) removeArchivedWorktrees(ctx context.Context, projectID, threadID string) []KeptWorktree {
 	if s.worktrees == nil {
-		return
+		return nil
 	}
 	wts, err := s.worktrees.ListWorktrees(ctx, projectID, threadID)
-	if err != nil || len(wts) == 0 {
-		return
+	if err != nil {
+		slog.Warn("the worktrees of an archived thread stay", "thread_id", threadID, "error", err)
+		return nil
 	}
-	var children []projectstate.WorktreeCache
-	var parents []projectstate.WorktreeCache
+	s.waitForSessions(ctx, wts)
+	slices.SortStableFunc(wts, func(a, b projectstate.WorktreeCache) int {
+		return isIntegration(a) - isIntegration(b)
+	})
+	var kept []KeptWorktree
 	for _, wt := range wts {
-		if wt.Role == projectstate.WorktreeChild {
-			children = append(children, wt)
-		} else {
-			parents = append(parents, wt)
+		res, err := s.DeleteWorktree(ctx, DeleteWorktreeRequest{ProjectID: projectID, WorktreeID: wt.ID, OnlyIfSaved: true})
+		if err == nil || errors.Is(err, domain.ErrNotFound) {
+			continue
 		}
+		reason := rules.KeptReasonOf(res.Decision.Kind)
+		if reason == rules.KeptFailed {
+			slog.Warn("a worktree of an archived thread stays", "worktree_id", wt.ID, "error", err)
+		}
+		kept = append(kept, KeptWorktree{WorktreeID: wt.ID, Branch: wt.BranchName, Path: wt.CanonicalPath, Reason: reason})
 	}
-	for _, wt := range append(children, parents...) {
-		_, _ = s.DeleteWorktree(ctx, DeleteWorktreeRequest{
-			ProjectID:      projectID,
-			WorktreeID:     wt.ID,
-			HumanConfirmed: true,
-			DeleteBranch:   false,
-		})
+	return kept
+}
+
+func isIntegration(wt projectstate.WorktreeCache) int {
+	if wt.Role == projectstate.WorktreeChild {
+		return 0
+	}
+	return 1
+}
+
+// waitForSessions gives the bots that were just stopped a moment to let go.
+func (s *Service) waitForSessions(ctx context.Context, wts []projectstate.WorktreeCache) {
+	ctx, cancel := context.WithTimeout(ctx, stoppedSessionTimeout)
+	defer cancel()
+	for slices.ContainsFunc(wts, func(wt projectstate.WorktreeCache) bool { return s.activeSessionCount(wt.ID) > 0 }) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 
