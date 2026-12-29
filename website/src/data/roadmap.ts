@@ -17,6 +17,7 @@ export const inProgress: readonly RoadmapItem[] = [
 ];
 
 export const planned: readonly RoadmapItem[] = [
+  { title: "Blender files", detail: "A plugin that opens .blend files without an export." },
   { title: "Mobile companion app", detail: "Android and iOS apps focused on approvals, replies and checking on a run." },
   { title: "Grok Build", detail: "Direct support over the Agent Client Protocol." },
   { title: "Cursor", detail: "Direct support over the Agent Client Protocol." },
@@ -61,6 +62,15 @@ export const shipped: readonly ShippedArea[] = [
     ],
   },
   {
+    title: "Plugins",
+    items: [
+      { title: "Panels and file viewers", detail: "Plugins draw with Conduit's own components, in isolation and without network access." },
+      { title: "Languages", detail: "Colors and language servers for the editor." },
+      { title: "Tools for agents", detail: "A plugin can bring an MCP server. Tools that change something ask first." },
+      { title: "Install from Git", detail: "You see what a plugin wants before it runs, and again when it changes." },
+    ],
+  },
+  {
     title: "Boards and services",
     items: [
       { title: "Task board", detail: "All projects together or one at a time." },
@@ -82,6 +92,7 @@ export const shipped: readonly ShippedArea[] = [
     items: [
       { title: "Remote access and phone app", detail: "Install the web app on your phone and pair it with a QR code." },
       { title: "Three ways to connect", detail: "Tailscale, local Wi-Fi or Cloudflare Tunnel." },
+      { title: "Updates from the app", detail: "Conduit shows a new version, installs it, and goes back if it does not start." },
       { title: "Resource monitor", detail: "CPU and memory for every agent and terminal." },
       { title: "Bulk cleanup", detail: "Remove old worktrees in the background." },
       { title: "Keep awake", detail: "Hold off sleep while an agent is working." },
