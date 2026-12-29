@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/app/startup"
-	domaindaemon "github.com/MartinAndreev/conduit/internal/daemon"
 	daemonclient "github.com/MartinAndreev/conduit/internal/daemon/client"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/presentation/i18n"
@@ -82,7 +81,7 @@ func connectTUIDaemon(ctx context.Context, homeOverride string, autoStart bool) 
 		return nil, fmt.Errorf("resolve daemon paths: %w", err)
 	}
 
-	if c, ok := probeHealthyDaemon(ctx, paths.DescriptorFile); ok {
+	if c, _, ok := daemonclient.DiscoverRunning(ctx, paths.DescriptorFile); ok {
 		return c, nil
 	}
 	if !autoStart {
@@ -110,30 +109,10 @@ func connectTUIDaemon(ctx context.Context, homeOverride string, autoStart bool) 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if c, ok := probeHealthyDaemon(ctx, paths.DescriptorFile); ok {
+		if c, _, ok := daemonclient.DiscoverRunning(ctx, paths.DescriptorFile); ok {
 			return c, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	return nil, fmt.Errorf("daemon did not become ready at %s within 6s (start 'conduit daemon' to see the reason)", paths.DescriptorFile)
-}
-
-func probeHealthyDaemon(ctx context.Context, descriptorPath string) (*daemonclient.Client, bool) {
-	for _, preferUnix := range []bool{true, false} {
-		c, err := daemonclient.Discover(ctx, descriptorPath, daemonclient.Options{
-			PreferUnixSocket: preferUnix,
-			HTTPTimeout:      4 * time.Second,
-		})
-		if err != nil {
-			continue
-		}
-		hCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		health, herr := c.Health(hCtx)
-		cancel()
-		if herr == nil && health.State == domaindaemon.StateRunning {
-			return c, true
-		}
-		c.Close()
-	}
-	return nil, false
 }

@@ -15,6 +15,7 @@ import (
 	appdaemon "github.com/MartinAndreev/conduit/internal/app/daemon"
 	appupdates "github.com/MartinAndreev/conduit/internal/app/updates"
 	"github.com/MartinAndreev/conduit/internal/buildinfo"
+	daemonclient "github.com/MartinAndreev/conduit/internal/daemon/client"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 )
@@ -112,14 +113,10 @@ func runningDaemonVersion(ctx context.Context, dataDir string) string {
 	if err != nil {
 		return ""
 	}
-	client, healthy := probeHealthyDaemon(ctx, paths.DescriptorFile)
-	if !healthy {
+	client, health, runs := daemonclient.DiscoverRunning(ctx, paths.DescriptorFile)
+	if !runs {
 		return ""
 	}
-	defer client.Close()
-	health, err := client.Health(ctx)
-	if err != nil {
-		return ""
-	}
+	client.Close()
 	return health.Version
 }

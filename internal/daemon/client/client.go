@@ -59,6 +59,27 @@ func Discover(ctx context.Context, descriptorPath string, opts Options) (*Client
 	return New(info, opts)
 }
 
+const healthTimeout = 2 * time.Second
+
+// DiscoverRunning finds the daemon that the descriptor names, when it is ready for
+// work. The caller closes the client.
+func DiscoverRunning(ctx context.Context, descriptorPath string) (*Client, domain.HealthStatus, bool) {
+	for _, preferUnix := range []bool{true, false} {
+		c, err := Discover(ctx, descriptorPath, Options{PreferUnixSocket: preferUnix, HTTPTimeout: 2 * healthTimeout})
+		if err != nil {
+			continue
+		}
+		healthCtx, cancel := context.WithTimeout(ctx, healthTimeout)
+		health, err := c.Health(healthCtx)
+		cancel()
+		if err == nil && health.State == domain.StateRunning {
+			return c, health, true
+		}
+		c.Close()
+	}
+	return nil, domain.HealthStatus{}, false
+}
+
 // New constructs a Client from a RuntimeInfo descriptor.
 func New(info domain.RuntimeInfo, opts Options) (*Client, error) {
 	timeout := opts.HTTPTimeout
@@ -160,6 +181,19 @@ type WSTicket struct {
 func (c *Client) IssueWSTicket(ctx context.Context) (WSTicket, error) {
 	var out WSTicket
 	err := c.doJSON(ctx, http.MethodPost, "/api/v1/ws-tickets", nil, &out)
+	return out, err
+}
+
+// WorkInProgress is what stops when the daemon stops.
+type WorkInProgress struct {
+	RunningTurns  int `json:"running_turns"`
+	OpenTerminals int `json:"open_terminals"`
+}
+
+// WorkInProgress fails for a daemon before 0.9.0, which can't tell.
+func (c *Client) WorkInProgress(ctx context.Context) (WorkInProgress, error) {
+	var out WorkInProgress
+	err := c.doJSON(ctx, http.MethodGet, "/api/v1/updates", nil, &out)
 	return out, err
 }
 

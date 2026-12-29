@@ -1,6 +1,7 @@
 export const daemonKeys = {
   all: ['daemon'] as const,
   bootstrap: () => [...daemonKeys.all, 'bootstrap'] as const,
+  localDaemon: () => ['local-daemon'] as const,
   health: () => [...daemonKeys.all, 'health'] as const,
   systemResources: () => [...daemonKeys.all, 'system-resources'] as const,
   systemAwake: () => [...daemonKeys.all, 'system-awake'] as const,

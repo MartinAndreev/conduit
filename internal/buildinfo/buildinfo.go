@@ -27,7 +27,10 @@ func Version() string {
 }
 
 // IsDevelopment reports whether this build is not a release.
-func IsDevelopment() bool { return strings.HasPrefix(Version(), developmentVersion) }
+func IsDevelopment() bool { return IsDevelopmentVersion(Version()) }
+
+// IsDevelopmentVersion reports the same for the version that another program gives.
+func IsDevelopmentVersion(version string) bool { return strings.HasPrefix(version, developmentVersion) }
 
 // SourceTime is when the source commit of this build was made, or zero when the
 // build does not know it.

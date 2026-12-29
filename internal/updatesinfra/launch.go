@@ -74,16 +74,30 @@ func (a Area) StartHelper(ctx context.Context) error {
 
 // StartDaemon starts the daemon like it was started before.
 func StartDaemon(i updates.Installation, start DaemonStart) (*os.Process, error) {
+	process, _, err := LaunchDaemon(i, start, nil, nil)
+	return process, err
+}
+
+// LaunchDaemon is StartDaemon for a caller that chooses the environment and wants to
+// know when and why the daemon ends. Without an environment the daemon gets the one of
+// this process. problems has to be a file, because the daemon lives longer than this
+// process.
+func LaunchDaemon(i updates.Installation, start DaemonStart, environment []string, problems *os.File) (*os.Process, <-chan error, error) {
 	cmd := exec.Command(DaemonProgram(i), start.Args...)
+	cmd.Env = environment
+	if problems != nil {
+		cmd.Stderr = problems
+	}
 	if info, err := os.Stat(start.WorkDir); err == nil && info.IsDir() {
 		cmd.Dir = start.WorkDir
 	}
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	go func() { _ = cmd.Wait() }()
-	return cmd.Process, nil
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	return cmd.Process, ended, nil
 }
 
 // OpenWindow starts the desktop window.
