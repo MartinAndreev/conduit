@@ -6,11 +6,9 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Cpu,
   ExternalLink,
   Globe,
   KeyRound,
-  Layers,
   Loader2,
   Lock,
   Plug,
@@ -18,7 +16,6 @@ import {
   RefreshCw,
   RotateCw,
   ShieldCheck,
-  Terminal,
   Trash2,
   Unlink,
   X,
@@ -26,18 +23,31 @@ import {
 import type { DaemonTransport } from '@/shared/api/http';
 import type {
   CredentialDescriptorDTO,
+  Locale,
   PluginLifecycleState,
   PluginRuntimeSnapshotDTO,
 } from '@/shared/api/types';
+import { t } from '@/shared/lib/i18n';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog';
 import { Input } from '@/shared/ui/input';
 import { Switch } from '@/shared/ui/switch';
 import { HintTooltip } from '@/shared/ui/tooltip';
+import { usePluginInstaller } from '../hooks/usePluginInstaller';
 import { usePluginsPlatform } from '../hooks/usePluginsPlatform';
+import { pluginContributions } from '../model/contributions';
+import { PluginAccessSummary } from './PluginAccessSummary';
+import { PluginApprovalDialog } from './PluginApprovalDialog';
+import { PluginConnections } from './PluginConnections';
+import { PluginBuildProblems } from './PluginDevelopmentLogs';
+import { PluginInstaller } from './PluginInstaller';
+import { PluginSourceDetails } from './PluginSourceDetails';
+import { PluginUpdateNote } from './PluginUpdateNote';
 
 export interface PluginsPlatformPanelProps {
   transport: DaemonTransport | null;
+  locale?: Locale;
   mode: 'plugins' | 'integrations';
   workspaceRoot?: string;
   initialPlugins?: PluginRuntimeSnapshotDTO[];
@@ -59,6 +69,7 @@ const STATE_BADGE: Record<PluginLifecycleState, { label: string; variant: 'succe
 
 export function PluginsPlatformPanel({
   transport,
+  locale = 'en',
   mode,
   workspaceRoot,
   initialPlugins,
@@ -77,7 +88,9 @@ export function PluginsPlatformPanel({
     hasDaemon,
     reloadPlugins,
     togglePlugin,
+    approving,
     trustPlugin,
+    revokePlugin,
     restartPlugin,
     healthCheckPlugin,
     saveCredential,
@@ -86,13 +99,24 @@ export function PluginsPlatformPanel({
     cancelOAuth,
   } = usePluginsPlatform({
     transport,
+    locale,
     workspaceRoot,
     initialPlugins,
     initialCredentials,
     initialBackend,
   });
 
+  const installer = usePluginInstaller({ transport, locale });
+
   const showPluginsFirst = mode === 'plugins';
+  const text = (key: string, values?: Record<string, string | number>) => t(locale, `plugins.${key}`, values);
+
+  const pluginSource = ({ source, approval }: PluginRuntimeSnapshotDTO) => {
+    if (source === 'builtin') return text('partOfConduit');
+    if (source === 'dev') return text('dev');
+    if (source === 'workspace') return text('fromProject');
+    return approval.origin.kind === 'git' ? 'Git' : text('origin.manual');
+  };
 
   const renderPluginsSection = () => (
     <section className="space-y-2.5">
@@ -100,7 +124,7 @@ export function PluginsPlatformPanel({
         <div className="flex items-center gap-2">
           <Puzzle className="h-3.5 w-3.5 text-sky-400" />
           <h2 className="text-xs font-medium text-muted-foreground">
-            3-Layer Plugin Platform (`plugin.json`) · {plugins.length} discovered
+            Plugins (`plugin.json`) · {plugins.length} discovered
           </h2>
         </div>
         <div className="flex items-center gap-1.5">
@@ -119,6 +143,8 @@ export function PluginsPlatformPanel({
         </div>
       </div>
 
+      <PluginInstaller installer={installer} locale={locale} />
+
       {warnings.length > 0 && (
         <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 space-y-1">
           <div className="flex items-center gap-1.5 font-medium">
@@ -126,7 +152,7 @@ export function PluginsPlatformPanel({
             <span>Manifest validation warnings ({warnings.length})</span>
           </div>
           {warnings.map((w, i) => (
-            <div key={i} className="font-mono text-[10.5px] opacity-90 truncate">
+            <div key={i} className="font-mono text-[10.5px] opacity-90 break-words">
               {w}
             </div>
           ))}
@@ -137,9 +163,8 @@ export function PluginsPlatformPanel({
         {plugins.map((plugin) => {
           const badgeMeta = STATE_BADGE[plugin.state] ?? STATE_BADGE.discovered;
           const expanded = state.selectedPluginId === plugin.id;
-          const caps = plugin.manifest.backend?.capabilities ?? [];
-          const slots = plugin.manifest.ui?.slots ?? [];
-          const lsps = plugin.manifest.editor?.lsp_profiles ?? [];
+          const contributions = pluginContributions(plugin);
+          const needsApproval = plugin.approval.kind === 'required';
 
           return (
             <div key={plugin.id} className="px-4 py-3 space-y-2">
@@ -158,24 +183,22 @@ export function PluginsPlatformPanel({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-xs font-semibold text-foreground">{plugin.name}</span>
                       <span className="font-mono text-[10px] text-muted-foreground">v{plugin.version}</span>
-                      <Badge variant={badgeMeta.variant} className="text-[10px]">
-                        {badgeMeta.label}
-                      </Badge>
-                      {plugin.layers.backend && (
-                        <Badge variant="outline" className="text-[10px] gap-1">
-                          <Cpu className="h-2.5 w-2.5 text-sky-400" /> Backend
+                      {needsApproval ? (
+                        <Badge variant="warning">{text('needsApproval')}</Badge>
+                      ) : (
+                        <Badge variant={badgeMeta.variant}>{badgeMeta.label}</Badge>
+                      )}
+                      {(plugin.writable_connections?.length ?? 0) > 0 && (
+                        <Badge variant="warning">
+                          {text('canWrite', { names: plugin.writable_connections!.join(', ') })}
                         </Badge>
                       )}
-                      {plugin.layers.ui && (
-                        <Badge variant="outline" className="text-[10px] gap-1">
-                          <Layers className="h-2.5 w-2.5 text-violet-400" /> UI
+                      {contributions.map(({ kind, count }) => (
+                        <Badge key={kind} variant="outline">
+                          {text(`adds.${kind}`, { count })}
                         </Badge>
-                      )}
-                      {plugin.layers.editor && (
-                        <Badge variant="outline" className="text-[10px] gap-1">
-                          <Terminal className="h-2.5 w-2.5 text-emerald-400" /> Editor
-                        </Badge>
-                      )}
+                      ))}
+                      {contributions.length === 0 && <Badge variant="outline">{text('adds.nothing')}</Badge>}
                     </div>
                     {plugin.description && (
                       <div className="mt-0.5 text-[11px] text-muted-foreground">{plugin.description}</div>
@@ -183,7 +206,7 @@ export function PluginsPlatformPanel({
                     <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-muted-foreground/85">
                       <span>{plugin.id}</span>
                       <span>·</span>
-                      <span>{plugin.source === 'builtin' ? 'Official built-in' : plugin.source}</span>
+                      <span>{pluginSource(plugin)}</span>
                       {plugin.pid ? (
                         <>
                           <span>·</span>
@@ -198,32 +221,26 @@ export function PluginsPlatformPanel({
                           </span>
                         </>
                       )}
-                      {caps.length > 0 && (
-                        <>
-                          <span>·</span>
-                          <span>contracts: {caps.join(', ')}</span>
-                        </>
-                      )}
                     </div>
                   </div>
                 </button>
 
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {!plugin.trusted && (
-                    <HintTooltip label="Explicitly approve this workspace plugin before enabling it">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => trustPlugin(plugin.id)}
-                        disabled={!hasDaemon || busy}
-                        className="border-amber-500/45 text-amber-200 hover:bg-amber-500/15"
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>Trust</span>
-                      </Button>
-                    </HintTooltip>
+                  {needsApproval && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => dispatch({ type: 'open_approval', plugin })}
+                      disabled={!hasDaemon || busy}
+                      aria-label={`${text('review')} ${plugin.name}`}
+                      className="border-warning/45 text-warning hover:bg-warning/15"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>{text('review')}</span>
+                    </Button>
                   )}
                   {plugin.enabled &&
+                    plugin.trusted &&
                     (plugin.manifest.backend?.transport === 'stdio_jsonrpc' ||
                       plugin.manifest.backend?.transport === 'mcp_stdio') && (
                       <>
@@ -253,12 +270,24 @@ export function PluginsPlatformPanel({
                     )}
                   <Switch
                     checked={plugin.enabled}
-                    disabled={!hasDaemon || busy || !plugin.trusted}
+                    disabled={!hasDaemon || busy || (!plugin.trusted && !plugin.enabled)}
                     onCheckedChange={(checked) => togglePlugin(plugin.id, checked)}
                     aria-label={`Enable ${plugin.name}`}
                   />
                 </div>
               </div>
+
+              <PluginUpdateNote
+                plugin={plugin}
+                locale={locale}
+                check={installer.state.checks[plugin.id]}
+                disabled={!hasDaemon || busy || installer.busy}
+                updating={installer.isRunning('update', plugin.id)}
+                onUpdate={() => installer.update(plugin.id)}
+                onReview={() => installer.dispatch({ type: 'review_update', plugin })}
+                onDiscard={() => installer.dropUpdate(plugin.id)}
+              />
+              <PluginBuildProblems problems={plugin.development?.problems} locale={locale} />
 
               {plugin.last_error && (
                 <div className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 font-mono text-[10.5px] text-rose-200">
@@ -268,47 +297,33 @@ export function PluginsPlatformPanel({
 
               {expanded && (
                 <div className="ml-5 rounded-lg border border-border/80 bg-background/60 p-3 text-[11px] space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Transport</div>
-                      <div className="font-mono text-foreground/90">
-                        {plugin.manifest.backend?.transport ?? 'declarative-only'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Credential Store</div>
-                      <div className="font-mono text-foreground/90">
-                        {plugin.manifest.backend?.credential_provider
-                          ? `keychain:${plugin.manifest.backend.credential_provider}`
-                          : 'none required'}
-                      </div>
-                    </div>
-                  </div>
-                  {slots.length > 0 && (
-                    <div>
-                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">UI Slots</div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {slots.map((slot) => (
-                          <Badge key={slot} variant="secondary" className="font-mono text-[10px]">
-                            {slot}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
+                  {transport && plugin.trusted && plugin.manifest.backend?.connections && (
+                    <PluginConnections
+                      transport={transport}
+                      plugin={plugin}
+                      spec={plugin.manifest.backend.connections}
+                      locale={locale}
+                    />
                   )}
-                  {lsps.length > 0 && (
-                    <div>
-                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Editor LSP Profiles</div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {lsps.map((prof) => (
-                          <Badge key={prof.language_id} variant="secondary" className="font-mono text-[10px]">
-                            {prof.language_id}: {prof.command}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
+                  <PluginAccessSummary access={plugin.access} agentTools={plugin.agent_tools} locale={locale} />
+                  {plugin.approval.kind === 'approved' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => dispatch({ type: 'set_revoking', plugin })}
+                      disabled={!hasDaemon || busy}
+                    >
+                      {text('revoke')}
+                    </Button>
                   )}
-                  {plugin.stderr_tail && plugin.stderr_tail.length > 0 && (
+                  <PluginSourceDetails
+                    plugin={plugin}
+                    transport={transport}
+                    locale={locale}
+                    disabled={!hasDaemon || busy || installer.busy}
+                    onRemove={() => installer.dispatch({ type: 'ask_remove', plugin })}
+                  />
+                  {!plugin.development && plugin.stderr_tail && plugin.stderr_tail.length > 0 && (
                     <div>
                       <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                         Redacted Process Output (tail)
@@ -716,6 +731,26 @@ export function PluginsPlatformPanel({
 
   return (
     <div className="space-y-6">
+      {state.approval && (
+        <PluginApprovalDialog
+          plugin={state.approval.plugin}
+          filesChanged={state.approval.filesChanged}
+          locale={locale}
+          pending={approving}
+          onApprove={() => state.approval && trustPlugin(state.approval.plugin)}
+          onClose={() => dispatch({ type: 'close_approval' })}
+        />
+      )}
+      <ConfirmDialog
+        open={state.revokingPlugin !== null}
+        title={text('revokeTitle', { name: state.revokingPlugin?.name ?? '' })}
+        description={text('revokeText')}
+        confirmLabel={text('revoke')}
+        cancelLabel={text('cancel')}
+        destructive
+        onConfirm={() => revokePlugin(state.revokingPlugin?.id ?? '')}
+        onClose={() => dispatch({ type: 'set_revoking', plugin: null })}
+      />
       {state.feedbackBanner && (
         <div
           className={

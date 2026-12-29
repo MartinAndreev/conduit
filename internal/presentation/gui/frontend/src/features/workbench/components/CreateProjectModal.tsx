@@ -19,17 +19,20 @@ import { Card } from '@/shared/ui/card';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { EmptyState } from '@/shared/ui/empty-state';
 import { Field } from '@/shared/ui/field';
-import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
 import { Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
-import type { EffectiveBotProfile } from '@/shared/api/types';
+import { AddressingFields, addressingChoice, type AddressingChoice } from '@/features/chat';
+import { t } from '@/shared/lib/i18n';
+import type { AddressingMode, EffectiveBotProfile, GroupChatDefaultsDTO, Locale } from '@/shared/api/types';
 
 export interface CreateProjectModalInput {
   path: string;
   name?: string;
   selectedBotIds: string[];
   initialThreadTitle?: string;
-  defaultAddressing: 'all' | 'default_bot';
+  /** Unset when the user left the global setting as it was. */
+  defaultAddressing?: AddressingMode;
+  defaultBotId?: string;
   createIfMissing: boolean;
   initGit: boolean;
 }
@@ -40,6 +43,8 @@ export interface CreateProjectModalProps {
   onClose: () => void;
   onCreate: (input: CreateProjectModalInput) => Promise<{ projectName?: string } | void> | void;
   onPickDirectory?: () => Promise<string>;
+  chatDefaults?: GroupChatDefaultsDTO | null;
+  locale?: Locale;
 }
 
 function basenameOfPath(rawPath: string): string {
@@ -55,6 +60,8 @@ export function CreateProjectModal({
   onClose,
   onCreate,
   onPickDirectory,
+  chatDefaults,
+  locale = 'en',
 }: CreateProjectModalProps) {
   const enabledBots = useMemo(() => bots.filter((b) => b.enabled), [bots]);
 
@@ -62,7 +69,7 @@ export function CreateProjectModal({
   const [name, setName] = useState('');
   const [selectedBotIds, setSelectedBotIds] = useState<string[]>([]);
   const [initialThreadTitle, setInitialThreadTitle] = useState('General');
-  const [defaultAddressing, setDefaultAddressing] = useState<'all' | 'default_bot'>('all');
+  const [ownAddressing, setOwnAddressing] = useState<AddressingChoice | null>(null);
   const [createIfMissing, setCreateIfMissing] = useState(false);
   const [initGit, setInitGit] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -82,7 +89,7 @@ export function CreateProjectModal({
     setName('');
     setSelectedBotIds(enabledBots.map((b) => b.id));
     setInitialThreadTitle('General');
-    setDefaultAddressing('all');
+    setOwnAddressing(null);
     setCreateIfMissing(false);
     setInitGit(false);
     setAdvancedOpen(false);
@@ -136,7 +143,8 @@ export function CreateProjectModal({
           name: name.trim() || undefined,
           selectedBotIds,
           initialThreadTitle: initialThreadTitle.trim() || undefined,
-          defaultAddressing,
+          defaultAddressing: ownAddressing?.mode,
+          defaultBotId: ownAddressing?.mode === 'default_bot' ? ownAddressing.botId : undefined,
           createIfMissing: shouldCreate,
           initGit,
         }),
@@ -412,18 +420,15 @@ export function CreateProjectModal({
                 </div>
 
                 {initialThreadTitle.trim() && (
-                  <Field label="Initial thread messages without @mention" className="border-t border-border/60 pt-2">
-                    <RadioGroup
-                      variant="boxes"
-                      value={defaultAddressing}
-                      onValueChange={(value) => setDefaultAddressing(value as typeof defaultAddressing)}
-                    >
-                      <RadioGroupItem value="all">All project bots</RadioGroupItem>
-                      <RadioGroupItem value="default_bot" disabled={selectedBotIds.length === 0}>
-                        Only @mentioned / 1st bot
-                      </RadioGroupItem>
-                    </RadioGroup>
-                  </Field>
+                  <AddressingFields
+                    className="border-t border-border/60 pt-2"
+                    label={t(locale, 'addressing.initialThread')}
+                    value={ownAddressing ?? addressingChoice(chatDefaults)}
+                    onChange={setOwnAddressing}
+                    bots={selectedBotIds.length > 0 ? enabledBots : []}
+                    memberIds={selectedBotIds}
+                    locale={locale}
+                  />
                 )}
               </Card>
             )}

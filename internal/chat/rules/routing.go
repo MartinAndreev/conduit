@@ -211,7 +211,13 @@ func DecideMessageRouting(f MessageRoutingFacts) MessageRoutingDecision {
 	}
 
 	// Untargeted human message: apply configured thread default (spec 016 default: @all).
-	switch defaultMode {
+	addressing := DecideDefaultAddressing(DefaultAddressingFacts{
+		Mode:    defaultMode,
+		BotID:   f.DefaultBotID,
+		Members: f.ActiveThreadBots,
+		Known:   f.KnownBots,
+	})
+	switch addressing.Mode {
 	case DefaultAddressExplicit:
 		return MessageRoutingDecision{
 			Kind:        RoutingNoTargets,
@@ -219,53 +225,29 @@ func DecideMessageRouting(f MessageRoutingFacts) MessageRoutingDecision {
 			UsedDefault: true,
 		}
 	case DefaultAddressBot:
-		bid, ok := botsrules.NormalizeBotID(string(f.DefaultBotID))
-		if !ok {
-			return MessageRoutingDecision{
-				Kind:   RoutingInvalidFacts,
-				Reason: "default_bot addressing mode requires a valid default_bot_id",
-			}
-		}
-		info, known := f.KnownBots[bid]
-		if !known {
-			return MessageRoutingDecision{
-				Kind:            RoutingUnknownTarget,
-				Reason:          fmt.Sprintf("configured default bot @%s is not known", bid),
-				UnknownMentions: []string{string(bid)},
-				UsedDefault:     true,
-			}
-		}
-		if !info.Enabled {
-			return MessageRoutingDecision{
-				Kind:            RoutingNoTargets,
-				Reason:          fmt.Sprintf("configured default bot @%s is disabled", bid),
-				SkippedDisabled: []botsrules.BotID{bid},
-				UsedDefault:     true,
-			}
-		}
 		return MessageRoutingDecision{
 			Kind:        RoutingDeliver,
-			Reason:      fmt.Sprintf("no @mention supplied; routed to configured default bot @%s", bid),
-			Targets:     []botsrules.BotID{bid},
+			Reason:      "no @mention supplied; " + addressing.Reason,
+			Targets:     []botsrules.BotID{addressing.BotID},
 			UsedDefault: true,
 		}
 	default: // DefaultAddressAll
 		targets, skipped := enabledTargets(f.ActiveThreadBots, f.KnownBots, "")
-		if len(targets) == 0 {
-			return MessageRoutingDecision{
-				Kind:            RoutingNoTargets,
-				Reason:          "no active enabled bots in thread for default @all routing",
-				SkippedDisabled: skipped,
-				UsedDefault:     true,
-			}
-		}
-		return MessageRoutingDecision{
+		decision := MessageRoutingDecision{
 			Kind:            RoutingDeliver,
 			Reason:          fmt.Sprintf("no @mention supplied; routed to default @all (%d active bot(s))", len(targets)),
 			Targets:         targets,
 			SkippedDisabled: skipped,
 			UsedDefault:     true,
 		}
+		if len(targets) == 0 {
+			decision.Kind = RoutingNoTargets
+			decision.Reason = "no active enabled bots in thread for default @all routing"
+		}
+		if addressing.Kind != AddressingAsConfigured {
+			decision.Reason = addressing.Reason + "; " + decision.Reason
+		}
+		return decision
 	}
 }
 

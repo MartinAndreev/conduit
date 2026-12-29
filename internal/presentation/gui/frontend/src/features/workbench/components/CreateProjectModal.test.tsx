@@ -69,7 +69,6 @@ describe('CreateProjectModal', () => {
         name: undefined,
         selectedBotIds: ['kyle'],
         initialThreadTitle: 'General',
-        defaultAddressing: 'all',
         createIfMissing: true,
         initGit: true,
       });
@@ -112,5 +111,20 @@ describe('CreateProjectModal', () => {
     expect(await screen.findByText(/Added "Alpha"/i)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Project folder')).toHaveValue('');
+  });
+
+  it('preselects the global default bot for the initial thread', () => {
+    render(
+      <CreateProjectModal
+        open
+        bots={bots}
+        onClose={() => {}}
+        onCreate={vi.fn()}
+        chatDefaults={{ default_addressing: 'default_bot', default_bot_id: 'backend' }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /advanced/i }));
+    expect(screen.getByRole('radio', { name: 'One default bot' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Default bot' })).toHaveTextContent('Backend');
   });
 });

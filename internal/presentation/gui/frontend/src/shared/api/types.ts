@@ -12,9 +12,12 @@ export type RailSection =
   | 'remote'
   | 'settings';
 
-export type CenterTab = 'chat' | 'editor' | 'notes' | 'memory' | 'browser' | 'terminal';
+/** A tab that a plugin adds. */
+export type PluginTabId = `plugin:${string}`;
 
-export type InspectorTab = 'files' | 'changes' | 'todo' | 'notes' | 'pr';
+export type CenterTab = 'chat' | 'editor' | 'notes' | 'memory' | 'browser' | 'terminal' | PluginTabId;
+
+export type InspectorTab = 'files' | 'changes' | 'todo' | 'notes' | 'pr' | PluginTabId;
 
 export interface DaemonBootstrapConfig {
   http_url: string;
@@ -461,6 +464,13 @@ export interface ChatMessageDTO {
   created_at: string;
 }
 
+export type AddressingMode = 'all' | 'default_bot' | 'explicit_only';
+
+export interface GroupChatDefaultsDTO {
+  default_addressing: AddressingMode;
+  default_bot_id?: string;
+}
+
 export interface ThreadSettingsDTO {
   project_id: string;
   thread_id: string;
@@ -473,7 +483,7 @@ export interface ThreadSettingsDTO {
 }
 
 export interface UpdateThreadSettingsPayload {
-  default_addressing?: 'all' | 'default_bot';
+  default_addressing?: AddressingMode;
   default_bot_id?: string;
   active_bots?: string[];
   replace_active_bots?: boolean;
@@ -1054,9 +1064,15 @@ export interface LSPProfileDTO {
   args?: string[];
   root_markers?: string[];
   source?: string;
+  install_hint?: string;
   installed: boolean;
   executable_path?: string;
   running?: boolean;
+  filenames?: string[];
+  /** Set for a server that a plugin adds. */
+  plugin?: { id: string; name: string };
+  /** Files that an earlier server takes: an extension, or a whole file name. */
+  overlaps?: Array<{ files: string; server_name: string }>;
 }
 
 export interface LSPPositionDTO {
@@ -1096,6 +1112,8 @@ export interface LSPSyncResultDTO {
   profile_id?: string;
   server_name?: string;
   language_id?: string;
+  status: 'ready' | 'no_profile' | 'not_installed' | 'failed';
+  install_hint?: string;
   available: boolean;
   reason?: string;
   diagnostics: LSPDiagnosticDTO[];
@@ -1338,12 +1356,9 @@ export interface BrowserContextChatPayload {
 
 export type PluginTransportKind = 'stdio_jsonrpc' | 'mcp_stdio' | 'builtin';
 export type PluginCapability = 'pm' | 'git_host';
-export type PluginUISlot =
-  | 'story_viewer'
-  | 'comment_thread'
-  | 'kanban_card'
-  | 'pr_panel'
-  | 'settings_badge';
+export type PluginExecutionLevel = 'data' | 'declarative' | 'sandboxed-ui' | 'trusted-process';
+export type PluginPermission = 'files.read' | 'clipboard.write' | 'chat.compose';
+export type PluginAccessMode = 'read' | 'write';
 export type PluginLifecycleState =
   | 'discovered'
   | 'ready'
@@ -1354,6 +1369,105 @@ export type PluginLifecycleState =
   | 'stopped'
   | 'disabled';
 
+export interface PluginMethodDTO {
+  name: string;
+  access: PluginAccessMode;
+  timeout_ms?: number;
+}
+
+export interface PluginLanguageDTO {
+  id: string;
+  name: string;
+  extensions?: string[];
+  filenames?: string[];
+  grammar: string;
+  scope_name: string;
+  comments?: { line?: string; block?: string[] };
+  brackets?: string[][];
+}
+
+export interface PluginLanguageServerDTO {
+  language_id: string;
+  command: string;
+  args?: string[];
+  extensions?: string[];
+  filenames?: string[];
+  install_hint?: string;
+}
+
+export interface PluginPanelDTO {
+  id: string;
+  title: string;
+  icon?: string;
+  location: 'center' | 'right';
+  kind: 'components' | 'html';
+  entry: string;
+}
+
+export interface PluginRendererDTO {
+  id: string;
+  title: string;
+  kind: string;
+  extensions?: string[];
+  binary?: boolean;
+  entry: string;
+}
+
+export interface PluginToolDTO {
+  name: string;
+  description?: string;
+  input_schema?: Record<string, unknown>;
+  access: PluginAccessMode;
+  method: string;
+}
+
+export interface PluginContributionsDTO {
+  languages?: PluginLanguageDTO[];
+  language_servers?: PluginLanguageServerDTO[];
+  panels?: PluginPanelDTO[];
+  renderers?: PluginRendererDTO[];
+  tools?: PluginToolDTO[];
+}
+
+/** One setting that the user fills in for each connection of a plugin. */
+export interface PluginConnectionFieldDTO {
+  id: string;
+  label: string;
+  type: 'text' | 'number' | 'boolean' | 'select' | 'secret';
+  required?: boolean;
+  options?: Array<{ value: string; label: string }>;
+  default?: string | number | boolean;
+  hint?: string;
+  /** The field applies only to this choice of a select field. */
+  show_when?: { field: string; value: string };
+}
+
+export interface PluginConnectionsSpecDTO {
+  fields: PluginConnectionFieldDTO[];
+  allow_write_toggle?: boolean;
+}
+
+/** Secrets never leave the daemon: `secret_fields` only names the ones that are saved. */
+export interface PluginConnectionDTO {
+  id: string;
+  name: string;
+  fields?: Record<string, string | number | boolean>;
+  secret_fields?: string[];
+  access: PluginAccessMode;
+  state: 'closed' | 'opening' | 'open' | 'failed';
+  error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PluginConnectionInputDTO {
+  name: string;
+  fields: Record<string, string | number | boolean>;
+  /** Only new values. A secret that is left out keeps its value, an empty one is removed. */
+  secrets: Record<string, string>;
+}
+
+/** Always schema version 2: the daemon converts older manifests. */
 export interface PluginManifestDTO {
   schema_version: number;
   id: string;
@@ -1362,6 +1476,9 @@ export interface PluginManifestDTO {
   description?: string;
   author?: string;
   homepage?: string;
+  min_conduit_version?: string;
+  execution: PluginExecutionLevel;
+  permissions?: PluginPermission[];
   builtin?: boolean;
   backend?: {
     transport: PluginTransportKind;
@@ -1370,27 +1487,105 @@ export interface PluginManifestDTO {
     capabilities?: PluginCapability[];
     credential_provider?: string;
     credential_env_var?: string;
+    env_passthrough?: string[];
+    health_timeout_ms?: number;
     max_restarts?: number;
+    methods?: PluginMethodDTO[];
+    connections?: PluginConnectionsSpecDTO;
   };
-  ui?: {
-    slots?: PluginUISlot[];
-    sandboxed_panels?: Array<{
-      id: string;
-      title: string;
-      entry: string;
-      csp?: string;
-      permissions?: string[];
-    }>;
-  };
-  editor?: {
-    lsp_profiles?: Array<{
-      language_id: string;
-      command: string;
-      args?: string[];
-      extensions?: string[];
-    }>;
-    codemirror_extensions?: string[];
-  };
+  contributes: PluginContributionsDTO;
+}
+
+export type PluginApprovalReason =
+  | 'builtin'
+  | 'data_only'
+  | 'unchanged'
+  | 'same_repository'
+  | 'development_folder'
+  | 'never_approved'
+  | 'legacy_trust'
+  | 'revoked'
+  | 'content_unknown'
+  | 'origin_changed'
+  | 'repository_changed'
+  | 'unnamed_commit'
+  | 'tag_moved'
+  | 'level_raised'
+  | 'permissions_added'
+  | 'write_now_reads'
+  | 'content_changed';
+
+export type PluginApprovalChangeKind =
+  | 'version'
+  | 'origin'
+  | 'level'
+  | 'permission'
+  | 'process'
+  | 'write_tool'
+  | 'write_method'
+  | 'connection_secret'
+  | 'write_connections'
+  | 'tag_moved'
+  | 'tool_now_reads'
+  | 'method_now_reads'
+  | 'credential'
+  | 'environment'
+  | 'files';
+
+/** A right that was added has only `to`, one that was removed has only `from`. What now only reads has only `to`. */
+export interface PluginApprovalChangeDTO {
+  kind: PluginApprovalChangeKind;
+  from?: string;
+  to?: string;
+}
+
+export interface PluginApprovalDTO {
+  kind: 'not_required' | 'approved' | 'required';
+  reason: PluginApprovalReason;
+  changes?: PluginApprovalChangeDTO[];
+  /** Identifies the files behind `access`. The trust call has to send it back. */
+  content_hash?: string;
+  /** `tag` or `branch` is the name that led to `commit`. */
+  origin: { kind: 'manual' | 'git' | 'dev'; repository?: string; path?: string; commit?: string; tag?: string; branch?: string };
+  approved_version?: string;
+  approved_at?: string;
+}
+
+export interface PluginProcessDTO {
+  source: 'backend' | 'language_server';
+  command: string;
+  args?: string[];
+  command_line: string;
+  language_id?: string;
+  /** The program can fetch what it runs at every start. */
+  downloads_code?: boolean;
+}
+
+/** What the plugin wants, in the words of the approval dialog. */
+export interface PluginAccessDTO {
+  level: PluginExecutionLevel;
+  processes?: PluginProcessDTO[];
+  permissions?: PluginPermission[];
+  credentials?: Array<{ provider: string; env_var: string }>;
+  environment?: string[];
+  tools?: Array<{ name: string; description?: string; access: PluginAccessMode; method: string }>;
+  /** An MCP server names its tools only after it starts. */
+  tools_from_server?: boolean;
+  methods?: PluginMethodDTO[];
+  connections?: PluginConnectionsSpecDTO;
+  panels?: PluginPanelDTO[];
+  renderers?: PluginRendererDTO[];
+  languages?: PluginLanguageDTO[];
+}
+
+export interface PluginAgentToolDTO {
+  /** The name that agents see. `tool` is the name inside the plugin. */
+  name: string;
+  plugin_id: string;
+  plugin_name: string;
+  tool: string;
+  description?: string;
+  access: PluginAccessMode;
 }
 
 export interface PluginRuntimeSnapshotDTO {
@@ -1399,17 +1594,15 @@ export interface PluginRuntimeSnapshotDTO {
   version: string;
   description?: string;
   author?: string;
-  source: 'builtin' | 'user_dir' | 'workspace';
+  source: 'builtin' | 'user_dir' | 'workspace' | 'dev';
   manifest_path?: string;
   builtin: boolean;
   enabled: boolean;
+  /** True when the plugin may run now. `approval` says why. */
   trusted: boolean;
   state: PluginLifecycleState;
-  layers: {
-    backend: boolean;
-    ui: boolean;
-    editor: boolean;
-  };
+  approval: PluginApprovalDTO;
+  access: PluginAccessDTO;
   pid?: number;
   restart_count: number;
   max_restarts: number;
@@ -1419,7 +1612,74 @@ export interface PluginRuntimeSnapshotDTO {
   last_healthy_at?: string;
   started_at?: string;
   stderr_tail?: string[];
+  /** The tools that agents have from the plugin right now. */
+  agent_tools?: PluginAgentToolDTO[];
+  /** The names of the connections that can change data. */
+  writable_connections?: string[];
   manifest: PluginManifestDTO;
+  /** Asks for new rights. This version keeps working until a person allows it. */
+  waiting_update?: PluginInstallPreviewDTO;
+  /** Set for a linked folder. */
+  development?: PluginDevelopmentDTO;
+}
+
+export interface PluginInstallPreviewDTO {
+  manifest: PluginManifestDTO;
+  content_hash: string;
+  approval: PluginApprovalDTO;
+  access: PluginAccessDTO;
+}
+
+/** A fetched plugin that is not installed yet. */
+export interface PluginStagedInstallDTO {
+  install_id: string;
+  preview: PluginInstallPreviewDTO;
+  expires_at: string;
+}
+
+export interface PluginReleaseDTO {
+  commit: string;
+  tag?: string;
+  branch?: string;
+}
+
+export interface PluginUpdateCheckDTO {
+  plugin_id: string;
+  state: 'up_to_date' | 'available' | 'waiting' | 'failed';
+  current: PluginReleaseDTO;
+  latest?: PluginReleaseDTO;
+  /** The installed tag points to another commit now. */
+  tag_moved?: boolean;
+  code?: string;
+  detail?: string;
+}
+
+export interface PluginUpdateResultDTO {
+  state: 'up_to_date' | 'updated' | 'waiting';
+  plugin: PluginRuntimeSnapshotDTO;
+}
+
+/** Without `line` the mistake has no place in the file. */
+export interface PluginBuildProblemDTO {
+  file: string;
+  line?: number;
+  column?: number;
+  message: string;
+}
+
+export interface PluginDevelopmentDTO {
+  path: string;
+  problems?: PluginBuildProblemDTO[];
+  reloaded_at?: string;
+}
+
+export interface PluginLogsDTO {
+  plugin_id: string;
+  state?: PluginLifecycleState;
+  approval?: PluginApprovalDTO['kind'];
+  last_error?: string;
+  output: string[];
+  development?: PluginDevelopmentDTO;
 }
 
 export interface PluginsListResponseDTO {
@@ -1625,4 +1885,39 @@ export interface AwakeStatusDTO {
 export interface UpdateAwakePayload {
   mode?: AwakeMode;
   keep_screen_on?: boolean;
+}
+
+export type UpdatePhase = 'idle' | 'downloading' | 'verifying' | 'ready' | 'restarting' | 'failed';
+
+export interface UpdateProgressDTO {
+  phase: UpdatePhase;
+  downloaded: number;
+  total: number;
+  /** A code. The text is under `updates.problem.` in the translations. */
+  problem?: string;
+  detail?: string;
+}
+
+export interface UpdateOfferDTO {
+  version: string;
+  /** Markdown from the release page. Not trusted. */
+  notes: string;
+  page_url: string;
+  published_at: string;
+  size: number;
+  /** Why Conduit can't install it by itself: a code under `updates.manual.`. */
+  manual_reason?: string;
+}
+
+export interface UpdateStatusDTO {
+  current_version: string;
+  development: boolean;
+  automatic: boolean;
+  checking: boolean;
+  checked_at?: string;
+  check_problem?: string;
+  offer?: UpdateOfferDTO;
+  progress: UpdateProgressDTO;
+  running_turns: number;
+  open_terminals: number;
 }

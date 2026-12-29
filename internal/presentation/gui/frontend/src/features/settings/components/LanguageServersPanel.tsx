@@ -19,39 +19,23 @@ import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { pushToast } from '@/shared/ui/toast';
 import type { DaemonTransport } from '@/shared/api/http';
-import type { LSPProfileDTO } from '@/shared/api/types';
+import { daemonKeys } from '@/shared/api/keys';
+import type { Locale, LSPProfileDTO } from '@/shared/api/types';
+import { t } from '@/shared/lib/i18n';
 
 export interface LanguageServersPanelProps {
   transport?: DaemonTransport | null;
   mockProfiles?: LSPProfileDTO[];
+  locale?: Locale;
 }
 
-interface InstallHint {
-  command: string;
-  alt?: string;
-}
-
-const BUILTIN_INSTALL_HINTS: Record<string, InstallHint> = {
-  gopls: {
-    command: 'go install golang.org/x/tools/gopls@latest',
-    alt: 'brew install gopls',
-  },
-  typescript: {
-    command: 'npm install -g typescript-language-server typescript',
-    alt: 'brew install typescript-language-server',
-  },
-  pyright: {
-    command: 'npm install -g pyright',
-    alt: 'brew install pyright',
-  },
-  'rust-analyzer': {
-    command: 'rustup component add rust-analyzer',
-    alt: 'brew install rust-analyzer',
-  },
-  intelephense: {
-    command: 'npm install -g intelephense',
-    alt: 'pnpm add -g intelephense',
-  },
+/** Another way to install a built-in server, next to its `install_hint`. */
+const ALTERNATIVE_INSTALL: Record<string, string> = {
+  gopls: 'brew install gopls',
+  typescript: 'brew install typescript-language-server',
+  pyright: 'brew install pyright',
+  'rust-analyzer': 'brew install rust-analyzer',
+  intelephense: 'pnpm add -g intelephense',
 };
 
 interface CustomLSPPreset {
@@ -104,6 +88,7 @@ interface EditorDraftState {
   id: string;
   name: string;
   extensions: string;
+  filenames: string;
   command: string;
   args: string;
   installHint: string | null;
@@ -115,7 +100,7 @@ type EditorDraftAction =
   | { type: 'apply_preset'; preset: CustomLSPPreset }
   | { type: 'start_edit'; profile: LSPProfileDTO }
   | { type: 'close' }
-  | { type: 'field'; field: 'id' | 'name' | 'extensions' | 'command' | 'args'; value: string }
+  | { type: 'field'; field: 'id' | 'name' | 'extensions' | 'filenames' | 'command' | 'args'; value: string }
   | { type: 'set_error'; error: string | null };
 
 const INITIAL_DRAFT: EditorDraftState = {
@@ -124,6 +109,7 @@ const INITIAL_DRAFT: EditorDraftState = {
   id: '',
   name: '',
   extensions: '',
+  filenames: '',
   command: '',
   args: '',
   installHint: null,
@@ -141,6 +127,7 @@ function draftReducer(state: EditorDraftState, action: EditorDraftAction): Edito
         id: action.preset.id,
         name: action.preset.name,
         extensions: action.preset.extensions,
+        filenames: '',
         command: action.preset.command,
         args: action.preset.args,
         installHint: action.preset.installCmd,
@@ -153,6 +140,7 @@ function draftReducer(state: EditorDraftState, action: EditorDraftAction): Edito
         id: action.profile.id,
         name: action.profile.name,
         extensions: (action.profile.extensions ?? []).join(', '),
+        filenames: (action.profile.filenames ?? []).join(', '),
         command: action.profile.command,
         args: (action.profile.args ?? []).join(' '),
         installHint: null,
@@ -203,12 +191,65 @@ function CopyCommandPill({ command, label }: { command: string; label?: string }
   );
 }
 
-export function LanguageServersPanel({ transport, mockProfiles }: LanguageServersPanelProps) {
+/** Says which files of a server another one takes first. */
+function OverlapNote({ profile, locale }: { profile: LSPProfileDTO; locale: Locale }) {
+  return profile.overlaps?.map(({ files, server_name }) => (
+    <div key={files} className="text-[10.5px] text-amber-300">
+      {t(locale, 'lsp.overlap', { files, server: server_name })}
+    </div>
+  ));
+}
+
+function filesOf(profile: LSPProfileDTO): string {
+  return [...(profile.extensions ?? []), ...(profile.filenames ?? [])].join(', ');
+}
+
+function PluginServers({ profiles, locale }: { profiles: LSPProfileDTO[]; locale: Locale }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+        {t(locale, 'lsp.plugins.title', { count: profiles.length })}
+      </h3>
+      <p className="text-[11px] text-muted-foreground">{t(locale, 'lsp.plugins.order')}</p>
+      <ol className="divide-y divide-border/70 rounded-xl border border-border bg-card">
+        {profiles.map((p) => (
+          <li key={p.id} className="space-y-2 px-4 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <Code2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="text-xs font-medium text-foreground">{p.name}</span>
+                  <Badge variant="outline">{t(locale, 'lsp.plugins.from', { name: p.plugin?.name ?? p.id })}</Badge>
+                  <span className="font-mono text-[10.5px] text-muted-foreground">{filesOf(p)}</span>
+                </div>
+                <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+                  {p.executable_path || p.command}
+                </div>
+                <OverlapNote profile={p} locale={locale} />
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {p.running && <Badge variant="info">{t(locale, 'lsp.running')}</Badge>}
+                <Badge variant={p.installed ? 'success' : 'warning'}>
+                  {t(locale, p.installed ? 'lsp.installed' : 'lsp.missing')}
+                </Badge>
+              </div>
+            </div>
+            {!p.installed && p.install_hint && (
+              <CopyCommandPill label={t(locale, 'lsp.install')} command={p.install_hint} />
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+export function LanguageServersPanel({ transport, mockProfiles, locale = 'en' }: LanguageServersPanelProps) {
   const queryClient = useQueryClient();
   const [draft, dispatch] = useReducer(draftReducer, INITIAL_DRAFT);
 
   const profilesQuery = useQuery({
-    queryKey: ['lsp', 'profiles'],
+    queryKey: daemonKeys.lspProfiles(),
     enabled: Boolean(transport) && !mockProfiles,
     queryFn: async () => {
       if (!transport) return [] as LSPProfileDTO[];
@@ -219,7 +260,8 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
 
   const profiles = mockProfiles ?? profilesQuery.data ?? [];
   const userProfiles = profiles.filter((p) => p.source === 'user');
-  const builtinProfiles = profiles.filter((p) => p.source !== 'user');
+  const pluginProfiles = profiles.filter((p) => p.source === 'plugin');
+  const builtinProfiles = profiles.filter((p) => p.source !== 'user' && p.source !== 'plugin');
 
   const saveMutation = useMutation({
     mutationFn: async (nextUserProfiles: LSPProfileDTO[]) => {
@@ -232,7 +274,7 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
       return res.profiles ?? [];
     },
     onSuccess: (updated) => {
-      queryClient.setQueryData(['lsp', 'profiles'], updated);
+      queryClient.setQueryData(daemonKeys.lspProfiles(), updated);
       dispatch({ type: 'close' });
       pushToast({ title: 'Language servers saved', variant: 'success' });
     },
@@ -256,8 +298,12 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
       dispatch({ type: 'set_error', error: 'Executable command is required (e.g. zls).' });
       return;
     }
-    if (extensions.length === 0) {
-      dispatch({ type: 'set_error', error: 'At least one file extension is required (e.g. .zig).' });
+    const filenames = draft.filenames
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean);
+    if (extensions.length + filenames.length === 0) {
+      dispatch({ type: 'set_error', error: t(locale, 'lsp.filesRequired') });
       return;
     }
 
@@ -270,6 +316,7 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
       name: draft.name.trim() || id,
       language_ids: [id],
       extensions,
+      filenames,
       command,
       args,
       source: 'user',
@@ -426,7 +473,16 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
                 className="h-8 font-mono text-xs"
               />
             </label>
-            <label className="space-y-1 text-[11px] sm:col-span-2">
+            <label className="space-y-1 text-[11px]">
+              <span className="text-muted-foreground">{t(locale, 'lsp.fileNames')}</span>
+              <Input
+                value={draft.filenames}
+                onChange={(e) => dispatch({ type: 'field', field: 'filenames', value: e.target.value })}
+                placeholder="Justfile"
+                className="h-8 font-mono text-xs"
+              />
+            </label>
+            <label className="space-y-1 text-[11px]">
               <span className="text-muted-foreground">File Extensions (comma-separated)</span>
               <Input
                 value={draft.extensions}
@@ -479,8 +535,9 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
                     )}
                   </div>
                   <div className="truncate font-mono text-[10.5px] text-muted-foreground">
-                    {p.command} {(p.args ?? []).join(' ')} · {(p.extensions ?? []).join(', ')}
+                    {p.command} {(p.args ?? []).join(' ')} · {filesOf(p)}
                   </div>
+                  <OverlapNote profile={p} locale={locale} />
                   {p.executable_path && (
                     <div className="truncate font-mono text-[10px] text-muted-foreground/70">
                       {p.executable_path}
@@ -519,7 +576,7 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
         </h3>
         <div className="divide-y divide-border/70 rounded-xl border border-border bg-card">
           {builtinProfiles.map((p) => {
-            const hint = BUILTIN_INSTALL_HINTS[p.id];
+            const alternative = ALTERNATIVE_INSTALL[p.id];
             return (
               <div key={p.id} className="space-y-2 px-4 py-3">
                 <div className="flex items-center justify-between gap-3">
@@ -527,13 +584,12 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
                     <div className="flex items-center gap-2">
                       <Code2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                       <span className="text-xs font-medium text-foreground">{p.name}</span>
-                      <span className="font-mono text-[10.5px] text-muted-foreground">
-                        {(p.extensions ?? []).join(', ')}
-                      </span>
+                      <span className="font-mono text-[10.5px] text-muted-foreground">{filesOf(p)}</span>
                     </div>
                     <div className="truncate font-mono text-[10.5px] text-muted-foreground">
                       {p.executable_path || p.command}
                     </div>
+                    <OverlapNote profile={p} locale={locale} />
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {p.running && (
@@ -554,12 +610,12 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
                   </div>
                 </div>
 
-                {!p.installed && hint && (
+                {!p.installed && p.install_hint && (
                   <div className="space-y-1 pl-5">
-                    <CopyCommandPill label="Install" command={hint.command} />
-                    {hint.alt && (
+                    <CopyCommandPill label="Install" command={p.install_hint} />
+                    {alternative && (
                       <div className="text-[10px] text-muted-foreground/80">
-                        Alternative: <code className="font-mono text-foreground/80">{hint.alt}</code> · then click{' '}
+                        Alternative: <code className="font-mono text-foreground/80">{alternative}</code> · then click{' '}
                         <span className="text-foreground/90">Rescan</span>
                       </div>
                     )}
@@ -570,6 +626,8 @@ export function LanguageServersPanel({ transport, mockProfiles }: LanguageServer
           })}
         </div>
       </section>
+
+      {pluginProfiles.length > 0 && <PluginServers profiles={pluginProfiles} locale={locale} />}
     </div>
   );
 }

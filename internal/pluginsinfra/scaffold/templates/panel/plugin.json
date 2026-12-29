@@ -1,0 +1,20 @@
+{
+  "schema_version": 2,
+  "id": "__PLUGIN_ID__",
+  "name": "__PLUGIN_NAME__",
+  "version": "0.1.0",
+  "description": "A list that is kept between sessions",
+  "execution": "sandboxed-ui",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "__PLUGIN_NAME__",
+        "icon": "list",
+        "location": "right",
+        "kind": "components",
+        "entry": "panel.tsx"
+      }
+    ]
+  }
+}

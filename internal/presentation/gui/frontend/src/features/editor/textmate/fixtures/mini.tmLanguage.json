@@ -1,0 +1,11 @@
+{
+  "name": "Mini",
+  "scopeName": "source.mini",
+  "patterns": [
+    { "name": "comment.block.mini", "begin": "/\\*", "end": "\\*/" },
+    { "name": "comment.line.mini", "match": "#.*$" },
+    { "name": "string.quoted.mini", "begin": "\"", "end": "\"|$", "patterns": [{ "name": "constant.character.escape.mini", "match": "\\\\." }] },
+    { "name": "keyword.control.mini", "match": "\\b(let|end)\\b" },
+    { "name": "constant.numeric.mini", "match": "\\b\\d+\\b" }
+  ]
+}

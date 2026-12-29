@@ -139,6 +139,7 @@ func TestRunnerEnforcesUntrustedRepoReadOnlyAndInjectsBotContext(t *testing.T) {
 
 	runner := newTestRunner(t, store, memoryinfra.NewWorkspaceSnapshots(nil), time.Now().UTC())
 	runner.Bots = botsSvc
+	runner.ViewerExtensions = func() []string { return []string{".glb", ".stl"} }
 
 	prov := &botInspectProvider{t: t}
 	res, err := runner.RunTurn(ctx, prov, appexec.RunTurnRequest{
@@ -172,6 +173,9 @@ func TestRunnerEnforcesUntrustedRepoReadOnlyAndInjectsBotContext(t *testing.T) {
 	}
 	if !strings.Contains(inputText, "Project A local bot note") {
 		t.Error("turn input missing Project A Bot Memory")
+	}
+	if !strings.Contains(inputText, ".glb, .stl") || !strings.Contains(inputText, `::conduit-file{path="models/part.stl" title="Part"}`) {
+		t.Error("turn input does not say how to show the files that plugins can draw")
 	}
 	if strings.Contains(inputText, "Project B isolated note") {
 		t.Fatal("Project B Bot Memory leaked into Project A turn input!")

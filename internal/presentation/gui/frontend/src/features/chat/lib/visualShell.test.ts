@@ -3,7 +3,7 @@ import {
   buildVisualCSP,
   buildVisualSrcDoc,
   createHeightGovernor,
-  hasVisualDirective,
+  hasCardDirective,
   parseVisualDirectiveLine,
   VISUAL_MAX_HEIGHT,
   VISUAL_MIN_HEIGHT,
@@ -25,10 +25,10 @@ describe('visualShell', () => {
 
   it('ignores directives inside fenced code blocks when scanning', () => {
     const insideFence = '```md\n::conduit-visual{id="vis_0123456789abcdef" title="Example"}\n```';
-    expect(hasVisualDirective(insideFence)).toBe(false);
+    expect(hasCardDirective(insideFence)).toBe(false);
 
     const outsideFence = 'Look at this:\n::conduit-visual{id="vis_0123456789abcdef" title="Example"}';
-    expect(hasVisualDirective(outsideFence)).toBe(true);
+    expect(hasCardDirective(outsideFence)).toBe(true);
   });
 
   it('builds strict nonce-only CSP when external origins are disallowed (local images)', () => {

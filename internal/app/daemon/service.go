@@ -31,6 +31,7 @@ import (
 	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appupdates "github.com/MartinAndreev/conduit/internal/app/updates"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
 	appvoice "github.com/MartinAndreev/conduit/internal/app/voice"
 	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
@@ -114,6 +115,9 @@ var ErrRemoteUnavailable = errors.New("remote access service is not configured")
 
 // ErrWatchersUnavailable reports that the daemon has no configured agent watchers service.
 var ErrWatchersUnavailable = errors.New("watchers service is not configured")
+
+// ErrUpdatesUnavailable reports that the daemon has no configured update service.
+var ErrUpdatesUnavailable = errors.New("update service is not configured")
 
 // LockHandle represents an acquired exclusive single-writer lock on ~/.conduit.
 type LockHandle interface {
@@ -281,6 +285,7 @@ type Config struct {
 	Awake           *appawake.Service
 	Voice           *appvoice.Service
 	Watchers        *appwatchers.Service
+	Updates         *appupdates.Service
 	MCPRuntime      MCPRuntime
 	ListenAddr      string
 	ShutdownTimeout time.Duration
@@ -318,6 +323,7 @@ type Service struct {
 	awake           *appawake.Service
 	voice           *appvoice.Service
 	watchers        *appwatchers.Service
+	updates         *appupdates.Service
 	mcp             MCPRuntime
 	listenAddr      string
 	shutdownTimeout time.Duration
@@ -407,6 +413,7 @@ func New(cfg Config) (*Service, error) {
 		awake:           cfg.Awake,
 		voice:           cfg.Voice,
 		watchers:        cfg.Watchers,
+		updates:         cfg.Updates,
 		mcp:             cfg.MCPRuntime,
 		listenAddr:      listenAddr,
 		shutdownTimeout: timeout,
@@ -854,6 +861,24 @@ func (s *Service) SetWatchers(w *appwatchers.Service) {
 	})
 }
 
+// Updates returns the service that checks for new versions of Conduit if configured.
+func (s *Service) Updates() *appupdates.Service {
+	var u *appupdates.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		u = s.updates
+		return nil
+	})
+	return u
+}
+
+// SetUpdates attaches or replaces the update service during initialization.
+func (s *Service) SetUpdates(u *appupdates.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.updates = u
+		return nil
+	})
+}
+
 // RuntimeInfo returns a copy of the instance identity, auth token, and endpoints.
 func (s *Service) RuntimeInfo() domain.RuntimeInfo {
 	var info domain.RuntimeInfo
@@ -891,24 +916,29 @@ func (s *Service) Health() HealthStatus {
 			uptime = 0
 		}
 	}
-	activePTYs := 0
-	if termSvc := s.Terminals(); termSvc != nil {
-		for _, ts := range termSvc.ListTerminals(context.Background(), appterminal.ListFilter{}) {
-			if ts.Status == domainterminal.StatusRunning {
-				activePTYs++
-			}
-		}
-	}
 	return HealthStatus{
 		InstanceID:     info.InstanceID,
 		PID:            info.PID,
 		State:          st,
 		Version:        buildinfo.Version(),
 		HeadCursor:     head,
-		ActivePTYCount: activePTYs,
+		ActivePTYCount: s.ActivePTYCount(),
 		StartedAt:      info.StartedAt,
 		UptimeMS:       uptime,
 	}
+}
+
+// ActivePTYCount is the number of terminals that run now.
+func (s *Service) ActivePTYCount() int {
+	count := 0
+	if termSvc := s.Terminals(); termSvc != nil {
+		for _, ts := range termSvc.ListTerminals(context.Background(), appterminal.ListFilter{}) {
+			if ts.Status == domainterminal.StatusRunning {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 // RegisterCloser records an owned resource (such as a storage handle) to close

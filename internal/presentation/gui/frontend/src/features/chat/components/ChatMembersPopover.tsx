@@ -1,19 +1,21 @@
-import { useId, useState } from 'react';
-import { Check, FolderMinus, FolderPlus, Plus, Users } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, Check, FolderMinus, FolderPlus, Plus, Users } from 'lucide-react';
 import { Avatar } from '@/shared/ui/primitives';
-import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 import { Callout } from '@/shared/ui/callout';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { EmptyState } from '@/shared/ui/empty-state';
-import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
 import { Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
 import { useActionFeedback } from '@/shared/lib/useActionFeedback';
+import { t } from '@/shared/lib/i18n';
+import { addressingChoice, decideAddressing, type AddressingChoice } from '../model/addressing';
+import { AddressingFields } from './AddressingFields';
 import {
   isBotEnabledForProject,
   type EffectiveBotProfile,
+  type Locale,
   type ThreadSettingsDTO,
   type UpdateThreadSettingsPayload,
 } from '@/shared/api/types';
@@ -25,6 +27,7 @@ export interface ChatMembersPopoverProps {
   threadSettings?: ThreadSettingsDTO | null;
   onUpdateThreadSettings?: (payload: UpdateThreadSettingsPayload) => void | Promise<unknown>;
   onToggleBotInProject?: (bot: EffectiveBotProfile, projectId: string, include: boolean) => void | Promise<unknown>;
+  locale?: Locale;
 }
 
 export function ChatMembersPopover({
@@ -34,9 +37,9 @@ export function ChatMembersPopover({
   threadSettings,
   onUpdateThreadSettings,
   onToggleBotInProject,
+  locale = 'en',
 }: ChatMembersPopoverProps) {
   const [open, setOpen] = useState(false);
-  const addressingLabelId = useId();
   const feedback = useActionFeedback(1800);
 
   const projectBots = bots.filter((b) => isBotEnabledForProject(b, projectId));
@@ -50,8 +53,13 @@ export function ChatMembersPopover({
       : projectBots.map((b) => b.id),
   );
   const activeCount = projectBots.filter((b) => activeSet.has(b.id)).length;
-  const addressing = threadSettings?.default_addressing === 'default_bot' ? 'default_bot' : 'all';
-  const defaultBotId = threadSettings?.default_bot_id || projectBots[0]?.id || '';
+  const addressing = addressingChoice(threadSettings);
+  const memberIds = threadSettings?.active_bots ?? [];
+  // Before the bots load, every default bot would look missing.
+  const addressingFellBack =
+    Boolean(threadSettings) &&
+    bots.length > 0 &&
+    decideAddressing(addressing, projectBots.map((b) => b.id), memberIds) !== 'as_configured';
 
   const toggleThreadBot = (botId: string) => {
     if (!onUpdateThreadSettings) return;
@@ -70,13 +78,10 @@ export function ChatMembersPopover({
     );
   };
 
-  const setAddressing = (mode: 'all' | 'default_bot', nextDefaultBot?: string) => {
+  const setAddressing = (next: AddressingChoice) => {
     if (!onUpdateThreadSettings) return;
     void feedback.run(() =>
-      onUpdateThreadSettings({
-        default_addressing: mode,
-        default_bot_id: mode === 'default_bot' ? nextDefaultBot ?? defaultBotId : '',
-      }),
+      onUpdateThreadSettings({ default_addressing: next.mode, default_bot_id: next.botId }),
     );
   };
 
@@ -137,6 +142,11 @@ export function ChatMembersPopover({
           <Users className="h-3.5 w-3.5 text-violet-400" />
         )}
         <Plus className="h-3 w-3 opacity-75" />
+        {addressingFellBack && (
+          <span role="img" aria-label={t(locale, 'addressing.fallback')} title={t(locale, 'addressing.fallback')}>
+            <AlertTriangle className="h-3 w-3 text-amber-400" />
+          </span>
+        )}
       </PopoverTrigger>
 
       <PopoverContent
@@ -275,43 +285,15 @@ export function ChatMembersPopover({
 
         {/* Section 2: Default addressing when no @mention is typed */}
         {onUpdateThreadSettings && (
-          <div className="border-t border-border/80 bg-panel/40 px-3 py-2.5 space-y-2">
-            <div
-              id={addressingLabelId}
-              className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
-            >
-              Messages without @mention
-            </div>
-            <RadioGroup
-              variant="boxes"
-              aria-labelledby={addressingLabelId}
-              value={addressing}
-              disabled={feedback.status === 'saving'}
-              onValueChange={(value) =>
-                value === 'all' ? setAddressing('all') : setAddressing('default_bot', defaultBotId)
-              }
-              className="text-[10.5px]"
-            >
-              <RadioGroupItem value="all">All active bots</RadioGroupItem>
-              <RadioGroupItem value="default_bot" disabled={projectBots.length === 0}>
-                Single default bot
-              </RadioGroupItem>
-            </RadioGroup>
-            {addressing === 'default_bot' && projectBots.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {projectBots.map((bot) => (
-                  <Badge
-                    key={bot.id}
-                    variant={defaultBotId === bot.id ? 'default' : 'outline'}
-                    onClick={() => setAddressing('default_bot', bot.id)}
-                    className="cursor-pointer text-[10px]"
-                  >
-                    {bot.handle}
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </div>
+          <AddressingFields
+            className="border-t border-border/80 bg-panel/40 px-3 py-2.5"
+            value={addressing}
+            onChange={setAddressing}
+            bots={projectBots}
+            memberIds={memberIds}
+            disabled={feedback.status === 'saving'}
+            locale={locale}
+          />
         )}
       </PopoverContent>
     </Popover>

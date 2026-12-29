@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useReducer } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { DaemonTransport } from '@/shared/api/http';
+import { DaemonAPIError, type DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
 import type {
   CredentialDescriptorDTO,
+  Locale,
   OAuthSessionViewDTO,
   PluginRuntimeSnapshotDTO,
 } from '@/shared/api/types';
+import { t } from '@/shared/lib/i18n';
 import { createPluginsQueries } from '../api/queries';
 import { createPluginsCommands, type StartOAuthOptions } from '../api/commands';
 
 export interface PluginsPlatformUIState {
   selectedPluginId: string | null;
+  /** The plugin as the user sees it in the approval dialog. A refresh must not change it. */
+  approval: { plugin: PluginRuntimeSnapshotDTO; filesChanged: boolean } | null;
+  revokingPlugin: PluginRuntimeSnapshotDTO | null;
   editingProvider: string | null;
   accountDraft: string;
   secretDraft: string;
@@ -28,6 +33,9 @@ export interface PluginsPlatformUIState {
 
 export type PluginsPlatformAction =
   | { type: 'select_plugin'; pluginId: string | null }
+  | { type: 'open_approval'; plugin: PluginRuntimeSnapshotDTO; filesChanged?: boolean }
+  | { type: 'close_approval' }
+  | { type: 'set_revoking'; plugin: PluginRuntimeSnapshotDTO | null }
   | { type: 'open_credential_editor'; provider: string; account?: string }
   | { type: 'close_credential_editor' }
   | { type: 'set_account_draft'; value: string }
@@ -45,6 +53,8 @@ export type PluginsPlatformAction =
 
 export const INITIAL_PLUGINS_UI_STATE: PluginsPlatformUIState = {
   selectedPluginId: null,
+  approval: null,
+  revokingPlugin: null,
   editingProvider: null,
   accountDraft: '',
   secretDraft: '',
@@ -69,6 +79,16 @@ export function pluginsPlatformReducer(
         ...state,
         selectedPluginId: state.selectedPluginId === action.pluginId ? null : action.pluginId,
       };
+    case 'open_approval':
+      return {
+        ...state,
+        approval: { plugin: action.plugin, filesChanged: action.filesChanged ?? false },
+        feedbackBanner: null,
+      };
+    case 'close_approval':
+      return { ...state, approval: null };
+    case 'set_revoking':
+      return { ...state, revokingPlugin: action.plugin };
     case 'open_credential_editor':
       return {
         ...state,
@@ -137,6 +157,7 @@ export function pluginsPlatformReducer(
 
 export interface UsePluginsPlatformOptions {
   transport: DaemonTransport | null;
+  locale?: Locale;
   workspaceRoot?: string;
   initialPlugins?: PluginRuntimeSnapshotDTO[];
   initialCredentials?: CredentialDescriptorDTO[];
@@ -145,6 +166,7 @@ export interface UsePluginsPlatformOptions {
 
 export function usePluginsPlatform({
   transport,
+  locale = 'en',
   workspaceRoot,
   initialPlugins,
   initialCredentials,
@@ -264,17 +286,45 @@ export function usePluginsPlatform({
   });
 
   const trustMutation = useMutation({
-    mutationFn: (pluginId: string) => api!.commands.trustPlugin(pluginId),
+    meta: { suppressErrorToast: true },
+    mutationFn: (plugin: PluginRuntimeSnapshotDTO) =>
+      api!.commands.trustPlugin(plugin.id, plugin.approval.content_hash ?? ''),
     onSuccess: (snap) => {
       invalidateAll();
+      dispatch({ type: 'close_approval' });
       dispatch({
         type: 'set_feedback',
-        feedback: { kind: 'success', message: `Trusted workspace plugin ${snap.name}. You can now enable it.` },
+        feedback: { kind: 'success', message: t(locale, 'plugins.approved', { name: snap.name }) },
+      });
+    },
+    onError: async (err: Error, plugin) => {
+      invalidateAll();
+      if (err instanceof DaemonAPIError && err.code === 'plugin_changed') {
+        try {
+          const current = await api!.queries.getPlugin(plugin.id);
+          dispatch({ type: 'open_approval', plugin: current, filesChanged: true });
+          return;
+        } catch {
+          // The plugin is gone; the message below says what happened.
+        }
+      }
+      dispatch({ type: 'close_approval' });
+      dispatch({ type: 'set_feedback', feedback: { kind: 'error', message: err.message } });
+    },
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: (pluginId: string) => api!.commands.revokePlugin(pluginId),
+    onSuccess: (snap) => {
+      dispatch({
+        type: 'set_feedback',
+        feedback: { kind: 'success', message: t(locale, 'plugins.revoked', { name: snap.name }) },
       });
     },
     onError: (err: Error) => {
       dispatch({ type: 'set_feedback', feedback: { kind: 'error', message: err.message } });
     },
+    onSettled: invalidateAll,
   });
 
   const restartMutation = useMutation({
@@ -382,6 +432,7 @@ export function usePluginsPlatform({
     reloadMutation.isPending ||
     toggleMutation.isPending ||
     trustMutation.isPending ||
+    revokeMutation.isPending ||
     restartMutation.isPending ||
     healthMutation.isPending ||
     saveCredentialMutation.isPending ||
@@ -401,7 +452,11 @@ export function usePluginsPlatform({
     hasDaemon: Boolean(api),
     reloadPlugins: () => api && reloadMutation.mutate(),
     togglePlugin: (pluginId: string, enabled: boolean) => api && toggleMutation.mutate({ pluginId, enabled }),
-    trustPlugin: (pluginId: string) => api && trustMutation.mutate(pluginId),
+    approving: trustMutation.isPending,
+    trustPlugin: (plugin: PluginRuntimeSnapshotDTO) => api && trustMutation.mutate(plugin),
+    revokePlugin: async (pluginId: string) => {
+      if (api) await revokeMutation.mutateAsync(pluginId);
+    },
     restartPlugin: (pluginId: string) => api && restartMutation.mutate(pluginId),
     healthCheckPlugin: (pluginId: string) => api && healthMutation.mutate(pluginId),
     saveCredential: (provider: string, account: string, secret: string) =>

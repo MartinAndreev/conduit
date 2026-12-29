@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import {
@@ -26,6 +26,7 @@ import {
   mockTodos,
   mockWorktrees,
 } from '@/shared/test/mock-data';
+import { createFakePanelTransport, panelsPlugin } from '@/shared/test/fake-panels';
 import {
   initialWorkbenchNavState,
   pickSmartInitialSelection,
@@ -325,5 +326,18 @@ describe('WorkbenchShell Mobile 360px PWA layout (CON-22 / CON-37)', () => {
       threadId: 'thr_b_recent',
     });
     expect(afterExplicit.mobilePane).toBe('chat');
+  });
+});
+
+describe('panels of plugins on a phone', () => {
+  it('opens a panel for the right side from More, over the whole screen, and goes back to the chat', async () => {
+    const { transport } = createFakePanelTransport({ plugins: [panelsPlugin] });
+    renderMobileShell({ daemonTransport: transport, mobilePane: 'chat' });
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.querySelector('iframe[title="Actions"]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the chat' }));
+    expect(document.querySelector('iframe[title="Actions"]')!.closest('.fixed')).toHaveStyle({ visibility: 'hidden' });
   });
 });

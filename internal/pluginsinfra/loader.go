@@ -1,193 +1,186 @@
 package pluginsinfra
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strings"
 
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/plugins/rules"
 )
 
-// DiscoveredPlugin pairs a validated manifest with its discovery metadata.
+const maxPluginsPerDir = 256
+
+// ErrConduitTooOld reports a plugin that needs a newer Conduit.
+var ErrConduitTooOld = errors.New("the plugin does not work with this version of Conduit")
+
+// DiscoveredPlugin pairs a validated manifest with the folder it was read from.
+// ContentHash identifies the files that were read together with the manifest.
 type DiscoveredPlugin struct {
 	Manifest     plugins.Manifest
 	Source       plugins.SourceScope
 	ManifestPath string
 	BaseDir      string
-	Trusted      bool
+	ContentHash  string
 }
 
-// BuiltinManifests returns the official Conduit 3-layer plugin descriptors
-// specified in Spec 020 so the workbench can inspect and manage them immediately.
-func BuiltinManifests() []DiscoveredPlugin {
-	manifests := []plugins.Manifest{
-		{
-			SchemaVersion: 1,
-			ID:            "conduit.github",
-			Name:          "GitHub",
-			Version:       "1.0.0",
-			Description:   "Pull requests, CI checks, review comments & human-only merge (reuses gh CLI or OS Keychain)",
-			Author:        "Conduit Core",
-			Builtin:       true,
-			Backend: &plugins.BackendLayerSpec{
-				Transport:          plugins.TransportBuiltin,
-				Capabilities:       []plugins.ProviderCapability{plugins.CapabilityGitHost},
-				CredentialProvider: "github",
-				CredentialEnvVar:   "GITHUB_TOKEN",
-				MaxRestarts:        3,
-			},
-			UI: &plugins.UILayerSpec{
-				Slots: []plugins.UISlot{plugins.UISlotPRPanel, plugins.UISlotKanbanCard, plugins.UISlotSettingsBadge},
-			},
-		},
-		{
-			SchemaVersion: 1,
-			ID:            "conduit.gitlab",
-			Name:          "GitLab",
-			Version:       "1.0.0",
-			Description:   "Merge requests, pipelines & discussions (reuses glab CLI or OS Keychain)",
-			Author:        "Conduit Core",
-			Builtin:       true,
-			Backend: &plugins.BackendLayerSpec{
-				Transport:          plugins.TransportBuiltin,
-				Capabilities:       []plugins.ProviderCapability{plugins.CapabilityGitHost},
-				CredentialProvider: "gitlab",
-				CredentialEnvVar:   "GITLAB_TOKEN",
-				MaxRestarts:        3,
-			},
-			UI: &plugins.UILayerSpec{
-				Slots: []plugins.UISlot{plugins.UISlotPRPanel, plugins.UISlotKanbanCard},
-			},
-		},
-		{
-			SchemaVersion: 1,
-			ID:            "conduit.linear",
-			Name:          "Linear",
-			Version:       "1.0.0",
-			Description:   "Stories, statuses, comments & Kanban sync powered by Linear API",
-			Author:        "Conduit Core",
-			Builtin:       true,
-			Backend: &plugins.BackendLayerSpec{
-				Transport:          plugins.TransportBuiltin,
-				Capabilities:       []plugins.ProviderCapability{plugins.CapabilityPM},
-				CredentialProvider: "linear",
-				CredentialEnvVar:   "LINEAR_API_KEY",
-				MaxRestarts:        3,
-			},
-			UI: &plugins.UILayerSpec{
-				Slots: []plugins.UISlot{plugins.UISlotStoryViewer, plugins.UISlotCommentThread, plugins.UISlotKanbanCard},
-			},
-		},
-		{
-			SchemaVersion: 1,
-			ID:            "conduit.jira",
-			Name:          "Jira",
-			Version:       "1.0.0",
-			Description:   "Workitems, sprint boards & comments via Atlassian Jira",
-			Author:        "Conduit Core",
-			Builtin:       true,
-			Backend: &plugins.BackendLayerSpec{
-				Transport:          plugins.TransportBuiltin,
-				Capabilities:       []plugins.ProviderCapability{plugins.CapabilityPM},
-				CredentialProvider: "jira",
-				CredentialEnvVar:   "JIRA_API_TOKEN",
-				MaxRestarts:        3,
-			},
-			UI: &plugins.UILayerSpec{
-				Slots: []plugins.UISlot{plugins.UISlotStoryViewer, plugins.UISlotCommentThread, plugins.UISlotKanbanCard},
-			},
-		},
-		{
-			SchemaVersion: 1,
-			ID:            "conduit.clickup",
-			Name:          "ClickUp",
-			Version:       "1.0.0",
-			Description:   "Lists, tasks, comments & rate-limit-aware sync",
-			Author:        "Conduit Core",
-			Builtin:       true,
-			Backend: &plugins.BackendLayerSpec{
-				Transport:          plugins.TransportBuiltin,
-				Capabilities:       []plugins.ProviderCapability{plugins.CapabilityPM},
-				CredentialProvider: "clickup",
-				CredentialEnvVar:   "CLICKUP_API_TOKEN",
-				MaxRestarts:        3,
-			},
-			UI: &plugins.UILayerSpec{
-				Slots: []plugins.UISlot{plugins.UISlotStoryViewer, plugins.UISlotKanbanCard},
-			},
-		},
-		{
-			SchemaVersion: 1,
-			ID:            "conduit.speckit",
-			Name:          "GitHub Spec Kit",
-			Version:       "1.0.0",
-			Description:   "File-based PMProvider reading local specs/ and .specify/ tasks.md in-repo",
-			Author:        "Conduit Core",
-			Builtin:       true,
-			Backend: &plugins.BackendLayerSpec{
-				Transport:    plugins.TransportBuiltin,
-				Capabilities: []plugins.ProviderCapability{plugins.CapabilityPM},
-				MaxRestarts:  3,
-			},
-			UI: &plugins.UILayerSpec{
-				Slots: []plugins.UISlot{plugins.UISlotStoryViewer, plugins.UISlotKanbanCard},
-			},
-		},
-		{
-			SchemaVersion: 1,
-			ID:            "conduit.editor-lsp",
-			Name:          "Go & TypeScript LSP",
-			Version:       "1.0.0",
-			Description:   "Declarative Editor-layer LSP profiles for diagnostics, hover docs & go-to-definition",
-			Author:        "Conduit Core",
-			Builtin:       true,
-			Editor: &plugins.EditorLayerSpec{
-				LSPProfiles: []plugins.LSPProfileSpec{
-					{LanguageID: "go", Command: "gopls", Extensions: []string{".go"}},
-					{LanguageID: "typescript", Command: "typescript-language-server", Args: []string{"--stdio"}, Extensions: []string{".ts", ".tsx", ".js", ".jsx"}},
-				},
-				CodeMirrorExtensions: []string{"lsp-hover", "lsp-definition", "diagnostics-gutter"},
-			},
-		},
-	}
-
-	out := make([]DiscoveredPlugin, 0, len(manifests))
-	for _, m := range manifests {
-		out = append(out, DiscoveredPlugin{
-			Manifest: m,
-			Source:   plugins.SourceBuiltin,
-			Trusted:  true,
-		})
-	}
-	return out
+// LoadPluginDir reads, hashes and validates one plugin folder. The warnings
+// are about a plugin that can still be used.
+func LoadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (DiscoveredPlugin, []string, error) {
+	item, _, warnings, err := loadPluginDir(ctx, dir, scope)
+	return item, warnings, err
 }
 
-// LoadManifestFile parses and validates a single `plugin.json` file.
-func LoadManifestFile(path string) (plugins.Manifest, error) {
-	raw, err := os.ReadFile(path)
+// LoadPluginFiles is LoadPluginDir for callers that also use the files.
+func LoadPluginFiles(ctx context.Context, dir string, scope plugins.SourceScope) (DiscoveredPlugin, *PluginFiles, []string, error) {
+	item, content, warnings, err := loadPluginDir(ctx, dir, scope)
 	if err != nil {
-		return plugins.Manifest{}, fmt.Errorf("read manifest %s: %w", path, err)
+		return DiscoveredPlugin{}, nil, warnings, err
 	}
-	var m plugins.Manifest
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return plugins.Manifest{}, fmt.Errorf("parse manifest %s: %w", path, err)
+	return item, newPluginFiles(dir, content), warnings, nil
+}
+
+func loadPluginDir(ctx context.Context, dir string, scope plugins.SourceScope) (DiscoveredPlugin, folderContent, []string, error) {
+	manifestPath := filepath.Join(dir, manifestName)
+	fail := func(err error) (DiscoveredPlugin, folderContent, []string, error) {
+		return DiscoveredPlugin{}, folderContent{}, nil, fmt.Errorf("plugin %s: %w", manifestPath, err)
 	}
-	if m.SchemaVersion == 0 {
-		m.SchemaVersion = plugins.CurrentManifestSchemaVersion
+	limits := defaultFolderLimits
+	limits.skipModules = scope == plugins.SourceDev
+	content, err := readFolder(ctx, dir, limits)
+	if err != nil {
+		return fail(err)
+	}
+	m, warnings, err := parseManifest(content.manifest)
+	if err != nil {
+		return fail(err)
 	}
 	if err := rules.ValidateManifest(m); err != nil {
-		return plugins.Manifest{}, fmt.Errorf("validate manifest %s: %w", path, err)
+		return fail(err)
 	}
-	return m, nil
+	if decision := rules.DecideConduitVersion(m.MinConduitVersion, buildinfo.Version(), buildinfo.IsDevelopment()); decision.Kind != rules.VersionSupported {
+		return fail(fmt.Errorf("%w: %s", ErrConduitTooOld, decision.Reason))
+	}
+	if err := checkFiles(dir, m); err != nil {
+		return fail(err)
+	}
+	for i := range warnings {
+		warnings[i] = fmt.Sprintf("plugin %s: %s", manifestPath, warnings[i])
+	}
+	return DiscoveredPlugin{Manifest: m, Source: scope, ManifestPath: manifestPath, BaseDir: dir, ContentHash: content.hash}, content, warnings, nil
 }
 
-// DiscoverDir scans a plugins root directory for `<plugin>/plugin.json` manifests.
-// Invalid manifests are reported in warnings so a single broken plugin never
-// blocks discovery of other plugins or crashes the daemon.
-func DiscoverDir(rootDir string, scope plugins.SourceScope, trusted bool) ([]DiscoveredPlugin, []string) {
+// parseManifest also returns warnings about parts that do nothing.
+func parseManifest(raw []byte) (plugins.Manifest, []string, error) {
+	var header struct {
+		SchemaVersion int             `json:"schema_version"`
+		UI            json.RawMessage `json:"ui"`
+		Editor        json.RawMessage `json:"editor"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return plugins.Manifest{}, nil, fmt.Errorf("parse manifest: %w", err)
+	}
+	switch header.SchemaVersion {
+	case 0, 1:
+		m, ignored, err := normalizeV1(raw)
+		if err != nil {
+			return plugins.Manifest{}, nil, fmt.Errorf("parse manifest: %w", err)
+		}
+		if len(ignored) == 0 {
+			return m, nil, nil
+		}
+		return m, []string{strings.Join(ignored, ", ") + " no longer do anything; use contributes with schema_version 2"}, nil
+	case plugins.CurrentManifestSchemaVersion:
+		if len(header.UI) > 0 || len(header.Editor) > 0 {
+			return plugins.Manifest{}, nil, errors.New("schema_version 2 has no ui and editor fields; use contributes")
+		}
+		var m plugins.Manifest
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return plugins.Manifest{}, nil, fmt.Errorf("parse manifest: %w", err)
+		}
+		if m.Backend == nil && m.Contributes.IsEmpty() {
+			return plugins.Manifest{}, nil, errors.New("the plugin has no backend and contributes nothing")
+		}
+		m.Builtin = false
+		if unknown := unknownFields(raw, m); len(unknown) > 0 {
+			return m, []string{"unknown fields: " + strings.Join(unknown, ", ")}, nil
+		}
+		return m, nil, nil
+	}
+	return plugins.Manifest{}, nil, fmt.Errorf("unsupported plugin schema_version %d", header.SchemaVersion)
+}
+
+// checkFiles makes sure that every file the manifest names is in the folder.
+func checkFiles(dir string, m plugins.Manifest) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	commands := make([]string, 0, len(m.Contributes.LanguageServers)+1)
+	if m.Backend != nil {
+		commands = append(commands, m.Backend.Command)
+	}
+	for _, server := range m.Contributes.LanguageServers {
+		commands = append(commands, server.Command)
+	}
+	for _, command := range commands {
+		if decision := rules.ClassifyCommand(command); decision.Kind == rules.CommandInPlugin && !hasProgram(root, decision.File) {
+			return fmt.Errorf("command %q is not a file in the plugin folder", command)
+		}
+	}
+
+	var entries []string
+	for _, language := range m.Contributes.Languages {
+		entries = append(entries, language.Grammar)
+	}
+	for _, panel := range m.Contributes.Panels {
+		entries = append(entries, panel.Entry)
+	}
+	for _, renderer := range m.Contributes.Renderers {
+		entries = append(entries, renderer.Entry)
+	}
+	for _, entry := range entries {
+		if !hasFile(root, entry) {
+			return fmt.Errorf("%q is not a file in the plugin folder", entry)
+		}
+	}
+	return nil
+}
+
+func hasFile(root *os.Root, name string) bool {
+	info, err := root.Stat(filepath.FromSlash(name))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// hasProgram also accepts a name without its Windows extension, as the system does.
+func hasProgram(root *os.Root, name string) bool {
+	if hasFile(root, name) {
+		return true
+	}
+	if runtime.GOOS != "windows" || path.Ext(name) != "" {
+		return false
+	}
+	for extension := range strings.SplitSeq(os.Getenv("PATHEXT"), ";") {
+		if extension != "" && hasFile(root, name+extension) {
+			return true
+		}
+	}
+	return false
+}
+
+// DiscoverDir scans a plugins root directory for `<plugin>/plugin.json`.
+// A broken plugin becomes a warning and does not affect the others.
+func DiscoverDir(ctx context.Context, rootDir string, scope plugins.SourceScope) ([]DiscoveredPlugin, []string) {
 	if rootDir == "" {
 		return nil, nil
 	}
@@ -200,29 +193,27 @@ func DiscoverDir(rootDir string, scope plugins.SourceScope, trusted bool) ([]Dis
 	}
 	var found []DiscoveredPlugin
 	var warnings []string
+	seen := 0
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		pluginDir := filepath.Join(rootDir, entry.Name())
-		manifestPath := filepath.Join(pluginDir, "plugin.json")
-		if _, statErr := os.Stat(manifestPath); statErr != nil {
+		if _, statErr := os.Lstat(filepath.Join(pluginDir, manifestName)); statErr != nil {
 			continue
 		}
-		m, err := LoadManifestFile(manifestPath)
+		if seen++; seen > maxPluginsPerDir {
+			warnings = append(warnings, fmt.Sprintf("%s has more than %d plugins, the rest are ignored", rootDir, maxPluginsPerDir))
+			break
+		}
+		plugin, pluginWarnings, err := LoadPluginDir(ctx, pluginDir, scope)
 		if err != nil {
 			warnings = append(warnings, err.Error())
 			continue
 		}
-		m.Builtin = false
-		found = append(found, DiscoveredPlugin{
-			Manifest:     m,
-			Source:       scope,
-			ManifestPath: manifestPath,
-			BaseDir:      pluginDir,
-			Trusted:      trusted,
-		})
+		found = append(found, plugin)
+		warnings = append(warnings, pluginWarnings...)
 	}
-	sort.Slice(found, func(i, j int) bool { return found[i].Manifest.ID < found[j].Manifest.ID })
+	sort.SliceStable(found, func(i, j int) bool { return found[i].Manifest.ID < found[j].Manifest.ID })
 	return found, warnings
 }

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createFakePanelTransport, panelsPlugin } from '@/shared/test/fake-panels';
 import { WorkbenchShell } from './WorkbenchShell';
 import {
   mockApprovals,
@@ -205,5 +206,34 @@ export const CompactWindowCollapsedInspector: Story = {
   },
   parameters: {
     viewport: { defaultViewport: 'narrowWindow' },
+  },
+};
+
+export const PluginPanels: Story = {
+  args: {
+    daemonTransport: createFakePanelTransport({ plugins: [panelsPlugin], file: btoa('solid gear') }).transport,
+    initialCenterTab: 'plugin:acme.database/database',
+    initialInspectorTab: 'plugin:acme.database/actions',
+  },
+};
+
+export const FileInAPluginViewer: Story = {
+  args: {
+    ...PluginPanels.args,
+    initialCenterTab: 'editor',
+    initialInspectorTab: 'files',
+    editorViewMode: 'file',
+    fileContent: {
+      path: 'parts/gear.stl',
+      name: 'gear.stl',
+      language: '',
+      preview: 'binary',
+      reason: 'binary file',
+      size_bytes: 20480,
+      line_count: 0,
+      mod_time: '2026-12-28T00:00:00Z',
+    },
+    selectedFilePath: 'parts/gear.stl',
+    openFileTabs: ['parts/gear.stl'],
   },
 };

@@ -1,0 +1,8 @@
+{
+  "name": "Mini",
+  "scopeName": "source.mini",
+  "patterns": [
+    { "name": "comment.line.mini", "match": "#.*$" },
+    { "name": "keyword.control.mini", "match": "\\blet\\b" }
+  ]
+}

@@ -13,11 +13,16 @@ import (
 	"strings"
 
 	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
+	appprojects "github.com/MartinAndreev/conduit/internal/app/projects"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domainchat "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 )
+
+func projectSettingsAt(dataDir string) *appprojects.SettingsStore {
+	return appprojects.NewSettingsStore(filepath.Join(dataDir, "project-settings.json"))
+}
 
 func (c cliDeps) openLocalChatService(ctx context.Context) (*appchat.Service, *turso.Store, error) {
 	home, err := c.homeDir()
@@ -34,9 +39,10 @@ func (c cliDeps) openLocalChatService(ctx context.Context) (*appchat.Service, *t
 	}
 	botsSvc := buildBotsService(dataDir, store, nil, nil)
 	chatSvc := appchat.NewService(appchat.Service{
-		Store: store.Chat(),
-		Blobs: chatinfra.NewAttachmentStore(dataDir),
-		Bots:  botsSvc,
+		Store:    store.Chat(),
+		Blobs:    chatinfra.NewAttachmentStore(dataDir),
+		Bots:     botsSvc,
+		Defaults: projectSettingsAt(dataDir),
 	})
 	return chatSvc, store, nil
 }

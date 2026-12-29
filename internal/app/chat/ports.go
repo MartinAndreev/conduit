@@ -22,6 +22,11 @@ type BotCatalogPort interface {
 	ListSkills(ctx context.Context, ref appbots.ProjectRef) ([]bots.Skill, error)
 }
 
+// GroupChatDefaultsPort reads the global group chat addressing setting.
+type GroupChatDefaultsPort interface {
+	ChatDefaults() (domain.GroupChatDefaults, error)
+}
+
 // WorktreeTurnLease is the optional fenced worktree assignment for one bot turn.
 type WorktreeTurnLease struct {
 	WorktreeID   string

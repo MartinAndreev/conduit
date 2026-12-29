@@ -1,0 +1,11 @@
+body {
+  margin: 16px;
+  background: var(--background);
+  color: var(--foreground);
+  font: 13px system-ui, sans-serif;
+}
+
+canvas {
+  display: block;
+  margin-bottom: 12px;
+}

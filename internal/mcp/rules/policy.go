@@ -89,6 +89,9 @@ const (
 	CapWorktreeDelete     Capability = "worktree.delete"
 	CapScheduleWrite      Capability = "schedule.write"
 	CapVoiceSpeak         Capability = "voice.speak"
+	// CapPluginRead and CapPluginWrite cover the tools of all plugins.
+	CapPluginRead  Capability = "plugin.read"
+	CapPluginWrite Capability = "plugin.write"
 	// CapPRMerge is an unconditional sentinel forbidden for every bot role.
 	CapPRMerge Capability = "pr.merge"
 )
@@ -184,6 +187,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVisualRender,
 			CapVoiceSpeak,
 			CapPMRead,
+			CapPluginRead,
 		},
 	},
 	RoleCoder: {
@@ -209,8 +213,11 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVisualRender,
 			CapVoiceSpeak,
 			CapPMRead,
+			CapPluginRead,
+			CapPluginWrite,
 		},
 		ApprovalRequired: []Capability{
+			CapPluginWrite,
 			CapTerminalExec,
 		},
 	},
@@ -234,6 +241,7 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVisualRender,
 			CapVoiceSpeak,
 			CapPMRead,
+			CapPluginRead,
 			CapPRComment,
 		},
 		ApprovalRequired: []Capability{
@@ -262,8 +270,11 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVisualRender,
 			CapVoiceSpeak,
 			CapPMRead,
+			CapPluginRead,
+			CapPluginWrite,
 		},
 		ApprovalRequired: []Capability{
+			CapPluginWrite,
 			CapTerminalExec,
 		},
 	},
@@ -293,11 +304,14 @@ var rolePolicies = map[Role]RolePolicySpec{
 			CapVoiceSpeak,
 			CapPRComment,
 			CapPMRead,
+			CapPluginRead,
+			CapPluginWrite,
 			CapPMWrite,
 			CapWorktreeDelete,
 			CapScheduleWrite,
 		},
 		ApprovalRequired: []Capability{
+			CapPluginWrite,
 			CapPRComment,
 			CapPMWrite,
 			CapWorktreeDelete,

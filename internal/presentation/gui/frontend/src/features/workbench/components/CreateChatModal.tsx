@@ -8,20 +8,24 @@ import { Callout } from '@/shared/ui/callout';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { EmptyState } from '@/shared/ui/empty-state';
 import { Field } from '@/shared/ui/field';
-import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
 import { Spinner } from '@/shared/ui/spinner';
 import { cn } from '@/shared/lib/utils';
+import { AddressingFields, addressingChoice, type AddressingChoice } from '@/features/chat';
 import {
   GLOBAL_GROUP_PROJECT_ID,
   isBotEnabledForProject,
+  type AddressingMode,
   type EffectiveBotProfile,
+  type GroupChatDefaultsDTO,
+  type Locale,
 } from '@/shared/api/types';
 
 export interface CreateChatModalInput {
   projectId: string;
   title: string;
   activeBots: string[];
-  defaultAddressing: 'all' | 'default_bot';
+  /** Unset when the user left the global setting as it was. */
+  defaultAddressing?: AddressingMode;
   defaultBotId?: string;
 }
 
@@ -32,6 +36,8 @@ export interface CreateChatModalProps {
   bots: EffectiveBotProfile[];
   onClose: () => void;
   onCreate: (input: CreateChatModalInput) => void | Promise<unknown>;
+  chatDefaults?: GroupChatDefaultsDTO | null;
+  locale?: Locale;
 }
 
 export function CreateChatModal({
@@ -41,6 +47,8 @@ export function CreateChatModal({
   bots,
   onClose,
   onCreate,
+  chatDefaults,
+  locale = 'en',
 }: CreateChatModalProps) {
   const isGlobalGroup = projectId === GLOBAL_GROUP_PROJECT_ID;
   const eligibleBots = useMemo(
@@ -50,7 +58,7 @@ export function CreateChatModal({
 
   const [title, setTitle] = useState('');
   const [selectedBotIds, setSelectedBotIds] = useState<string[]>([]);
-  const [defaultAddressing, setDefaultAddressing] = useState<'all' | 'default_bot'>('all');
+  const [ownAddressing, setOwnAddressing] = useState<AddressingChoice | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,7 +66,7 @@ export function CreateChatModal({
     if (!open) return;
     setTitle('');
     setSelectedBotIds(eligibleBots.map((b) => b.id));
-    setDefaultAddressing('all');
+    setOwnAddressing(null);
     setSubmitting(false);
     setError(null);
   }, [open, projectId, eligibleBots]);
@@ -83,8 +91,8 @@ export function CreateChatModal({
           projectId,
           title: trimmed,
           activeBots: selectedBotIds,
-          defaultAddressing,
-          defaultBotId: defaultAddressing === 'default_bot' ? selectedBotIds[0] : undefined,
+          defaultAddressing: ownAddressing?.mode,
+          defaultBotId: ownAddressing?.mode === 'default_bot' ? ownAddressing.botId : undefined,
         }),
       );
       onClose();
@@ -189,18 +197,13 @@ export function CreateChatModal({
             </div>
           </Field>
 
-          <Field label="Messages without @mention">
-            <RadioGroup
-              variant="boxes"
-              value={defaultAddressing}
-              onValueChange={(value) => setDefaultAddressing(value as typeof defaultAddressing)}
-            >
-              <RadioGroupItem value="all">All selected bots</RadioGroupItem>
-              <RadioGroupItem value="default_bot" disabled={selectedBotIds.length === 0}>
-                Only when @mentioned / 1st bot
-              </RadioGroupItem>
-            </RadioGroup>
-          </Field>
+          <AddressingFields
+            value={ownAddressing ?? addressingChoice(chatDefaults)}
+            onChange={setOwnAddressing}
+            bots={eligibleBots}
+            memberIds={selectedBotIds}
+            locale={locale}
+          />
 
           <div className="flex items-center justify-end gap-2 border-t border-border/70 pt-3">
             <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={submitting}>

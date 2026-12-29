@@ -17,14 +17,34 @@ type Profile struct {
 	Name           string         `json:"name"`
 	LanguageIDs    []string       `json:"language_ids"`
 	Extensions     []string       `json:"extensions"`
+	Filenames      []string       `json:"filenames,omitempty"`
 	Command        string         `json:"command"`
 	Args           []string       `json:"args,omitempty"`
 	RootMarkers    []string       `json:"root_markers,omitempty"`
 	InitOptions    map[string]any `json:"init_options,omitempty"`
 	Source         string         `json:"source,omitempty"`
+	InstallHint    string         `json:"install_hint,omitempty"`
 	Installed      bool           `json:"installed"`
 	ExecutablePath string         `json:"executable_path,omitempty"`
 	Running        bool           `json:"running,omitempty"`
+	Plugin         *PluginRef     `json:"plugin,omitempty"`
+	Overlaps       []FileOverlap  `json:"overlaps,omitempty"`
+}
+
+// PluginRef names the plugin that a profile comes from.
+type PluginRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Dir is the folder of the plugin and ContentHash identifies its files.
+	Dir         string `json:"-"`
+	ContentHash string `json:"-"`
+}
+
+// FileOverlap names files of a profile that another server takes first.
+type FileOverlap struct {
+	// Files is an extension with its dot, or a whole file name.
+	Files      string `json:"files"`
+	ServerName string `json:"server_name"`
 }
 
 // Position is a 0-based LSP line/character coordinate.
@@ -87,11 +107,23 @@ type SignatureHelpResult struct {
 	ActiveParameter int                  `json:"active_parameter"`
 }
 
+// ServerStatus tells whether a file has a language server.
+type ServerStatus string
+
+const (
+	ServerReady        ServerStatus = "ready"
+	ServerNoProfile    ServerStatus = "no_profile"
+	ServerNotInstalled ServerStatus = "not_installed"
+	ServerFailed       ServerStatus = "failed"
+)
+
 // SyncResult returns active server metadata plus current diagnostics for a file.
 type SyncResult struct {
 	ProfileID   string       `json:"profile_id,omitempty"`
 	ServerName  string       `json:"server_name,omitempty"`
 	LanguageID  string       `json:"language_id,omitempty"`
+	Status      ServerStatus `json:"status"`
+	InstallHint string       `json:"install_hint,omitempty"`
 	Available   bool         `json:"available"`
 	Reason      string       `json:"reason,omitempty"`
 	Diagnostics []Diagnostic `json:"diagnostics"`

@@ -35,6 +35,7 @@ export const daemonKeys = {
     [...daemonKeys.all, 'file-diff', projectId, worktreeId ?? '', path] as const,
   botHome: (botId: string, scope: 'global' | 'project', projectId?: string) =>
     [...daemonKeys.all, 'bot-home', botId, scope, projectId ?? ''] as const,
+  chatDefaults: () => [...daemonKeys.all, 'chat-defaults'] as const,
   chatMessages: (conversationId: string) =>
     [...daemonKeys.all, 'chat-messages', conversationId] as const,
   conversationModel: (conversationId: string) =>
@@ -55,6 +56,8 @@ export const daemonKeys = {
   nativeBrowserTabs: (projectId: string) => [...daemonKeys.all, 'native-browser-tabs', projectId] as const,
   browserLogs: (tabId: string) => [...daemonKeys.all, 'browser-logs', tabId] as const,
   plugins: () => [...daemonKeys.all, 'plugins'] as const,
+  lspProfiles: () => [...daemonKeys.all, 'lsp-profiles'] as const,
+  pluginConnections: (pluginId: string) => [...daemonKeys.plugins(), 'connections', pluginId] as const,
   credentials: () => [...daemonKeys.all, 'credentials'] as const,
   kanbanBoard: (projectId?: string, provider?: string) =>
     [...daemonKeys.all, 'kanban', projectId ?? 'all', provider ?? 'all'] as const,
@@ -74,4 +77,5 @@ export const daemonKeys = {
   remoteStatus: () => [...daemonKeys.all, 'remote', 'status'] as const,
   machines: () => [...daemonKeys.all, 'remote', 'machines'] as const,
   voiceStatus: () => [...daemonKeys.all, 'voice', 'status'] as const,
+  updates: () => [...daemonKeys.all, 'updates'] as const,
 };

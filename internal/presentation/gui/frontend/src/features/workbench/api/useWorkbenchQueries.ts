@@ -165,6 +165,9 @@ export function useCoreSnapshotQuery(client: WorkbenchClient | null, quotaWindow
   };
 }
 
+/** The events of the daemon skip worktrees and deep folders, so the open file is read again. At most 512 KB come. */
+const FOLLOW_FILE_EVERY_MS = 3000;
+
 export function useThreadContextQuery(
   client: WorkbenchClient | null,
   selection: ActiveWorkbenchSelection,
@@ -173,6 +176,7 @@ export function useThreadContextQuery(
   selectedFilePath: string | undefined,
   selectedDiffPath: string | undefined,
   activeSubChatId?: string,
+  followOpenFile = false,
 ) {
   const isThread = selection.kind === 'thread' && Boolean(selection.projectId && selection.threadId);
   const projectId = isThread ? selection.projectId : '';
@@ -272,6 +276,7 @@ export function useThreadContextQuery(
     queryKey: daemonKeys.fileContent(projectId, worktreeId, selectedFilePath ?? ''),
     enabled: Boolean(client) && isThread && Boolean(selectedFilePath),
     queryFn: () => client!.queries.readFile(projectId, selectedFilePath!, worktreeId),
+    refetchInterval: followOpenFile ? FOLLOW_FILE_EVERY_MS : false,
   });
 
   const fileDiffQuery = useQuery({

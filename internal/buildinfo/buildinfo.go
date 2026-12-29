@@ -1,7 +1,11 @@
 // Package buildinfo reports which Conduit build is running.
 package buildinfo
 
-import "runtime/debug"
+import (
+	"runtime/debug"
+	"strings"
+	"time"
+)
 
 const developmentVersion = "0.0.0-dev"
 
@@ -20,6 +24,25 @@ func Version() string {
 		return developmentVersion
 	}
 	return fromSettings(info.Settings)
+}
+
+// IsDevelopment reports whether this build is not a release.
+func IsDevelopment() bool { return strings.HasPrefix(Version(), developmentVersion) }
+
+// SourceTime is when the source commit of this build was made, or zero when the
+// build does not know it.
+func SourceTime() time.Time {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return time.Time{}
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.time" {
+			at, _ := time.Parse(time.RFC3339, setting.Value)
+			return at
+		}
+	}
+	return time.Time{}
 }
 
 func fromSettings(settings []debug.BuildSetting) string {

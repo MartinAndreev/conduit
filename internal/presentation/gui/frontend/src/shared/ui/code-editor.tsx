@@ -5,7 +5,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { bracketMatching, indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { autocompletion, closeCompletion, completionStatus } from '@codemirror/autocomplete';
 import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark';
-import { codeLanguages } from '@/shared/lib/code-languages';
+import { findCodeLanguage, LanguageSlot } from '@/shared/lib/code-languages';
 import { cn } from '@/shared/lib/utils';
 import { FieldContext, useFieldControl } from './field-context';
 
@@ -48,7 +48,7 @@ const fromProps = Annotation.define<boolean>();
 export interface CodeEditorProps {
   value: string;
   onChange?: (value: string) => void;
-  /** A name from `codeLanguages`, like "sql". */
+  /** The name of a language, like "sql" or "toml". */
   language?: string;
   /** More CodeMirror extensions, like `sql({ schema })`. Keep the same array between renders. */
   extensions?: Extension[];
@@ -85,6 +85,7 @@ export function CodeEditor({
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const settings = useRef(new Compartment());
+  const languageSlot = useRef(new LanguageSlot());
   const callbacks = useRef({ onChange, onSubmit });
   callbacks.current = { onChange, onSubmit };
 
@@ -97,7 +98,6 @@ export function CodeEditor({
   });
 
   const currentSettings = (): Extension => [
-    language && codeLanguages[language] ? codeLanguages[language]() : [],
     extensions,
     showLineNumbers ? lineNumbers() : [],
     placeholder ? placeholderText(placeholder) : [],
@@ -124,6 +124,7 @@ export function CodeEditor({
               },
             },
           ]),
+          languageSlot.current.start(findCodeLanguage(language)),
           settings.current.of(currentSettings()),
           history(),
           drawSelection(),
@@ -165,7 +166,11 @@ export function CodeEditor({
   useEffect(() => {
     viewRef.current?.dispatch({ effects: settings.current.reconfigure(currentSettings()) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, extensions, showLineNumbers, placeholder, readOnly, attributesKey]);
+  }, [extensions, showLineNumbers, placeholder, readOnly, attributesKey]);
+
+  useEffect(() => {
+    if (viewRef.current) languageSlot.current.show(viewRef.current, findCodeLanguage(language));
+  }, [language]);
 
   useEffect(() => {
     const view = viewRef.current;

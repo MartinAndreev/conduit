@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DaemonTransport } from '@/shared/api/http';
 import { DaemonEventStream } from '@/shared/api/ws';
-import type { DaemonBootstrapConfig, DaemonEnvelope, WSConnectionState } from '@/shared/api/types';
+import type {
+  DaemonBootstrapConfig,
+  DaemonEnvelope,
+  UpdateProgressDTO,
+  UpdateStatusDTO,
+  WSConnectionState,
+} from '@/shared/api/types';
 import { daemonKeys } from './keys';
 
 declare global {
@@ -54,12 +60,14 @@ declare global {
             playSound: boolean,
           ) => Promise<void>;
           ToggleMaximise?: () => Promise<void>;
+          SetUnsavedFiles?: (unsaved: boolean) => Promise<void>;
         };
       };
     };
     runtime?: {
       EventsOn?: (eventName: string, callback: (...data: unknown[]) => void) => () => void;
       BrowserOpenURL?: (url: string) => void;
+      ClipboardSetText?: (text: string) => Promise<boolean>;
     };
   }
 }
@@ -125,7 +133,9 @@ export function useDaemonEventSync(
       if (env.kind === 'chat.bot_turn_activity' || env.kind === 'chat.bot_turn_started') {
         return;
       }
-      if (env.kind.startsWith('chat.')) {
+      if (env.kind === 'chat.defaults.updated') {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.chatDefaults() });
+      } else if (env.kind.startsWith('chat.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'chat-messages'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'conversation-model'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'conversation-context'] });
@@ -144,6 +154,7 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
       } else if (env.kind.startsWith('plugin.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.plugins() });
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.lspProfiles() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
         void queryClient.invalidateQueries({ queryKey: daemonKeys.systemResources() });
       } else if (env.kind.startsWith('kanban.')) {
@@ -182,6 +193,14 @@ export function useDaemonEventSync(
       } else if (env.kind.startsWith('project.settings.')) {
         void queryClient.invalidateQueries({ queryKey: daemonKeys.projects() });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+      } else if (env.kind === 'updates.updated') {
+        const progress = env.payload as unknown as UpdateProgressDTO | null;
+        if (progress?.phase === 'downloading') {
+          // Several come every second, and each one has all that changed.
+          queryClient.setQueryData<UpdateStatusDTO>(daemonKeys.updates(), (old) => old && { ...old, progress });
+        } else {
+          void queryClient.invalidateQueries({ queryKey: daemonKeys.updates() });
+        }
       } else if (env.kind === 'system.awake_updated') {
         if (env.payload) {
           queryClient.setQueryData(daemonKeys.systemAwake(), env.payload);

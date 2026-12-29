@@ -1,5 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
+import { daemonKeys } from '@/shared/api/keys';
 import type {
+  GroupChatDefaultsDTO,
   ChatMessageDTO,
   ConversationContextViewDTO,
   ConversationModelViewDTO,
@@ -72,4 +75,12 @@ export function createChatQueries(transport: DaemonTransport) {
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/context`,
       ),
   };
+}
+
+export function useChatDefaults(transport: DaemonTransport | null | undefined) {
+  return useQuery({
+    queryKey: daemonKeys.chatDefaults(),
+    enabled: Boolean(transport),
+    queryFn: () => transport!.request<GroupChatDefaultsDTO>('GET', '/api/v1/chat/defaults'),
+  });
 }

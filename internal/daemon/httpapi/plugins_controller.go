@@ -13,10 +13,12 @@ import (
 )
 
 // registerPluginControllers registers strictly separated CQRS query and command
-// controllers for the 3-layer Plugin Platform and OS Keychain Credential Store.
+// controllers for the Plugin Platform and OS Keychain Credential Store.
 func registerPluginControllers(s *Server, mux *http.ServeMux) {
 	(pluginsQueryController{server: s}).register(mux)
 	(pluginsCommandController{server: s}).register(mux)
+	(pluginsInstallController{server: s}).register(mux)
+	(pluginConnectionsController{server: s}).register(mux)
 	(credentialsQueryController{server: s}).register(mux)
 	(credentialsCommandController{server: s}).register(mux)
 }
@@ -26,6 +28,28 @@ type pluginsQueryController struct{ server *Server }
 func (c pluginsQueryController) register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/plugins", c.server.requireBearer(http.HandlerFunc(c.list)))
 	mux.Handle("GET /api/v1/plugins/{pluginId}", c.server.requireBearer(http.HandlerFunc(c.get)))
+	mux.Handle("GET /api/v1/plugins/{pluginId}/languages/{languageId}/grammar", c.server.requireBearer(http.HandlerFunc(c.grammar)))
+}
+
+func (c pluginsQueryController) grammar(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Plugins()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "plugins_unavailable", appdaemon.ErrPluginsUnavailable.Error())
+		return
+	}
+	grammar, err := svc.Grammar(r.PathValue("pluginId"), r.PathValue("languageId"))
+	switch {
+	case errors.Is(err, appplugins.ErrLanguageNotFound):
+		writeError(w, http.StatusNotFound, "language_not_found", err.Error())
+	case errors.Is(err, appplugins.ErrPluginInactive):
+		writeError(w, http.StatusForbidden, "plugin_inactive", err.Error())
+	case errors.Is(err, appplugins.ErrGrammarTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "grammar_too_large", err.Error())
+	case err != nil:
+		writePluginError(w, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"grammar": grammar})
+	}
 }
 
 func (c pluginsQueryController) list(w http.ResponseWriter, _ *http.Request) {
@@ -64,6 +88,7 @@ type pluginsCommandController struct{ server *Server }
 func (c pluginsCommandController) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/plugins/reload", c.server.requireBearer(http.HandlerFunc(c.reload)))
 	mux.Handle("POST /api/v1/plugins/{pluginId}/trust", c.server.requireBearer(http.HandlerFunc(c.trust)))
+	mux.Handle("POST /api/v1/plugins/{pluginId}/revoke", c.server.requireBearer(http.HandlerFunc(c.revoke)))
 	mux.Handle("POST /api/v1/plugins/{pluginId}/enable", c.server.requireBearer(http.HandlerFunc(c.enable)))
 	mux.Handle("POST /api/v1/plugins/{pluginId}/disable", c.server.requireBearer(http.HandlerFunc(c.disable)))
 	mux.Handle("POST /api/v1/plugins/{pluginId}/start", c.server.requireBearer(http.HandlerFunc(c.start)))
@@ -97,13 +122,41 @@ func (c pluginsCommandController) reload(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, res)
 }
 
+// trustPluginCommand names the files that the user saw in the summary.
+type trustPluginCommand struct {
+	ContentHash string `json:"content_hash" validate:"required,max=128"`
+}
+
 func (c pluginsCommandController) trust(w http.ResponseWriter, r *http.Request) {
 	svc := c.server.service.Plugins()
 	if svc == nil {
 		writeError(w, http.StatusServiceUnavailable, "plugins_unavailable", appdaemon.ErrPluginsUnavailable.Error())
 		return
 	}
-	snap, err := svc.Trust(strings.TrimSpace(r.PathValue("pluginId")))
+	if !c.server.isHumanRequest(r) {
+		writeError(w, http.StatusForbidden, "human_approval_required", "only a person can approve a plugin")
+		return
+	}
+	var cmd trustPluginCommand
+	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	snap, err := svc.Approve(r.Context(), strings.TrimSpace(r.PathValue("pluginId")), cmd.ContentHash)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (c pluginsCommandController) revoke(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Plugins()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "plugins_unavailable", appdaemon.ErrPluginsUnavailable.Error())
+		return
+	}
+	snap, err := svc.Revoke(r.Context(), strings.TrimSpace(r.PathValue("pluginId")))
 	if err != nil {
 		writePluginError(w, err)
 		return
@@ -197,6 +250,17 @@ func writePluginError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, appplugins.ErrPluginUntrusted) {
 		writeError(w, http.StatusForbidden, "plugin_untrusted", err.Error())
+		return
+	}
+	if errors.Is(err, appplugins.ErrRemovalNeedsHuman) {
+		writeError(w, http.StatusForbidden, "human_approval_required", err.Error())
+		return
+	}
+	if errors.Is(err, appplugins.ErrPluginChanged) {
+		writeError(w, http.StatusConflict, "plugin_changed", err.Error())
+		return
+	}
+	if writeInstallError(w, err) {
 		return
 	}
 	writeError(w, http.StatusBadRequest, "plugin_error", credrules.RedactSecrets(err.Error()))

@@ -63,6 +63,9 @@ export interface DataTableProps<TData extends RowData> {
   selectedIds?: ReadonlySet<string>;
   /** Adds a column of checkboxes. "Select all" takes the rows that match the filter. */
   onSelectedIdsChange?: (ids: Set<string>) => void;
+  /** With `onSortChange` the rows are drawn in the given order, and a click on a header only asks for another one. */
+  sort?: { id: string; desc: boolean };
+  onSortChange?: (sort: { id: string; desc: boolean }) => void;
   loading?: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -85,6 +88,8 @@ export function DataTable<TData extends RowData>({
   getRowId,
   selectedIds,
   onSelectedIdsChange,
+  sort,
+  onSortChange,
   loading = false,
   hasMore = false,
   loadingMore = false,
@@ -93,12 +98,24 @@ export function DataTable<TData extends RowData>({
 }: DataTableProps<TData>) {
   const stableData = useMemo(() => (data.length > 0 ? data : (EMPTY_DATA as TData[])), [data]);
 
+  const sorting = useMemo(() => (sort ? [{ id: sort.id, desc: sort.desc }] : []), [sort?.id, sort?.desc]);
   const table = useTable({
     features: dataTableFeatures,
     data: stableData,
     columns,
     ...(getRowId && { getRowId }),
-    state: globalFilter !== undefined ? { globalFilter } : undefined,
+    state: {
+      ...(globalFilter !== undefined && { globalFilter }),
+      ...(onSortChange && { sorting }),
+    },
+    ...(onSortChange && {
+      manualSorting: true,
+      enableSortingRemoval: false,
+      onSortingChange: (update) => {
+        const [next] = typeof update === 'function' ? update(sorting) : update;
+        if (next) onSortChange({ id: next.id, desc: next.desc });
+      },
+    }),
   });
 
   const rows = table.getRowModel().rows;
@@ -250,7 +267,7 @@ export function DataTable<TData extends RowData>({
                   <th
                     key={header.id}
                     aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}
-                    className={cn('px-3 py-2 font-semibold select-none', virtual && 'truncate')}
+                    className={cn('px-3 py-2 font-semibold select-none has-data-[align=end]:text-right', virtual && 'truncate')}
                   >
                     {header.isPlaceholder ? null : canSort ? (
                       <button

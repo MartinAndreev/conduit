@@ -86,6 +86,12 @@ describe('Tree', () => {
     expect(row('src')).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('shows which branches are loaded by its owner', () => {
+    render(<Example loadingIds={new Set(['docs'])} />);
+    expect(row('docs')).toHaveAttribute('aria-busy', 'true');
+    expect(row('src')).not.toHaveAttribute('aria-busy');
+  });
+
   it('goes to a row by typing its name', () => {
     render(<Example />);
     act(() => row('src').focus());

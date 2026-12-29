@@ -575,6 +575,11 @@ func (s *Service) stopListener(ctx context.Context, revokeSessions bool) error {
 // + endpoint allowlist + origin checks on every /api/v1/* request.
 func (s *Service) remoteHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if decision := domain.DecideRemotePanelPage(r.Method, r.URL.Path); decision.Kind != domain.PanelPageNo {
+			s.serveRemotePanelPage(w, r, decision)
+			return
+		}
+
 		// Remote CORS strictly limited to the bound remote host (never blanket *.ts.net).
 		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
 			var allowedHosts []string
@@ -699,6 +704,29 @@ func (s *Service) remoteHandler() http.Handler {
 		}
 		http.NotFound(w, r)
 	})
+}
+
+// serveRemotePanelPage forwards a file of a plugin panel without the daemon
+// token, so the request can reach nothing but what its ticket opens.
+func (s *Service) serveRemotePanelPage(w http.ResponseWriter, r *http.Request, decision domain.PanelPageDecision) {
+	if decision.Kind != domain.PanelPageAllowed {
+		writeRemoteError(w, http.StatusForbidden, "remote_endpoint_forbidden", decision.Reason)
+		return
+	}
+	var apiHandler http.Handler
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		apiHandler = s.apiHandler
+		return nil
+	})
+	if apiHandler == nil {
+		writeRemoteError(w, http.StatusServiceUnavailable, "daemon_unavailable", "daemon API handler is unavailable")
+		return
+	}
+	fwd := r.Clone(r.Context())
+	for _, name := range []string{"Authorization", "Cookie", "Origin", "X-Forwarded-Host"} {
+		fwd.Header.Del(name)
+	}
+	apiHandler.ServeHTTP(w, fwd)
 }
 
 func (s *Service) handleRemoteBootstrap(w http.ResponseWriter, r *http.Request) {

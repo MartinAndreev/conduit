@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Image as ImageIcon, Maximize2, Paperclip } from 'lucide-react';
+import { Image as ImageIcon, Maximize2 } from 'lucide-react';
 import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
 import type { DaemonTransport } from '@/shared/api/http';
 import type { AttachmentDTO } from '@/shared/api/types';
+import { AttachmentFileCard } from './ChatFileCard';
 
 function blobToDataURL(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -102,20 +103,7 @@ export function AttachmentList({ attachments, transport }: AttachmentListProps) 
       {files.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           {files.map((att) => (
-            <span
-              key={att.id}
-              className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] text-muted-foreground"
-            >
-              {att.media_type === 'application/pdf' || /\.md$/i.test(att.file_name) ? (
-                <FileText className="h-3 w-3 text-sky-400/90" />
-              ) : (
-                <Paperclip className="h-3 w-3" />
-              )}
-              <span className="text-foreground/90">{att.file_name}</span>
-              <span className="font-mono text-[10px]">
-                {Math.max(1, Math.round(att.size_bytes / 1024))}KB
-              </span>
-            </span>
+            <AttachmentFileCard key={att.id} attachment={att} transport={transport} />
           ))}
         </div>
       )}

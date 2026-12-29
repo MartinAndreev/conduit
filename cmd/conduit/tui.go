@@ -115,7 +115,7 @@ func connectTUIDaemon(ctx context.Context, homeOverride string, autoStart bool) 
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return nil, fmt.Errorf("daemon did not become ready at %s within 6s", paths.DescriptorFile)
+	return nil, fmt.Errorf("daemon did not become ready at %s within 6s (start 'conduit daemon' to see the reason)", paths.DescriptorFile)
 }
 
 func probeHealthyDaemon(ctx context.Context, descriptorPath string) (*daemonclient.Client, bool) {

@@ -53,7 +53,7 @@ export const PausedLoopGuard: Story = {
     threadSettings: {
       project_id: 'proj_conduit',
       thread_id: 'thr_con9',
-      default_addressing: 'explicit',
+      default_addressing: 'explicit_only',
       max_bot_hops: 5,
       paused: true,
       pause_reason: 'max_bot_hops reached',

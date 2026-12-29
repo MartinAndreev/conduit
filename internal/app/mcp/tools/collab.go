@@ -125,7 +125,7 @@ func handleRequestApproval(ctx context.Context, ports Ports, lease mcp.SessionLe
 			}
 		}
 
-		hints := ExtractTargetHints(args.ActionArguments)
+		hints := targetEntry.TargetHints(args.ActionArguments)
 		targetDec := mcprules.DecideMCPCall(mcprules.MCPCallFacts{
 			Now:                               ports.now(),
 			Tool:                              targetEntry.Spec,

@@ -110,6 +110,7 @@ type Service struct {
 	NewMarker         func() (render.Marker, error)
 	PublishLive       func(kind string, payload any)
 	DataDir           string
+	Defaults          GroupChatDefaultsPort
 
 	overrides    *modelOverrideStore
 	contextUsage *contextUsageStore
@@ -306,6 +307,12 @@ func firstSnippetLine(text string, maxRunes int) string {
 	return ""
 }
 
+// ActiveTurns is the number of bots that work now.
+func (s *Service) ActiveTurns() int {
+	_, active, _ := s.runtime().Counts("", "")
+	return active
+}
+
 // Shutdown cancels running chat turns and drains bounded runtime workers.
 func (s *Service) Shutdown(ctx context.Context) error {
 	if s == nil || s.Runtime == nil {
@@ -332,6 +339,9 @@ func (s *Service) OpenGroupChat(ctx context.Context, projectID, threadID string)
 		return domain.Conversation{}, err
 	} else if found {
 		return existing, nil
+	}
+	if err := s.keepInheritedSettings(ctx, pid, tid); err != nil {
+		return domain.Conversation{}, err
 	}
 
 	cid, err := s.newID("chat")
@@ -507,7 +517,11 @@ func (s *Service) GetThreadSettings(ctx context.Context, projectID, threadID str
 	if err != nil {
 		return domain.ThreadSettings{}, err
 	}
-	return domain.DefaultThreadSettings(pid, tid, active), nil
+	defaults, err := s.inheritedGroupDefaults(ctx, pid, tid)
+	if err != nil {
+		return domain.ThreadSettings{}, err
+	}
+	return domain.DefaultThreadSettings(pid, tid, active, defaults), nil
 }
 
 func (s *Service) defaultActiveThreadBots(ctx context.Context, projectID string) ([]bots.BotID, error) {

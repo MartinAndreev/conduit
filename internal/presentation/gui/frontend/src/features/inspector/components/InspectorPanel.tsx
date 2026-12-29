@@ -34,6 +34,7 @@ import { usePRMonitor } from '../hooks/usePRMonitor';
 import { PRMonitorPanel } from './PRMonitorPanel';
 import { WatchersCard } from './WatchersCard';
 import { MarkdownPreview } from '@/features/notes';
+import { isPluginTab, PluginIcon, PluginPanelSlot, type PluginTab } from '@/features/plugins';
 import type { DaemonTransport } from '@/shared/api/http';
 import { useActionFeedback } from '@/shared/lib/useActionFeedback';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
@@ -57,6 +58,8 @@ import type {
 export interface InspectorPanelProps {
   activeTab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
+  /** Panels of plugins, after the built-in tabs. */
+  pluginTabs?: PluginTab[];
   fileTree: FileTreeResponse | null;
   selectedFilePath?: string;
   onSelectFile: (path: string) => void;
@@ -99,6 +102,7 @@ const INSPECTOR_TABS: Array<{ id: InspectorTab; labelKey: string; icon: typeof F
 export function InspectorPanel({
   activeTab,
   onSelectTab,
+  pluginTabs = [],
   fileTree,
   selectedFilePath,
   onSelectFile,
@@ -130,6 +134,18 @@ export function InspectorPanel({
   locale,
 }: InspectorPanelProps) {
   const [draft, dispatch] = useInspectorState();
+  const tabs = [
+    ...INSPECTOR_TABS.map(({ id, labelKey, icon: Icon }) => ({
+      id,
+      label: t(locale, labelKey),
+      icon: <Icon className="h-3.5 w-3.5" />,
+    })),
+    ...pluginTabs.map(({ id, panel }) => ({
+      id,
+      label: panel.title,
+      icon: <PluginIcon name={panel.icon} />,
+    })),
+  ];
   const noteFeedback = useActionFeedback();
   const prMonitor = usePRMonitor(transport, projectId, threadId, worktreeId, activeTab === 'pr');
   const { newTodoTitle, editingNoteId, noteTitle, noteContent, creatingNote } = draft;
@@ -208,8 +224,8 @@ export function InspectorPanel({
     >
       {/* Top Icon Strip */}
       <div className="flex items-center justify-between border-b border-border px-2 py-1.5 bg-rail/50">
-        <div className="flex items-center gap-0.5">
-          {INSPECTOR_TABS.map(({ id, labelKey, icon: Icon }) => {
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+          {tabs.map(({ id, label, icon }) => {
             const active = activeTab === id;
             return (
               <Tooltip key={id}>
@@ -217,15 +233,15 @@ export function InspectorPanel({
                   <button
                     type="button"
                     onClick={() => onSelectTab(id)}
-                    aria-label={t(locale, labelKey)}
+                    aria-label={label}
                     className={cn(
-                      'relative flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer',
+                      'relative flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer',
                       active
                         ? 'bg-accent text-foreground shadow-xs'
                         : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
                     )}
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    {icon}
                     {id === 'changes' && changeCount > 0 && (
                       <span className="rounded-full bg-amber-500/20 px-1 text-[9.5px] font-mono text-amber-300">
                         {changeCount}
@@ -233,7 +249,7 @@ export function InspectorPanel({
                     )}
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">{t(locale, labelKey)}</TooltipContent>
+                <TooltipContent side="bottom">{label}</TooltipContent>
               </Tooltip>
             );
           })}
@@ -248,7 +264,7 @@ export function InspectorPanel({
 
       {/* Active Section Title */}
       <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5 text-[11px] font-semibold text-foreground/90">
-        <span>{t(locale, INSPECTOR_TABS.find((item) => item.id === activeTab)?.labelKey ?? 'inspector.files')}</span>
+        <span className="truncate">{tabs.find((item) => item.id === activeTab)?.label ?? t(locale, 'inspector.files')}</span>
         {activeTab === 'changes' && changes && (
           <span className="font-mono text-[10px] space-x-1.5">
             <span className="text-emerald-400">+{changes.total_additions}</span>
@@ -287,7 +303,9 @@ export function InspectorPanel({
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto px-2 py-2">
+      <div className={cn('flex-1', isPluginTab(activeTab) ? 'min-h-0' : 'overflow-y-auto px-2 py-2')}>
+        {isPluginTab(activeTab) && <PluginPanelSlot tabId={activeTab} />}
+
         {activeTab === 'files' && (
           <div className="space-y-0.5">
             {fileTree?.truncated && (

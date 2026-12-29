@@ -68,6 +68,7 @@ func StartClient(ctx context.Context, profile lsp.Profile, worktreeRoot string) 
 	}
 	cmd := exec.Command(exe, profile.Args...)
 	cmd.Dir = worktreeRoot
+	scopeToPlugin(cmd, profile)
 	configureLSPCmd(cmd)
 	cmd.Stderr = io.Discard
 

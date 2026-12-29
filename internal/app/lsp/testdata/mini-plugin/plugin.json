@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "acme.mini",
+  "name": "Mini",
+  "version": "1.0.0",
+  "execution": "trusted-process",
+  "contributes": {
+    "languages": [
+      {
+        "id": "mini",
+        "name": "Mini",
+        "extensions": [".mini"],
+        "filenames": ["Minifile"],
+        "grammar": "syntaxes/mini.tmLanguage.json",
+        "scope_name": "source.mini",
+        "comments": { "line": "#" },
+        "brackets": [["<", ">"]]
+      }
+    ],
+    "language_servers": [
+      {
+        "language_id": "mini",
+        "command": "bin/mini-server",
+        "args": ["-test.run=^TestMiniLanguageServerProcess$", "serve"],
+        "install_hint": "brew install mini-server"
+      }
+    ]
+  }
+}

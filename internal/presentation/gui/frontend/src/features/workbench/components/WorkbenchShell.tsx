@@ -23,10 +23,12 @@ import {
   Terminal,
   Users,
   Workflow,
+  X,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
+import { useFileViewers } from '../hooks/useFileViewers';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { isActiveThread } from '../hooks/useWorkbenchNavigation';
 import { ActivityRail } from './ActivityRail';
@@ -37,12 +39,22 @@ import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjec
 import { ProjectSettingsModal, type SaveProjectSettingsInput } from './ProjectSettingsModal';
 import { UsageStatusBar } from '@/features/usage';
 import { KeepAwakePopover, ResourceMonitorPopover } from '@/features/resources';
-import { ChatPanel, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
+import { ChatPanel, composeInChat, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer } from '@/features/editor';
 import { InspectorPanel } from '@/features/inspector';
 import { BotHomeView, BotsDirectoryView } from '@/features/bots';
 import { NotificationsView } from '@/features/notifications';
 import { SettingsView } from '@/features/settings';
+import {
+  findPluginTab,
+  isPluginTab,
+  MAX_OPEN_PANELS,
+  PluginIcon,
+  PluginPanelSlot,
+  pluginTabs,
+  PluginWorkbench,
+  usePluginList,
+} from '@/features/plugins';
 import { TasksIntegrationsView } from '@/features/tasks';
 import { AutomationsView } from '@/features/automations';
 import { ArtifactsView } from '@/features/artifacts';
@@ -52,6 +64,7 @@ import { BrowserPanel } from '@/features/browser';
 import { NotesEditorView } from '@/features/notes';
 import { ProjectMemoryInspectorView } from '@/features/memory';
 import { RemoteAccessPanel } from '@/features/remote';
+import { UpdateIndicator } from '@/features/updates';
 import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
@@ -91,6 +104,7 @@ import {
   NoteDTO,
   NotificationDTO,
   ProjectMemoryItemDTO,
+  PluginTabId,
   ProjectSettingsDTO,
   PullRequestDTO,
   RailSection,
@@ -103,6 +117,7 @@ import {
   ThreadSettingsDTO,
   TodoDTO,
   UpdateThreadSettingsPayload,
+  GroupChatDefaultsDTO,
   UpsertBotPayload,
   VerificationRunDTO,
   WSConnectionState,
@@ -111,6 +126,8 @@ import {
 
 export interface WorkbenchShellProps {
   daemonTransport?: DaemonTransport | null;
+  /** Empty on a phone, which may not update Conduit. */
+  updatesTransport?: DaemonTransport | null;
   machineName?: string;
   locale: Locale;
   onChangeLocale: (locale: Locale) => void;
@@ -168,6 +185,7 @@ export interface WorkbenchShellProps {
   onCreateThread?: (projectId: string) => void;
   onArchiveThread?: (projectId: string, threadId: string) => Promise<void> | void;
   onCreateChatRoom?: (input: CreateChatModalInput) => void | Promise<unknown>;
+  chatDefaults?: GroupChatDefaultsDTO | null;
   chatMode: 'group' | 'thread_dm';
   activeDMBotId?: string;
   activeSubChatId?: string;
@@ -307,7 +325,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     initialSplitView: props.initialSplitView,
     initialInspectorTab: props.initialInspectorTab,
   });
-  const { sidebarOpen, inspectorOpen, centerTab, splitView, inspectorTab, settingsSection, activeNoteId } = layout;
+  const { sidebarOpen, inspectorOpen, splitView, settingsSection, activeNoteId } = layout;
   const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [settingsProjectId, setSettingsProjectId] = useState<string | null>(null);
@@ -338,6 +356,19 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     [props.onChangeMobilePane],
   );
   const [mobileDrawer, setMobileDrawer] = useState<'none' | 'sidebar' | 'inspector' | 'more'>('none');
+
+  const plugins = usePluginList(props.daemonTransport);
+  const viewersFor = useFileViewers(plugins);
+  // A phone has one place for a panel, so the panels for the right side open in the center there.
+  const centerPlugin = findPluginTab(plugins, layout.centerTab);
+  const centerPluginFits = Boolean(centerPlugin && (isMobile || centerPlugin.panel.location === 'center'));
+  const centerTab = isPluginTab(layout.centerTab) && !centerPluginFits ? 'chat' : layout.centerTab;
+  const inspectorTab =
+    isPluginTab(layout.inspectorTab) && (isMobile || !findPluginTab(plugins, layout.inspectorTab))
+      ? 'files'
+      : layout.inspectorTab;
+  const centerPluginTabs = pluginTabs(plugins, 'center', centerTab);
+  const rightPluginTabs = pluginTabs(plugins, 'right', inspectorTab);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -565,10 +596,36 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     [handleOpenFile, handleOpenInConduitBrowser, handleOpenLinkSettings, workspaceRoots],
   );
 
+  const activeProjectId = hasActiveProjectThread && activeSelection.kind === 'thread' ? activeSelection.projectId : undefined;
+  const activeWorktreeId =
+    activeSelection.kind === 'thread' ? activeWorktree?.worktree.ID || activeSelection.worktreeId : undefined;
+
+  const handleOpenPluginSettings = useCallback(() => {
+    setMobileDrawer('none');
+    layoutDispatch({ type: 'set_settings_section', section: 'plugins' });
+    props.onSelectRailSection('settings');
+  }, [layoutDispatch, props.onSelectRailSection]);
+
+  const handleCompose = useCallback(
+    (text: string, visible: boolean) => {
+      composeInChat(text);
+      // A panel behind another tab must not take the person away from what they are doing.
+      if (visible && !splitView) layoutDispatch({ type: 'set_center_tab', tab: 'chat' });
+    },
+    [layoutDispatch, splitView],
+  );
+
   const handleOpenDiff = (path: string) => {
     props.onSelectDiffFile(path);
     props.onChangeEditorViewMode('diff');
     layoutDispatch({ type: 'open_editor_if_single' });
+  };
+
+  const openMobilePanel = (tab: PluginTabId) => {
+    setMobileDrawer('none');
+    props.onSelectRailSection('workspace');
+    layoutDispatch({ type: 'set_center_tab', tab });
+    setMobileView('chat');
   };
 
   const isMacDesktop =
@@ -578,6 +635,16 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
 
   return (
     <LinkActionsProvider value={linkActionsValue}>
+    <PluginWorkbench
+      plugins={plugins}
+      transport={props.daemonTransport ?? null}
+      locale={locale}
+      projectId={activeProjectId}
+      worktreeId={activeWorktreeId}
+      maxOpen={isMobile ? MAX_OPEN_PANELS.phone : MAX_OPEN_PANELS.desktop}
+      onOpenSettings={handleOpenPluginSettings}
+      onCompose={handleCompose}
+    >
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       {isMacDesktop && (
         <div
@@ -721,6 +788,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             wsState={wsState}
             wsCursor={props.wsCursor}
             daemonTransport={props.daemonTransport ?? null}
+            updatesTransport={props.updatesTransport ?? null}
             initialSection={settingsSection}
             onReconnectWS={props.onReconnectWS}
             onRefreshQuota={props.onRefreshQuota}
@@ -976,6 +1044,31 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           </button>
                         );
                       })}
+                      {centerPluginTabs.length > 0 && (
+                        <div className="flex max-w-[22vw] items-center overflow-x-auto border-l border-border/70 [scrollbar-width:none]">
+                          {centerPluginTabs.map(({ id, plugin, panel }) => {
+                            const active = centerTab === id;
+                            return (
+                              <button
+                                key={id}
+                                type="button"
+                                aria-label={panel.title}
+                                title={`${panel.title} (${plugin.name})`}
+                                onClick={() => layoutDispatch({ type: 'set_center_tab', tab: id })}
+                                className={cn(
+                                  'inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                                  active
+                                    ? 'bg-accent text-foreground shadow-xs'
+                                    : 'text-muted-foreground hover:text-foreground',
+                                )}
+                              >
+                                <PluginIcon name={panel.icon} className="h-3 w-3 shrink-0" />
+                                <span className="hidden max-w-32 truncate lg:inline">{panel.title}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     <Button
@@ -1274,7 +1367,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       />
                     </div>
                     <div className="min-w-0 min-h-0 h-full">
-                      {centerTab === 'terminal' ? (
+                      {isPluginTab(centerTab) ? (
+                        <PluginPanelSlot tabId={centerTab} />
+                      ) : centerTab === 'terminal' ? (
                         <TerminalPanel
                           transport={props.daemonTransport}
                           projectId={activeSelection.kind === 'thread' ? activeSelection.projectId : undefined}
@@ -1324,6 +1419,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         />
                       ) : (
                         <FileDiffViewer
+                          viewersFor={viewersFor}
+                          locale={props.locale}
                           mode={props.editorViewMode}
                           onChangeMode={props.onChangeEditorViewMode}
                           file={props.fileContent}
@@ -1403,6 +1500,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     )}
                     {centerTab === 'editor' && (
                       <FileDiffViewer
+                        viewersFor={viewersFor}
+                        locale={props.locale}
                         mode={props.editorViewMode}
                         onChangeMode={props.onChangeEditorViewMode}
                         file={props.fileContent}
@@ -1460,6 +1559,29 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         onNavigationRequestHandled={() => setBrowserNavRequest(null)}
                       />
                     )}
+                    {isPluginTab(centerTab) &&
+                      (isMobile && centerPlugin ? (
+                        <div className="flex h-full min-h-0 flex-col">
+                          <div className="flex shrink-0 items-center gap-2 border-b border-border bg-panel/60 px-3 py-1 text-xs font-medium">
+                            <PluginIcon name={centerPlugin.panel.icon} />
+                            <span className="min-w-0 flex-1 truncate">{centerPlugin.panel.title}</span>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={t(locale, 'plugins.panel.back')}
+                              onClick={() => layoutDispatch({ type: 'set_center_tab', tab: 'chat' })}
+                              className="h-8 w-8"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                          <div className="min-h-0 flex-1">
+                            <PluginPanelSlot tabId={centerTab} />
+                          </div>
+                        </div>
+                      ) : (
+                        <PluginPanelSlot tabId={centerTab} />
+                      ))}
                     {centerTab === 'terminal' && (
                       <TerminalPanel
                         transport={props.daemonTransport}
@@ -1483,6 +1605,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 <InspectorPanel
                   activeTab={inspectorTab}
                   onSelectTab={(tab) => layoutDispatch({ type: 'set_inspector_tab', tab })}
+                  pluginTabs={rightPluginTabs}
                   fileTree={props.fileTree}
                   selectedFilePath={props.selectedFilePath}
                   onSelectFile={handleOpenFile}
@@ -1629,7 +1752,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             <div className="min-h-0 flex-1 overflow-hidden">
               <InspectorPanel
                 activeTab={inspectorTab}
-                onSelectTab={(tab) => layoutDispatch({ type: 'set_inspector_tab', tab })}
+                onSelectTab={(tab) =>
+                  isPluginTab(tab) ? openMobilePanel(tab) : layoutDispatch({ type: 'set_inspector_tab', tab })
+                }
+                pluginTabs={rightPluginTabs}
                 fileTree={props.fileTree}
                 selectedFilePath={props.selectedFilePath}
                 onSelectFile={(p) => {
@@ -1719,6 +1845,17 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                     <ListChecks className="h-4 w-4 text-sky-400 shrink-0" />
                     <span>TODOs & Handover</span>
                   </button>
+                  {[...centerPluginTabs, ...rightPluginTabs].map(({ id, panel }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => openMobilePanel(id)}
+                      className="flex min-w-0 items-center gap-2.5 rounded-xl border border-border/70 bg-card px-3 py-3 text-left font-medium active:bg-accent cursor-pointer"
+                    >
+                      <PluginIcon name={panel.icon} className="h-4 w-4 shrink-0 text-violet-400" />
+                      <span className="truncate">{panel.title}</span>
+                    </button>
+                  ))}
                 </>
               )}
               <button
@@ -1862,6 +1999,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           bots={bots}
           onClose={() => setCreateProjectOpen(false)}
           onCreate={props.onCreateProject}
+          chatDefaults={props.chatDefaults}
+          locale={locale}
         />
       )}
 
@@ -1892,6 +2031,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           bots={bots}
           onClose={() => setCreateModalProjectId(null)}
           onCreate={props.onCreateChatRoom}
+          chatDefaults={props.chatDefaults}
+          locale={locale}
         />
       )}
 
@@ -1927,11 +2068,13 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                 onOpenProjectWorktrees={(projectId) => setSettingsProjectId(projectId)}
               />
               <KeepAwakePopover transport={props.daemonTransport} />
+              <UpdateIndicator transport={props.updatesTransport} version={props.health?.version} locale={locale} />
             </div>
           }
         />
       )}
     </div>
+    </PluginWorkbench>
     </LinkActionsProvider>
   );
 }

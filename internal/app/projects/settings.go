@@ -11,12 +11,14 @@ import (
 	"sync"
 	"time"
 
+	domainchat "github.com/MartinAndreev/conduit/internal/chat"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	domain "github.com/MartinAndreev/conduit/internal/projects"
 )
 
 // SettingsStore persists per-project settings (display name, Git defaults, and
-// external PM provider mappings) atomically in a local JSON file under DataDir.
+// external PM provider mappings) and the global group chat defaults atomically
+// in a local JSON file under DataDir.
 type SettingsStore struct {
 	path string
 	now  func() time.Time
@@ -24,6 +26,7 @@ type SettingsStore struct {
 	mu      sync.Mutex
 	loaded  bool
 	entries map[string]domain.ProjectSettings
+	chat    domainchat.GroupChatDefaults
 }
 
 // NewSettingsStore creates a SettingsStore backed by path.
@@ -38,6 +41,7 @@ func NewSettingsStore(path string) *SettingsStore {
 type settingsFileEnvelope struct {
 	Version  int                               `json:"version"`
 	Projects map[string]domain.ProjectSettings `json:"projects"`
+	Chat     *domainchat.GroupChatDefaults     `json:"chat_defaults,omitempty"`
 }
 
 func (s *SettingsStore) ensureLoadedLocked() error {
@@ -69,8 +73,73 @@ func (s *SettingsStore) ensureLoadedLocked() error {
 		}
 		s.entries[pid] = domain.NormalizeProjectSettings(cfg)
 	}
+	if env.Chat != nil {
+		s.chat = *env.Chat
+	}
 	s.loaded = true
 	return nil
+}
+
+func (s *SettingsStore) persistLocked() error {
+	if s.path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return fmt.Errorf("create project settings directory: %w", err)
+	}
+	env := settingsFileEnvelope{Version: 1, Projects: s.entries}
+	if s.chat.DefaultAddressing != "" {
+		env.Chat = &s.chat
+	}
+	encoded, err := json.MarshalIndent(env, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode project settings: %w", err)
+	}
+	tmpPath := s.path + ".tmp"
+	if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
+		return fmt.Errorf("write temp project settings: %w", err)
+	}
+	if err := os.Rename(tmpPath, s.path); err != nil {
+		return fmt.Errorf("commit project settings: %w", err)
+	}
+	return nil
+}
+
+// ChatDefaults returns the global group chat defaults, all when never saved.
+func (s *SettingsStore) ChatDefaults() (domainchat.GroupChatDefaults, error) {
+	out := domainchat.GroupChatDefaults{DefaultAddressing: domainchat.DefaultAddressAll}
+	if s == nil {
+		return out, nil
+	}
+	err := lockscope.WithMutexLock(&s.mu, func() error {
+		if err := s.ensureLoadedLocked(); err != nil {
+			return err
+		}
+		if s.chat.DefaultAddressing != "" {
+			out = s.chat
+		}
+		return nil
+	})
+	return out, err
+}
+
+// SetChatDefaults persists already validated global group chat defaults.
+func (s *SettingsStore) SetChatDefaults(defaults domainchat.GroupChatDefaults) error {
+	if s == nil {
+		return errors.New("project settings store is nil")
+	}
+	return lockscope.WithMutexLock(&s.mu, func() error {
+		if err := s.ensureLoadedLocked(); err != nil {
+			return err
+		}
+		previous := s.chat
+		s.chat = defaults
+		if err := s.persistLocked(); err != nil {
+			s.chat = previous
+			return err
+		}
+		return nil
+	})
 }
 
 // Get returns the persisted settings for projectID (or a default zero settings
@@ -127,27 +196,7 @@ func (s *SettingsStore) Upsert(cfg domain.ProjectSettings) (domain.ProjectSettin
 		}
 		s.entries[norm.ProjectID] = norm
 		saved = norm
-		if s.path == "" {
-			return nil
-		}
-		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-			return fmt.Errorf("create project settings directory: %w", err)
-		}
-		encoded, err := json.MarshalIndent(settingsFileEnvelope{
-			Version:  1,
-			Projects: s.entries,
-		}, "", "  ")
-		if err != nil {
-			return fmt.Errorf("encode project settings: %w", err)
-		}
-		tmpPath := s.path + ".tmp"
-		if err := os.WriteFile(tmpPath, encoded, 0o600); err != nil {
-			return fmt.Errorf("write temp project settings: %w", err)
-		}
-		if err := os.Rename(tmpPath, s.path); err != nil {
-			return fmt.Errorf("commit project settings: %w", err)
-		}
-		return nil
+		return s.persistLocked()
 	})
 	return saved, err
 }

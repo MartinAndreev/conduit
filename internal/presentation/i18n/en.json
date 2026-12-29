@@ -87,5 +87,7 @@
   "welcome.unavailable": "Add project · Open project · Settings\nUnavailable at this stage.",
   "welcome.unknown": "Account and model access remain unverified.",
   "interface.not_built.title": "The interface is not built",
-  "interface.not_built.body": "This copy of Conduit was built from source without its interface. Run these commands, then build Conduit again. scripts/start-gui does this for you."
+  "interface.not_built.body": "This copy of Conduit was built from source without its interface. Run these commands, then build Conduit again. scripts/start-gui does this for you.",
+  "update.not_restored.title": "The last update is not undone yet",
+  "update.not_restored.message": "The new version did not start, and your previous data is not back in place yet. A copy of it is safe. Free some space if the disk is full, and then start Conduit again."
 }

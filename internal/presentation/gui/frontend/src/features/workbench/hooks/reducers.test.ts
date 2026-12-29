@@ -177,6 +177,7 @@ describe('Workbench pure reducers', () => {
       available: true,
       serverName: 'Go (gopls)',
       reason: '',
+      missingServer: null,
       diagnostics: [
         { range: { start: { line: 1, character: 0 }, end: { line: 1, character: 4 } }, severity: 1, message: 'undefined' },
       ],

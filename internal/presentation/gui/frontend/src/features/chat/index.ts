@@ -1,4 +1,7 @@
-export { createChatQueries, type ChatMessagesPageDTO } from './api/queries';
+export { createChatQueries, useChatDefaults, type ChatMessagesPageDTO } from './api/queries';
+export { useUpdateChatDefaults } from './api/commands';
+export { addressingChoice, decideAddressing, type AddressingChoice } from './model/addressing';
+export { AddressingFields, type AddressingFieldsProps } from './components/AddressingFields';
 export { createChatCommands } from './api/commands';
 export { useChatMessages } from './hooks/useChatMessages';
 export {
@@ -17,3 +20,4 @@ export { BotTasksTray } from './components/BotTasksTray';
 export { Composer, type PendingAttachment } from './components/Composer';
 export { ModelSwitcherPopover, type ModelSwitcherPopoverProps } from './components/ModelSwitcherPopover';
 export { ContextWindowPopover, type ContextWindowPopoverProps } from './components/ContextWindowPopover';
+export { composeInChat } from './lib/composeRequest';

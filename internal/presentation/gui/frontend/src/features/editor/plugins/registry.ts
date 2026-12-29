@@ -1,78 +1,119 @@
-import type { Extension } from '@codemirror/state';
-import { codeLanguages } from '@/shared/lib/code-languages';
+import { useSyncExternalStore } from 'react';
+import { EditorState, type Extension } from '@codemirror/state';
+import { bracketMatching } from '@codemirror/language';
+import { findCodeLanguage, type CodeLanguage } from '@/shared/lib/code-languages';
 
-/**
- * Declarative CodeMirror 6 plugin extension descriptor (Spec 018).
- * Allows adding new language grammars or editor capabilities without modifying
- * the core CodeMirrorEditor component.
- */
-export interface EditorPluginExtension {
-  id: string;
+/** A language from a plugin: `contributes.languages` of its manifest, with a way to get the grammar file. */
+export interface PluginLanguage {
+  /** Different for each language, and different again when the files of the plugin change. */
+  key: string;
   name: string;
-  languages?: string[];
-  extensions?: string[];
-  create: () => Extension;
+  /** With the dot, like ".zig". */
+  extensions: string[];
+  /** Whole file names, like "Justfile". */
+  filenames: string[];
+  comments?: { line?: string; block?: [open: string, close: string] };
+  brackets?: Array<[open: string, close: string]>;
+  /** Returns the text of the `.tmLanguage.json` file. Called when the first file of the language is opened. */
+  loadGrammar: () => Promise<string>;
 }
 
-const LANGUAGE_BY_EXTENSION: Record<string, string> = {
-  '.go': 'go',
-  '.ts': 'typescript',
-  '.tsx': 'tsx',
-  '.js': 'javascript',
-  '.mjs': 'javascript',
-  '.cjs': 'javascript',
-  '.jsx': 'jsx',
-  '.py': 'python',
-  '.rs': 'rust',
-  '.json': 'json',
-  '.md': 'markdown',
-  '.mdx': 'markdown',
-  '.yaml': 'yaml',
-  '.yml': 'yaml',
-  '.sql': 'sql',
-  '.css': 'css',
-  '.html': 'html',
-  '.htm': 'html',
-  '.php': 'php',
-  '.phtml': 'php',
-};
+let pluginLanguages: PluginLanguage[] = [];
+const listeners = new Set<() => void>();
 
-const customPlugins: EditorPluginExtension[] = [];
+/** Replaces the languages of all plugins. Open editors follow at once; the ones with the same key don't change. */
+export function setPluginLanguages(languages: PluginLanguage[]) {
+  const known = new Map(pluginLanguages.map((language) => [language.key, language]));
+  pluginLanguages = languages.map((language) => known.get(language.key) ?? language);
+  listeners.forEach((listener) => listener());
+}
 
-export function registerEditorPlugin(plugin: EditorPluginExtension): () => void {
-  const idx = customPlugins.findIndex((p) => p.id === plugin.id);
-  if (idx >= 0) {
-    customPlugins[idx] = plugin;
-  } else {
-    customPlugins.push(plugin);
+export function onPluginLanguagesChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The name of the plugin language of a file, or null. The daemon doesn't know these languages and calls them "text". */
+export function usePluginLanguageName(filePath: string): string | null {
+  return useSyncExternalStore(onPluginLanguagesChange, () => findPluginLanguage(filePath)?.name ?? null);
+}
+
+let pluginServers = '';
+const serverListeners = new Set<() => void>();
+
+/** `state` is different whenever plugins add, change or remove language servers. Open editors then ask the daemon again. */
+export function setPluginServers(state: string) {
+  if (state === pluginServers) return;
+  pluginServers = state;
+  serverListeners.forEach((listener) => listener());
+}
+
+export function onPluginServersChange(listener: () => void): () => void {
+  serverListeners.add(listener);
+  return () => serverListeners.delete(listener);
+}
+
+export const getPluginServers = () => pluginServers;
+
+/** A plugin wins over the languages of Conduit, because somebody installed it for that. */
+export function resolveEditorLanguage(language?: string, filePath?: string): CodeLanguage | null {
+  const plugin = filePath ? findPluginLanguage(filePath) : null;
+  return plugin ? fromPlugin(plugin) : findCodeLanguage(language, filePath);
+}
+
+function findPluginLanguage(filePath: string): PluginLanguage | null {
+  const fileName = filePath.split(/[\\/]/).pop() ?? '';
+  const byName = pluginLanguages.find(({ filenames }) => filenames.includes(fileName));
+  if (byName) return byName;
+
+  let best: PluginLanguage | null = null;
+  let bestLength = 0;
+  for (const language of pluginLanguages) {
+    for (const extension of language.extensions) {
+      // ".blade.php" says more than ".php".
+      if (extension.length > bestLength && fileName.toLowerCase().endsWith(extension.toLowerCase())) {
+        best = language;
+        bestLength = extension.length;
+      }
+    }
   }
-  return () => {
-    const cur = customPlugins.findIndex((p) => p.id === plugin.id);
-    if (cur >= 0) customPlugins.splice(cur, 1);
+  return best;
+}
+
+const grammars = new WeakMap<PluginLanguage, Promise<string>>();
+
+function grammarOf(language: PluginLanguage): Promise<string> {
+  let grammar = grammars.get(language);
+  if (!grammar) {
+    grammar = language.loadGrammar();
+    grammars.set(language, grammar);
+    // A failed read is tried again with the next file.
+    grammar.catch(() => grammars.delete(language));
+  }
+  return grammar;
+}
+
+function fromPlugin(language: PluginLanguage): CodeLanguage {
+  return {
+    key: `plugin:${language.key}`,
+    name: language.name,
+    ready: null,
+    load: async (onProblem) => {
+      const [{ textMate }, grammar] = await Promise.all([import('../textmate/extension'), grammarOf(language)]);
+      return [languageSettings(language), textMate({ grammar, onProblem })];
+    },
   };
 }
 
-export function listRegisteredEditorPlugins(): EditorPluginExtension[] {
-  return [...customPlugins];
-}
-
-export function resolveLanguageExtension(language?: string, filePath?: string): Extension[] {
-  const langKey = (language ?? '').toLowerCase();
-  const ext = filePath ? `.${filePath.split('.').pop()?.toLowerCase() ?? ''}` : '';
-
-  const matched: Extension[] = [];
-  if (langKey && codeLanguages[langKey]) {
-    matched.push(codeLanguages[langKey]());
-  } else if (LANGUAGE_BY_EXTENSION[ext]) {
-    matched.push(codeLanguages[LANGUAGE_BY_EXTENSION[ext]]());
-  }
-
-  for (const plugin of customPlugins) {
-    const langMatch = !plugin.languages?.length || plugin.languages.includes(langKey);
-    const extMatch = !plugin.extensions?.length || plugin.extensions.includes(ext);
-    if (langMatch && extMatch) {
-      matched.push(plugin.create());
-    }
-  }
-  return matched;
+function languageSettings({ comments, brackets = [] }: PluginLanguage): Extension {
+  const commentTokens = {
+    line: comments?.line,
+    block: comments?.block && { open: comments.block[0], close: comments.block[1] },
+  };
+  // CodeMirror matches only brackets of one character.
+  const pairs = brackets.filter(([open, close]) => open.length === 1 && close.length === 1);
+  return [
+    comments ? EditorState.languageData.of(() => [{ commentTokens }]) : [],
+    pairs.length ? bracketMatching({ brackets: pairs.flat().join('') }) : [],
+  ];
 }

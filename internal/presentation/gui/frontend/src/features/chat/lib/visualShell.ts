@@ -1,11 +1,14 @@
+import { readHostTheme } from '@/shared/lib/hostTheme';
+
 export const MAX_VISUALS_PER_MESSAGE = 8;
+export const MAX_FILES_PER_MESSAGE = 8;
 export const VISUAL_MIN_HEIGHT = 80;
 export const VISUAL_MAX_HEIGHT = 4000;
 export const VISUAL_DEFAULT_HEIGHT = 260;
 
 const MAX_DIRECTIVE_LINE_LENGTH = 512;
 const VISUAL_ID_RE = /^vis_[a-f0-9]{16,32}$/;
-const DIRECTIVE_OUTER_RE = /^::conduit-visual\{([^}]{1,480})\}$/;
+const DIRECTIVE_OUTER_RE = /^::conduit-(visual|file)\{([^}]{1,480})\}$/;
 const ATTR_PAIR_RE = /([a-zA-Z_][a-zA-Z0-9_-]*)="((?:\\.|[^"\\])*)"/g;
 
 export interface VisualDirective {
@@ -22,16 +25,23 @@ const ALLOWED_EXTERNAL_ORIGINS = [
   'https://fonts.gstatic.com',
 ].join(' ');
 
-export function parseVisualDirectiveLine(rawLine: string): VisualDirective | null {
+/** A file that an agent shows in the chat. `kind` is the kind of a plugin renderer, like `model3d`. */
+export interface FileDirective {
+  path: string;
+  title: string;
+  kind?: string;
+}
+
+function parseDirective(rawLine: string, name: 'visual' | 'file'): Record<string, string> | null {
   const trimmed = rawLine.trim();
-  if (!trimmed.startsWith('::conduit-visual{') || trimmed.length > MAX_DIRECTIVE_LINE_LENGTH) {
+  if (!trimmed.startsWith(`::conduit-${name}{`) || trimmed.length > MAX_DIRECTIVE_LINE_LENGTH) {
     return null;
   }
   const outer = DIRECTIVE_OUTER_RE.exec(trimmed);
   if (!outer) return null;
 
   const attrs: Record<string, string> = {};
-  const body = outer[1];
+  const body = outer[2];
   let matchedLen = 0;
   for (const m of body.matchAll(ATTR_PAIR_RE)) {
     const key = m[1];
@@ -43,16 +53,32 @@ export function parseVisualDirectiveLine(rawLine: string): VisualDirective | nul
   if (matchedLen === 0 || body.replace(ATTR_PAIR_RE, '').trim() !== '') {
     return null;
   }
+  return attrs;
+}
 
-  const id = (attrs.id ?? '').trim();
-  if (!VISUAL_ID_RE.test(id)) return null;
+export function parseVisualDirectiveLine(rawLine: string): VisualDirective | null {
+  const attrs = parseDirective(rawLine, 'visual');
+  const id = (attrs?.id ?? '').trim();
+  if (!attrs || !VISUAL_ID_RE.test(id)) return null;
 
   const title = (attrs.title ?? '').trim() || 'Interactive Visual';
   return { id, title };
 }
 
-export function hasVisualDirective(markdown: string): boolean {
-  if (!markdown || !markdown.includes('::conduit-visual{')) return false;
+export function parseFileDirectiveLine(rawLine: string): FileDirective | null {
+  const attrs = parseDirective(rawLine, 'file');
+  const path = (attrs?.path ?? '').trim();
+  if (!attrs || !path) return null;
+  return {
+    path,
+    title: (attrs.title ?? '').trim() || path.split('/').pop() || path,
+    kind: (attrs.kind ?? '').trim() || undefined,
+  };
+}
+
+/** True when the message has a visual or a file that is drawn as a card, so it needs the full width. */
+export function hasCardDirective(markdown: string): boolean {
+  if (!markdown || !/::conduit-(visual|file)\{/.test(markdown)) return false;
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   let inFence = false;
   for (const line of lines) {
@@ -60,7 +86,7 @@ export function hasVisualDirective(markdown: string): boolean {
       inFence = !inFence;
       continue;
     }
-    if (!inFence && parseVisualDirectiveLine(line)) {
+    if (!inFence && (parseVisualDirectiveLine(line) || parseFileDirectiveLine(line))) {
       return true;
     }
   }
@@ -79,37 +105,6 @@ export function generateRandomHex(byteLength = 16): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const HOST_THEME_VARS = [
-  '--background',
-  '--foreground',
-  '--card',
-  '--card-foreground',
-  '--panel',
-  '--popover',
-  '--popover-foreground',
-  '--primary',
-  '--primary-foreground',
-  '--secondary',
-  '--secondary-foreground',
-  '--muted',
-  '--muted-foreground',
-  '--accent',
-  '--accent-foreground',
-  '--destructive',
-  '--border',
-  '--input',
-  '--ring',
-  '--radius',
-  '--font-sans',
-  '--font-mono',
-  '--conduit-chat-font-size',
-  '--conduit-code-font-size',
-] as const;
-
-function sanitizeCssValue(value: string): string {
-  return value.replace(/[;{}<>\\]/g, '').trim();
-}
-
 export interface HostVisualTheme {
   css: string;
   colorScheme: 'dark' | 'light';
@@ -123,41 +118,8 @@ export function readHostVisualTheme(): HostVisualTheme {
     };
   }
 
-  const root = document.documentElement;
-  const computed = window.getComputedStyle(root);
-  const isLight = root.classList.contains('light') || root.dataset.theme === 'light';
-  const colorScheme: 'dark' | 'light' = isLight ? 'light' : 'dark';
-
-  const decls: string[] = [`color-scheme: ${colorScheme}`];
-  for (const name of HOST_THEME_VARS) {
-    const raw = computed.getPropertyValue(name);
-    const clean = sanitizeCssValue(raw);
-    if (clean) {
-      decls.push(`${name}: ${clean}`);
-    }
-  }
-
-  // Cohesive Conduit palette tokens for charts and diagrams.
-  if (colorScheme === 'dark') {
-    decls.push(
-      '--chart-1: #8b5cf6',
-      '--chart-2: #38bdf8',
-      '--chart-3: #34d399',
-      '--chart-4: #fbbf24',
-      '--chart-5: #f472b6',
-      '--diagram-line: rgba(148, 163, 184, 0.55)',
-    );
-  } else {
-    decls.push(
-      '--chart-1: #7c3aed',
-      '--chart-2: #0284c7',
-      '--chart-3: #059669',
-      '--chart-4: #d97706',
-      '--chart-5: #db2777',
-      '--diagram-line: rgba(71, 85, 105, 0.5)',
-    );
-  }
-
+  const { colorScheme, vars } = readHostTheme();
+  const decls = [`color-scheme: ${colorScheme}`, ...Object.entries(vars).map(([name, value]) => `${name}: ${value}`)];
   return {
     colorScheme,
     css: `:root { ${decls.join('; ')}; }`,

@@ -31,6 +31,15 @@ describe('NotificationsView approval cards', () => {
     expect(screen.getByText('{"raw":"args"}')).toBeInTheDocument();
   });
 
+  it('shows the query of a plugin tool line by line, and no way to allow it always', () => {
+    show({
+      tool_name: 'plugin__acme_database__execute',
+      canonical_args_json: JSON.stringify({ sql: 'DELETE FROM users\nWHERE id = 1' }),
+    });
+    expect(screen.getByText(/DELETE FROM users/).textContent).toBe('DELETE FROM users\nWHERE id = 1');
+    expect(screen.queryByText('Always allow')).toBeNull();
+  });
+
   it('supports Mark all as read and Clear all for notifications', () => {
     const onMarkRead = vi.fn();
     const onDismissNotification = vi.fn();

@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Panels in a real browser</title>
+<script type="module">
+  // Does what the app does around a panel and sends what happened to the Go test.
+  const { panels } = await (await fetch('/test/setup')).json();
+  const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
+
+  async function open(url, onCall = () => ({ result: null })) {
+    const frame = document.createElement('iframe');
+    frame.sandbox = 'allow-scripts';
+    const messages = [];
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => {
+      messages.push(data);
+      if (data.type === 'call') port1.postMessage({ type: 'result', id: data.id, ...onCall(data) });
+    };
+    const loaded = new Promise((resolve) => (frame.onload = resolve));
+    frame.src = url;
+    document.body.append(frame);
+    await loaded;
+    const theme = { colorScheme: 'dark', vars: { '--background': 'black' } };
+    frame.contentWindow.postMessage({ conduit: 1, type: 'init', theme, locale: 'en', panel: { id: 'p', title: 'P' }, input: null }, '*', [port2]);
+    const until = async (find, time = 3000) => {
+      for (const end = performance.now() + time; performance.now() < end; await wait(20)) {
+        const found = messages.find(find);
+        if (found) return found;
+      }
+      return null;
+    };
+    return { messages, port: port1, until, last: (type) => messages.filter((message) => message.type === type).at(-1) };
+  }
+  const calls = (panel) => panel.messages.filter(({ type }) => type === 'call');
+  const isType = (type) => (message) => message.type === type;
+  const find = (node, type) => (node?.type === type ? node : (node?.children ?? []).map((child) => find(child, type)).find(Boolean));
+
+  const scenarios = {
+    async components() {
+      const saved = [{ id: '1', title: 'one' }];
+      const panel = await open(panels.components, ({ command }) => ({ result: command === 'storage.get' ? { value: saved } : null }));
+      const full = await panel.until(({ root }) => find(root, 'Table')?.props.rows.length === 1);
+      const event = (type, name, args) => {
+        const { root } = panel.last('render');
+        panel.port.postMessage({ type: 'event', handler: find(root, type).props[name].$handler, args });
+      };
+      event('Input', 'onChange', ['two']);
+      await panel.until(({ root }) => find(root, 'Input')?.props.value === 'two');
+      event('Button', 'onClick', []);
+      const set = await panel.until(({ command }) => command === 'storage.set');
+      return { rows: find(full?.root, 'Table')?.props.rows, set: set?.params, errors: panel.messages.filter(isType('error')) };
+    },
+    async page() {
+      const panel = await open(panels.page);
+      return { ready: Boolean(await panel.until(isType('ready'))), errors: panel.messages.filter(isType('error')) };
+    },
+    async worker() {
+      const panel = await open(panels.worker);
+      return calls({ messages: [await panel.until(({ command }) => command === 'ui.toast', 6000)].filter(Boolean) })[0]?.params.text;
+    },
+    async html() {
+      const panel = await open(panels.html);
+      const done = await panel.until(({ command }) => command === 'ui.toast', 20000);
+      return { text: done?.params.text, error: await panel.until(isType('error')) };
+    },
+    async leave() {
+      const panel = await open(panels.leave);
+      await panel.until(isType('ready'));
+      await wait(1000);
+      return true;
+    },
+    async throws() {
+      const panel = await open(panels.throws);
+      return panel.until(isType('error'));
+    },
+    async broken() {
+      const panel = await open(panels.broken);
+      return panel.until(isType('error'));
+    },
+    async flood() {
+      const panel = await open(panels.flood);
+      const stopped = Boolean(await panel.until(isType('unresponsive'), 10000));
+      const count = panel.messages.length;
+      await wait(500);
+      return { stopped, count, after: panel.messages.length - count };
+    },
+    async loop() {
+      const panel = await open(panels.loop);
+      await panel.until(isType('render'));
+      let longest = 0;
+      let last = performance.now();
+      const timer = setInterval(() => {
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
+      }, 10);
+      const start = performance.now();
+      panel.port.postMessage({ type: 'event', handler: find(panel.last('render').root, 'Button').props.onClick.$handler, args: [] });
+      const stopped = Boolean(await panel.until(isType('unresponsive'), 10000));
+      clearInterval(timer);
+      return { stopped, seconds: (performance.now() - start) / 1000, longest };
+    },
+  };
+
+  const results = {};
+  for (const [name, run] of Object.entries(scenarios)) {
+    try {
+      results[name] = await run();
+    } catch (error) {
+      results[name] = { failed: String(error) };
+    }
+  }
+  await fetch('/test/result', { method: 'POST', body: JSON.stringify(results) });
+</script>
+<body></body>

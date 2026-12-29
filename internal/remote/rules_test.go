@@ -212,3 +212,13 @@ func TestPairRateLimiter(t *testing.T) {
 		t.Fatal("client should be allowed after rate-limit window expires")
 	}
 }
+
+func TestPhonesCannotUpdateConduit(t *testing.T) {
+	for _, path := range []string{"", "/check", "/settings", "/install", "?x=1"} {
+		for _, method := range []string{"GET", "POST", "PUT"} {
+			if allowed, reason := DecideRemoteEndpoint(method, "/api/v1/updates"+path); allowed || reason == "" {
+				t.Errorf("%s %s is allowed", method, path)
+			}
+		}
+	}
+}

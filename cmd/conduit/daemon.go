@@ -50,6 +50,7 @@ import (
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domaincredentials "github.com/MartinAndreev/conduit/internal/credentials"
 	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
+	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/credentialsinfra"
@@ -78,6 +79,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/startupinfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
+	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
 )
@@ -360,6 +362,14 @@ func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error
 	return lock.Acquire(ctx, l.paths)
 }
 
+// offerOwnCommand lets agents and terminals run `conduit` also when only the app
+// is installed. A conduit that the user already has in PATH comes first.
+func offerOwnCommand() {
+	if self, err := os.Executable(); err == nil {
+		_ = os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(self))
+	}
+}
+
 func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("conduit daemon", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -381,6 +391,8 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unsupported daemon argument: %s\n", fs.Arg(0))
 		return 2
 	}
+
+	offerOwnCommand()
 
 	var homeFn func() (string, error)
 	if *homeOverride != "" {
@@ -452,6 +464,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		MCPRuntime: mcpRT,
 		ListenAddr: *listenAddr,
 		OnLockAcquired: func(lockCtx context.Context) error {
+			if recoverErr := recoverUpdate(lockCtx, paths.DataDir); recoverErr != nil {
+				return recoverErr
+			}
 			// Open conduit.db strictly AFTER acquiring the single-writer lock
 			// so a second daemon never touches the database and DataDir exists.
 			store, openErr := turso.Open(lockCtx, filepath.Join(paths.DataDir, "conduit.db"))
@@ -475,6 +490,13 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			chatRunner.MCPRuntime = concreteMCPRT
 			chatRunner.MCPBridgeBinary = bridgeBin
 			chatRunner.SessionPool = sessionPool
+			chatRunner.ViewerExtensions = func() []string {
+				// The plugins are created later than the runner.
+				if pluginsSvc := svc.Plugins(); pluginsSvc != nil {
+					return pluginsSvc.ViewerExtensions()
+				}
+				return nil
+			}
 			homeWorkspace := filepath.Join(paths.DataDir, "home-workspace")
 			if mkErr := os.MkdirAll(homeWorkspace, 0o700); mkErr != nil {
 				return fmt.Errorf("create isolated global home workspace: %w", mkErr)
@@ -649,6 +671,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			chatRunner.WorktreeFencer = threadsSvc
 			chatExec.Runner = chatRunner
 			harnessInspector := &workspaceinfra.HarnessInspector{}
+			projectSettingsStore := projectSettingsAt(paths.DataDir)
 			memSnapshots := memoryinfra.NewWorkspaceSnapshots(nil)
 			chatSvc = appchat.NewService(appchat.Service{
 				Store:         store.Chat(),
@@ -672,6 +695,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				DeferredStore:  store.Assistant(),
 				PublishLive:    publishLive,
 				DataDir:        paths.DataDir,
+				Defaults:       projectSettingsStore,
 			})
 			threadsSvc.SetNotifier(chatSvc)
 			threadsSvc.SetTurnCanceller(func(cancelCtx context.Context, projectID, threadID string) {
@@ -808,10 +832,23 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			pluginsSvc := appplugins.NewService(appplugins.Config{
 				UserPluginsDir: filepath.Join(paths.DataDir, "plugins"),
 				StatePath:      filepath.Join(paths.DataDir, "plugins-state.json"),
+				DataDir:        filepath.Join(paths.DataDir, "plugins-data"),
 				Credentials:    credsSvc,
-				PublishLive:    publishLive,
+				// A release installs plugins only over https and ssh.
+				AllowLocalRepositories: buildinfo.IsDevelopment(),
+				// Plugins start in the background while the services that publishLive
+				// uses are still being created, so their events go straight to the bus.
+				PublishLive: func(kind string, payload any) {
+					_, _ = svc.Bus().Publish(kind, payload)
+					if concreteMCPRT != nil {
+						concreteMCPRT.ToolsChanged()
+					}
+				},
+				OnEditorChange: lspSvc.FollowPlugins,
 				AutoRestart:    true,
 			})
+			lspSvc.UsePlugins(pluginsSvc)
+			execReg.RegisterFamily(pluginsSvc.WriteToolNames, pluginsSvc.ToolApprovalExecutor())
 			pluginsSvc.RegisterBuiltinGitHost("conduit.github", githostinfra.NewGitHubProvider(githostinfra.ProviderOptions{
 				ResolveToken: func(ctx context.Context) (string, error) {
 					resolved, rerr := credsSvc.ResolveSecret(ctx, "github")
@@ -920,7 +957,6 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetVisuals(visualsSvc)
-			projectSettingsStore := projects.NewSettingsStore(filepath.Join(paths.DataDir, "project-settings.json"))
 			svc.SetProjectSettings(projectSettingsStore)
 			permBridge.AutoApprove = projectAutoApproveAdapter{store: projectSettingsStore}
 			permBridge.AutoApproveNotifier = chatSvc
@@ -1159,11 +1195,15 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			})
 			svc.SetVoice(voiceSvc)
 			svc.RegisterCloser(voiceSvc)
+			updatesSvc := buildUpdatesService(svc, chatSvc, paths.DataDir, args)
+			svc.SetUpdates(updatesSvc)
+			svc.RegisterCloser(updatesSvc)
 			// Start background loops ONLY after all services (including watchersSvc)
 			// are wired so early callbacks never race on nil pointers (B4).
 			assistantSvc.StartTimerLoop(2 * time.Second)
 			schedulesSvc.StartLoop(15 * time.Second)
 			watchersSvc.StartLoop(5 * time.Second)
+			updatesSvc.Start()
 			fsWatcher := appworkspace.NewProjectWatcher(func(watchCtx context.Context) []appworkspace.WatchedRoot {
 				cat, cerr := projectsSvc.ReadCatalog(watchCtx)
 				if cerr != nil {
@@ -1180,7 +1220,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}, publishLive, 3*time.Second)
 			fsWatcher.Start()
 			svc.RegisterCloser(fsWatcher)
-			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, voiceSvc, pmSvc, watchersSvc)
+			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, voiceSvc, pmSvc, watchersSvc, pluginsSvc)
 			return nil
 		},
 		ShutdownTimeout: *shutdownTimeout,
@@ -1203,10 +1243,18 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "conduit daemon is already running for %s\n", paths.DataDir)
 			return 1
 		}
+		if errors.Is(err, errOtherVersionInstalled) {
+			if mcpRT != nil {
+				_ = mcpRT.Shutdown(context.Background())
+			}
+			slog.Info("an update was undone or finished, the installed version starts instead")
+			err = updatesinfra.RunInstead(updatesinfra.RunningInstallation(), append([]string{"daemon"}, args...))
+		}
 		fmt.Fprintf(stderr, "start daemon: %v\n", err)
 		return 1
 	}
 
+	confirmUpdate(paths.DataDir)
 	fmt.Fprintf(stdout, "conduit daemon ready instance=%s http=%s\n", info.InstanceID, info.HTTPURL)
 
 	select {

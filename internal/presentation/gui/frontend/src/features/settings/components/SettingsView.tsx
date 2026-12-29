@@ -35,8 +35,10 @@ import { pushErrorToast } from '@/shared/ui/toast';
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
 import { RemoteAccessPanel } from '@/features/remote';
+import { UpdatesSection } from '@/features/updates';
 import { VoiceSettingsPanel } from '@/features/voice';
 import { LanguageServersPanel } from './LanguageServersPanel';
+import { GroupChatDefaultsSection } from './GroupChatDefaultsSection';
 import {
   BRANCH_PREFIX_OPTIONS,
   SETTINGS_NAV_ITEMS,
@@ -77,6 +79,7 @@ export interface SettingsViewProps {
   wsState: WSConnectionState;
   wsCursor: number;
   daemonTransport?: DaemonTransport | null;
+  updatesTransport?: DaemonTransport | null;
   initialSection?: SettingsSectionId;
   onReconnectWS?: () => void;
   onRefreshQuota?: () => void;
@@ -159,6 +162,7 @@ export function SettingsView({
   wsState,
   wsCursor,
   daemonTransport = null,
+  updatesTransport = null,
   initialSection,
   onReconnectWS,
   onRefreshQuota,
@@ -424,6 +428,12 @@ export function SettingsView({
                     </SettingRow>
                   </div>
                 </section>
+
+                {updatesTransport && <UpdatesSection transport={updatesTransport} locale={locale} />}
+
+                {daemonTransport && (
+                  <GroupChatDefaultsSection transport={daemonTransport} bots={bots} locale={locale} />
+                )}
 
                 <section className="space-y-2">
                   <h2 className="text-xs font-medium text-muted-foreground">Workspaces</h2>
@@ -849,6 +859,7 @@ export function SettingsView({
             {(activeSection === 'plugins' || activeSection === 'integrations') && (
               <PluginsPlatformPanel
                 transport={daemonTransport}
+                locale={locale}
                 mode={activeSection}
                 workspaceRoot={activeProject?.project.canonical_path}
                 onOpenTasksHub={onNavigateRail ? () => onNavigateRail('kanban') : undefined}
@@ -1123,7 +1134,7 @@ export function SettingsView({
 
             {/* ── LANGUAGE SERVERS ── */}
             {activeSection === 'language_servers' && (
-              <LanguageServersPanel transport={daemonTransport} />
+              <LanguageServersPanel transport={daemonTransport} locale={locale} />
             )}
 
             {/* ── NOTIFICATIONS ── */}

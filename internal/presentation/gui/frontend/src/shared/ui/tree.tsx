@@ -28,6 +28,8 @@ export interface TreeProps {
   onSelect?: (item: TreeItem) => void;
   /** Called when an item without `children` is opened. If it fails, opening the item again retries. */
   onLoadChildren?: (item: TreeItem) => Promise<unknown>;
+  /** Items whose children are being loaded outside of `onLoadChildren`. */
+  loadingIds?: ReadonlySet<string>;
   className?: string;
 }
 
@@ -59,6 +61,7 @@ export function Tree({
   selectedId,
   onSelect,
   onLoadChildren,
+  loadingIds,
   className,
   'aria-label': ariaLabel,
 }: TreeProps) {
@@ -140,7 +143,7 @@ export function Tree({
     <div role="tree" aria-label={ariaLabel} className={className}>
       {rows.map((row, index) => {
         const { item, level, expandable, expanded } = row;
-        const load = loads[item.id];
+        const load = loadingIds?.has(item.id) ? 'loading' : loads[item.id];
         const selected = item.id === selectedId;
         const Arrow = expanded ? ChevronDown : ChevronRight;
         return (

@@ -4,6 +4,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -111,6 +112,7 @@ type Ports struct {
 	Visuals              VisualsPort
 	Voice                VoicePort
 	PM                   PMStoriesPort
+	Plugins              PluginToolsPort
 	Redactor             redaction.Redactor
 	Now                  func() time.Time
 }
@@ -148,6 +150,20 @@ type ToolEntry struct {
 	PortAvailable        func(Ports) bool
 	ValidateApprovalArgs func(rawArgs json.RawMessage) (actionArgs json.RawMessage, rationale string, err error)
 	Execute              func(ctx context.Context, ports Ports, lease mcp.SessionLease, rawArgs json.RawMessage) (any, error)
+	// ApprovalSummary makes the summary of the approval card, when the name of
+	// the tool does not say enough.
+	ApprovalSummary func(args json.RawMessage) string
+	// ForeignArgs marks arguments that a plugin defines: a project_id among them
+	// is not a project of Conduit.
+	ForeignArgs bool
+}
+
+// TargetHints returns the scope that the arguments ask for.
+func (e ToolEntry) TargetHints(rawArgs json.RawMessage) TargetHints {
+	if e.ForeignArgs {
+		return TargetHints{}
+	}
+	return ExtractTargetHints(rawArgs)
 }
 
 // Registry owns the catalog of Conduit MCP tools.
@@ -233,15 +249,18 @@ func (r *Registry) UpdatePorts(fn func(*Ports)) {
 	})
 }
 
+// Entries returns the tools of Conduit and those of the plugins that run now.
 func (r *Registry) Entries() []ToolEntry {
 	out := make([]ToolEntry, len(r.ordered))
 	copy(out, r.ordered)
-	return out
+	return append(out, pluginTools(r.Ports())...)
 }
 
 func (r *Registry) Lookup(name mcp.ToolName) (ToolEntry, bool) {
-	e, ok := r.byName[name]
-	return e, ok
+	if e, ok := r.byName[name]; ok {
+		return e, true
+	}
+	return pluginTool(r.Ports(), name)
 }
 
 // ExtractTargetHints inspects top-level project_id/thread_id/worktree_id fields
@@ -291,6 +310,12 @@ func RequestApprovalForCall(ctx context.Context, ports Ports, lease mcp.SessionL
 	if strings.TrimSpace(rationale) != "" {
 		redactedRationale = red.Redact(strings.TrimSpace(rationale)).Text
 	}
+	summary := ""
+	if ports.ApprovalTargetLookup != nil {
+		if entry, ok := ports.ApprovalTargetLookup(toolName); ok && entry.ApprovalSummary != nil {
+			summary = entry.ApprovalSummary(rawArgs)
+		}
+	}
 	now := ports.now()
 	req := mcp.ApprovalRequest{
 		LeaseID:           lease.ID,
@@ -301,6 +326,7 @@ func RequestApprovalForCall(ctx context.Context, ports Ports, lease mcp.SessionL
 		CanonicalArgsJSON: canonicalArgs,
 		BindingHash:       mcp.ComputeApprovalBindingHash(toolName, canonicalArgs, lease.ProjectID, lease.ThreadID, lease.BotID),
 		AgentRationale:    redactedRationale,
+		OwnerSummary:      summary,
 		CreatedAt:         now,
 		ExpiresAt:         now.Add(defaultApprovalTTL),
 	}
@@ -325,8 +351,12 @@ func canonicalRedactedJSON(raw json.RawMessage, red redaction.Redactor) (string,
 	if len(raw) == 0 {
 		return "{}", nil
 	}
+	// Numbers keep their digits: a large id must not change between the card and
+	// the call.
 	var parsed any
-	if err := json.Unmarshal(raw, &parsed); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if !json.Valid(raw) || decoder.Decode(&parsed) != nil {
 		return "", &ToolError{Code: "invalid_arguments", Message: "arguments must be valid JSON"}
 	}
 	cleaned := redactAny(parsed, red)

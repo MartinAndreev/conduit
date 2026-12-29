@@ -6,3 +6,6 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 };
+
+// jsdom has no text layout, and CodeMirror measures its lines with it.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;

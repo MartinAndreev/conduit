@@ -1,8 +1,25 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/shared/ui/tooltip';
+import { composeInChat } from '../lib/composeRequest';
 import { Composer } from './Composer';
 import { mockBots, mockSlashCommands } from '@/shared/test/mock-data';
+
+describe('text from a plugin', () => {
+  it('is added to what is written, also when the message box opens later, and is not sent', () => {
+    const onSend = vi.fn();
+    composeInChat('From the panel');
+    render(
+      <TooltipProvider>
+        <Composer bots={mockBots} slashCommands={mockSlashCommands} onSend={onSend} locale="en" initialValue="Mine" />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole('textbox')).toHaveValue('Mine\n\nFrom the panel');
+    act(() => composeInChat('More'));
+    expect(screen.getByRole('textbox')).toHaveValue('Mine\n\nFrom the panel\n\nMore');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
 
 describe('Composer autocomplete popover', () => {
   it('scrolls the active option into view on arrow keys and closes on outside pointerdown', () => {

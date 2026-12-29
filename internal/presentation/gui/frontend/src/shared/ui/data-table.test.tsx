@@ -24,6 +24,16 @@ const rowOf = (id: string) => screen.getByRole('cell', { name: id }).closest('tr
 const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
 
 describe('DataTable', () => {
+  it('keeps the given order and only asks for another one when its owner sorts', () => {
+    const onSortChange = vi.fn();
+    render(<Example data={makeItems(3).reverse()} sort={{ id: 'id', desc: true }} onSortChange={onSortChange} />);
+    expect(screen.getAllByRole('row')[1]).toBe(rowOf('r3'));
+    expect(screen.getByRole('columnheader', { name: 'Id' })).toHaveAttribute('aria-sort', 'descending');
+    fireEvent.click(screen.getByRole('button', { name: 'Id' }));
+    expect(onSortChange).toHaveBeenCalledWith({ id: 'id', desc: false });
+    expect(screen.getAllByRole('row')[1]).toBe(rowOf('r3'));
+  });
+
   it('opens a row by click and by keyboard, but not from a button inside it', () => {
     const onRowClick = vi.fn();
     render(<Example onRowClick={onRowClick} />);

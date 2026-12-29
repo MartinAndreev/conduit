@@ -33,14 +33,18 @@ type cliDeps struct {
 	stdout          io.Writer
 	stderr          io.Writer
 	homeDir         func() (string, error)
+	stdin           io.Reader
+	interactive     func() bool
 	resolveProvider func(id configuration.HarnessID, cfg configuration.Config, opts registry.Options) (provider.Provider, error)
 }
 
 func defaultCLI() cliDeps {
 	return cliDeps{
-		stdout:  os.Stdout,
-		stderr:  os.Stderr,
-		homeDir: os.UserHomeDir,
+		stdout:      os.Stdout,
+		stderr:      os.Stderr,
+		homeDir:     os.UserHomeDir,
+		stdin:       os.Stdin,
+		interactive: stdinIsTerminal,
 		resolveProvider: func(id configuration.HarnessID, cfg configuration.Config, opts registry.Options) (provider.Provider, error) {
 			return registry.Factory{Options: opts}.Resolve(id, cfg)
 		},
@@ -70,6 +74,8 @@ func (c cliDeps) dispatch(ctx context.Context, args []string) int {
 		return c.worktreesCommand(ctx, args[1:])
 	case "memory":
 		return c.memoryCommand(ctx, args[1:])
+	case "plugin":
+		return c.pluginCommand(ctx, args[1:])
 	default:
 		fmt.Fprintf(c.stderr, "unsupported command: %s\n", args[0])
 		return 2

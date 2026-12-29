@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useSyncExternalStore } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
@@ -8,16 +8,25 @@ import type {
   LSPHoverResultDTO,
   LSPLocationDTO,
   LSPSignatureHelpDTO,
+  LSPSyncResultDTO,
   SearchMatchDTO,
 } from '@/shared/api/types';
+import { setUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import { createEditorQueries } from '../api/queries';
 import { createEditorCommands } from '../api/commands';
+import { getPluginServers, onPluginServersChange } from '../plugins/registry';
 
 export interface TabBufferEntry {
   draft: string;
   savedContent: string;
   dirty: boolean;
   diagnostics: LSPDiagnosticDTO[];
+}
+
+export interface MissingServer {
+  id: string;
+  name: string;
+  installHint: string;
 }
 
 export interface CodeEditorState {
@@ -32,6 +41,7 @@ export interface CodeEditorState {
   lspAvailable: boolean;
   lspServerName: string;
   lspReason: string;
+  missingServer: MissingServer | null;
   searchOpen: boolean;
   searchQuery: string;
   searchMatches: SearchMatchDTO[];
@@ -47,7 +57,14 @@ export type CodeEditorAction =
   | { type: 'set_draft'; content: string }
   | { type: 'mark_saved'; content: string }
   | { type: 'toggle_word_wrap' }
-  | { type: 'set_lsp_sync'; available: boolean; serverName: string; reason: string; diagnostics: LSPDiagnosticDTO[] }
+  | {
+      type: 'set_lsp_sync';
+      available: boolean;
+      serverName: string;
+      reason: string;
+      missingServer: MissingServer | null;
+      diagnostics: LSPDiagnosticDTO[];
+    }
   | { type: 'toggle_diagnostics' }
   | { type: 'toggle_search'; open?: boolean }
   | { type: 'set_search_query'; query: string }
@@ -68,6 +85,7 @@ export const initialCodeEditorState: CodeEditorState = {
   lspAvailable: false,
   lspServerName: '',
   lspReason: '',
+  missingServer: null,
   searchOpen: false,
   searchQuery: '',
   searchMatches: [],
@@ -105,6 +123,7 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
         lspAvailable: false,
         lspServerName: '',
         lspReason: '',
+        missingServer: null,
         statusMessage: null,
       };
     }
@@ -122,6 +141,7 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
           lspAvailable: false,
           lspServerName: '',
           lspReason: '',
+          missingServer: null,
           statusMessage: null,
           buffersByPath: nextBuffers,
         };
@@ -190,6 +210,7 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
         lspAvailable: action.available,
         lspServerName: action.serverName,
         lspReason: action.reason,
+        missingServer: action.missingServer,
         diagnostics: action.diagnostics,
         buffersByPath: nextBuffers,
       };
@@ -226,6 +247,21 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
   }
 }
 
+function lspSyncAction(res: LSPSyncResultDTO): CodeEditorAction {
+  const serverName = res.server_name || res.profile_id || '';
+  return {
+    type: 'set_lsp_sync',
+    available: res.available,
+    serverName,
+    reason: res.reason || '',
+    missingServer:
+      res.status === 'not_installed'
+        ? { id: res.profile_id || serverName, name: serverName, installHint: res.install_hint || '' }
+        : null,
+    diagnostics: res.diagnostics ?? [],
+  };
+}
+
 export interface UseCodeEditorOptions {
   transport?: DaemonTransport | null;
   projectId?: string;
@@ -260,7 +296,8 @@ export function useCodeEditor({
     }
   }, [file?.path, file?.content, file?.preview, state.dirty, state.filePath, state.savedContent]);
 
-  // Debounced LSP document sync for live compiler diagnostics.
+  // Debounced LSP document sync for live compiler diagnostics. A plugin that comes or goes can change the server.
+  const pluginServers = useSyncExternalStore(onPluginServersChange, getPluginServers);
   const syncTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (!api || !projectId || !state.filePath || file?.preview !== 'text') return;
@@ -275,13 +312,7 @@ export function useCodeEditor({
           saved: false,
         })
         .then((res) => {
-          dispatch({
-            type: 'set_lsp_sync',
-            available: res.available,
-            serverName: res.server_name || res.profile_id || '',
-            reason: res.reason || '',
-            diagnostics: res.diagnostics ?? [],
-          });
+          dispatch(lspSyncAction(res));
         })
         .catch(() => {
           // Ignore transient sync failures when LSP is unavailable.
@@ -291,7 +322,7 @@ export function useCodeEditor({
     return () => {
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
-  }, [api, file?.preview, projectId, state.draft, state.filePath, worktreeId]);
+  }, [api, file?.preview, pluginServers, projectId, state.draft, state.filePath, worktreeId]);
 
   const saveMutation = useMutation({
     mutationFn: async (contentToSave: string) => {
@@ -310,13 +341,7 @@ export function useCodeEditor({
           saved: true,
         })
         .then((res) => {
-          dispatch({
-            type: 'set_lsp_sync',
-            available: res.available,
-            serverName: res.server_name || res.profile_id || '',
-            reason: res.reason || '',
-            diagnostics: res.diagnostics ?? [],
-          });
+          dispatch(lspSyncAction(res));
         })
         .catch(() => {});
       return saved;
@@ -526,6 +551,11 @@ export function useCodeEditor({
     }
     return out;
   }, [state.buffersByPath]);
+
+  // An update must not close a window with drafts, and they live only here.
+  const editorId = useId();
+  useEffect(() => setUnsavedFiles(editorId, Object.keys(dirtyByPath)), [dirtyByPath, editorId]);
+  useEffect(() => () => setUnsavedFiles(editorId, []), [editorId]);
 
   const errorCountByPath = useMemo(() => {
     const out: Record<string, number> = {};

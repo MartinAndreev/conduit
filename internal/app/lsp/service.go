@@ -49,6 +49,22 @@ type PositionRequest struct {
 type serverKey struct {
 	root      string
 	profileID string
+	// contentHash is set for a plugin. Other files mean another server.
+	contentHash string
+}
+
+func keyOf(root string, profile domain.Profile) serverKey {
+	key := serverKey{root: root, profileID: profile.ID}
+	if profile.Plugin != nil {
+		key.contentHash = profile.Plugin.ContentHash
+	}
+	return key
+}
+
+type startingServer struct {
+	plugin *domain.PluginRef
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // Service owns lazy per-worktree LSP client sessions and drains them cleanly on Shutdown.
@@ -57,8 +73,9 @@ type Service struct {
 	homeDir func() (string, error)
 
 	mu           sync.Mutex
+	plugins      PluginServers
 	clients      map[serverKey]*lspinfra.Client
-	starting     map[serverKey]chan struct{}
+	starting     map[serverKey]startingServer
 	shuttingDown bool
 }
 
@@ -71,7 +88,7 @@ func NewService(cfg Config) *Service {
 		roots:    cfg.Roots,
 		homeDir:  homeFn,
 		clients:  make(map[serverKey]*lspinfra.Client),
-		starting: make(map[serverKey]chan struct{}),
+		starting: make(map[serverKey]startingServer),
 	}
 }
 
@@ -104,11 +121,11 @@ func (s *Service) ListProfiles(ctx context.Context, projectID, worktreeID string
 			root = r
 		}
 	}
-	profiles := lspinfra.LoadProfiles(s.home(), root)
+	profiles := s.loadProfiles(root)
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		for i := range profiles {
 			if root != "" {
-				_, profiles[i].Running = s.clients[serverKey{root: root, profileID: profiles[i].ID}]
+				_, profiles[i].Running = s.clients[keyOf(root, profiles[i])]
 			} else {
 				for k := range s.clients {
 					if k.profileID == profiles[i].ID {
@@ -133,13 +150,14 @@ func (s *Service) SaveUserProfiles(ctx context.Context, profiles []domain.Profil
 }
 
 func (s *Service) ensureClient(ctx context.Context, root string, profile domain.Profile) (*lspinfra.Client, error) {
-	key := serverKey{root: root, profileID: profile.ID}
+	key := keyOf(root, profile)
 	for {
 		var (
 			existing *lspinfra.Client
 			waitCh   chan struct{}
 			draining bool
-			ownerCh  chan struct{}
+			own      startingServer
+			startCtx context.Context
 		)
 		_ = lockscope.WithMutexLock(&s.mu, func() error {
 			if s.shuttingDown {
@@ -151,11 +169,12 @@ func (s *Service) ensureClient(ctx context.Context, root string, profile domain.
 				return nil
 			}
 			if w, ok := s.starting[key]; ok {
-				waitCh = w
+				waitCh = w.done
 				return nil
 			}
-			ownerCh = make(chan struct{})
-			s.starting[key] = ownerCh
+			own = startingServer{plugin: profile.Plugin, done: make(chan struct{})}
+			startCtx, own.cancel = context.WithCancel(ctx)
+			s.starting[key] = own
 			return nil
 		})
 		if draining {
@@ -173,7 +192,11 @@ func (s *Service) ensureClient(ctx context.Context, root string, profile domain.
 			}
 		}
 
-		client, err := lspinfra.StartClient(ctx, profile, root)
+		client, err := s.startClient(startCtx, root, profile)
+		if err != nil && startCtx.Err() != nil && ctx.Err() == nil {
+			err = fmt.Errorf("%w: %w", errPluginMoved, err)
+		}
+		own.cancel()
 		var abortClose bool
 		_ = lockscope.WithMutexLock(&s.mu, func() error {
 			delete(s.starting, key)
@@ -184,12 +207,17 @@ func (s *Service) ensureClient(ctx context.Context, root string, profile domain.
 					s.clients[key] = client
 				}
 			}
-			close(ownerCh)
+			close(own.done)
 			return nil
 		})
 		if abortClose {
 			_ = client.Close(context.Background())
 			return nil, domain.ErrClosed
+		}
+		// FollowPlugins may have run before the server was in the list.
+		if err == nil && !s.stillOffered(profile) {
+			s.FollowPlugins()
+			return nil, errPluginMoved
 		}
 		return client, err
 	}
@@ -206,33 +234,26 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 		return domain.SyncResult{}, domain.ErrInvalidPath
 	}
 
-	profiles := lspinfra.LoadProfiles(s.home(), root)
-	profile, langID, matched := rules.DecideProfileForFileWithContent(req.RelPath, req.Content, profiles)
-	if !matched {
-		return domain.SyncResult{
-			Available:   false,
-			Reason:      "No LSP profile configured for this file extension",
-			Diagnostics: []domain.Diagnostic{},
-		}, nil
-	}
-	if !profile.Installed {
+	client, match, err := s.openServer(ctx, root, req.RelPath, req.Content)
+	profile, langID := match.profile, match.languageID
+	if match.server.Kind != domain.ServerReady {
 		return domain.SyncResult{
 			ProfileID:   profile.ID,
 			ServerName:  profile.Name,
 			LanguageID:  langID,
-			Available:   false,
-			Reason:      fmt.Sprintf("%s is not installed on PATH", profile.Command),
+			Status:      match.server.Kind,
+			InstallHint: profile.InstallHint,
+			Reason:      match.server.Reason,
 			Diagnostics: []domain.Diagnostic{},
 		}, nil
 	}
 
-	client, err := s.ensureClient(ctx, root, profile)
 	if err != nil {
 		return domain.SyncResult{
 			ProfileID:   profile.ID,
 			ServerName:  profile.Name,
 			LanguageID:  langID,
-			Available:   false,
+			Status:      domain.ServerFailed,
 			Reason:      err.Error(),
 			Diagnostics: []domain.Diagnostic{},
 		}, nil
@@ -253,6 +274,7 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 		ProfileID:   profile.ID,
 		ServerName:  profile.Name,
 		LanguageID:  langID,
+		Status:      domain.ServerReady,
 		Available:   true,
 		Diagnostics: diags,
 	}, nil
@@ -267,20 +289,18 @@ func (s *Service) clientForPosition(ctx context.Context, req PositionRequest) (*
 	if !ok {
 		return nil, "", domain.ErrInvalidPath
 	}
-	profiles := lspinfra.LoadProfiles(s.home(), root)
-	profile, langID, matched := rules.DecideProfileForFileWithContent(req.RelPath, req.Content, profiles)
-	if !matched {
+	client, match, err := s.openServer(ctx, root, req.RelPath, req.Content)
+	switch match.server.Kind {
+	case domain.ServerNoProfile:
 		return nil, "", domain.ErrNoProfileForFile
+	case domain.ServerNotInstalled:
+		return nil, "", fmt.Errorf("%w: %s", domain.ErrServerUnavailable, match.profile.Command)
 	}
-	if !profile.Installed {
-		return nil, "", fmt.Errorf("%w: %s", domain.ErrServerUnavailable, profile.Command)
-	}
-	client, err := s.ensureClient(ctx, root, profile)
 	if err != nil {
 		return nil, "", err
 	}
 	if req.Content != "" {
-		_, _ = client.SyncDocument(ctx, uri, langID, req.Content, false, 0)
+		_, _ = client.SyncDocument(ctx, uri, match.languageID, req.Content, false, 0)
 	}
 	return client, uri, nil
 }
@@ -370,10 +390,10 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		}
 		return nil
 	})
-	if len(clients) == 0 {
-		return nil
-	}
+	return closeClients(ctx, clients)
+}
 
+func closeClients(ctx context.Context, clients []*lspinfra.Client) error {
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex

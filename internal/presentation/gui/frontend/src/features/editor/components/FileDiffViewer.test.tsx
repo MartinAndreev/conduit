@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { setPluginLanguages } from '../plugins/registry';
+import { getUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import { FileDiffViewer } from './FileDiffViewer';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
@@ -51,6 +53,30 @@ function renderViewer(props: Partial<React.ComponentProps<typeof FileDiffViewer>
   );
   return { ...res, onCloseFileTab, onSelectFile };
 }
+
+describe('FileDiffViewer language label', () => {
+  it('names the language of a plugin, and of the daemon when no plugin has the file', () => {
+    act(() =>
+      setPluginLanguages([
+        { key: 'mini', name: 'Mini', extensions: ['.mini'], filenames: [], loadGrammar: async () => '{}' },
+      ]),
+    );
+    const file = {
+      name: 'a.mini',
+      path: 'a.mini',
+      language: 'text',
+      preview: 'text' as const,
+      content: '',
+      size_bytes: 0,
+      line_count: 3,
+      mod_time: '',
+    };
+    renderViewer({ file, openFileTabs: ['a.mini'], activeFilePath: 'a.mini' });
+    expect(screen.getByText('Mini · 3L')).toBeTruthy();
+    act(() => setPluginLanguages([]));
+    expect(screen.getByText('text · 3L')).toBeTruthy();
+  });
+});
 
 describe('FileDiffViewer unsaved close confirmation', () => {
   it('shows in-app Save & Close / Discard / Cancel dialog when closing a dirty tab', async () => {
@@ -167,5 +193,74 @@ describe('FileDiffViewer unsaved close confirmation', () => {
       );
       expect(onCloseFileTab).toHaveBeenCalledWith('app.php');
     });
+  });
+});
+
+describe('FileDiffViewer drafts and updates', () => {
+  it('tells the window about unsaved files until they are gone', async () => {
+    const tellWindow = vi.fn(async () => {});
+    window.go = { main: { App: { SetUnsavedFiles: tellWindow } } };
+    try {
+      const { unmount } = renderViewer();
+      expect(getUnsavedFiles()).toEqual([]);
+      fireEvent.change(screen.getByLabelText('Mock Code Editor'), { target: { value: '<?php echo 2;' } });
+      await waitFor(() => expect(getUnsavedFiles()).toEqual(['app.php']));
+      expect(tellWindow).toHaveBeenLastCalledWith(true);
+      fireEvent.change(screen.getByLabelText('Mock Code Editor'), { target: { value: '<?php echo 1;' } });
+      await waitFor(() => expect(tellWindow).toHaveBeenLastCalledWith(false));
+      fireEvent.change(screen.getByLabelText('Mock Code Editor'), { target: { value: '<?php echo 3;' } });
+      await waitFor(() => expect(tellWindow).toHaveBeenLastCalledWith(true));
+      unmount();
+      expect(tellWindow).toHaveBeenLastCalledWith(false);
+      expect(getUnsavedFiles()).toEqual([]);
+    } finally {
+      delete window.go;
+    }
+  });
+});
+
+describe('FileDiffViewer missing language server', () => {
+  it('shows the notice with the install command from the daemon', async () => {
+    window.localStorage.clear();
+    const request = vi.fn().mockResolvedValue({
+      profile_id: 'intelephense',
+      server_name: 'PHP (Intelephense)',
+      status: 'not_installed',
+      install_hint: 'npm install -g intelephense',
+      available: false,
+      diagnostics: [],
+    });
+    renderViewer({
+      projectId: 'proj-1',
+      transport: { request } as unknown as React.ComponentProps<typeof FileDiffViewer>['transport'],
+    });
+    expect(await screen.findByText('npm install -g intelephense')).toBeInTheDocument();
+  });
+});
+
+describe('FileDiffViewer with viewers of plugins', () => {
+  const viewersFor = () => [{ id: 'v', title: '3D view', render: ({ fallback }: { fallback?: React.ReactNode }) => <div>drawn {fallback}</div> }];
+
+  it('opens the file in the viewer and can show it as text', () => {
+    renderViewer({ viewersFor });
+    expect(screen.getByText('drawn')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Mock Code Editor')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    expect(screen.getByLabelText('Mock Code Editor')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '3D view' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show as text' }));
+    expect(screen.getByLabelText('Mock Code Editor')).toBeInTheDocument();
+  });
+
+  it('goes to the text for a line', () => {
+    renderViewer({ viewersFor, jumpRequest: { path: 'app.php', line: 1, nonce: 1 } });
+    expect(screen.getByLabelText('Mock Code Editor')).toBeInTheDocument();
+  });
+
+  it('shows a binary file too, without a text view', () => {
+    const file = { name: 'a.stl', path: 'a.stl', language: '', preview: 'binary' as const, size_bytes: 1, line_count: 0, mod_time: '' };
+    renderViewer({ viewersFor, file });
+    expect(screen.getByText('drawn')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text' })).toBeNull();
   });
 });

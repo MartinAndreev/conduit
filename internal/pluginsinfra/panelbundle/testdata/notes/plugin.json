@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "id": "test.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "execution": "sandboxed-ui",
+  "permissions": ["files.read"],
+  "contributes": {
+    "panels": [
+      { "id": "main", "title": "Notes", "location": "center", "kind": "components", "entry": "panel.tsx" },
+      { "id": "page", "title": "Page", "location": "right", "kind": "html", "entry": "page/index.html" }
+    ],
+    "renderers": [{ "id": "text", "title": "Text", "kind": "note", "extensions": [".note"], "entry": "page/index.html" }]
+  }
+}

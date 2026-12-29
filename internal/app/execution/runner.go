@@ -90,11 +90,11 @@ type Runner struct {
 	Persistence app.Persistence
 	// Sessions is optional; when wired, closeSession transitions the persisted
 	// sessions.Record.State from "open" to "closed" after session.Close.
-	Sessions     sessions.Repository
-	Events       events.Appender
-	Proposals    ProposalRecorder
-	Audit        MemoryAuditor
-	Redactor     redaction.Redactor
+	Sessions  sessions.Repository
+	Events    events.Appender
+	Proposals ProposalRecorder
+	Audit     MemoryAuditor
+	Redactor  redaction.Redactor
 	// Bots is optional; when wired and RunTurnRequest.BotID is set, RunTurn
 	// composes SOUL.md + 2-layer Bot Memory + SKILL.md and enforces the
 	// .conduit/ repo trust gate on workspace writability and MCP capabilities.
@@ -117,10 +117,20 @@ type Runner struct {
 	// servers into RunTurn when RunTurnRequest.EnableMCP is true (CON-4).
 	MCPRuntime      *appmcp.Runtime
 	MCPBridgeBinary string
-	Now             func() time.Time
-	NewID        func(prefix string) (string, error)
-	NewMarker    func() (render.Marker, error)
-	CloseTimeout time.Duration
+	// ViewerExtensions is optional; it lists the types of files that plugins show
+	// in the chat right now.
+	ViewerExtensions func() []string
+	Now              func() time.Time
+	NewID            func(prefix string) (string, error)
+	NewMarker        func() (render.Marker, error)
+	CloseTimeout     time.Duration
+}
+
+func fileViewersInstruction(extensions []string) string {
+	return "## Files in the chat\n" +
+		"Conduit can show these types of project files inside this chat: " + strings.Join(extensions, ", ") + ". " +
+		"To show one, write `::conduit-file{path=\"models/part.stl\" title=\"Part\"}` on its own line in your reply, with the path from the root of the project. " +
+		"Do it for a file that you made or that the user asks to see, not for every file that you mention."
 }
 
 // RunTurnRequest describes one headless single-turn execution.
@@ -409,6 +419,11 @@ func (r Runner) RunTurn(ctx context.Context, p provider.Provider, req RunTurnReq
 			}
 			openReq.MCPServers = []provider.MCPServerConfig{mcpCfg}
 			openReq.OnProcessStarted = mcpLease.AttachHarnessPID
+		}
+		if r.ViewerExtensions != nil {
+			if extensions := r.ViewerExtensions(); len(extensions) > 0 {
+				turnParts = append([]provider.InputPart{{Kind: provider.InputInstruction, Text: fileViewersInstruction(extensions)}}, turnParts...)
+			}
 		}
 
 		opened, err := p.OpenSession(ctx, openReq)

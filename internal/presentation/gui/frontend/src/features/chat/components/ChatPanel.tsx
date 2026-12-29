@@ -29,7 +29,7 @@ import { AttachmentList } from './AttachmentList';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ChatMembersPopover } from './ChatMembersPopover';
 import { NewChatTabPopover } from './NewChatTabPopover';
-import { hasVisualDirective } from '../lib/visualShell';
+import { hasCardDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
 import { buildMergedApprovalTimeline, type MergedApprovalEntry } from '../lib/approvalTimeline';
 import { ApprovalTimelineRow } from './ApprovalTimelineRow';
@@ -620,6 +620,7 @@ export function ChatPanel({
                 threadSettings={threadSettings}
                 onUpdateThreadSettings={onUpdateThreadSettings}
                 onToggleBotInProject={onToggleBotInProject}
+                locale={locale}
               />
             )}
             {isPaused ? (
@@ -783,7 +784,7 @@ export function ChatPanel({
                               <div
                                 className={cn(
                                   'inline-block rounded-xl px-3 py-2 text-[12.5px] leading-relaxed break-words',
-                                  hasVisualDirective(visibleText) || /\n\|[\s:|-]+\|/.test(visibleText)
+                                  hasCardDirective(visibleText) || /\n\|[\s:|-]+\|/.test(visibleText)
                                     ? 'w-full max-w-[min(920px,94%)]'
                                     : 'w-fit max-w-[min(68ch,82%)]',
                                   isHuman

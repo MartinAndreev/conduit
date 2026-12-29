@@ -98,6 +98,8 @@ type Runtime struct {
 	mu     sync.Mutex
 	closed bool
 	leases map[domain.LeaseID]*activeLease
+	// toolWatchers has one channel for each connected session.
+	toolWatchers map[chan struct{}]struct{}
 }
 
 // OpenLeaseRequest describes one ephemeral MCP session lease to mint.
@@ -229,14 +231,42 @@ func NewRuntime(cfg Config) (*Runtime, error) {
 		reaperCancel:           reaperCancel,
 		reaperDone:             make(chan struct{}),
 		leases:                 make(map[domain.LeaseID]*activeLease),
+		toolWatchers:           make(map[chan struct{}]struct{}),
 	}
 	go rt.runReaper(reaperCtx)
 	return rt, nil
 }
 
-func (r *Runtime) BaseRoot() string        { return r.ownerRoot.BaseRoot() }
-func (r *Runtime) OwnerDir() string        { return r.ownerRoot.OwnerDir() }
+func (r *Runtime) BaseRoot() string          { return r.ownerRoot.BaseRoot() }
+func (r *Runtime) OwnerDir() string          { return r.ownerRoot.OwnerDir() }
 func (r *Runtime) Registry() *tools.Registry { return r.registry }
+
+// ToolsChanged tells all connected sessions to list their tools again.
+func (r *Runtime) ToolsChanged() {
+	_ = lockscope.WithMutexLock(&r.mu, func() error {
+		for watcher := range r.toolWatchers {
+			select {
+			case watcher <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	})
+}
+
+func (r *Runtime) watchTools() (changed chan struct{}, stop func()) {
+	changed = make(chan struct{}, 1)
+	_ = lockscope.WithMutexLock(&r.mu, func() error {
+		r.toolWatchers[changed] = struct{}{}
+		return nil
+	})
+	return changed, func() {
+		_ = lockscope.WithMutexLock(&r.mu, func() error {
+			delete(r.toolWatchers, changed)
+			return nil
+		})
+	}
+}
 
 // OpenLease validates role/scope, mints a 256-bit ephemeral token, binds a
 // private per-session 0700 dir and 0600 socket, and starts serving.
@@ -792,8 +822,11 @@ func (a *activeLease) handleConn(conn net.Conn) {
 		return
 	}
 
+	toolsChanged, stopWatching := a.rt.watchTools()
+	defer stopWatching()
 	srv := protocol.NewServer(a, protocol.Options{
-		Info: protocol.ServerInfo{Name: "conduit-mcp", Version: buildinfo.Version()},
+		Info:         protocol.ServerInfo{Name: "conduit-mcp", Version: buildinfo.Version()},
+		ToolsChanged: toolsChanged,
 	})
 	_ = srv.ServeConn(a.leaseCtx, conn)
 }
@@ -888,7 +921,7 @@ func (a *activeLease) CallTool(ctx context.Context, params protocol.CallToolPara
 		}
 	}
 
-	hints := tools.ExtractTargetHints(params.Arguments)
+	hints := entry.TargetHints(params.Arguments)
 	decision := rules.DecideMCPCall(rules.MCPCallFacts{
 		Now:                               start,
 		Tool:                              toolSpec,

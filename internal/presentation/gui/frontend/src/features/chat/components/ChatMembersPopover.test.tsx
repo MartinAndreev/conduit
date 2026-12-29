@@ -52,4 +52,37 @@ describe('ChatMembersPopover', () => {
       expect(onToggleBotInProject).toHaveBeenCalledWith(enabledBots[1], 'proj-1', false);
     });
   });
+
+  it('switches addressing modes and flags a default bot that left the chat', async () => {
+    const onUpdateThreadSettings = vi.fn().mockResolvedValue(undefined);
+    const enabledBots = mockBots.slice(0, 2).map((b) => ({ ...b, enabled: true, project_scope: '', excluded_projects: [] }));
+
+    render(
+      <ChatMembersPopover
+        projectId="proj-1"
+        bots={enabledBots}
+        threadSettings={{
+          project_id: 'proj-1',
+          thread_id: 'thr-1',
+          default_addressing: 'default_bot',
+          default_bot_id: enabledBots[0].id,
+          active_bots: [enabledBots[1].id],
+          max_bot_hops: 5,
+          paused: false,
+        }}
+        onUpdateThreadSettings={onUpdateThreadSettings}
+      />,
+    );
+
+    expect(screen.getByRole('img', { name: /so all bots answer/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Manage chat & project bots' }));
+    expect(screen.getByText(/is not in this chat/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'Only when @mentioned' }));
+    await waitFor(() =>
+      expect(onUpdateThreadSettings).toHaveBeenCalledWith({
+        default_addressing: 'explicit_only',
+        default_bot_id: '',
+      }),
+    );
+  });
 });
