@@ -33,6 +33,10 @@ type WorktreeDeletionFacts struct {
 	UnpushedCommits           int
 	UnmergedIntoParentCommits int
 	HumanConfirmed            bool
+	// BranchStays means that only the folder goes. Commits on the branch are safe then.
+	BranchStays bool
+	// DetachedHead means that commits here can be on no branch at all.
+	DetachedHead bool
 }
 
 // WorktreeDeletionDecision determines whether deleting a worktree is allowed
@@ -68,7 +72,11 @@ func DecideWorktreeDeletionSafety(f WorktreeDeletionFacts) WorktreeDeletionDecis
 	}
 
 	hasUnmergedChildWork := f.Role == projectstate.WorktreeChild && f.UnmergedIntoParentCommits > 0
-	atRisk := f.Dirty || f.UnpushedCommits > 0 || hasUnmergedChildWork
+	if f.BranchStays {
+		f.UnpushedCommits, hasUnmergedChildWork = 0, false
+	}
+	looseCommits := f.BranchStays && f.DetachedHead
+	atRisk := f.Dirty || f.UnpushedCommits > 0 || hasUnmergedChildWork || looseCommits
 	if atRisk {
 		if f.HumanConfirmed {
 			return WorktreeDeletionDecision{
@@ -86,6 +94,9 @@ func DecideWorktreeDeletionSafety(f WorktreeDeletionFacts) WorktreeDeletionDecis
 		if hasUnmergedChildWork {
 			reasons = append(reasons, fmt.Sprintf("%d commit(s) not merged into parent integration branch", f.UnmergedIntoParentCommits))
 		}
+		if looseCommits {
+			reasons = append(reasons, "a checkout that is on no branch")
+		}
 		return WorktreeDeletionDecision{
 			Kind:   DeletionRequiresHumanConfirmation,
 			Reason: fmt.Sprintf("worktree has %s; explicit human confirmation is required", strings.Join(reasons, ", ")),
@@ -97,6 +108,33 @@ func DecideWorktreeDeletionSafety(f WorktreeDeletionFacts) WorktreeDeletionDecis
 		Reason: "worktree is clean with no unpushed or unmerged commits",
 	}
 }
+
+// KeptReasonOf explains why archiving a thread left a worktree on the disk.
+func KeptReasonOf(kind WorktreeDeletionKind) KeptReason {
+	switch kind {
+	case DeletionRequiresHumanConfirmation:
+		return KeptUnsaved
+	case DeletionBlockedHasChildren:
+		return KeptForChild
+	case DeletionBlockedActiveSession:
+		return KeptInUse
+	}
+	return KeptFailed
+}
+
+// KeptReason is why a worktree of an archived thread is still there.
+type KeptReason string
+
+const (
+	// KeptUnsaved means that the folder has work that its branch does not have.
+	KeptUnsaved KeptReason = "unsaved"
+	// KeptForChild means that a worktree made from this one is kept.
+	KeptForChild KeptReason = "child_kept"
+	// KeptInUse means that a bot has not stopped yet.
+	KeptInUse KeptReason = "in_use"
+	// KeptFailed means that Git refused or something else went wrong.
+	KeptFailed KeptReason = "failed"
+)
 
 // ThreadPromotionKind classifies DecideThreadPromotion's decision.
 type ThreadPromotionKind string

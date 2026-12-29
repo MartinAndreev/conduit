@@ -54,8 +54,8 @@ func (c *Client) PromoteThread(ctx context.Context, req appthreads.PromoteThread
 	return out, err
 }
 
-func (c *Client) ArchiveThread(ctx context.Context, projectID, threadID string) (domainthreads.Thread, error) {
-	var out domainthreads.Thread
+func (c *Client) ArchiveThread(ctx context.Context, projectID, threadID string) (appthreads.ArchiveThreadResult, error) {
+	var out appthreads.ArchiveThreadResult
 	path := "/api/v1/projects/" + url.PathEscape(projectID) + "/threads/" + url.PathEscape(threadID) + "/archive"
 	err := c.doJSON(ctx, http.MethodPost, path, map[string]any{}, &out)
 	return out, err

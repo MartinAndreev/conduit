@@ -247,7 +247,7 @@ type ThreadsService interface {
 	GetThread(ctx context.Context, projectID, threadID string) (appthreads.ThreadDetail, error)
 	ListThreads(ctx context.Context, filter domainthreads.ThreadFilter) ([]domainthreads.Thread, error)
 	PromoteThread(ctx context.Context, req appthreads.PromoteThreadRequest) (appthreads.PromoteThreadResult, error)
-	ArchiveThread(ctx context.Context, projectID, threadID string) (domainthreads.Thread, error)
+	ArchiveThread(ctx context.Context, projectID, threadID string) (appthreads.ArchiveThreadResult, error)
 	ListThreadWorktrees(ctx context.Context, projectID, threadID string) ([]domainthreads.WorktreeView, error)
 	EnsureIntegrationWorktree(ctx context.Context, req appthreads.EnsureIntegrationWorktreeRequest) (domainthreads.WorktreeView, error)
 	CreateChildWorktree(ctx context.Context, req appthreads.CreateChildWorktreeRequest) (domainthreads.WorktreeView, error)

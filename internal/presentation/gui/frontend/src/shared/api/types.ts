@@ -168,6 +168,19 @@ export interface ThreadDTO {
   updated_at: string;
 }
 
+/** A worktree that archiving did not delete. */
+export interface KeptWorktreeDTO {
+  worktree_id: string;
+  branch: string;
+  path: string;
+  /** `child_kept`: it stays only because a worktree made from it stays. */
+  reason: 'unsaved' | 'child_kept' | 'in_use' | 'failed';
+}
+
+export interface ArchivedThreadDTO extends ThreadDTO {
+  kept_worktrees?: KeptWorktreeDTO[];
+}
+
 export interface WorktreeCacheDTO {
   ID: string;
   ProjectID: string;

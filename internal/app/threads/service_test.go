@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -663,66 +664,119 @@ func TestDirtyDeletionProtectionApprovalExecutorFencingAndRestartRecovery(t *tes
 	}
 }
 
-func TestArchiveThreadRemovesWorktrees(t *testing.T) {
-	ctx := context.Background()
+// archiveFixture is a thread with a worktree of its own and one of a bot. The bot
+// has a commit that is nowhere else.
+func archiveFixture(t *testing.T) (svc *appthreads.Service, repoRoot, threadID string, integration, child domain.WorktreeView) {
+	t.Helper()
+	ctx := t.Context()
 	tmp := t.TempDir()
-	repoRoot := initGitRepo(t)
-	dbPath := filepath.Join(tmp, "conduit.db")
-	dataDir := filepath.Join(tmp, "data")
-
-	store, svc, _ := newTestThreadsService(t, dbPath, dataDir, "proj_arch", repoRoot)
-	defer store.Close()
-
-	detail, err := svc.CreateThread(ctx, appthreads.CreateThreadRequest{
-		ProjectID: "proj_arch",
-		Kind:      domain.ThreadKindTask,
-		Title:     "Archive Cleanup Test",
-	})
+	repoRoot = initGitRepo(t)
+	store, svc, _ := newTestThreadsService(t, filepath.Join(tmp, "conduit.db"), filepath.Join(tmp, "data"), "proj_arch", repoRoot)
+	t.Cleanup(func() { _ = store.Close() })
+	detail, err := svc.CreateThread(ctx, appthreads.CreateThreadRequest{ProjectID: "proj_arch", Kind: domain.ThreadKindTask, Title: "Archive Test"})
 	if err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
-	if len(detail.Worktrees) != 1 {
-		t.Fatalf("expected 1 integration worktree, got %d", len(detail.Worktrees))
-	}
-	intPath := detail.Worktrees[0].Worktree.CanonicalPath
-
-	child, err := svc.CreateChildWorktree(ctx, appthreads.CreateChildWorktreeRequest{
-		ProjectID: "proj_arch",
-		ThreadID:  detail.Thread.ID,
-		BotID:     "coder",
-		ChildSlug: "wip",
+	child, err = svc.CreateChildWorktree(ctx, appthreads.CreateChildWorktreeRequest{
+		ProjectID: "proj_arch", ThreadID: detail.Thread.ID, BotID: "coder", ChildSlug: "wip",
 	})
 	if err != nil {
 		t.Fatalf("CreateChildWorktree: %v", err)
 	}
-	childPath := child.Worktree.CanonicalPath
+	git(t, child.Worktree.CanonicalPath, "commit", "--allow-empty", "-m", "work of the bot")
+	return svc, repoRoot, detail.Thread.ID, detail.Worktrees[0], child
+}
 
-	// Dirty the child worktree so archive must clean up dirty worktrees too.
-	if err := os.WriteFile(filepath.Join(childPath, "dirty.txt"), []byte("wip"), 0o644); err != nil {
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func onDisk(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestArchiveThreadRemovesWorktreesWithoutLosingCommits(t *testing.T) {
+	svc, repoRoot, threadID, integration, child := archiveFixture(t)
+	archived, err := svc.ArchiveThread(t.Context(), "proj_arch", threadID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if archived.Status != domain.ThreadStatusArchived || archived.IntegrationWorktreeID != "" || len(archived.KeptWorktrees) != 0 {
+		t.Fatalf("archived = %+v", archived)
+	}
+	if onDisk(child.Worktree.CanonicalPath) || onDisk(integration.Worktree.CanonicalPath) {
+		t.Error("a clean worktree is still on the disk")
+	}
+	if got := git(t, repoRoot, "log", "-1", "--format=%s", child.Worktree.BranchName); got != "work of the bot" {
+		t.Errorf("the branch has %q", got)
+	}
+	remaining, err := svc.ListThreadWorktrees(t.Context(), "proj_arch", threadID)
+	if err != nil || len(remaining) != 0 {
+		t.Errorf("remaining = %v, %v", remaining, err)
+	}
+}
 
-	archived, err := svc.ArchiveThread(ctx, "proj_arch", detail.Thread.ID)
+func TestArchiveThreadWaitsForABotThatStops(t *testing.T) {
+	svc, _, threadID, integration, _ := archiveFixture(t)
+	lease, err := svc.AllocateWorktreeForBot(t.Context(), appthreads.AllocateWorktreeRequest{
+		ProjectID: "proj_arch", ThreadID: threadID, BotID: "tester", BotRole: mcprules.RoleCoder, WorkspaceWritable: true, ParallelWriterCount: 2,
+	})
 	if err != nil {
-		t.Fatalf("ArchiveThread: %v", err)
+		t.Fatal(err)
 	}
-	if archived.Status != domain.ThreadStatusArchived {
-		t.Fatalf("Status = %q, want archived", archived.Status)
+	svc.SetTurnCanceller(func(context.Context, string, string) { time.AfterFunc(200*time.Millisecond, lease.Release) })
+	archived, err := svc.ArchiveThread(t.Context(), "proj_arch", threadID)
+	if err != nil || len(archived.KeptWorktrees) != 0 || onDisk(lease.CanonicalPath) || onDisk(integration.Worktree.CanonicalPath) {
+		t.Fatalf("archived = %+v, %v", archived, err)
 	}
-	if archived.IntegrationWorktreeID != "" {
-		t.Fatalf("expected IntegrationWorktreeID cleared, got %q", archived.IntegrationWorktreeID)
+}
+
+func TestArchiveThreadKeepsUnsavedWork(t *testing.T) {
+	write := func(name string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("unsaved"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	if _, statErr := os.Stat(childPath); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("expected child worktree removed from disk, stat=%v", statErr)
-	}
-	if _, statErr := os.Stat(intPath); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("expected integration worktree removed from disk, stat=%v", statErr)
-	}
-	remaining, err := svc.ListThreadWorktrees(ctx, "proj_arch", detail.Thread.ID)
-	if err != nil {
-		t.Fatalf("ListThreadWorktrees: %v", err)
-	}
-	if len(remaining) != 0 {
-		t.Fatalf("expected 0 remaining worktrees after archive, got %d", len(remaining))
+	for name, change := range map[string]func(*testing.T, string){
+		"new file":    write("new.txt"),
+		"staged file": func(t *testing.T, dir string) { write("new.txt")(t, dir); git(t, dir, "add", "new.txt") },
+		"no branch": func(t *testing.T, dir string) {
+			git(t, dir, "checkout", "--detach")
+			git(t, dir, "commit", "--allow-empty", "-m", "on no branch")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, _, threadID, integration, child := archiveFixture(t)
+			dir := child.Worktree.CanonicalPath
+			change(t, dir)
+			before := git(t, dir, "rev-parse", "HEAD") + git(t, dir, "status", "--porcelain")
+			archived, err := svc.ArchiveThread(t.Context(), "proj_arch", threadID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []appthreads.KeptWorktree{
+				{WorktreeID: child.Worktree.ID, Branch: child.Worktree.BranchName, Path: dir, Reason: rules.KeptUnsaved},
+				{WorktreeID: integration.Worktree.ID, Branch: integration.Worktree.BranchName, Path: integration.Worktree.CanonicalPath, Reason: rules.KeptForChild},
+			}
+			if archived.Status != domain.ThreadStatusArchived || !slices.Equal(archived.KeptWorktrees, want) {
+				t.Fatalf("archived = %+v", archived)
+			}
+			if after := git(t, dir, "rev-parse", "HEAD") + git(t, dir, "status", "--porcelain"); after != before {
+				t.Fatalf("the work changed: %q, was %q", after, before)
+			}
+			if !onDisk(integration.Worktree.CanonicalPath) {
+				t.Error("the worktree of the thread is gone")
+			}
+		})
 	}
 }

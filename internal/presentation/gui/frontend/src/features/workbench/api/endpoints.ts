@@ -7,6 +7,7 @@ import type {
   RegisterProjectPayload,
   RegistrationOutcomeDTO,
   StartupState,
+  ArchivedThreadDTO,
   ThreadDTO,
   UpdateProjectSettingsPayload,
   WorktreeViewDTO,
@@ -59,7 +60,7 @@ export function createWorkbenchEndpoints(transport: DaemonTransport) {
           payload,
         ),
       archiveThread: (projectId: string, threadId: string) =>
-        transport.request<ThreadDTO>(
+        transport.request<ArchivedThreadDTO>(
           'POST',
           `/api/v1/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/archive`,
           {},

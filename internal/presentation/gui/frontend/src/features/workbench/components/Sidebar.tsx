@@ -490,7 +490,7 @@ export function Sidebar({
                                     {th.title}
                                   </span>
                                   {onArchiveThread && (
-                                    <HintTooltip label="Archive thread & remove worktree" side="top">
+                                    <HintTooltip label={t(locale, 'archive.hint')} side="top">
                                       <span
                                         role="button"
                                         tabIndex={0}
@@ -708,15 +708,15 @@ export function Sidebar({
       {pendingArchive && onArchiveThread && (
         <ConfirmDialog
           open
-          title="Archive thread?"
+          title={t(locale, 'archive.title')}
           description={
             <>
-              <span className="font-medium text-foreground">{pendingArchive.title}</span> will be hidden from the
-              sidebar, any active bot turns will be stopped, its git worktree(s) will be removed from disk (branches
-              are kept), and durable learnings will be extracted into Project Memory proposals.
+              <span className="mb-1 block font-medium text-foreground">{pendingArchive.title}</span>
+              {t(locale, 'archive.what')}
             </>
           }
-          confirmLabel="Archive"
+          confirmLabel={t(locale, 'archive.confirm')}
+          cancelLabel={t(locale, 'archive.cancel')}
           destructive
           onConfirm={() => onArchiveThread(pendingArchive.projectId, pendingArchive.threadId)}
           onClose={() => setPendingArchive(null)}

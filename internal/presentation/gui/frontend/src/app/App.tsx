@@ -15,7 +15,9 @@ import {
   useWorkbenchMutations,
   useWorkbenchNavigation,
   WorkbenchShell,
+  keptWorktreesNotice,
 } from '@/features/workbench';
+import { t } from '@/shared/lib/i18n';
 import { useBotTurnActivity, useChatDefaults } from '@/features/chat';
 import { usePluginEditorSupport } from '@/features/plugins';
 import { useRemoteVoicePlayback } from '@/features/voice';
@@ -560,7 +562,7 @@ export function App() {
         }}
         onArchiveThread={async (projectId, threadId) => {
           if (!client) return;
-          await mutations.archiveThread.mutateAsync({ projectId, threadId });
+          const archived = await mutations.archiveThread.mutateAsync({ projectId, threadId });
           if (
             nav.activeSelection.kind === 'thread' &&
             nav.activeSelection.projectId === projectId &&
@@ -569,7 +571,9 @@ export function App() {
             clearLastWorkbenchSelection();
             dispatch(isMobileViewport ? { type: 'clear_selection' } : { type: 'open_bots_directory' });
           }
-          pushToast({ title: 'Thread archived', variant: 'success' });
+          const notice = keptWorktreesNotice(archived.kept_worktrees, nav.locale);
+          if (notice) pushToast({ ...notice, variant: 'info', durationMs: 20_000 });
+          else pushToast({ title: t(nav.locale, 'archive.done'), variant: 'success' });
         }}
         onCreateThread={(projectId) => {
           if (!client) return;
