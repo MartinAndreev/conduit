@@ -66,7 +66,20 @@ case "${FRONTEND_MODE}" in
     ;;
 esac
 
-APP_DIR="${OUT_DIR}/Conduit.app"
+# A build without a version is another app for macOS, so it does not open in place of the installed one.
+APP_NAME="Conduit"
+BUNDLE_ID="io.conduit.desktop"
+if [[ "${VERSION}" == 0.0.0-dev* ]]; then
+  APP_NAME="Conduit Dev"
+  BUNDLE_ID="io.conduit.desktop.dev"
+  # Development builds had the name of the installed app before.
+  OLD_APP="${OUT_DIR}/Conduit.app"
+  OLD_VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${OLD_APP}/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ "${OLD_VERSION}" == 0.0.0-dev* ]]; then
+    rm -rf "${OLD_APP}"
+  fi
+fi
+APP_DIR="${OUT_DIR}/${APP_NAME}.app"
 CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -113,17 +126,17 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Conduit</string>
+  <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
   <string>Conduit</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>io.conduit.desktop</string>
+  <string>${BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Conduit</string>
+  <string>${APP_NAME}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -155,11 +168,15 @@ if [[ "${CREATE_DMG}" == "true" ]] && command -v hdiutil >/dev/null 2>&1; then
   DMG_PATH="${OUT_DIR}/Conduit-${VERSION}-darwin-${ARCH_LABEL}.dmg"
   ZIP_PATH="${OUT_DIR}/Conduit-${VERSION}-darwin-${ARCH_LABEL}.zip"
   STAGE_DIR="$(mktemp -d)"
-  cp -R "${APP_DIR}" "${STAGE_DIR}/Conduit.app"
+  cp -R "${APP_DIR}" "${STAGE_DIR}/${APP_NAME}.app"
   ln -s /Applications "${STAGE_DIR}/Applications"
+  # The Finder window: background, size and icon places. See scripts/dmg/README.md.
+  mkdir "${STAGE_DIR}/.background"
+  cp "${ROOT_DIR}/scripts/dmg/background.tiff" "${STAGE_DIR}/.background/background.tiff"
+  cp "${ROOT_DIR}/scripts/dmg/DS_Store" "${STAGE_DIR}/.DS_Store"
   rm -f "${DMG_PATH}" "${ZIP_PATH}"
   hdiutil create -volname "Conduit" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_PATH}" >/dev/null
-  (cd "${STAGE_DIR}" && ditto -c -k --sequesterRsrc --keepParent Conduit.app "${ZIP_PATH}")
+  (cd "${STAGE_DIR}" && ditto -c -k --sequesterRsrc --keepParent "${APP_NAME}.app" "${ZIP_PATH}")
   rm -rf "${STAGE_DIR}"
   echo "Created ${DMG_PATH}"
   echo "Created ${ZIP_PATH}"

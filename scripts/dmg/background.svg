@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="420" viewBox="0 0 660 420" fill="none">
+  <rect width="660" height="420" fill="#8555ee"/>
+  <g stroke="#7440e2" stroke-width="78" stroke-linecap="round">
+    <path d="M 19 106 A 330 330 0 0 1 594 12"/>
+    <path d="M 641 314 A 330 330 0 0 1 66 408"/>
+  </g>
+  <text x="330" y="72" text-anchor="middle" fill="#ffffff" font-family="Funnel Display" font-weight="600" font-size="30" letter-spacing="-0.6">Drag Conduit to Applications</text>
+  <g stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 292 205 H 370"/>
+    <path d="M 348 182 L 371 205 L 348 228"/>
+  </g>
+</svg>

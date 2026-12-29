@@ -403,14 +403,14 @@ func (s *Service) Snapshot(ctx context.Context) (ResourceSnapshot, error) {
 			ProcessCount: 1,
 		})
 	}
-	// Detect running Conduit desktop GUI process (Conduit.app / conduit-gui).
+	// Detect running Conduit desktop GUI process (Conduit.app, Conduit Dev.app or conduit-gui).
 	guiPIDs := make([]int, 0, 2)
 	for pid, st := range procStats {
 		if _, seen := claimed[pid]; seen {
 			continue
 		}
 		base := strings.ToLower(filepath.Base(st.Command))
-		if base == "conduit-gui" || (base == "conduit" && strings.Contains(st.Command, "Conduit.app")) {
+		if base == "conduit-gui" || (base == "conduit" && strings.Contains(st.Command, ".app/Contents/MacOS/")) {
 			guiPIDs = append(guiPIDs, pid)
 		}
 	}

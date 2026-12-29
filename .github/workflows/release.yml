@@ -9,6 +9,7 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'scripts/package-macos-app.sh'
+      - 'scripts/dmg/**'
       - 'scripts/third-party-notices.mjs'
   workflow_dispatch:
     inputs:
