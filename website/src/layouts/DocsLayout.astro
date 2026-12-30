@@ -1,0 +1,52 @@
+---
+import { docsGroups } from "../data/docs";
+import SiteLayout from "./SiteLayout.astro";
+
+interface Props {
+  /** The `id` of the page in `data/docs.ts`. */
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly intro?: string;
+  readonly headings: readonly { readonly slug: string; readonly text: string }[];
+}
+
+const { id, title, description, intro, headings } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const href = (page: string) => `${base}docs/${page && `${page}/`}`;
+const pages = docsGroups.flatMap((group) => group.pages);
+const position = pages.findIndex((page) => page.id === id);
+const group = docsGroups.find((item) => item.pages.some((page) => page.id === id));
+const next = group?.pages.includes(pages[position + 1]!) ? pages[position + 1] : undefined;
+---
+
+<SiteLayout title={`${title}: Conduit${id && " docs"}`} description={description}>
+  <div class="page docs">
+    <nav class="toc" aria-label="Docs">
+      {docsGroups.map((item) => (
+        <div class="toc-group">
+          {item.pages.length > 1 && <p>{item.label}</p>}
+          <ul>
+            {item.pages.map((page) => (
+              <li>
+                <a href={href(page.id)} aria-current={page.id === id ? "page" : undefined}>{page.label}</a>
+                {page.id === id && headings.length > 1 && (
+                  <ul>{headings.map(({ slug, text }) => <li><a href={`#${slug}`}>{text}</a></li>)}</ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+
+    <article>
+      <header class="page-intro">
+        <h1>{title}</h1>
+        {intro && <p>{intro}</p>}
+      </header>
+      <div class="prose"><slot /></div>
+      {next && <p class="next">Next: <a href={href(next.id)}>{next.label}</a></p>}
+    </article>
+  </div>
+</SiteLayout>

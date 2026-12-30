@@ -196,10 +196,21 @@ kbd { display: inline-block; min-width: 1.9em; text-align: center; padding: 0.2e
 .road-area .items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 40px; }
 .road-shipped > h2 { margin-bottom: 28px; }
 
-.docs { display: grid; grid-template-columns: 210px minmax(0, 74ch); gap: clamp(40px, 7vw, 100px); align-items: start; }
-.toc { position: sticky; top: 28px; display: grid; gap: 2px; }
-.toc a { color: var(--ink-2); text-decoration: none; padding: 6px 0; }
+.docs { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: clamp(40px, 7vw, 100px); align-items: start; }
+.docs .prose > :not(table, pre) { max-width: 74ch; }
+.docs .page-intro { margin-bottom: clamp(32px, 4vw, 52px); }
+.toc { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding-block: 28px; margin-top: -28px; display: grid; gap: 22px; font-size: 1rem; line-height: 1.4; }
+.toc p { font-weight: 600; padding: 5px 0; }
+.toc ul { list-style: none; padding: 0; }
+.toc ul ul { margin: 4px 0 10px; padding-left: 14px; border-left: 2px solid var(--line); font-size: 0.95rem; }
+.toc a { display: block; color: var(--ink-2); text-decoration: none; padding: 5px 0; }
 .toc a:hover { color: var(--violet); text-decoration: underline; }
+.toc a[aria-current] { color: var(--violet); font-weight: 600; }
+.next { margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--line); }
+.names { display: flex; flex-wrap: wrap; gap: 8px; }
+.prose pre + table { margin-top: 32px; }
+.astro-code { background: var(--night) !important; }
+pre[data-file]::before { content: attr(data-file); position: sticky; left: 0; display: block; width: max-content; margin-bottom: 14px; font-size: 0.85rem; color: var(--night-ink-2); }
 .prose > * + * { margin-top: 18px; }
 .prose h2 { font-size: 1.9rem; margin-top: 68px; }
 .prose h3 { margin-top: 36px; }
@@ -211,6 +222,7 @@ kbd { display: inline-block; min-width: 1.9em; text-align: center; padding: 0.2e
 .prose :is(ul, ol) { padding-left: 1.3em; display: grid; gap: 8px; }
 .prose li::marker { color: var(--violet); }
 .prose :not(pre) > code { background: var(--paper-2); padding: 0.14em 0.4em; border-radius: 5px; overflow-wrap: anywhere; }
+.prose td :not(pre) > code, .prose td > code { overflow-wrap: break-word; }
 .prose img { border-radius: 12px; }
 
 .releases { list-style: none; padding: 0; }
@@ -241,7 +253,9 @@ kbd { display: inline-block; min-width: 1.9em; text-align: center; padding: 0.2e
   .measures { grid-template-columns: minmax(0, 1fr); }
   .tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .docs { grid-template-columns: minmax(0, 1fr); }
-  .toc { position: static; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); column-gap: 20px; }
+  .toc { position: static; max-height: none; padding-block: 0; margin-top: 0; }
+  .toc ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); column-gap: 20px; }
+  .toc li:has(ul) { grid-column: 1 / -1; }
   .road-area { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -250,6 +264,9 @@ kbd { display: inline-block; min-width: 1.9em; text-align: center; padding: 0.2e
   .site-header nav { display: none; }
   .site-header nav:popover-open { display: grid; gap: 4px; position: fixed; inset: 74px var(--gutter) auto; background: #fff; border-radius: 18px; padding: 12px; box-shadow: 0 24px 60px -16px #2a175c80; }
   .site-header nav a { padding: 13px 16px; font-size: 1.1rem; }
+
+  .prose table { display: block; overflow-x: auto; }
+  .prose td { min-width: 9em; }
 
   .arcs { width: 860px; left: 72%; }
   .hero-stage { margin-top: 84px; }
