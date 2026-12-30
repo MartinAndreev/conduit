@@ -37,6 +37,8 @@ import type { ActiveBotTurn, ObservedBotTask } from '../hooks/useBotTurnActivity
 import { usePromptSuggestion } from '../hooks/usePromptSuggestion';
 import { BotTasksTray } from './BotTasksTray';
 import type { DaemonTransport } from '@/shared/api/http';
+import { PluginIcon, usePluginWorkbench } from '@/features/plugins';
+import { pluginOfAuthor } from '@/shared/lib/pluginMessages';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
 import {
@@ -219,6 +221,7 @@ export function ChatPanel({
   const prevFirstIdRef = useRef<string | undefined>(undefined);
   const prevLastIdRef = useRef<string | undefined>(undefined);
 
+  const { plugins } = usePluginWorkbench();
   const botById = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b])), [bots]);
   const directModelSwitcher = useMemo(() => {
     if ((mode !== 'thread_dm' && mode !== 'global_home') || !onSelectConversationModel) {
@@ -710,7 +713,8 @@ export function ChatPanel({
                   {row.kind === 'message' ? (
                     (() => {
                       const msg = row.msg;
-                      if (msg.author_kind === 'system') {
+                      const pluginId = pluginOfAuthor(msg.author_id);
+                      if (msg.author_kind === 'system' && pluginId === null) {
                         const lower = msg.content.toLowerCase();
                         const isCompactNotice = lower.includes('compact');
                         const isSwitchNotice =
@@ -752,7 +756,8 @@ export function ChatPanel({
                       }
                       const isHuman = msg.author_kind === 'human';
                       const bot = !isHuman ? botById[msg.author_id] : undefined;
-                      const displayName = isHuman ? 'You' : bot?.name ?? `@${msg.author_id}`;
+                      const pluginName = pluginId && (plugins.find((plugin) => plugin.id === pluginId)?.name ?? pluginId);
+                      const displayName = isHuman ? 'You' : pluginName ?? bot?.name ?? `@${msg.author_id}`;
                       const parsed = isHuman ? splitBrowserContext(msg.content) : null;
                       const visibleText = parsed ? parsed.note : msg.content;
                       const browserCtx = parsed?.browserContext ?? null;
@@ -760,15 +765,26 @@ export function ChatPanel({
                       const browserCtxOpen = Boolean(expandedBlocks[browserCtxKey]);
                       return (
                         <div className="group flex items-start gap-2.5">
-                          <Avatar
-                            label={isHuman ? 'ME' : bot?.avatar || msg.author_id}
-                            src={!isHuman ? bot?.avatar_image || undefined : undefined}
-                            accent={isHuman ? 'bg-secondary text-foreground' : BOT_ACCENTS[msg.author_id]}
-                            size="md"
-                          />
+                          {pluginId ? (
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-secondary text-muted-foreground">
+                              <PluginIcon />
+                            </span>
+                          ) : (
+                            <Avatar
+                              label={isHuman ? 'ME' : bot?.avatar || msg.author_id}
+                              src={!isHuman ? bot?.avatar_image || undefined : undefined}
+                              accent={isHuman ? 'bg-secondary text-foreground' : BOT_ACCENTS[msg.author_id]}
+                              size="md"
+                            />
+                          )}
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-semibold text-foreground">{displayName}</span>
+                              {pluginId && (
+                                <Badge variant="outline" className="py-0 text-[9px]">
+                                  {t(locale, 'plugins.chat.label')}
+                                </Badge>
+                              )}
                               {!isHuman && bot?.mapping?.harness && (
                                 <Badge variant="outline" className="text-[9px] font-mono py-0">
                                   {bot.mapping.harness}

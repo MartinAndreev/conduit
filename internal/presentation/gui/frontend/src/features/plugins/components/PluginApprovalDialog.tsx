@@ -133,6 +133,7 @@ function describeChange(
   const named = (value: string) => {
     if (kind === 'level') return text(`level.${value}`);
     if (kind === 'write_connections') return text('change.writeOffered');
+    if (kind === 'event') return text(`event.${value}`);
     return kind === 'permission' ? text(`permission.${value}`) : value;
   };
   if (kind === 'tool_now_reads' || kind === 'method_now_reads') return `${label}: ${to}`;

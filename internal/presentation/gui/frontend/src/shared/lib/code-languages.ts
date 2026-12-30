@@ -9,7 +9,7 @@ import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
-import { sql } from '@codemirror/lang-sql';
+import { MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql';
 import { rust } from '@codemirror/lang-rust';
 import { yaml } from '@codemirror/lang-yaml';
 import { php } from '@codemirror/lang-php';
@@ -27,6 +27,9 @@ export const codeLanguages: Record<string, () => Extension> = {
   css: () => css(),
   html: () => html(),
   sql: () => sql(),
+  postgresql: () => sql({ dialect: PostgreSQL }),
+  mysql: () => sql({ dialect: MySQL }),
+  sqlite: () => sql({ dialect: SQLite }),
   rust: () => rust(),
   yaml: () => yaml(),
   php: () => php(),

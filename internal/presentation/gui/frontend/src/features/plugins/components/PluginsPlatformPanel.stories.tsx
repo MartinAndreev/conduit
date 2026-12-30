@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 import type { CredentialDescriptorDTO } from '@/shared/api/types';
-import { samplePlugins } from '../model/samples';
+import { listeningPlugin, samplePlugins } from '../model/samples';
 import { PluginsPlatformPanel } from './PluginsPlatformPanel';
 
 const sampleCredentials: CredentialDescriptorDTO[] = [
@@ -77,5 +77,16 @@ export const KeychainAndCLISessions: Story = {
     initialPlugins: samplePlugins,
     initialCredentials: sampleCredentials,
     initialBackend: 'macOS Keychain',
+  },
+};
+
+export const PluginsThatStartAgents: Story = {
+  args: {
+    transport: null,
+    mode: 'plugins',
+    initialPlugins: [
+      listeningPlugin,
+      { ...listeningPlugin, id: 'acme.stopped', name: 'Stopped', state: 'running', agent_starts_stopped: true },
+    ],
   },
 };

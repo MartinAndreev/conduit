@@ -4,6 +4,9 @@ import { isKnownIcon } from './icons';
 type PropSpec = {
   type: 'string' | 'number' | 'boolean' | 'enum' | 'handler' | 'array' | 'object' | 'record' | 'node' | 'ref';
   required?: boolean;
+  nullable?: boolean;
+  /** A list or a record of data: its items are bounded by this and not counted as elements. */
+  maxItems?: number;
   values?: unknown;
   items?: PropSpec;
   fields?: Record<string, PropSpec>;
@@ -168,6 +171,13 @@ export function readPanelTree(root: unknown, warn: (text: string) => void): Pane
     return element;
   };
 
+  const atMost = <T>(list: T[], limit: number | undefined, path: string): T[] => {
+    if (limit === undefined || list.length <= limit) return list;
+    warn(`${path}: more than ${limit} items. The rest is left out.`);
+    cut = true;
+    return list.slice(0, limit);
+  };
+
   const readFields = (
     value: Record<string, unknown>,
     fields: Record<string, PropSpec>,
@@ -227,14 +237,17 @@ export function readPanelTree(root: unknown, warn: (text: string) => void): Pane
       }
       case 'node':
         return readNode(value, path, depth + 1, inTable) ?? '';
-      case 'record':
+      case 'record': {
         if (!isRecord(value)) return wrong();
+        const values = spec.values as PropSpec;
         return Object.fromEntries(
-          Object.entries(value).map(([name, item]) => [
-            name,
-            readNode(item, `${path}.${name}`, depth + 1, inTable) ?? '',
-          ]),
+          atMost(Object.entries(value), spec.maxItems, path).flatMap(([name, item]) => {
+            if (item === null && values.nullable) return [[name, null]];
+            const read = readValue(item, values, `${path}.${name}`, depth, inTable, ids);
+            return read === SKIP ? [] : [[name, read]];
+          }),
         );
+      }
       case 'object':
         return isRecord(value) ? readFields(value, spec.fields!, path, depth, inTable, ids) : wrong();
       case 'ref':
@@ -247,11 +260,11 @@ export function readPanelTree(root: unknown, warn: (text: string) => void): Pane
       case 'array': {
         if (!Array.isArray(value)) return wrong();
         const items = spec.items!;
-        const drawn = items.type !== 'string' && !(inTable && path.endsWith('.rows'));
+        const drawn = items.type !== 'string' && spec.maxItems === undefined && !(inTable && path.endsWith('.rows'));
         // The app finds an item again by its id, and in a tree the ids of all levels are together.
         const seen = (items.type === 'ref' && ids) || new Set<string>();
         const result: unknown[] = [];
-        for (const item of value) {
+        for (const item of atMost(value, spec.maxItems, path)) {
           if (drawn && !take()) break;
           const read = readValue(item, items, `${path}[]`, depth, inTable, seen);
           if (read === SKIP) continue;

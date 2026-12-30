@@ -67,6 +67,11 @@ export class PanelConnection {
     this.send({ type: 'theme', theme });
   }
 
+  /** What the process of the plugin sent to its panels. */
+  sendBackendEvent(name: string, data: unknown) {
+    this.send({ type: 'backend', name, data });
+  }
+
   sendInput(given: PanelInput) {
     const { input, transfer } = ownCopy(given);
     if (input) this.send({ type: 'input', input }, transfer);

@@ -2,7 +2,7 @@ import { SETTINGS_PREFS_STORAGE_KEY } from './appearance';
 
 export type DesktopNotifyWhen = 'always' | 'unfocused' | 'never';
 
-export type DesktopNotificationCategory = 'bot_reply' | 'approval' | 'bot_done' | 'ci_failed';
+export type DesktopNotificationCategory = 'bot_reply' | 'approval' | 'bot_done' | 'ci_failed' | 'plugin';
 
 export interface DesktopNotificationPrefs {
   notifyWhen: DesktopNotifyWhen;
@@ -11,6 +11,7 @@ export interface DesktopNotificationPrefs {
   notifyApprovals: boolean;
   notifyBotDone: boolean;
   notifyCIFailed: boolean;
+  notifyPlugins: boolean;
 }
 
 export const DEFAULT_DESKTOP_NOTIFICATION_PREFS: DesktopNotificationPrefs = {
@@ -20,6 +21,7 @@ export const DEFAULT_DESKTOP_NOTIFICATION_PREFS: DesktopNotificationPrefs = {
   notifyApprovals: true,
   notifyBotDone: true,
   notifyCIFailed: true,
+  notifyPlugins: true,
 };
 
 export const CONDUIT_PREFS_CHANGED_EVENT = 'conduit:prefs-changed';
@@ -41,6 +43,7 @@ export function loadDesktopNotificationPrefs(): DesktopNotificationPrefs {
       notifyApprovals: parsed.notifyApprovals ?? DEFAULT_DESKTOP_NOTIFICATION_PREFS.notifyApprovals,
       notifyBotDone: parsed.notifyBotDone ?? DEFAULT_DESKTOP_NOTIFICATION_PREFS.notifyBotDone,
       notifyCIFailed: parsed.notifyCIFailed ?? DEFAULT_DESKTOP_NOTIFICATION_PREFS.notifyCIFailed,
+      notifyPlugins: parsed.notifyPlugins ?? DEFAULT_DESKTOP_NOTIFICATION_PREFS.notifyPlugins,
     };
   } catch {
     return DEFAULT_DESKTOP_NOTIFICATION_PREFS;
@@ -71,6 +74,8 @@ export function shouldDispatchDesktopNotification(
       return prefs.notifyBotDone;
     case 'ci_failed':
       return prefs.notifyCIFailed;
+    case 'plugin':
+      return prefs.notifyPlugins;
     default:
       return false;
   }
@@ -280,6 +285,18 @@ export function classifyDaemonNotification(
       title,
       subtitle: botName,
       body: detail,
+    };
+  }
+
+  if (kind === 'plugin.notification') {
+    const title = str('title');
+    if (!title) return null;
+    return {
+      category: 'plugin',
+      dedupeKey: `plugin:${str('plugin_id')}:${title}:${str('text')}`,
+      title,
+      subtitle: str('plugin_name'),
+      body: str('text'),
     };
   }
 

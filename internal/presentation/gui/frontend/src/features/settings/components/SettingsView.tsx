@@ -46,6 +46,7 @@ import {
   useSettingsState,
   type ConduitLocalPrefs,
 } from '@/features/settings';
+import { t } from '@/shared/lib/i18n';
 import { cn, formatTokens } from '@/shared/lib/utils';
 import {
   allowDesktopNotifications,
@@ -1255,6 +1256,16 @@ export function SettingsView({
                       checked={prefs.notifyCIFailed}
                       onCheckedChange={(v) => setPref({ notifyCIFailed: v })}
                       aria-label="Notify CI failures"
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    title={t(locale, 'plugins.notify.title')}
+                    description={t(locale, 'plugins.notify.description')}
+                  >
+                    <Switch
+                      checked={prefs.notifyPlugins}
+                      onCheckedChange={(v) => setPref({ notifyPlugins: v })}
+                      aria-label={t(locale, 'plugins.notify.title')}
                     />
                   </SettingRow>
                 </div>

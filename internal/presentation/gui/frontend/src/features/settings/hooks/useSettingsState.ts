@@ -68,6 +68,7 @@ export interface ConduitLocalPrefs {
   notifyApprovals: boolean;
   notifyBotDone: boolean;
   notifyCIFailed: boolean;
+  notifyPlugins: boolean;
   defaultFileLinkAction: DefaultFileLinkAction;
   defaultWebLinkAction: DefaultWebLinkAction;
   usageRefreshSeconds: number;

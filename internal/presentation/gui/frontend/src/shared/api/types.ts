@@ -1384,13 +1384,25 @@ export interface BrowserContextChatPayload {
 export type PluginTransportKind = 'stdio_jsonrpc' | 'mcp_stdio' | 'builtin';
 export type PluginCapability = 'pm' | 'git_host';
 export type PluginExecutionLevel = 'data' | 'declarative' | 'sandboxed-ui' | 'trusted-process';
-export type PluginPermission = 'files.read' | 'clipboard.write' | 'chat.compose';
+export type PluginPermission =
+  | 'files.read'
+  | 'clipboard.write'
+  | 'chat.compose'
+  | 'notifications.create'
+  | 'threads.read'
+  | 'messages.read'
+  | 'messages.send'
+  | 'cards.read'
+  | 'cards.write'
+  | 'agents.run';
 export type PluginAccessMode = 'read' | 'write';
 export type PluginLifecycleState =
   | 'discovered'
   | 'ready'
   | 'starting'
   | 'running'
+  /** Starts by itself when there is work for it. */
+  | 'sleeping'
   | 'degraded'
   | 'crashed'
   | 'stopped'
@@ -1466,7 +1478,7 @@ export interface PluginConnectionFieldDTO {
   default?: string | number | boolean;
   hint?: string;
   /** The field applies only to this choice of a select field. */
-  show_when?: { field: string; value: string };
+  show_when?: { field: string } & ({ value: string; values?: never } | { values: string[]; value?: never });
 }
 
 export interface PluginConnectionsSpecDTO {
@@ -1506,9 +1518,11 @@ export interface PluginManifestDTO {
   min_conduit_version?: string;
   execution: PluginExecutionLevel;
   permissions?: PluginPermission[];
+  events?: string[];
   builtin?: boolean;
   backend?: {
     transport: PluginTransportKind;
+    start?: 'always' | 'on_demand';
     command?: string;
     args?: string[];
     capabilities?: PluginCapability[];
@@ -1557,6 +1571,7 @@ export type PluginApprovalChangeKind =
   | 'method_now_reads'
   | 'credential'
   | 'environment'
+  | 'event'
   | 'files';
 
 /** A right that was added has only `to`, one that was removed has only `from`. What now only reads has only `to`. */
@@ -1593,6 +1608,8 @@ export interface PluginAccessDTO {
   level: PluginExecutionLevel;
   processes?: PluginProcessDTO[];
   permissions?: PluginPermission[];
+  /** What its process hears. */
+  events?: string[];
   credentials?: Array<{ provider: string; env_var: string }>;
   environment?: string[];
   tools?: Array<{ name: string; description?: string; access: PluginAccessMode; method: string }>;
@@ -1643,6 +1660,8 @@ export interface PluginRuntimeSnapshotDTO {
   agent_tools?: PluginAgentToolDTO[];
   /** The names of the connections that can change data. */
   writable_connections?: string[];
+  /** The user does not let it start agents. */
+  agent_starts_stopped?: boolean;
   manifest: PluginManifestDTO;
   /** Asks for new rights. This version keeps working until a person allows it. */
   waiting_update?: PluginInstallPreviewDTO;

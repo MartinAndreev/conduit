@@ -4,6 +4,7 @@ import {
   connectionDialogReducer,
   connectionInput,
   connectionProblems,
+  visibleFields,
   NAME,
   type ConnectionDialogAction,
 } from './connections';
@@ -73,6 +74,19 @@ describe('connection drafts', () => {
     expect(connectionInput(both, { ...draft, values: { ...draft.values, path: '/a.db' } }).fields).toEqual({ kind: 'file', path: '/a.db' });
     const server = { ...draft, values: { ...draft.values, kind: 'server' } };
     expect(connectionProblems(both, server, null, [])).toEqual({ password: 'missing' });
+  });
+
+  it('shows a field for each of several choices', () => {
+    const servers: PluginConnectionsSpecDTO = {
+      fields: [
+        { id: 'kind', label: 'Kind', type: 'select', options: ['postgres', 'mysql', 'sqlite'].map((value) => ({ value, label: value })) },
+        { id: 'host', label: 'Host', type: 'text', show_when: { field: 'kind', values: ['postgres', 'mysql'] } },
+      ],
+    };
+    const shown = (kind: string) => visibleFields(servers, { name: 'a', values: { kind, host: 'db' }, secrets: {} }).map(({ id }) => id);
+    expect(shown('postgres')).toEqual(['kind', 'host']);
+    expect(shown('mysql')).toEqual(['kind', 'host']);
+    expect(shown('sqlite')).toEqual(['kind']);
   });
 
   it('does not keep a choice that the plugin no longer offers', () => {

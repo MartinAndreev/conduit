@@ -172,6 +172,22 @@ export const mcpServerPlugin: PluginRuntimeSnapshotDTO = {
   },
 };
 
+/** Hears events, sleeps between them, and may start agents. */
+export const listeningPlugin: PluginRuntimeSnapshotDTO = {
+  ...mcpServerPlugin,
+  id: 'acme.messenger',
+  name: 'Messenger',
+  description: 'Sends you what the agents finished',
+  state: 'sleeping',
+  access: {
+    level: 'trusted-process',
+    processes: [{ source: 'backend', command: 'bin/messenger', command_line: 'bin/messenger' }],
+    events: ['turn.completed', 'approval.requested'],
+    permissions: ['agents.run', 'notifications.create'],
+  },
+  agent_tools: [],
+};
+
 export const samplePlugins: PluginRuntimeSnapshotDTO[] = [
   {
     id: 'conduit.github',

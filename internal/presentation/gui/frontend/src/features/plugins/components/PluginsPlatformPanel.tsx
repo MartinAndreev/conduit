@@ -59,6 +59,7 @@ export interface PluginsPlatformPanelProps {
 const STATE_BADGE: Record<PluginLifecycleState, { label: string; variant: 'success' | 'warning' | 'destructive' | 'secondary' | 'outline' }> = {
   running: { label: 'Running', variant: 'success' },
   ready: { label: 'Manifest Ready', variant: 'outline' },
+  sleeping: { label: 'Starts when needed', variant: 'outline' },
   starting: { label: 'Starting', variant: 'warning' },
   degraded: { label: 'Degraded', variant: 'warning' },
   crashed: { label: 'Crashed', variant: 'destructive' },
@@ -92,6 +93,7 @@ export function PluginsPlatformPanel({
     trustPlugin,
     revokePlugin,
     restartPlugin,
+    setAgentStarts,
     healthCheckPlugin,
     saveCredential,
     deleteCredential,
@@ -187,6 +189,9 @@ export function PluginsPlatformPanel({
                         <Badge variant="warning">{text('needsApproval')}</Badge>
                       ) : (
                         <Badge variant={badgeMeta.variant}>{badgeMeta.label}</Badge>
+                      )}
+                      {plugin.agent_starts_stopped && plugin.access.permissions?.includes('agents.run') && (
+                        <Badge variant="secondary">{text('agents.off')}</Badge>
                       )}
                       {(plugin.writable_connections?.length ?? 0) > 0 && (
                         <Badge variant="warning">
@@ -304,6 +309,20 @@ export function PluginsPlatformPanel({
                       spec={plugin.manifest.backend.connections}
                       locale={locale}
                     />
+                  )}
+                  {plugin.trusted && plugin.access.permissions?.includes('agents.run') && (
+                    <label className="flex items-start justify-between gap-3">
+                      <span>
+                        <span className="block font-medium text-foreground">{text('agents.title')}</span>
+                        <span className="text-muted-foreground">{text('agents.description')}</span>
+                      </span>
+                      <Switch
+                        checked={!plugin.agent_starts_stopped}
+                        disabled={!hasDaemon || busy}
+                        onCheckedChange={(allowed) => setAgentStarts(plugin.id, allowed)}
+                        aria-label={text('agents.title')}
+                      />
+                    </label>
                   )}
                   <PluginAccessSummary access={plugin.access} agentTools={plugin.agent_tools} locale={locale} />
                   {plugin.approval.kind === 'approved' && (

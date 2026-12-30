@@ -31,6 +31,15 @@ describe('desktopNotifications policy', () => {
     expect(shouldDispatchDesktopNotification(noReplies, 'approval', false)).toBe(true);
   });
 
+  it('says which plugin a notification is from, and can be turned off', () => {
+    const sent = { plugin_id: 'acme.messenger', plugin_name: 'Messenger', title: 'Approval required', text: 'Look', level: 'info' };
+    const shown = classifyDaemonNotification('plugin.notification', sent, {});
+    expect(shown).toMatchObject({ category: 'plugin', title: 'Approval required', subtitle: 'Messenger', body: 'Look' });
+    expect(classifyDaemonNotification('plugin.notification', {}, {})).toBeNull();
+    const off = { ...DEFAULT_DESKTOP_NOTIFICATION_PREFS, notifyPlugins: false };
+    expect(shouldDispatchDesktopNotification(off, 'plugin', false)).toBe(false);
+  });
+
   it('classifies needs-your-input replies, completed tasks, conflicts, rate limits, and PR CI changes', () => {
     const bots = { kyle: 'Kyle', coder: 'Coder' };
 

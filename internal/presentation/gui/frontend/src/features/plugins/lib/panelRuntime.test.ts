@@ -120,6 +120,30 @@ describe('panel runtime', () => {
     expect(ui.of('render').map((message) => message.version)).toEqual([1, 2]);
   });
 
+  it('hears what the process sends, with the newest listener and only while it is drawn', async () => {
+    const { jsx, useState, useBackendEvent, receive } = ui;
+    const heard: unknown[] = [];
+    const Listener = ({ step }: { step: number }) => {
+      useBackendEvent('progress', (data) => heard.push([step, data]));
+      return null;
+    };
+    ui.show(() => {
+      const [step, setStep] = useState(1);
+      return jsx('Button', { onClick: () => setStep((n) => n + 1), children: step < 3 && jsx(Listener, { step }) });
+    });
+    await ui.settle();
+    const send = (name: string, data: unknown) => receive({ type: 'backend', name, data });
+    send('progress', 'a');
+    send('other', 'x');
+    ui.event(ui.root().props.onClick);
+    await ui.settle();
+    send('progress', 'b');
+    ui.event(ui.root().props.onClick);
+    await ui.settle();
+    send('progress', 'c');
+    expect(heard).toEqual([[1, 'a'], [2, 'b']]);
+  });
+
   it('sends nothing when the tree did not change', async () => {
     const { jsx, useState } = ui;
     ui.show(() => {

@@ -1,4 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import {
   columnFilteringFeature,
   columnSizingFeature,
@@ -16,9 +26,19 @@ import {
 } from '@tanstack/react-table';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import type { Locale } from '@/shared/api/types';
 import { cn } from '@/shared/lib/utils';
 import { Button } from './button';
+import { CellEditor, type CellMove } from './cell-editor';
 import { Checkbox } from './checkbox';
+import {
+  cellEditingReducer,
+  decideEdit,
+  nextCell,
+  type CellEditorSpec,
+  type CellPosition,
+  type CellValue,
+} from './data-table-editing';
 import { EmptyState } from './empty-state';
 import { LoadingState, Spinner } from './spinner';
 
@@ -49,6 +69,19 @@ const HEADER_HEIGHT = 29;
 /** How close to the last row the next page is asked for. */
 const LOAD_AHEAD = 10;
 
+/** Lets cells be edited in place. It needs `getRowId`. */
+export interface DataTableEditing<TData> {
+  locale: Locale;
+  /** Undefined for a column that can't be edited. */
+  editor: (columnId: string) => (CellEditorSpec & { label: string }) | undefined;
+  cell: (row: TData, columnId: string) => CellValue;
+  /** Only when the value really changed. The table keeps no draft: give it new data. */
+  onEdit?: (rowId: string, columnId: string, value: string | null) => void;
+  onEditStart?: (rowId: string, columnId: string) => void;
+  /** Instead of `onRowClick` for a cell that can be edited: a double click there must not open the row. */
+  onEditableClick?: (row: TData) => void;
+}
+
 export interface DataTableProps<TData extends RowData> {
   data: TData[];
   columns: ReadonlyArray<DataTableColumnDef<TData>>;
@@ -75,6 +108,8 @@ export interface DataTableProps<TData extends RowData> {
    * height from `className` or its parent, and each column takes its width from `size`.
    */
   virtual?: boolean;
+  editing?: DataTableEditing<TData>;
+  getCellClassName?: (row: TData, columnId: string) => string | undefined;
 }
 
 export function DataTable<TData extends RowData>({
@@ -95,8 +130,22 @@ export function DataTable<TData extends RowData>({
   loadingMore = false,
   onLoadMore,
   virtual = false,
+  editing,
+  getCellClassName,
 }: DataTableProps<TData>) {
-  const stableData = useMemo(() => (data.length > 0 ? data : (EMPTY_DATA as TData[])), [data]);
+  const [{ open }, dispatch] = useReducer(cellEditingReducer, { sessions: 0 });
+  // The row that is being edited stays, also when the next data does not have it: what was typed must not vanish.
+  const editedRow = useRef<TData | undefined>(undefined);
+  const stableData = useMemo(() => {
+    if (open && getRowId) {
+      const found = data.find((item) => getRowId(item) === open.row);
+      if (found) editedRow.current = found;
+      else if (editedRow.current) {
+        return [...data.slice(0, open.index), editedRow.current, ...data.slice(open.index)];
+      }
+    }
+    return data.length > 0 ? data : (EMPTY_DATA as TData[]);
+  }, [data, open?.row, open?.session]);
 
   const sorting = useMemo(() => (sort ? [{ id: sort.id, desc: sort.desc }] : []), [sort?.id, sort?.desc]);
   const table = useTable({
@@ -119,6 +168,9 @@ export function DataTable<TData extends RowData>({
   });
 
   const rows = table.getRowModel().rows;
+  const columnIds = table.getAllLeafColumns().map((column) => column.id);
+  const grid = Boolean(editing) && columnIds.some((id) => editing!.editor(id));
+  const editingIndex = useMemo(() => (open ? rows.findIndex((row) => row.id === open.row) : -1), [rows, open?.row]);
   const selectable = Boolean(onSelectedIdsChange);
   const focusable = Boolean(onRowClick) || selectable;
   const columnCount = Math.max(columns.length, 1) + (selectable ? 1 : 0);
@@ -126,6 +178,7 @@ export function DataTable<TData extends RowData>({
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const [activeId, setActiveId] = useState<string>();
+  const [activeColumn, setActiveColumn] = useState<string>();
   const moveFocus = useRef(false);
   const activeIndex = useMemo(() => rows.findIndex((row) => row.id === activeId), [rows, activeId]);
 
@@ -139,11 +192,12 @@ export function DataTable<TData extends RowData>({
     // The header is above the rows and stays on top while they scroll.
     scrollMargin: HEADER_HEIGHT,
     scrollPaddingStart: HEADER_HEIGHT,
-    // The row with the focus stays drawn, or the focus would be lost when it scrolls away.
+    // The rows with the focus and with the editor stay drawn, or they would be lost when they scroll away.
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
-      if (activeIndex < 0 || activeIndex >= range.count || indexes.includes(activeIndex)) return indexes;
-      return [...indexes, activeIndex].sort((a, b) => a - b);
+      const kept = [activeIndex, editingIndex].filter((i) => i >= 0 && i < range.count && !indexes.includes(i));
+      if (kept.length === 0) return indexes;
+      return [...new Set([...indexes, ...kept])].sort((a, b) => a - b);
     },
   });
   const virtualItems = virtual ? virtualizer.getVirtualItems() : [];
@@ -163,8 +217,111 @@ export function DataTable<TData extends RowData>({
   useLayoutEffect(() => {
     if (!moveFocus.current || activeIndex < 0) return;
     moveFocus.current = false;
-    bodyRef.current?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`)?.focus({ preventScroll: virtual });
-  }, [activeIndex, virtual]);
+    const row = bodyRef.current?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`);
+    const column = grid ? columnIds.indexOf(activeColumn ?? columnIds[0]) : -1;
+    const target = column < 0 ? row : row?.querySelector<HTMLElement>(`[data-column="${column}"]`);
+    target?.focus({ preventScroll: virtual });
+  });
+
+  // Moving a row, after sorting or new data, takes the focus away from the field in it.
+  const editorFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const field = editorFocus.current;
+    if (open && field?.isConnected && document.activeElement === document.body) field.focus({ preventScroll: true });
+  }, [rows]);
+
+  const owner = useId();
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const cellAt = (row: number, column: number) => {
+    const spec = editing?.editor(columnIds[column]);
+    const value = spec && editing!.cell(rows[row].original, columnIds[column]);
+    return value && !value.locked ? spec : undefined;
+  };
+
+  const startEditing = (row: number, column: number) => {
+    const spec = cellAt(row, column);
+    // One editor at a time: one that could not save stays.
+    if (!spec || (openRef.current && !save('stay'))) return false;
+    const position: CellPosition = { row: rows[row].id, column: columnIds[column] };
+    moveFocus.current = false;
+    editedRow.current = rows[row].original;
+    if (virtual) virtualizer.scrollToIndex(row);
+    setActiveId(position.row);
+    setActiveColumn(position.column);
+    dispatch({ type: 'open', position, editor: spec, index: row });
+    editing!.onEditStart?.(position.row, position.column);
+    return true;
+  };
+
+  const closeEditor = () => {
+    openRef.current = undefined;
+    editorFocus.current = null;
+    dispatch({ type: 'close' });
+  };
+
+  const focusCell = (row: string, column: string) => {
+    moveFocus.current = true;
+    setActiveId(row);
+    setActiveColumn(column);
+  };
+
+  /** False when the value was refused and the editor stays. */
+  const save = (move: CellMove | 'away', given?: string | null): boolean => {
+    const current = openRef.current;
+    if (!current || !editing) return true;
+    const row = rows.findIndex((item) => item.id === current.row);
+    if (row >= 0) {
+      const { value } = editing.cell(rows[row].original, current.column);
+      const decision = decideEdit(current.editor, given !== undefined ? given : current.draft, value);
+      if (decision.kind === 'invalid') {
+        dispatch({ type: 'refuse', problem: decision.problem });
+        return false;
+      }
+      closeEditor();
+      if (decision.kind === 'changed') editing.onEdit?.(current.row, current.column, decision.value);
+    } else closeEditor();
+    if (move === 'away') return true;
+    const column = columnIds.indexOf(current.column);
+    const next =
+      move !== 'stay' && row >= 0
+        ? nextCell({ row, column }, move === 'next' ? 1 : -1, { rows: rows.length, columns: columnIds.length }, (r, c) =>
+            Boolean(cellAt(r, c)),
+          )
+        : undefined;
+    if (next) startEditing(next.row, next.column);
+    else focusCell(current.row, current.column);
+    return true;
+  };
+
+  const cancel = () => {
+    const current = openRef.current;
+    if (!current) return;
+    closeEditor();
+    focusCell(current.row, current.column);
+  };
+
+  // A click elsewhere saves. Not blur: the field also loses the focus when its row moves.
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const isOpen = open !== undefined;
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element;
+      if (target.closest(`[data-cell-editor="${CSS.escape(owner)}"]`) || isOnScrollbar(event)) return;
+      saveRef.current('away');
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [isOpen, owner]);
+
+  // The new data may no longer have the column.
+  const gone = isOpen && !columnIds.includes(open.column);
+  useEffect(() => {
+    if (gone) closeEditor();
+  }, [gone]);
 
   const lastDrawn = virtualizer.range?.endIndex ?? -1;
   const nearEnd = virtual && rows.length > 0 && lastDrawn >= rows.length - LOAD_AHEAD;
@@ -221,6 +378,37 @@ export function DataTable<TData extends RowData>({
     event.preventDefault();
   };
 
+  const onCellKeyDown = (event: KeyboardEvent, index: number, column: number) => {
+    if (event.target !== event.currentTarget || event.altKey) return;
+    const row = rows[index];
+    const move = (toRow: number, toColumn: number) => {
+      const r = Math.max(0, Math.min(rows.length - 1, toRow));
+      const c = Math.max(0, Math.min(columnIds.length - 1, toColumn));
+      if (virtual && r !== index) virtualizer.scrollToIndex(r);
+      focusCell(rows[r].id, columnIds[c]);
+    };
+    const whole = event.metaKey || event.ctrlKey;
+    if (event.key === 'Home') move(whole ? 0 : index, 0);
+    else if (event.key === 'End') move(whole ? rows.length - 1 : index, columnIds.length - 1);
+    else if (whole) return;
+    else if (event.key === 'ArrowDown') move(index + 1, column);
+    else if (event.key === 'ArrowUp') move(index - 1, column);
+    else if (event.key === 'ArrowLeft') move(index, column - 1);
+    else if (event.key === 'ArrowRight') move(index, column + 1);
+    else if (event.key === 'PageDown') move(index + 10, column);
+    else if (event.key === 'PageUp') move(index - 10, column);
+    else if (event.key === ' ' && selectable) toggleRow(row.id);
+    else if ((event.key === 'Enter' || event.key === 'F2') && cellAt(index, column)) startEditing(index, column);
+    else if (event.key === ' ' && cellAt(index, column)) editing?.onEditableClick?.(row.original);
+    else if ((event.key === 'Enter' || event.key === ' ') && onRowClick) onRowClick(row.original);
+    else return;
+    event.preventDefault();
+  };
+
+  // The cell that Tab comes to.
+  const tabRow = Math.max(activeIndex, 0);
+  const tabColumn = Math.max(columnIds.indexOf(activeColumn ?? ''), 0);
+
   const headerGroups = table.getHeaderGroups();
   const leafHeaders = headerGroups[headerGroups.length - 1]?.headers ?? [];
 
@@ -231,6 +419,7 @@ export function DataTable<TData extends RowData>({
       className={cn('w-full', virtual ? 'h-full overflow-auto' : 'overflow-x-auto', className)}
     >
       <table
+        role={grid ? 'grid' : undefined}
         aria-rowcount={virtual ? (hasMore ? -1 : rows.length + 1) : undefined}
         className={cn('w-full border-collapse text-left text-xs', virtual && 'table-fixed')}
         style={
@@ -242,8 +431,9 @@ export function DataTable<TData extends RowData>({
         {virtual && (
           <colgroup>
             {selectable && <col style={{ width: 36 }} />}
-            {leafHeaders.map((header) => (
-              <col key={header.id} style={{ width: header.column.getSize() }} />
+            {/* The last column has what is left, or a wide panel would stretch the checkboxes too. */}
+            {leafHeaders.map((header, index) => (
+              <col key={header.id} style={index < leafHeaders.length - 1 ? { width: header.column.getSize() } : undefined} />
             ))}
           </colgroup>
         )}
@@ -304,9 +494,9 @@ export function DataTable<TData extends RowData>({
                 ref={virtual ? virtualizer.measureElement : undefined}
                 data-index={index}
                 aria-rowindex={virtual ? index + 2 : undefined}
-                tabIndex={focusable ? (index === Math.max(activeIndex, 0) ? 0 : -1) : undefined}
-                onFocus={focusable ? () => setActiveId(row.id) : undefined}
-                onKeyDown={focusable ? (event) => onRowKeyDown(event, index) : undefined}
+                tabIndex={focusable && !grid ? (index === tabRow ? 0 : -1) : undefined}
+                onFocus={focusable && !grid ? () => setActiveId(row.id) : undefined}
+                onKeyDown={focusable && !grid ? (event) => onRowKeyDown(event, index) : undefined}
                 onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                 className={cn(
                   'transition-colors hover:bg-accent/45',
@@ -326,17 +516,67 @@ export function DataTable<TData extends RowData>({
                     />
                   </td>
                 )}
-                {row.getAllCells().map((cell) => (
-                  <td key={cell.id} className="px-3 py-2 align-middle">
-                    {virtual ? (
-                      <div className="truncate">
-                        <table.FlexRender cell={cell} />
-                      </div>
-                    ) : (
-                      <table.FlexRender cell={cell} />
-                    )}
-                  </td>
-                ))}
+                {row.getAllCells().map((cell, column) => {
+                  const columnId = cell.column.id;
+                  const editable = grid && Boolean(cellAt(index, column));
+                  const edited = open?.row === row.id && open.column === columnId ? open : undefined;
+                  const content = <table.FlexRender cell={cell} />;
+                  return (
+                    <td
+                      key={cell.id}
+                      // jsdom and some readers don't take it from the grid around it.
+                      role={grid ? 'gridcell' : undefined}
+                      data-column={grid ? column : undefined}
+                      tabIndex={grid ? (index === tabRow && column === tabColumn ? 0 : -1) : undefined}
+                      aria-readonly={grid ? !editable : undefined}
+                      onFocus={
+                        grid
+                          ? (event) => {
+                              if (event.target !== event.currentTarget) return;
+                              setActiveId(row.id);
+                              setActiveColumn(columnId);
+                            }
+                          : undefined
+                      }
+                      onKeyDown={grid ? (event) => onCellKeyDown(event, index, column) : undefined}
+                      // Otherwise the second click marks the word under the pointer.
+                      onMouseDown={editable ? (event: MouseEvent) => event.detail > 1 && event.preventDefault() : undefined}
+                      onClick={
+                        editable
+                          ? (event) => {
+                              event.stopPropagation();
+                              editing!.onEditableClick?.(row.original);
+                            }
+                          : undefined
+                      }
+                      onDoubleClick={editable ? () => startEditing(index, column) : undefined}
+                      className={cn(
+                        'px-3 py-2 align-middle',
+                        grid && 'relative focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring',
+                        editable && 'cursor-text',
+                        getCellClassName?.(row.original, columnId),
+                      )}
+                    >
+                      {/* Always there, so that a table that becomes long does not make the editor anew. */}
+                      <div className={cn(virtual && 'truncate')}>{content}</div>
+                      {edited && (
+                        <CellEditor
+                          key={edited.session}
+                          open={edited}
+                          cell={editing!.cell(row.original, columnId)}
+                          locale={editing!.locale}
+                          label={editing!.editor(columnId)?.label ?? columnId}
+                          alignEnd={column > 0 && column === columnIds.length - 1}
+                          owner={owner}
+                          onDraft={(value) => dispatch({ type: 'draft', value })}
+                          onSave={save}
+                          onCancel={cancel}
+                          focusRef={editorFocus}
+                        />
+                      )}
+                    </td>
+                  );
+                })}
               </tr>,
             ];
           })}
@@ -366,6 +606,13 @@ export function DataTable<TData extends RowData>({
       </table>
     </div>
   );
+}
+
+/** A press on a scrollbar only scrolls, so it is not "elsewhere". */
+function isOnScrollbar(event: PointerEvent): boolean {
+  const target = event.target as HTMLElement;
+  if (!target.clientWidth || (target.scrollHeight <= target.clientHeight && target.scrollWidth <= target.clientWidth)) return false;
+  return event.offsetX > target.clientWidth || event.offsetY > target.clientHeight;
 }
 
 /** Stands for the rows that are not drawn. */

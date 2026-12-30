@@ -341,6 +341,24 @@ export function usePluginsPlatform({
     },
   });
 
+  const agentStartsMutation = useMutation({
+    mutationFn: ({ pluginId, allowed }: { pluginId: string; allowed: boolean }) =>
+      api!.commands.setAgentStarts(pluginId, allowed),
+    onSuccess: (snap) => {
+      dispatch({
+        type: 'set_feedback',
+        feedback: {
+          kind: 'success',
+          message: t(locale, snap.agent_starts_stopped ? 'plugins.agents.stopped' : 'plugins.agents.allowed', { name: snap.name }),
+        },
+      });
+    },
+    onError: (err: Error) => {
+      dispatch({ type: 'set_feedback', feedback: { kind: 'error', message: err.message } });
+    },
+    onSettled: invalidateAll,
+  });
+
   const healthMutation = useMutation({
     mutationFn: (pluginId: string) => api!.commands.healthCheckPlugin(pluginId),
     onSuccess: (snap) => {
@@ -435,6 +453,7 @@ export function usePluginsPlatform({
     revokeMutation.isPending ||
     restartMutation.isPending ||
     healthMutation.isPending ||
+    agentStartsMutation.isPending ||
     saveCredentialMutation.isPending ||
     deleteCredentialMutation.isPending ||
     startOAuthMutation.isPending ||
@@ -458,6 +477,7 @@ export function usePluginsPlatform({
       if (api) await revokeMutation.mutateAsync(pluginId);
     },
     restartPlugin: (pluginId: string) => api && restartMutation.mutate(pluginId),
+    setAgentStarts: (pluginId: string, allowed: boolean) => api && agentStartsMutation.mutate({ pluginId, allowed }),
     healthCheckPlugin: (pluginId: string) => api && healthMutation.mutate(pluginId),
     saveCredential: (provider: string, account: string, secret: string) =>
       api && saveCredentialMutation.mutate({ provider, account, secret }),

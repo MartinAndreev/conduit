@@ -23,6 +23,7 @@ import { usePluginEditorSupport } from '@/features/plugins';
 import { useRemoteVoicePlayback } from '@/features/voice';
 import { RemotePairingGate } from '@/features/remote';
 import { useDaemonBootstrap, useDaemonEventSync } from '@/shared/api/useDaemonClient';
+import { deliverPluginPanelMessage, readPluginNotification } from '@/shared/lib/pluginMessages';
 import {
   allowDesktopNotifications,
   classifyDaemonNotification,
@@ -149,6 +150,16 @@ export function App() {
     (env: DaemonEnvelope) => {
       botActivity.handleDaemonEvent(env);
       handleVoiceEvent(env);
+      deliverPluginPanelMessage(env);
+      const notification = readPluginNotification(env);
+      // Always in the window too: a plugin has no other place where the user could find it.
+      if (notification && notifyPrefsRef.current.notifyPlugins) {
+        pushToast({
+          title: `${notification.plugin_name}: ${notification.title}`,
+          description: notification.text,
+          variant: notification.level === 'warning' ? 'error' : 'info',
+        });
+      }
       const classified = classifyDaemonNotification(env.kind, env.payload, botNamesRef.current);
       if (classified) {
         maybeNotify(

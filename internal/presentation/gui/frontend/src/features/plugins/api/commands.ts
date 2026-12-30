@@ -54,6 +54,14 @@ export function createPluginsCommands(transport: DaemonTransport) {
       transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/stop`),
     restartPlugin: (pluginId: string) =>
       transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/restart`),
+    /** Lets a plugin start agents by itself, or stops it. */
+    setAgentStarts: (pluginId: string, allowed: boolean) =>
+      transport.request<PluginRuntimeSnapshotDTO>(
+        'POST',
+        `/api/v1/plugins/${encodeURIComponent(pluginId)}/agents`,
+        { allowed },
+        HUMAN,
+      ),
     healthCheckPlugin: (pluginId: string) =>
       transport.request<PluginRuntimeSnapshotDTO>('POST', `/api/v1/plugins/${encodeURIComponent(pluginId)}/health`),
     /** Fetches a plugin to look at. Nothing is installed yet. */

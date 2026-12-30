@@ -35,6 +35,7 @@ export type HostMessage =
   | { type: 'event'; handler: string; args: unknown[] }
   | { type: 'theme'; theme: HostTheme }
   | { type: 'input'; input: PanelInput }
+  | { type: 'backend'; name: string; data: unknown }
   | { type: 'stop' };
 
 export interface InitMessage {
