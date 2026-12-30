@@ -250,6 +250,15 @@ func givenUp(ctx context.Context, method string) error {
 	return &plugins.CallError{Code: plugins.CallCancelled, Message: "the call to " + method + " was cancelled", Cause: ctx.Err()}
 }
 
+// brokenBefore is broken for a call that was surely not sent.
+func (c *rpcConn) brokenBefore(method string) error {
+	err := c.broken(method)
+	if call := (*plugins.CallError)(nil); errors.As(err, &call) {
+		call.Cause = errors.Join(plugins.ErrCallNotSent, call.Cause)
+	}
+	return err
+}
+
 func (c *rpcConn) broken(method string) error {
 	var cause error
 	_ = lockscope.WithMutexLock(&c.mu, func() error {
@@ -309,11 +318,22 @@ func (c *rpcConn) read(stdout io.Reader) error {
 	})
 }
 
+// answer waits until its reply can be sent, or the process would wait for it for
+// ever. The number of answers that wait is bounded by answering.
 func (c *rpcConn) answer(message rpcMessage) {
-	result, err := c.onRequest(message.Method, message.Params)
-	c.reply(message.ID, result, err)
+	result, problem := c.onRequest(message.Method, message.Params)
+	raw, err := encodeMessage(rpcReply{JSONRPC: "2.0", ID: message.ID, Result: result, Error: problem})
+	if err != nil {
+		c.reply(message.ID, nil, &rpcError{Code: rpcServerError, Message: "the answer could not be written"})
+		return
+	}
+	select {
+	case c.outbox <- raw:
+	case <-c.done:
+	}
 }
 
+// reply is for the reader, which must never wait for the process.
 func (c *rpcConn) reply(id json.RawMessage, result any, problem *rpcError) {
 	if err := c.post(rpcReply{JSONRPC: "2.0", ID: id, Result: result, Error: problem}); err != nil {
 		c.notice("[protocol] a request of the plugin was not answered: " + err.Error())

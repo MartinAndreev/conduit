@@ -26,6 +26,9 @@ type wakeUp struct {
 // starts on demand is woken first, and once more when it went to sleep before
 // the call was sent.
 func (s *Service) withProcess(ctx context.Context, pluginID string, use func(*pluginsinfra.ProcessHost, domain.Manifest) error) error {
+	if err := s.awaitMove(ctx, pluginID); err != nil {
+		return notStarted(err)
+	}
 	host, manifest, err := s.callable(pluginID)
 	if err != nil {
 		return err
@@ -35,7 +38,7 @@ func (s *Service) withProcess(ctx context.Context, pluginID string, use func(*pl
 	}
 	for range 2 {
 		if err := s.wake(ctx, pluginID); err != nil {
-			return &domain.CallError{Code: domain.CallUnavailable, Message: err.Error(), Cause: err}
+			return notStarted(err)
 		}
 		if host, manifest, err = s.callable(pluginID); err != nil {
 			return err
@@ -49,6 +52,10 @@ func (s *Service) withProcess(ctx context.Context, pluginID string, use func(*pl
 		}
 	}
 	return err
+}
+
+func notStarted(err error) error {
+	return &domain.CallError{Code: domain.CallUnavailable, Message: err.Error(), Cause: errors.Join(domain.ErrCallNotSent, err)}
 }
 
 // wake returns when the process of the plugin runs.
@@ -88,12 +95,13 @@ func (s *Service) startSleeping(ctx context.Context, pluginID string) error {
 	if err != nil {
 		return err
 	}
+	// A host is also stopped when it is new, or when its last start was refused,
+	// for example because its folder could not be read. launch refuses what the
+	// user stopped.
 	start := (*pluginsinfra.ProcessHost).Resume
 	switch state, _, _, _, lastErr, _, _, _, _ := host.RuntimeStatus(); state {
 	case domain.StateRunning, domain.StateStarting:
 		return nil
-	case domain.StateStopped:
-		return fmt.Errorf("plugin %s was stopped", pluginID)
 	case domain.StateCrashed, domain.StateDegraded:
 		if host.AutoRestartCount() >= maxRestartsOf(manifest) {
 			return fmt.Errorf("plugin %s crashed too often, start it again in Settings: %s", pluginID, lastErr)
@@ -144,6 +152,13 @@ func offersTools(mp *managedPlugin) bool {
 	if !mp.discovered.Manifest.StartsOnDemand() {
 		return false
 	}
-	mayRestart := mp.host.AutoRestartCount() < maxRestartsOf(mp.discovered.Manifest)
-	return state == domain.StateSleeping || state == domain.StateStarting || (state == domain.StateCrashed && mayRestart)
+	switch state {
+	case domain.StateSleeping, domain.StateStarting:
+		return true
+	case domain.StateStopped:
+		return !mp.stopped
+	case domain.StateCrashed:
+		return mp.host.AutoRestartCount() < maxRestartsOf(mp.discovered.Manifest)
+	}
+	return false
 }

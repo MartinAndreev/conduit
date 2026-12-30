@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/process"
 )
 
 type askedByFake struct {
@@ -150,5 +153,98 @@ func TestIdleProcessSleepsAndABusyOneDoesNot(t *testing.T) {
 	}
 	if err := host.Call(t.Context(), "echo", nil, nil); err != nil || hostState(host) != plugins.StateRunning {
 		t.Fatalf("after waking: %s, %v", hostState(host), err)
+	}
+}
+
+// slowLauncher starts processes that end only when the test lets them, and
+// remembers whether two ran at once.
+type slowLauncher struct {
+	process.ExecLauncher
+	leaving chan struct{}
+	release chan struct{}
+	running atomic.Int32
+	overlap atomic.Bool
+}
+
+type slowProcess struct {
+	process.Process
+	launcher *slowLauncher
+	once     sync.Once
+}
+
+func (l *slowLauncher) Start(spec process.Spec) (process.Process, error) {
+	proc, err := l.ExecLauncher.Start(spec)
+	if err == nil && l.running.Add(1) > 1 {
+		l.overlap.Store(true)
+	}
+	return &slowProcess{Process: proc, launcher: l}, err
+}
+
+func (p *slowProcess) Interrupt() error {
+	p.once.Do(func() {
+		p.launcher.leaving <- struct{}{}
+		<-p.launcher.release
+		p.launcher.running.Add(-1)
+	})
+	return p.Process.Interrupt()
+}
+
+func TestAProcessStartsOnlyAfterTheOlderOneIsGone(t *testing.T) {
+	launcher := &slowLauncher{leaving: make(chan struct{}, 10), release: make(chan struct{})}
+	newHost := func(previous *ProcessHost) *ProcessHost {
+		host := NewProcessHost(plugins.Manifest{ID: "test.fake", Name: "Fake", Backend: &plugins.BackendLayerSpec{
+			Transport: plugins.TransportStdioJSONRPC, Command: os.Args[0], Args: []string{"-test.run=^TestHelperFakePlugin$"},
+		}}, HostOptions{
+			Launcher: launcher, MayStart: func(context.Context) error { return nil }, Previous: previous,
+			ExtraEnv: []string{fakeModeEnv + "=plugin"},
+		})
+		t.Cleanup(func() { _ = host.Stop(context.Background()) })
+		return host
+	}
+	first := newHost(nil)
+	if err := first.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	go first.StopIdle(context.Background(), 0)
+	<-launcher.leaving
+
+	// The same host wakes, and then a host with newer files takes its place.
+	started := make(chan error, 1)
+	go func() { started <- first.Resume(t.Context()) }()
+	select {
+	case err := <-started:
+		t.Fatalf("it did not wait for the older process: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	launcher.release <- struct{}{}
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	second := newHost(first)
+	go func() { started <- second.Resume(t.Context()) }()
+	<-launcher.leaving
+	launcher.release <- struct{}{}
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	if hostState(first) != plugins.StateStopped || hostState(second) != plugins.StateRunning || launcher.overlap.Load() {
+		t.Fatalf("first %s, second %s, two at once: %v", hostState(first), hostState(second), launcher.overlap.Load())
+	}
+	close(launcher.release)
+}
+
+func TestOnlyAProcessThatRunsForAWhileForgetsItsCrashes(t *testing.T) {
+	host, _ := startFake(t, fakeOptions{mode: "plugin"})
+	if err := host.AutoRestart(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	host.Proved()
+	if got := host.AutoRestartCount(); got != 1 {
+		t.Fatalf("%d restarts right after the start", got)
+	}
+	host.now = func() time.Time { return time.Now().Add(provedAfter) }
+	host.Proved()
+	if got := host.AutoRestartCount(); got != 0 {
+		t.Fatalf("%d restarts after a while", got)
 	}
 }

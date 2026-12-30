@@ -296,7 +296,8 @@ func RenderPromptTemplate(tpl string, ev Event) string {
 		"{{branch}}", strings.TrimSpace(ev.Branch),
 		"{{pr_number}}", prNum,
 		"{{card_id}}", strings.TrimSpace(ev.CardID),
-		"{{card_title}}", strings.TrimSpace(ev.CardTitle),
+		// A name in the title of a card must not call a bot that the rule does not.
+		"{{card_title}}", strings.ReplaceAll(strings.TrimSpace(ev.CardTitle), "@", "@ "),
 		"{{from_column}}", strings.TrimSpace(ev.FromColumn),
 		"{{to_column}}", strings.TrimSpace(ev.ToColumn),
 		"{{ci_summary}}", strings.TrimSpace(ev.CISummary),

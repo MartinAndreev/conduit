@@ -14,6 +14,7 @@ import (
 	"time"
 
 	domain "github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/pluginsinfra"
 )
 
 const listenerManifest = `{"schema_version":2,"id":"acme.tracker","name":"Tracker","version":"1.0.0","execution":"trusted-process",
@@ -213,7 +214,7 @@ func messageEvent(id, author string) domain.Event {
 }
 
 func TestEventsComeInOrderWithNames(t *testing.T) {
-	f := newListener(t, "always", domain.PermissionMessagesRead)
+	f := newListener(t, "always", domain.PermissionMessagesRead, domain.PermissionThreadsRead)
 	f.reopen(domain.StateRunning)
 	plugin := play(f.launcher.last(), nil)
 
@@ -234,13 +235,181 @@ func TestEventsComeInOrderWithNames(t *testing.T) {
 	plugin.wantSilence(t)
 }
 
-func TestEventsHaveNoTextsWithoutThePermission(t *testing.T) {
+func TestEventsShowOnlyWhatThePluginMayRead(t *testing.T) {
+	event := messageEvent("1", "")
+	event.CardTitle = "Checkout is broken"
+	hear := func(permissions ...domain.Permission) domain.EventMessage {
+		f := newListener(t, "always", permissions...)
+		f.reopen(domain.StateRunning)
+		plugin := play(f.launcher.last(), nil)
+		f.svc.Hear(event)
+		return plugin.next(t)
+	}
+	if got := hear(); got.Data["message_id"] != "1" || got.Data["text"] != nil || got.Data["title"] != nil ||
+		*got.Project != (domain.NamedRef{ID: "p1"}) || *got.Thread != (domain.ThreadRef{ID: "t1"}) {
+		t.Fatalf("without permissions: %+v, %+v, %+v", got, got.Project, got.Thread)
+	}
+	got := hear(domain.PermissionMessagesRead, domain.PermissionThreadsRead, domain.PermissionCardsRead)
+	if got.Data["text"] != "hello 1" || got.Data["title"] != "Checkout is broken" || got.Project.Name != "Shop" || got.Thread.Title != "Checkout" {
+		t.Fatalf("with permissions: %+v, %+v, %+v", got, got.Project, got.Thread)
+	}
+}
+
+func notesOf(f *listenerFixture) int {
+	return strings.Count(strings.Join(f.get(f.svc).StderrTail, "\n"), "events do not reach the plugin")
+}
+
+func TestEventsWaitForAProcessThatStartsAgain(t *testing.T) {
 	f := newListener(t, "always")
 	f.reopen(domain.StateRunning)
-	plugin := play(f.launcher.last(), nil)
+	var plugin *scriptedPlugin
+	ready := make(chan struct{})
+	f.launcher.onStart(func(p *fakeProcess) { plugin = play(p, nil); close(ready) })
+	f.launcher.last().exit(3)
+	f.wait("the crash", func() bool { return f.get(f.svc).State != domain.StateRunning })
+	for i := range 20 {
+		f.svc.Hear(messageEvent(fmt.Sprint(i), ""))
+	}
+	<-ready
+	for i := range 20 {
+		if got := plugin.next(t); got.ID != fmt.Sprint(i) || got.Missed != 0 {
+			t.Fatalf("event %d after the crash = %+v", i, got)
+		}
+	}
+	if notesOf(f) != 0 {
+		t.Fatalf("log = %q", f.get(f.svc).StderrTail)
+	}
+}
+
+func TestEventsForAStoppedProcessAreCountedAndNotedOnce(t *testing.T) {
+	f := newListener(t, "always")
+	f.reopen(domain.StateRunning)
+	if _, err := f.svc.Stop(t.Context(), trackerID); err != nil {
+		t.Fatal(err)
+	}
+	before := f.launcher.count()
+	for i := range 20 {
+		f.svc.Hear(messageEvent(fmt.Sprint(i), ""))
+	}
+	missed := func() int {
+		f.svc.mu.Lock()
+		defer f.svc.mu.Unlock()
+		return f.svc.queues[trackerID].missed
+	}
+	f.wait("the events to be counted", func() bool { return missed() == 20 })
+	if notesOf(f) != 1 || f.launcher.count() != before {
+		t.Fatalf("%d notes, %d starts", notesOf(f), f.launcher.count()-before)
+	}
+
+	var plugin *scriptedPlugin
+	f.launcher.onStart(func(p *fakeProcess) { plugin = play(p, nil) })
+	if _, err := f.svc.Start(t.Context(), trackerID); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Hear(messageEvent("again", ""))
+	if got := plugin.next(t); got.ID != "again" || got.Missed != 20 {
+		t.Fatalf("first event after the start = %+v", got)
+	}
+	f.svc.Hear(messageEvent("more", ""))
+	if got := plugin.next(t); got.Missed != 0 {
+		t.Fatalf("the missed events are told twice: %+v", got)
+	}
+}
+
+func TestEventsDoNotWaitForEverForAProcessThatNeverRuns(t *testing.T) {
+	f := newListener(t, "always")
+	f.cfg.AutoRestart = false
+	f.reopen(domain.StateRunning)
+	f.svc.startPatience = 150 * time.Millisecond
+	f.launcher.last().exit(3)
+	f.wait("the crash", func() bool { return f.get(f.svc).State == domain.StateCrashed })
+	started := time.Now()
+	for i := range 50 {
+		f.svc.Hear(messageEvent(fmt.Sprint(i), ""))
+	}
+	f.wait("the queue to be empty", func() bool {
+		f.svc.mu.Lock()
+		defer f.svc.mu.Unlock()
+		return f.svc.queues[trackerID].missed == 50
+	})
+	if took := time.Since(started); took > 3*time.Second || notesOf(f) != 1 {
+		t.Fatalf("%s, %d notes", took, notesOf(f))
+	}
+}
+
+func TestAStoppedPluginIsNotWoken(t *testing.T) {
+	f := newListener(t, "on_demand")
+	f.reopen(domain.StateSleeping)
+	before := f.launcher.count()
+	f.launcher.onStart(func(p *fakeProcess) { play(p, nil) })
+
+	// A wake that already looked at the plugin goes on after the stop.
+	if _, err := f.svc.Stop(t.Context(), trackerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.launch(t.Context(), trackerID, (*pluginsinfra.ProcessHost).Resume); err == nil {
+		t.Fatal("a wake started a process that the user stopped")
+	}
+	if host, err := f.svc.hostOf(trackerID); err != nil || host.Resume(t.Context()) == nil {
+		t.Fatalf("the host itself starts: %v", err)
+	}
+	if _, err := f.svc.CallBackend(t.Context(), trackerID, "echo", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("a call was answered")
+	}
 	f.svc.Hear(messageEvent("1", ""))
-	if got := plugin.next(t); got.Data["message_id"] != "1" || got.Data["text"] != nil {
-		t.Fatalf("event = %+v", got)
+	f.wait("the note in the log", func() bool { return notesOf(f) == 1 })
+	if f.launcher.count() != before || len(f.svc.AgentTools()) != 0 {
+		t.Fatalf("%d starts, tools %+v", f.launcher.count()-before, f.svc.AgentTools())
+	}
+	if _, err := f.svc.Start(t.Context(), trackerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CallBackend(t.Context(), trackerID, "echo", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFolderThatCannotBeReadOnceDoesNotEndThePlugin(t *testing.T) {
+	f := newListener(t, "on_demand")
+	f.reopen(domain.StateSleeping)
+	f.launcher.onStart(func(p *fakeProcess) { play(p, nil) })
+	manifest := filepath.Join(f.dir, "plugin.json")
+	if err := os.Rename(manifest, manifest+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CallBackend(t.Context(), trackerID, "echo", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("a plugin without a manifest answered")
+	}
+	if err := os.Rename(manifest+".away", manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CallBackend(t.Context(), trackerID, "echo", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("after the folder is back: %v", err)
+	}
+}
+
+func TestNoProcessStartsWhileFilesMove(t *testing.T) {
+	f := newListener(t, "on_demand")
+	f.reopen(domain.StateSleeping)
+	before := f.launcher.count()
+	f.launcher.onStart(func(p *fakeProcess) { play(p, nil) })
+	f.svc.setMoving(trackerID, true)
+	answered := make(chan error, 1)
+	go func() {
+		_, err := f.svc.CallBackend(t.Context(), trackerID, "echo", json.RawMessage(`{}`))
+		answered <- err
+	}()
+	if host, err := f.svc.hostOf(trackerID); err != nil || host.Resume(t.Context()) == nil {
+		t.Fatalf("a process started from files that move: %v", err)
+	}
+	select {
+	case err := <-answered:
+		t.Fatalf("the call did not wait: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	f.svc.setMoving(trackerID, false)
+	if err := <-answered; err != nil || f.launcher.count() != before+1 {
+		t.Fatalf("after the update: %v, %d starts", err, f.launcher.count()-before)
 	}
 }
 

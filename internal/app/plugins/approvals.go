@@ -162,6 +162,7 @@ func (s *Service) Revoke(ctx context.Context, pluginID string) (domain.RuntimeSn
 		record.Enabled = &enabled
 		s.records[pluginID] = record
 		mp.enabled = false
+		s.stopAgentsLocked(pluginID)
 		mp.decision = s.decideLocked(mp.discovered)
 		s.endPanelsLocked()
 		host = mp.host

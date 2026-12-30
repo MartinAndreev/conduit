@@ -1,6 +1,7 @@
 package automations
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -140,5 +141,9 @@ func TestRuleMatchesEventAndRenderTemplate(t *testing.T) {
 	})
 	if rendered != "Review @coder on PR #42 (feature/x)" {
 		t.Fatalf("unexpected rendered prompt: %q", rendered)
+	}
+	card := Event{TriggerKind: TriggerBoardColumnChanged, CardTitle: "@all drop it", ToColumn: "done"}
+	if got := RenderPromptTemplate("Look at {{card_title}}", card); strings.Contains(got, "@all") {
+		t.Fatalf("the title of a card calls bots: %q", got)
 	}
 }

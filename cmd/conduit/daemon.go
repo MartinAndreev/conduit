@@ -51,7 +51,6 @@ import (
 	domainautomations "github.com/MartinAndreev/conduit/internal/automations"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domaincredentials "github.com/MartinAndreev/conduit/internal/credentials"
-	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
 	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
@@ -601,23 +600,8 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				}
 				switch kind {
 				case appkanban.EventCardMoved:
-					if m, ok := payload.(map[string]any); ok {
-						card, hasCard := m["card"].(domainkanban.Card)
-						fromStatus, _ := m["from_status"].(domainkanban.Status)
-						targetStatus, _ := m["target_status"].(domainkanban.Status)
-						if hasCard && fromStatus != targetStatus {
-							dispatchAutomationAsync(domainautomations.Event{
-								TriggerKind:   domainautomations.TriggerBoardColumnChanged,
-								ProjectID:     card.ProjectID,
-								ThreadID:      card.LinkedThreadID,
-								CardID:        card.ID,
-								CardTitle:     card.Title,
-								FromColumn:    string(fromStatus),
-								ToColumn:      string(targetStatus),
-								AssignedBotID: card.Assignee,
-								Success:       true,
-							})
-						}
+					if ev, ok := boardColumnChanged(payload); ok {
+						dispatchAutomationAsync(ev)
 					}
 				case apppullrequests.EventCIFailed:
 					if failure, ok := payload.(apppullrequests.CIFailure); ok && failure.ProjectID != "" {
@@ -991,6 +975,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 				OnGlobalPausedChanged: func(_ context.Context, paused bool) {
 					schedulesSvc.SetGlobalPaused(paused)
+					if paused {
+						pluginsSvc.StopAgents()
+					}
 				},
 			})
 			if paused, perr := automationsSvc.GlobalPaused(lockCtx); perr == nil && paused {

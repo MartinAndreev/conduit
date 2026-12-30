@@ -12,6 +12,9 @@ import (
 const (
 	methodHandleEvent = "events.handle"
 	eventTimeout      = 60 * time.Second
+	// provedAfter is how long a process has to run before its earlier crashes
+	// are forgotten. One that answers and then crashes again never gets there.
+	provedAfter = time.Minute
 )
 
 // Sleep says that the process will start when there is work for it. It changes
@@ -48,6 +51,7 @@ func (h *ProcessHost) StopIdle(ctx context.Context, after time.Duration) bool {
 		stopped = h.detachLocked()
 		h.stopping = true
 		h.state = plugins.StateSleeping
+		h.autoRestartCount = 0
 		return nil
 	})
 	if stopped.proc == nil {
@@ -57,10 +61,13 @@ func (h *ProcessHost) StopIdle(ctx context.Context, after time.Duration) bool {
 	return true
 }
 
-// Proved forgets the crashes before a piece of work that went well.
+// Proved forgets the earlier crashes after a piece of work that went well, when
+// the process also runs for a while.
 func (h *ProcessHost) Proved() {
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		h.autoRestartCount = 0
+		if h.startedAt != nil && h.now().Sub(*h.startedAt) >= provedAfter {
+			h.autoRestartCount = 0
+		}
 		return nil
 	})
 }

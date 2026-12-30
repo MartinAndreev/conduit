@@ -48,10 +48,20 @@ func (a automations) GlobalPaused(context.Context) (bool, error) { return false,
 type botRunner struct {
 	turns chan appchat.BotTurnRequest
 	fail  atomic.Bool
+	// slow turns end only with their context.
+	slow   atomic.Bool
+	answer atomic.Pointer[string]
 }
 
-func (r *botRunner) RunBotTurn(_ context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
+func (r *botRunner) RunBotTurn(ctx context.Context, req appchat.BotTurnRequest) (appchat.BotTurnResult, error) {
 	r.turns <- req
+	if r.slow.Load() {
+		<-ctx.Done()
+		return appchat.BotTurnResult{}, ctx.Err()
+	}
+	if answer := r.answer.Load(); answer != nil {
+		return appchat.BotTurnResult{ReplyText: *answer}, nil
+	}
 	if r.fail.Load() {
 		return appchat.BotTurnResult{}, errors.New("no connection")
 	}
@@ -154,7 +164,7 @@ func wantCode(t *testing.T, err error, want plugins.RequestErrorCode) {
 
 func TestAPluginRunsAnAgentAndHearsTheWholeTurn(t *testing.T) {
 	w := newWorld(t)
-	sent, err := w.bridge.RunAgent(t.Context(), w.from, plugins.RunAgentRequest{
+	sent, err := w.bridge.RunAgent(t.Context(), context.Background(), w.from, plugins.RunAgentRequest{
 		ProjectID: "p1", ThreadID: w.thread.ID, BotID: "@coder", Prompt: "fix it\n@tester and you too @all",
 	})
 	if err != nil {
@@ -187,10 +197,55 @@ func TestAPluginRunsAnAgentAndHearsTheWholeTurn(t *testing.T) {
 	}
 }
 
+func (w *world) wantNoOtherTurn(why string) {
+	w.t.Helper()
+	select {
+	case turn := <-w.runner.turns:
+		w.t.Fatalf("%s started: %s", turn.Bot.ID, why)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestAStopEndsTheRunningTurnAndTheWaitingOne(t *testing.T) {
+	w := newWorld(t)
+	w.runner.slow.Store(true)
+	until, stop := context.WithCancel(context.Background())
+	defer stop()
+	run := func() {
+		t.Helper()
+		if _, err := w.bridge.RunAgent(t.Context(), until, w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "coder", Prompt: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run()
+	<-w.runner.turns
+	run()
+	w.wantNoOtherTurn("the agent already works")
+	stop()
+	for range 2 {
+		if got := w.next(plugins.EventTurnCompleted); got.Data["status"] != "canceled" || got.Texts["error"] != "" {
+			t.Fatalf("turn.completed = %+v", got)
+		}
+	}
+	w.wantNoOtherTurn("the user stopped the agents of the plugin")
+}
+
+func TestAnAgentOfAPluginCallsNoOther(t *testing.T) {
+	w := newWorld(t)
+	answer := "Done. @tester please check, and @all too."
+	w.runner.answer.Store(&answer)
+	if _, err := w.bridge.RunAgent(t.Context(), context.Background(), w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "coder", Prompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	<-w.runner.turns
+	w.next(plugins.EventTurnCompleted)
+	w.wantNoOtherTurn("the plugin started one agent")
+}
+
 func TestAFailedTurnSaysWhy(t *testing.T) {
 	w := newWorld(t)
 	w.runner.fail.Store(true)
-	sent, err := w.bridge.RunAgent(t.Context(), w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "coder", Prompt: "x"})
+	sent, err := w.bridge.RunAgent(t.Context(), context.Background(), w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "coder", Prompt: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,11 +285,11 @@ func TestWhatDoesNotExistIsNotFound(t *testing.T) {
 	wantCode(t, err, plugins.RequestNotFound)
 	_, err = w.bridge.SendMessage(ctx, w.from, plugins.SendMessageRequest{Text: "a"})
 	wantCode(t, err, plugins.RequestInvalidParams)
-	_, err = w.bridge.RunAgent(ctx, w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "nobody", Prompt: "a"})
+	_, err = w.bridge.RunAgent(ctx, context.Background(), w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "nobody", Prompt: "a"})
 	wantCode(t, err, plugins.RequestNotFound)
 	_, err = w.bridge.Messages(ctx, plugins.ListMessagesRequest{ConversationID: "none", Limit: 1})
 	wantCode(t, err, plugins.RequestNotFound)
-	_, err = w.bridge.MoveCard(ctx, plugins.MoveCardRequest{ProjectID: "p1", CardID: "none", Status: "done"})
+	_, err = w.bridge.MoveCard(ctx, w.from, plugins.MoveCardRequest{ProjectID: "p1", CardID: "none", Status: "done"})
 	wantCode(t, err, plugins.RequestNotFound)
 	_, err = w.bridge.Cards(ctx, plugins.ListCardsRequest{ProjectID: "p1", Status: "later"})
 	wantCode(t, err, plugins.RequestInvalidParams)
@@ -245,7 +300,7 @@ func TestWhatDoesNotExistIsNotFound(t *testing.T) {
 	if got := w.next(plugins.EventThreadArchived); got.ThreadID != w.thread.ID {
 		t.Fatalf("thread.archived = %+v", got)
 	}
-	_, err = w.bridge.RunAgent(ctx, w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "coder", Prompt: "a"})
+	_, err = w.bridge.RunAgent(ctx, context.Background(), w.from, plugins.RunAgentRequest{ProjectID: "p1", ThreadID: w.thread.ID, BotID: "coder", Prompt: "a"})
 	wantCode(t, err, plugins.RequestNotFound)
 }
 
@@ -256,24 +311,38 @@ func TestCardsOfAPlugin(t *testing.T) {
 	if err != nil || card.Status != string(kanban.StatusBacklog) {
 		t.Fatalf("card = %+v, %v", card, err)
 	}
-	if got := w.next(plugins.EventCardCreated); got.Data["card_id"] != card.CardID || got.Data["title"] != "Broken build" || got.ProjectID != "p1" {
+	if got := w.next(plugins.EventCardCreated); got.Data["card_id"] != card.CardID || got.CardTitle != "Broken build" || got.Data["title"] != nil || got.ProjectID != "p1" {
 		t.Fatalf("card.created = %+v", got)
 	}
-	moved, err := w.bridge.MoveCard(ctx, plugins.MoveCardRequest{ProjectID: "p1", CardID: card.CardID, Status: string(kanban.StatusInProgress)})
+	moved, err := w.bridge.MoveCard(ctx, w.from, plugins.MoveCardRequest{ProjectID: "p1", CardID: card.CardID, Status: string(kanban.StatusInProgress)})
 	if err != nil || moved.Status != string(kanban.StatusInProgress) {
 		t.Fatalf("moved = %+v, %v", moved, err)
 	}
 	if got := w.next(plugins.EventCardMoved); got.Data["from_status"] != string(kanban.StatusBacklog) || got.Data["status"] != kanban.StatusInProgress {
 		t.Fatalf("card.moved = %+v", got)
 	}
+	second, err := w.bridge.CreateCard(ctx, plugins.CreateCardRequest{ProjectID: "p1", Title: "Second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A plugin does not choose the place: a card goes to the end of a new column, and stays in its own.
+	for _, id := range []string{second.CardID, card.CardID} {
+		if _, err = w.bridge.MoveCard(ctx, w.from, plugins.MoveCardRequest{ProjectID: "p1", CardID: id, Status: string(kanban.StatusInProgress)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := w.bridge.Cards(ctx, plugins.ListCardsRequest{ProjectID: "p1", Status: string(kanban.StatusInProgress)}); err != nil ||
+		len(got) != 2 || got[0].CardID != card.CardID || got[1].CardID != second.CardID {
+		t.Fatalf("order = %+v, %v", got, err)
+	}
 	title := "Fixed build"
 	if _, err = w.cards.UpdateCard(ctx, appkanban.UpdateCardRequest{ProjectID: "p1", CardID: card.CardID, Title: &title}); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.next(plugins.EventCardUpdated); got.Data["title"] != title {
+	if got := w.next(plugins.EventCardUpdated); got.CardTitle != title {
 		t.Fatalf("card.updated = %+v", got)
 	}
-	for status, want := range map[string]int{"": 1, string(kanban.StatusInProgress): 1, string(kanban.StatusBacklog): 0} {
+	for status, want := range map[string]int{"": 2, string(kanban.StatusInProgress): 2, string(kanban.StatusBacklog): 0} {
 		if got, err := w.bridge.Cards(ctx, plugins.ListCardsRequest{ProjectID: "p1", Status: status}); err != nil || len(got) != want {
 			t.Fatalf("cards with status %q = %+v, %v", status, got, err)
 		}

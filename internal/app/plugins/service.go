@@ -60,6 +60,8 @@ type managedPlugin struct {
 	host     *pluginsinfra.ProcessHost
 	// moving is set while an update replaces the files.
 	moving bool
+	// stopped: the user stopped the process, so only the user starts it again.
+	stopped bool
 }
 
 // Service manages discovery, approvals, isolation, crash recovery, and typed
@@ -131,6 +133,10 @@ type Service struct {
 	waking  map[string]*wakeUp
 	queues  map[string]*eventQueue
 	usage   map[string]*requestUsage
+	// moves has an open channel for each plugin whose files are being replaced.
+	moves map[string]chan struct{}
+	// startPatience is how long an event waits for a process that does not run.
+	startPatience time.Duration
 }
 
 // NewService constructs the service and reads the saved choices. It returns
@@ -180,6 +186,8 @@ func NewService(cfg Config) *Service {
 		waking:           make(map[string]*wakeUp),
 		queues:           make(map[string]*eventQueue),
 		usage:            make(map[string]*requestUsage),
+		moves:            make(map[string]chan struct{}),
+		startPatience:    defaultStartPatience,
 	}
 	if cfg.DataDir != "" {
 		s.storage = pluginsinfra.NewPluginStorage(func(pluginID string) string {
@@ -306,7 +314,7 @@ func (s *Service) startDiscovered(ctx context.Context, pluginID string) {
 	var host *pluginsinfra.ProcessHost
 	var onDemand bool
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
-		if mp, ok := s.plugins[pluginID]; ok {
+		if mp, ok := s.plugins[pluginID]; ok && !mp.stopped {
 			host, onDemand = mp.host, mp.discovered.Manifest.StartsOnDemand()
 		}
 		return nil
@@ -411,6 +419,13 @@ func (s *Service) setWanted(pluginID string, enabled bool) (*pluginsinfra.Proces
 			return fmt.Errorf("%w: %s", ErrPluginUntrusted, pluginID)
 		}
 		mp.enabled = enabled
+		mp.stopped = false
+		if !enabled {
+			s.stopAgentsLocked(pluginID)
+			if queue := s.queues[pluginID]; queue != nil {
+				queue.forget()
+			}
+		}
 		record := s.records[pluginID]
 		record.Enabled = &enabled
 		s.records[pluginID] = record
@@ -493,12 +508,19 @@ func (s *Service) hostOf(pluginID string) (*pluginsinfra.ProcessHost, error) {
 	return host, err
 }
 
-// Stop stops a plugin's isolated runtime host cleanly.
+// Stop stops a plugin's isolated runtime host cleanly. It stays stopped until
+// the user starts it: no event or call wakes it.
 func (s *Service) Stop(ctx context.Context, pluginID string) (domain.RuntimeSnapshot, error) {
 	host, err := s.hostOf(pluginID)
 	if err != nil {
 		return domain.RuntimeSnapshot{}, err
 	}
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		if mp := s.plugins[pluginID]; mp != nil {
+			mp.stopped, host = true, mp.host
+		}
+		return nil
+	})
 	if err := host.Stop(ctx); err != nil {
 		return domain.RuntimeSnapshot{}, err
 	}

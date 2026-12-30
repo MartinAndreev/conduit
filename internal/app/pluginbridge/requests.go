@@ -284,9 +284,9 @@ func (b *Bridge) CreateCard(ctx context.Context, req plugins.CreateCardRequest) 
 	return cardItem(card), nil
 }
 
-func (b *Bridge) MoveCard(ctx context.Context, req plugins.MoveCardRequest) (plugins.CardItem, error) {
+func (b *Bridge) MoveCard(ctx context.Context, from plugins.Caller, req plugins.MoveCardRequest) (plugins.CardItem, error) {
 	card, err := b.CardService.MoveCard(ctx, appkanban.MoveCardRequest{
-		ProjectID: req.ProjectID, CardID: req.CardID, TargetStatus: kanban.Status(req.Status),
+		ProjectID: req.ProjectID, CardID: req.CardID, TargetStatus: kanban.Status(req.Status), AtEnd: true, ByPlugin: from.ID,
 	})
 	if err != nil {
 		return plugins.CardItem{}, explain(err)
@@ -295,8 +295,9 @@ func (b *Bridge) MoveCard(ctx context.Context, req plugins.MoveCardRequest) (plu
 }
 
 // RunAgent starts exactly one bot. The prompt goes in as a quote: names in it
-// then call nobody else, and the bot sees which words are not of the user.
-func (b *Bridge) RunAgent(ctx context.Context, from plugins.Caller, req plugins.RunAgentRequest) (plugins.SentMessage, error) {
+// then call nobody else, and the bot sees which words are not of the user. The
+// turn ends with until, also when it still waits for its place.
+func (b *Bridge) RunAgent(ctx, until context.Context, from plugins.Caller, req plugins.RunAgentRequest) (plugins.SentMessage, error) {
 	bot := strings.TrimPrefix(strings.TrimSpace(req.BotID), "@")
 	known, err := b.Bots(ctx, req.ProjectID)
 	if err != nil {
@@ -321,6 +322,7 @@ func (b *Bridge) RunAgent(ctx context.Context, from plugins.Caller, req plugins.
 		Content:         fmt.Sprintf("@%s, the plugin “%s” asks:\n\n%s", bot, plainName(from.Name), quote(req.Prompt)),
 		ExplicitTargets: []string{bot},
 		Async:           true,
+		Until:           until,
 	})
 	if err != nil {
 		return plugins.SentMessage{}, explain(err)

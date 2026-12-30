@@ -17,6 +17,7 @@ type fakeConduit struct {
 	mu     sync.Mutex
 	paused bool
 	runs   []domain.RunAgentRequest
+	untils []context.Context
 	sent   []domain.SendMessageRequest
 	from   []domain.Caller
 }
@@ -78,14 +79,14 @@ func (c *fakeConduit) CreateCard(_ context.Context, req domain.CreateCardRequest
 	return domain.CardItem{Title: req.Title}, nil
 }
 
-func (c *fakeConduit) MoveCard(_ context.Context, req domain.MoveCardRequest) (domain.CardItem, error) {
-	return domain.CardItem{CardID: req.CardID, Status: req.Status}, nil
+func (c *fakeConduit) MoveCard(_ context.Context, _ domain.Caller, req domain.MoveCardRequest) (domain.CardItem, error) {
+	return domain.CardItem{CardID: req.CardID, Status: req.Status, Title: "secret plan", Description: "why", Labels: []string{"x"}}, nil
 }
 
-func (c *fakeConduit) RunAgent(_ context.Context, from domain.Caller, req domain.RunAgentRequest) (domain.SentMessage, error) {
+func (c *fakeConduit) RunAgent(_, until context.Context, from domain.Caller, req domain.RunAgentRequest) (domain.SentMessage, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.runs, c.from = append(c.runs, req), append(c.from, from)
+	c.runs, c.from, c.untils = append(c.runs, req), append(c.from, from), append(c.untils, until)
 	return domain.SentMessage{ConversationID: "c1", MessageID: "m2"}, nil
 }
 
@@ -182,9 +183,71 @@ func TestAPluginStartsAgentsUnderLimits(t *testing.T) {
 	if len(f.conduit.runs) != rules.MaxAgentStartsPerHour || f.conduit.from[0] != (domain.Caller{ID: trackerID, Name: "Tracker"}) {
 		t.Fatalf("%d agents started by %+v", len(f.conduit.runs), f.conduit.from)
 	}
+
+	// A new daemon still counts the starts of the old one.
+	_ = f.svc.Shutdown(t.Context())
+	f.reopen(domain.StateRunning)
+	plugin = play(f.launcher.last(), nil)
+	if got := plugin.ask(t, domain.RequestRunAgent, run); got.code() != domain.RequestRateLimited {
+		t.Fatalf("over the hourly limit after a restart of the daemon: %+v", got.Error)
+	}
 	f.pass(time.Hour)
 	if got := plugin.ask(t, domain.RequestRunAgent, run); got.Error != nil {
 		t.Fatalf("an hour later: %+v", got.Error)
+	}
+}
+
+func TestAStopEndsTheAgentsThatThePluginStarted(t *testing.T) {
+	const run = `{"project_id":"p1","thread_id":"t1","bot_id":"builder","prompt":"fix it"}`
+	f, plugin := running(t, domain.PermissionAgentsRun)
+	start := func() context.Context {
+		t.Helper()
+		if got := plugin.ask(t, domain.RequestRunAgent, run); got.Error != nil {
+			t.Fatalf("run: %+v", got.Error)
+		}
+		until := f.conduit.untils[len(f.conduit.untils)-1]
+		if until.Err() != nil {
+			t.Fatal("the turn is over before it began")
+		}
+		return until
+	}
+	stops := map[string]func() error{
+		"the user stops the starts": func() error {
+			_, err := f.svc.SetAgentStarts(trackerID, false)
+			return err
+		},
+		"all automations are paused": func() error { f.svc.StopAgents(); return nil },
+	}
+	for name, stop := range stops {
+		until := start()
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if until.Err() == nil {
+			t.Errorf("%s, but the agent works on", name)
+		}
+		if _, err := f.svc.SetAgentStarts(trackerID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until := start()
+	if _, err := f.svc.Restart(t.Context(), trackerID); err != nil || until.Err() != nil {
+		t.Fatalf("a restart of the plugin ended its agent: %v", err)
+	}
+	if _, err := f.svc.SetEnabled(t.Context(), trackerID, false); err != nil || until.Err() == nil {
+		t.Fatalf("the agent of a plugin that is off works on: %v", err)
+	}
+}
+
+func TestAMovedCardShowsOnlyWhatThePluginMayRead(t *testing.T) {
+	const move = `{"project_id":"p1","card_id":"k1","status":"done"}`
+	_, plugin := running(t, domain.PermissionCardsWrite)
+	if got := plugin.ask(t, domain.RequestMoveCard, move); got.Error != nil || strings.Contains(string(got.Result), "secret") || !strings.Contains(string(got.Result), "k1") {
+		t.Fatalf("without cards.read: %s, %+v", got.Result, got.Error)
+	}
+	_, plugin = running(t, domain.PermissionCardsWrite, domain.PermissionCardsRead)
+	if got := plugin.ask(t, domain.RequestMoveCard, move); !strings.Contains(string(got.Result), "secret") {
+		t.Fatalf("with cards.read: %s", got.Result)
 	}
 }
 

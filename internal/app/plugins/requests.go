@@ -49,8 +49,10 @@ type Conduit interface {
 	SendMessage(ctx context.Context, from domain.Caller, req domain.SendMessageRequest) (domain.SentMessage, error)
 	Cards(ctx context.Context, req domain.ListCardsRequest) ([]domain.CardItem, error)
 	CreateCard(ctx context.Context, req domain.CreateCardRequest) (domain.CardItem, error)
-	MoveCard(ctx context.Context, req domain.MoveCardRequest) (domain.CardItem, error)
-	RunAgent(ctx context.Context, from domain.Caller, req domain.RunAgentRequest) (domain.SentMessage, error)
+	MoveCard(ctx context.Context, from domain.Caller, req domain.MoveCardRequest) (domain.CardItem, error)
+	// RunAgent returns when the turn is accepted. The turn ends with until, also
+	// when it did not begin yet.
+	RunAgent(ctx, until context.Context, from domain.Caller, req domain.RunAgentRequest) (domain.SentMessage, error)
 }
 
 // UseConduit connects the plugins with the rest of the daemon. Plugins start
@@ -129,7 +131,7 @@ func (s *Service) answerRequest(ctx context.Context, pluginID string, host *plug
 	case domain.RequestCreateCard:
 		return handle(params, func(req domain.CreateCardRequest) (any, error) { return conduit.CreateCard(ctx, req) })
 	case domain.RequestMoveCard:
-		return handle(params, func(req domain.MoveCardRequest) (any, error) { return conduit.MoveCard(ctx, req) })
+		return handle(params, func(req domain.MoveCardRequest) (any, error) { return moveCard(ctx, asked, req) })
 	case domain.RequestRunAgent:
 		return handle(params, func(req domain.RunAgentRequest) (any, error) { return s.runAgent(ctx, asked, req) })
 	}
@@ -193,7 +195,10 @@ func (s *Service) admitRequest(pluginID string, host *pluginsinfra.ProcessHost, 
 type requestUsage struct {
 	requests      callBudget
 	panelMessages callBudget
-	agentStarts   []time.Time
+	// agents ends when the user no longer wants the agents that the plugin
+	// started. The next start gets a new one.
+	agents     context.Context
+	stopAgents context.CancelFunc
 }
 
 func (s *Service) usageLocked(pluginID string) *requestUsage {
@@ -221,22 +226,73 @@ func (s *Service) waitingApprovals(ctx context.Context, asked asking) (any, erro
 	return items, nil
 }
 
+// moveCard gives back only what the plugin may read.
+func moveCard(ctx context.Context, asked asking, req domain.MoveCardRequest) (any, error) {
+	card, err := asked.conduit.MoveCard(ctx, asked.from, req)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(asked.permissions, domain.PermissionCardsRead) {
+		card = domain.CardItem{CardID: card.CardID, Key: card.Key, Status: card.Status, Version: card.Version}
+	}
+	return card, nil
+}
+
+// agentsLocked is the context of the agents that the plugin starts now.
+func (s *Service) agentsLocked(pluginID string) context.Context {
+	usage := s.usageLocked(pluginID)
+	if usage.agents == nil || usage.agents.Err() != nil {
+		usage.agents, usage.stopAgents = context.WithCancel(s.ctx)
+	}
+	return usage.agents
+}
+
+// stopAgentsLocked ends the turns that the plugin started, waiting or running.
+func (s *Service) stopAgentsLocked(pluginID string) {
+	if usage := s.usage[pluginID]; usage != nil && usage.stopAgents != nil {
+		usage.stopAgents()
+	}
+}
+
+// StopAgents ends the turns that plugins started, waiting or running. It is for
+// the pause of all automations, which has to be readable before this call.
+func (s *Service) StopAgents() {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		for id := range s.usage {
+			s.stopAgentsLocked(id)
+		}
+		return nil
+	})
+}
+
 func (s *Service) runAgent(ctx context.Context, asked asking, req domain.RunAgentRequest) (any, error) {
 	if err := checkText("prompt", req.Prompt); err != nil {
 		return nil, err
 	}
+	// This comes before the checks: a stop after them then ends the turn.
+	var until context.Context
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		until = s.agentsLocked(asked.from.ID)
+		return nil
+	})
 	allPaused := asked.conduit.AutomationsPaused(ctx)
 	started := s.now()
 	err := lockscope.WithMutexLock(&s.mu, func() error {
-		usage := s.usageLocked(asked.from.ID)
-		usage.agentStarts = slices.DeleteFunc(usage.agentStarts, func(at time.Time) bool { return started.Sub(at) >= time.Hour })
+		record := s.records[asked.from.ID]
+		var lastHour []time.Time
+		for _, at := range record.AgentStarts {
+			if started.Sub(at) < time.Hour {
+				lastHour = append(lastHour, at)
+			}
+		}
 		decision := rules.DecideAgentStart(rules.AgentStartFacts{
-			StoppedByUser: s.records[asked.from.ID].AgentStartsStopped, AllPaused: allPaused, StartsLastHour: len(usage.agentStarts),
+			StoppedByUser: record.AgentStartsStopped, AllPaused: allPaused, StartsLastHour: len(lastHour),
 		})
 		switch decision.Kind {
 		case rules.AgentStartAllowed:
 			// It counts before it happens, so that requests at the same time cannot pass together.
-			usage.agentStarts = append(usage.agentStarts, started)
+			record.AgentStarts = append(lastHour, started)
+			s.records[asked.from.ID] = record
 			return nil
 		case rules.AgentStartOverHourlyCap:
 			return requestError(domain.RequestRateLimited, "%s", decision.Reason)
@@ -246,10 +302,15 @@ func (s *Service) runAgent(ctx context.Context, asked asking, req domain.RunAgen
 	if err != nil {
 		return nil, err
 	}
-	return asked.conduit.RunAgent(ctx, asked.from, req)
+	// Without this a new start of the daemon would give the plugin a new limit.
+	if err := s.saveState(); err != nil {
+		return nil, requestError(domain.RequestFailed, "the start could not be counted: %v", err)
+	}
+	return asked.conduit.RunAgent(ctx, until, asked.from, req)
 }
 
-// SetAgentStarts lets a plugin start agents, or stops it from doing so.
+// SetAgentStarts lets a plugin start agents, or stops it from doing so and ends
+// those that it already started.
 func (s *Service) SetAgentStarts(pluginID string, allowed bool) (domain.RuntimeSnapshot, error) {
 	if _, err := s.find(pluginID); err != nil {
 		return domain.RuntimeSnapshot{}, err
@@ -258,6 +319,9 @@ func (s *Service) SetAgentStarts(pluginID string, allowed bool) (domain.RuntimeS
 		record := s.records[pluginID]
 		record.AgentStartsStopped = !allowed
 		s.records[pluginID] = record
+		if !allowed {
+			s.stopAgentsLocked(pluginID)
+		}
 		return nil
 	})
 	if err := s.saveState(); err != nil {

@@ -61,11 +61,8 @@ func TestDecideEventDelivery(t *testing.T) {
 		want     EventDeliveryKind
 	}{
 		"not in the manifest": {plugins.Event{Kind: plugins.EventCardMoved}, wants(plugins.EventCIFailed), EventNotWanted},
-		"without permission":  {plugins.Event{Kind: plugins.EventCardMoved}, wants(plugins.EventCardMoved), EventWithoutText},
-		"with permission": {
-			plugins.Event{Kind: plugins.EventCardMoved}, wants(plugins.EventCardMoved, plugins.PermissionMessagesRead), EventDelivered,
-		},
-		"own message": {message, wants(plugins.EventMessageCreated, plugins.PermissionMessagesRead), EventOwnMessage},
+		"without permission":  {plugins.Event{Kind: plugins.EventCardMoved}, wants(plugins.EventCardMoved), EventDelivered},
+		"own message":         {message, wants(plugins.EventMessageCreated, plugins.PermissionMessagesRead), EventOwnMessage},
 		"message of another plugin": {
 			plugins.Event{Kind: plugins.EventMessageCreated, PluginID: "acme.other"},
 			wants(plugins.EventMessageCreated, plugins.PermissionMessagesRead), EventDelivered,
@@ -76,8 +73,24 @@ func TestDecideEventDelivery(t *testing.T) {
 		if got.Kind != c.want || got.Reason == "" {
 			t.Errorf("%s: %+v, want %s", name, got, c.want)
 		}
-		if got.Reaches() != (c.want == EventDelivered || c.want == EventWithoutText) {
-			t.Errorf("%s: Reaches() = %v", name, got.Reaches())
+	}
+
+	type sight struct{ names, texts, title bool }
+	for name, c := range map[string]struct {
+		permissions []plugins.Permission
+		want        sight
+	}{
+		"nothing":  {},
+		"threads":  {[]plugins.Permission{plugins.PermissionThreadsRead}, sight{names: true}},
+		"messages": {[]plugins.Permission{plugins.PermissionMessagesRead}, sight{texts: true}},
+		"cards":    {[]plugins.Permission{plugins.PermissionCardsRead}, sight{title: true}},
+		"writing is not reading": {
+			permissions: []plugins.Permission{plugins.PermissionCardsWrite, plugins.PermissionMessagesSend},
+		},
+	} {
+		got := DecideEventDelivery(plugins.Event{Kind: plugins.EventCardMoved}, wants(plugins.EventCardMoved, c.permissions...))
+		if (sight{got.WithNames, got.WithTexts, got.WithCardTitle}) != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
 		}
 	}
 }

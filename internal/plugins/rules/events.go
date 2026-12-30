@@ -58,34 +58,36 @@ func validateStart(b *plugins.BackendLayerSpec) error {
 type EventDeliveryKind string
 
 const (
-	EventDelivered   EventDeliveryKind = "delivered"
-	EventNotWanted   EventDeliveryKind = "not_wanted"
-	EventOwnMessage  EventDeliveryKind = "own_message"
-	EventWithoutText EventDeliveryKind = "without_text"
+	EventDelivered  EventDeliveryKind = "delivered"
+	EventNotWanted  EventDeliveryKind = "not_wanted"
+	EventOwnMessage EventDeliveryKind = "own_message"
 )
 
 type EventDeliveryDecision struct {
 	Kind   EventDeliveryKind
 	Reason string
+	// WithNames, WithTexts and WithCardTitle say what the plugin may see of a
+	// delivered event: the names of the project and the thread, what people and
+	// agents wrote, and the title of the card.
+	WithNames     bool
+	WithTexts     bool
+	WithCardTitle bool
 }
 
-// Reaches reports whether the plugin gets the event at all.
-func (d EventDeliveryDecision) Reaches() bool {
-	return d.Kind == EventDelivered || d.Kind == EventWithoutText
-}
-
-// DecideEventDelivery says whether a plugin hears an event, and whether it sees
-// what people and agents wrote.
+// DecideEventDelivery says whether a plugin hears an event, and what it sees of it.
 func DecideEventDelivery(event plugins.Event, m plugins.Manifest) EventDeliveryDecision {
 	switch {
 	case !slices.Contains(m.Events, event.Kind):
 		return EventDeliveryDecision{Kind: EventNotWanted, Reason: "the manifest does not name the event"}
 	case event.Kind == plugins.EventMessageCreated && event.PluginID == m.ID:
 		return EventDeliveryDecision{Kind: EventOwnMessage, Reason: "the plugin wrote the message itself"}
-	case !slices.Contains(m.Permissions, plugins.PermissionMessagesRead):
-		return EventDeliveryDecision{Kind: EventWithoutText, Reason: "the plugin may not read messages"}
 	}
-	return EventDeliveryDecision{Kind: EventDelivered, Reason: "the plugin may read messages"}
+	return EventDeliveryDecision{
+		Kind: EventDelivered, Reason: "the plugin listens for it",
+		WithNames:     slices.Contains(m.Permissions, plugins.PermissionThreadsRead),
+		WithTexts:     slices.Contains(m.Permissions, plugins.PermissionMessagesRead),
+		WithCardTitle: slices.Contains(m.Permissions, plugins.PermissionCardsRead),
+	}
 }
 
 type PluginRequestKind string

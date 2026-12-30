@@ -85,7 +85,8 @@ that is only for your plugin and stays after an update.
 ## Events
 
 Conduit calls `events.handle` with one event at a time, in order, and waits for the answer before the next. An answer has to
-come within 60 seconds. An error is written in the log of the plugin, and the event does not come again.
+come within 60 seconds. After an error or that time a line is written in the log of the plugin, and the event does not come
+again. The next one comes then, also when you still work on the last.
 
 ```json
 {
@@ -98,7 +99,8 @@ come within 60 seconds. An error is written in the log of the plugin, and the ev
 }
 ```
 
-`project` and `thread` are missing when the event has none. Ignore fields and kinds that you do not know.
+`project` and `thread` are missing when the event has none. Their `name` and `title` come only with the permission
+`threads.read`, the ids always. Ignore fields and kinds that you do not know.
 
 | Kind | When | `data` |
 |---|---|---|
@@ -107,18 +109,21 @@ come within 60 seconds. An error is written in the log of the plugin, and the ev
 | `message.created` | a message in a chat | `conversation_id`, `message_id`, `author_kind` (`human`, `bot`, `system`), `author_id`, `text`\* |
 | `approval.requested` | an agent waits for the user | `approval_id`, `bot_id`, `tool`, `text`\* |
 | `approval.resolved` | the user decided, or the time ran out | `approval_id`, `bot_id`, `tool`, `status` (`approved`, `dismissed`, `expired`) |
-| `card.created`, `card.updated`, `card.moved` | the board | `card_id`, `key`, `title`, `status`, `version`, and `from_status` when it moved |
+| `card.created`, `card.updated`, `card.moved` | the board | `card_id`, `key`, `status`, `version`, `title`\*\*, and `from_status` when it moved |
 | `thread.created`, `thread.archived` | | |
 | `pr.updated` | a pull request | `provider`, `number`, `action` |
 | `ci.failed` | the checks of a pull request | `number`, `branch`, `checks` (names) |
 
 \* Only with the permission `messages.read`, and up to 16 KB.
+\*\* Only with the permission `cards.read`.
 
 - `trigger_message_id` is the message that started the turn, and `message_id` the answer.
 - A thread can have several chats, each with its own `conversation_id`.
 - Nothing is kept for later. What happens while Conduit is closed or the plugin is off does not come. Ask for the state of
   now when your process starts.
 - Up to 256 events wait. When more come, the oldest are dropped and the next event has `missed` with their number.
+- While an `always` process starts, is updated or starts again after a crash, its events wait for up to 30 seconds. Those
+  that come while it does not run at all are counted in `missed`, also when the user stopped it.
 - A message that your own plugin wrote does not come back to it. Changes of cards do: compare the `version`, so that you do
   not answer yourself for ever.
 
@@ -137,7 +142,7 @@ Send them like `conduit("conduit.notify", …)` above.
 | `conduit.messages.send` | `project_id`, `thread_id`, `text` | `{ conversation_id, message_id }`. No agent starts, also with `@name` in the text | `messages.send` |
 | `conduit.cards.list` | `project_id`, `status` | `[{ card_id, key, title, description, status, labels, version }]` | `cards.read` |
 | `conduit.cards.create` | `project_id`, `title`, `description`, `status`, `labels` | the card | `cards.write` |
-| `conduit.cards.move` | `project_id`, `card_id`, `status` | the card | `cards.write` |
+| `conduit.cards.move` | `project_id`, `card_id`, `status` | the card, without `title`, `description` and `labels` when the plugin may not read cards | `cards.write` |
 | `conduit.agents.run` | `project_id`, `thread_id`, `bot_id`, `prompt` | `{ conversation_id, message_id }` at once. The result comes as `turn.completed` with this `message_id` in `trigger_message_id` | `agents.run` |
 | `conduit.panel.send` | `name`, `data` | `{}`. Every open panel of the plugin gets it, see below | |
 
@@ -145,6 +150,8 @@ Send them like `conduit("conduit.notify", …)` above.
 - A notification is shown only while the app is open. It is not kept.
 - The text of `conduit.approvals.list` needs `messages.read` too.
 - At most 16 requests may wait for an answer at once.
+- A moved card goes to the end of its new column. When it comes from a tracker like Linear, it moves there too.
+- A card that a plugin moves starts no automation of the user. Use `conduit.agents.run` to start an agent.
 
 An error has a stable code in `error.data.code`:
 
@@ -160,8 +167,10 @@ An error has a stable code in `error.data.code`:
 
 `conduit.agents.run` costs the user money, so it has its own limits:
 
-- At most 10 starts an hour for one plugin.
-- The user can stop it for your plugin in Settings, and for all with the pause of the automations.
+- At most 10 starts an hour for one plugin. A start that fails counts too, and a restart does not begin a new hour.
+- The user can stop it for your plugin in Settings, and for all with the pause of the automations. This and turning the
+  plugin off also end the agents that it already started, waiting or working: their `status` is `canceled`.
+- One start is one agent. Names in its answer call nobody else.
 - The agent asks the user for everything that it would ask for in a chat. A plugin can never approve something.
 - The prompt is shown in the chat as a quote of your plugin. An `@name` in it starts nobody else.
 - When the agent works already, the start waits for its turn.
@@ -176,7 +185,8 @@ An error has a stable code in `error.data.code`:
 | `threads.read` | see the names of projects, threads and agents, and what waits for approval |
 | `messages.read` | read what the user and the agents write |
 | `messages.send` | write in chats |
-| `cards.read`, `cards.write` | read, create and move cards |
+| `cards.read` | read the cards on the board |
+| `cards.write` | create and move cards, also in the tracker that a card comes from |
 | `agents.run` | start agents |
 
 The user sees them, and the list of events, before the plugin is allowed. A new one in a later version is asked for again.

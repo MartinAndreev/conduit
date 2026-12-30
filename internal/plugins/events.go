@@ -44,12 +44,12 @@ const (
 // NamedRef is a project or a thread with the name that people know it by.
 type NamedRef struct {
 	ID   string `json:"id"`
-	Name string `json:"name"`
+	Name string `json:"name,omitempty"`
 }
 
 type ThreadRef struct {
 	ID    string `json:"id"`
-	Title string `json:"title"`
+	Title string `json:"title,omitempty"`
 }
 
 // Event is one event before it is cut to what a plugin may see. Texts holds
@@ -64,6 +64,8 @@ type Event struct {
 	PluginID string
 	Data     map[string]any
 	Texts    map[string]string
+	// CardTitle is the title of the card that the event is about.
+	CardTitle string
 }
 
 // EventMessage is what events.handle of a plugin gets.

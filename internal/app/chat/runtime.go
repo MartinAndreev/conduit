@@ -299,6 +299,9 @@ func (c *RuntimeController) WaitAcquireSlot(
 	isThreadPaused func() bool,
 ) (context.Context, func(), error) {
 	for {
+		if err := parent.Err(); err != nil {
+			return nil, nil, err
+		}
 		paused := false
 		if isThreadPaused != nil {
 			paused = isThreadPaused()

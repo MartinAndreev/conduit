@@ -174,6 +174,11 @@ func (s *Service) acquireBotTurnLock(ctx context.Context, conversationID string,
 	})
 	select {
 	case ch <- struct{}{}:
+		// Both can be ready at once, and a cancelled turn must not begin.
+		if err := ctx.Err(); err != nil {
+			<-ch
+			return nil, err
+		}
 		return func() { <-ch }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -1220,6 +1225,10 @@ func (o MessageOrigin) Unattended() bool {
 	return o == OriginAutomation || o == OriginSchedule || o == OriginWatcher
 }
 
+// callsNamedBots reports whether bots that an answer names start too. A plugin
+// starts one agent at a time, because each start counts for its limit.
+func (o MessageOrigin) callsNamedBots() bool { return o != OriginPlugin }
+
 // SendMessageRequest posts a message (with optional attachments or `/`
 // slash command) to a group chat, Thread Private DM, or Global Bot Home Chat.
 type SendMessageRequest struct {
@@ -1233,6 +1242,9 @@ type SendMessageRequest struct {
 	WorkspaceDir    string
 	Async           bool
 	OnEvent         func(botID bots.BotID, ev provider.ProviderEvent)
+	// Until ends the turns of an Async request with it, also those that still
+	// wait. Without it nothing but a pause ends them.
+	Until context.Context
 }
 
 // SendMessageResult returns the persisted user message, routing/slash/compaction
@@ -1470,7 +1482,11 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	}
 
 	if req.Async {
-		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+		until := req.Until
+		if until == nil {
+			until = context.WithoutCancel(ctx)
+		}
+		bgCtx, cancel := context.WithTimeout(until, 30*time.Minute)
 		go func() {
 			defer cancel()
 			defer func() {
@@ -1482,7 +1498,7 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 			if dErr != nil {
 				slog.Warn("async bot turn dispatch finished with error", "conversation_id", conv.ID, "error", dErr)
 			}
-			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
+			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup || !req.Origin.callsNamedBots() {
 				return
 			}
 			_, _, _, _, hopErr := s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.Origin.Unattended(), req.OnEvent)
@@ -1501,7 +1517,7 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	// replies even if a sibling bot failed, through DecideBotHop (shared consecutive
 	// hop limit, default 6 -> auto-pause).
 	var hopErr error
-	if conv.Mode == domain.ModeGroup && len(botReplies) > 0 {
+	if conv.Mode == domain.ModeGroup && len(botReplies) > 0 && req.Origin.callsNamedBots() {
 		var hopReplies []domain.Message
 		var autoPaused bool
 		var pauseReason string
@@ -1913,14 +1929,7 @@ func (s *Service) dispatchTargetBots(
 			}
 			runCtx, release, err := s.runtime().WaitAcquireSlot(ctx, conv.ProjectID, conv.ThreadID, conv.ID, bid, maxPerThread, isPaused)
 			if err != nil {
-				errText := s.redactor().Redact(err.Error()).Text
-				s.emit(EventChatBotTurnComplete, map[string]any{
-					"conversation_id": conv.ID,
-					"bot_id":          bid,
-					"status":          "failed",
-					"error":           errText,
-					"trigger_id":      triggerMsg.ID,
-				})
+				s.emitTurnNeverBegan(conv, bid, triggerMsg, err)
 				results[idx] = outcome{err: err}
 				return
 			}
@@ -1945,6 +1954,21 @@ func (s *Service) dispatchTargetBots(
 	return msgs, errors.Join(errs...)
 }
 
+// emitTurnNeverBegan tells those who wait for a turn that it ended before it began.
+func (s *Service) emitTurnNeverBegan(conv domain.Conversation, botID bots.BotID, trigger domain.Message, err error) {
+	ended := map[string]any{
+		"conversation_id": conv.ID,
+		"bot_id":          botID,
+		"status":          "canceled",
+		"trigger_id":      trigger.ID,
+	}
+	if !errors.Is(err, context.Canceled) {
+		ended["status"] = "failed"
+		ended["error"] = s.redactor().Redact(err.Error()).Text
+	}
+	s.emit(EventChatBotTurnComplete, ended)
+}
+
 func (s *Service) executeSingleBotTurn(
 	ctx context.Context,
 	conv domain.Conversation,
@@ -1963,6 +1987,7 @@ func (s *Service) executeSingleBotTurn(
 	// second follow-up, hop, or automation never kills an in-flight turn (C1).
 	releaseTurnLock, lockErr := s.acquireBotTurnLock(ctx, conv.ID, botProfile.ID)
 	if lockErr != nil {
+		s.emitTurnNeverBegan(conv, botProfile.ID, triggerMsg, lockErr)
 		return domain.Message{}, lockErr
 	}
 	defer releaseTurnLock()

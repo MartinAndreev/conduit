@@ -84,7 +84,7 @@ func (h *ProcessHost) request(ctx context.Context, timeout time.Duration, method
 	select {
 	case <-conn.ready:
 	case <-conn.done:
-		return nil, secrets.err(conn.broken(method))
+		return nil, secrets.err(conn.brokenBefore(method))
 	case <-ctx.Done():
 		return nil, givenUp(ctx, method)
 	}

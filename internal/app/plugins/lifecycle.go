@@ -19,6 +19,9 @@ import (
 // the start has to use the host of the new manifest.
 var errHostReplaced = errors.New("plugin was updated during its start")
 
+// errFilesMoving reports an update that is replacing the files right now.
+var errFilesMoving = errors.New("plugin is being updated")
+
 // hostChange is the work that applyLocked leaves for after the lock.
 type hostChange struct {
 	stop  *pluginsinfra.ProcessHost
@@ -32,6 +35,9 @@ func (s *Service) applyLocked(item pluginsinfra.DiscoveredPlugin) hostChange {
 	enabled := s.wantsEnabledLocked(item)
 	existing, known := s.plugins[id]
 	mp := &managedPlugin{discovered: item, enabled: enabled, decision: decision}
+	if known {
+		mp.stopped = existing.stopped
+	}
 	s.plugins[id] = mp
 	s.registerCredentialLocked(mp)
 	s.endPanelsLocked()
@@ -44,11 +50,11 @@ func (s *Service) applyLocked(item pluginsinfra.DiscoveredPlugin) hostChange {
 		}
 		return hostChange{start: !existing.enabled || !existing.decision.MayRun()}
 	}
-	mp.host = s.newHostLocked(item)
 	change := hostChange{start: runs}
 	if known {
 		change.stop = existing.host
 	}
+	mp.host = s.newHostLocked(item, change.stop)
 	return change
 }
 
@@ -68,7 +74,7 @@ func (s *Service) stopReplaced(ctx context.Context, change hostChange) {
 }
 
 // newHostLocked keeps what is known about the tools of an MCP server.
-func (s *Service) newHostLocked(item pluginsinfra.DiscoveredPlugin) *pluginsinfra.ProcessHost {
+func (s *Service) newHostLocked(item pluginsinfra.DiscoveredPlugin, previous *pluginsinfra.ProcessHost) *pluginsinfra.ProcessHost {
 	var resolveSecret pluginsinfra.SecretResolver
 	if s.creds != nil {
 		resolveSecret = func(ctx context.Context, provider string) (string, error) {
@@ -87,6 +93,7 @@ func (s *Service) newHostLocked(item pluginsinfra.DiscoveredPlugin) *pluginsinfr
 	var host *pluginsinfra.ProcessHost
 	host = pluginsinfra.NewProcessHost(item.Manifest, pluginsinfra.HostOptions{
 		BaseDir:       item.BaseDir,
+		Previous:      previous,
 		Launcher:      s.launcher,
 		ResolveSecret: resolveSecret,
 		ToolMemory:    toolMemory,
@@ -101,10 +108,42 @@ func (s *Service) newHostLocked(item pluginsinfra.DiscoveredPlugin) *pluginsinfr
 		},
 		ExtraEnv: s.ownFolderVariable(item.Manifest),
 		MayStart: func(ctx context.Context) error {
+			if err := s.checkNotStopped(item.Manifest.ID); err != nil {
+				return err
+			}
 			return s.checkStart(ctx, item.Manifest.ID, host)
 		},
 	})
 	return host
+}
+
+// checkNotStopped refuses to start a process that the user stopped. Stop sets
+// this first and ends the start after that, so no start gets through between.
+func (s *Service) checkNotStopped(pluginID string) error {
+	return lockscope.WithMutexLock(&s.mu, func() error {
+		if mp := s.plugins[pluginID]; mp != nil && mp.stopped {
+			return fmt.Errorf("plugin %s was stopped, start it again in Settings", pluginID)
+		}
+		return nil
+	})
+}
+
+// awaitMove returns when no update replaces the files of the plugin.
+func (s *Service) awaitMove(ctx context.Context, pluginID string) error {
+	var done chan struct{}
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		done = s.moves[pluginID]
+		return nil
+	})
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // checkStart runs right before every process start. It reads the folder again,
@@ -175,6 +214,8 @@ func (s *Service) startableLocked(pluginID string, host *pluginsinfra.ProcessHos
 		return nil, fmt.Errorf("%w: %s", ErrPluginNotFound, pluginID)
 	case mp.host != host:
 		return nil, errHostReplaced
+	case s.moves[pluginID] != nil:
+		return nil, errFilesMoving
 	case !mp.enabled:
 		return nil, fmt.Errorf("plugin %s is disabled", pluginID)
 	case !mp.decision.MayRun():
@@ -184,10 +225,13 @@ func (s *Service) startableLocked(pluginID string, host *pluginsinfra.ProcessHos
 }
 
 // launch runs start on the current host, and again when the plugin was updated
-// in the meantime.
+// in the meantime. It waits for an update that is replacing the files.
 func (s *Service) launch(ctx context.Context, pluginID string, start func(*pluginsinfra.ProcessHost, context.Context) error) error {
 	var err error
 	for range 3 {
+		if err = s.awaitMove(ctx, pluginID); err != nil {
+			return err
+		}
 		var host *pluginsinfra.ProcessHost
 		if err = lockscope.WithMutexLock(&s.mu, func() error {
 			mp, ok := s.plugins[pluginID]
@@ -199,10 +243,15 @@ func (s *Service) launch(ctx context.Context, pluginID string, start func(*plugi
 			}
 			host = mp.host
 			return nil
-		}); err != nil {
+		}); errors.Is(err, errFilesMoving) {
+			continue
+		} else if err != nil {
 			return err
 		}
-		if err = start(host, ctx); !errors.Is(err, errHostReplaced) {
+		if err = s.checkNotStopped(pluginID); err != nil {
+			return err
+		}
+		if err = start(host, ctx); !errors.Is(err, errHostReplaced) && !errors.Is(err, errFilesMoving) {
 			return err
 		}
 	}

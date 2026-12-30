@@ -259,8 +259,8 @@ func approvalResolved(_ context.Context, _ *Feed, card approvals.ApprovalCard) (
 func cardEvent(kind plugins.EventKind) func(context.Context, *Feed, kanban.Card) (plugins.Event, bool, error) {
 	return func(_ context.Context, _ *Feed, card kanban.Card) (plugins.Event, bool, error) {
 		return plugins.Event{Kind: kind, ProjectID: card.ProjectID, ThreadID: card.LinkedThreadID, Data: map[string]any{
-			"card_id": card.ID, "key": card.Key, "title": card.Title, "status": card.Status, "version": card.Version,
-		}}, true, nil
+			"card_id": card.ID, "key": card.Key, "status": card.Status, "version": card.Version,
+		}, CardTitle: card.Title}, true, nil
 	}
 }
 

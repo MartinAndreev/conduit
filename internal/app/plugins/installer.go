@@ -353,8 +353,8 @@ func (s *Service) replace(ctx context.Context, current pluginsinfra.DiscoveredPl
 	if err := s.changeRecord(pluginID, func(record *pluginRecord) { record.Next = &next }); err != nil {
 		return err
 	}
-	s.stopHost(ctx, pluginID)
 	s.setMoving(pluginID, true)
+	s.stopHost(ctx, pluginID)
 	fail := func(cause error) error {
 		err := errors.Join(cause, s.changeRecord(pluginID, func(record *pluginRecord) { record.Next = nil }))
 		s.setMoving(pluginID, false)
@@ -427,6 +427,8 @@ func (s *Service) remove(ctx context.Context, pluginID string, byHuman bool) err
 		delete(s.plugins, pluginID)
 		delete(s.records, pluginID)
 		delete(s.waiting, pluginID)
+		delete(s.queues, pluginID)
+		s.stopAgentsLocked(pluginID)
 		s.endPanelsLocked()
 		return nil
 	})
@@ -590,18 +592,25 @@ func (s *Service) adopt(ctx context.Context, item pluginsinfra.DiscoveredPlugin)
 	})
 	s.stopReplaced(ctx, change)
 	s.saveWithdrawals()
-	s.followEditor()
+	s.setMoving(item.Manifest.ID, false)
 	if change.start {
 		s.startDiscovered(ctx, item.Manifest.ID)
 	}
 }
 
-// setMoving takes the plugin away from the editor while its files are replaced.
-// Windows cannot move a folder that a language server still uses.
+// setMoving takes the plugin away from the editor while its files are replaced,
+// and lets no process of it start. Windows cannot move a folder that is in use.
 func (s *Service) setMoving(pluginID string, moving bool) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		if mp := s.plugins[pluginID]; mp != nil {
 			mp.moving = moving
+		}
+		if done := s.moves[pluginID]; done != nil {
+			close(done)
+			delete(s.moves, pluginID)
+		}
+		if moving {
+			s.moves[pluginID] = make(chan struct{})
 		}
 		return nil
 	})
