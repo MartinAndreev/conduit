@@ -116,7 +116,7 @@ func TestValidateManifestRejects(t *testing.T) {
 		"default of another type":    {func(m *plugins.Manifest) { m.Backend.Connections.Fields[1].Default = "5432" }, "must be a number"},
 		"default not an option":      {func(m *plugins.Manifest) { m.Backend.Connections.Fields[3].Default = "mysql" }, "one of the options"},
 		"secret in the manifest":     {func(m *plugins.Manifest) { m.Backend.Connections.Fields[4].Default = "hunter22" }, "a secret has no default"},
-		"method of Conduit":          {func(m *plugins.Manifest) { m.Backend.Methods[0].Name = "connections.open" }, "only by Conduit"},
+		"method of Conduit":          {func(m *plugins.Manifest) { m.Backend.Methods[0].Name = "connections.open" }, "belong to Conduit"},
 		"credential of a connection": {func(m *plugins.Manifest) { m.Backend.CredentialProvider = "Plugin-Connection.abc" }, "reserved"},
 		"data with permissions": {func(m *plugins.Manifest) {
 			m.Execution, m.Backend = plugins.LevelData, nil

@@ -23,7 +23,7 @@ const (
 
 // Topics lists the topics in the order to read them.
 func Topics() []string {
-	return []string{Start, "manifest", "panels", "viewers", "process", "languages", "publish", Types, icons}
+	return []string{Start, "manifest", "panels", "viewers", "process", "events", "languages", "publish", Types, icons}
 }
 
 // Topic returns one text for a version of Conduit.

@@ -18,3 +18,12 @@ func TestAMessageCannotLookLikeTwo(t *testing.T) {
 		t.Errorf("changed ordinary text: %q", got)
 	}
 }
+
+func TestWhatAPluginWroteIsNotFromTheSystem(t *testing.T) {
+	if got := formatAuthorLabel(AuthorSystem, PluginAuthor("example.slack")); got != "plugin example.slack" {
+		t.Errorf("label = %q", got)
+	}
+	if got := formatAuthorLabel(AuthorSystem, "conduit"); got != "system:conduit" {
+		t.Errorf("label = %q", got)
+	}
+}

@@ -3,6 +3,7 @@
 package plugins
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,10 @@ type Config struct {
 	Credentials *appcredentials.Service
 	Launcher    process.Launcher
 	PublishLive func(kind string, payload any)
+	// PublishTransient reaches only the windows that are connected now.
+	PublishTransient func(kind string, payload any)
+	// IdleAfter is how long a process that starts on demand stays without work.
+	IdleAfter time.Duration
 	// OnEditorChange runs after the languages or language servers in use change.
 	OnEditorChange func()
 	AutoRestart    bool
@@ -65,6 +70,12 @@ type Service struct {
 	creds          *appcredentials.Service
 	launcher       process.Launcher
 	publishLive    func(kind string, payload any)
+
+	publishTransient func(kind string, payload any)
+	idleAfter        time.Duration
+	// connected closes when conduit is set.
+	connected chan struct{}
+
 	onEditorChange func()
 	autoRestart    bool
 	now            func() time.Time
@@ -115,6 +126,11 @@ type Service struct {
 	storage      *pluginsinfra.PluginStorage
 	panelBundles panelBundleCache
 	projectReads chan struct{}
+
+	conduit Conduit
+	waking  map[string]*wakeUp
+	queues  map[string]*eventQueue
+	usage   map[string]*requestUsage
 }
 
 // NewService constructs the service and reads the saved choices. It returns
@@ -157,6 +173,13 @@ func NewService(cfg Config) *Service {
 		toolMemory:      make(map[string]*pluginsinfra.ToolMemory),
 		panelSessions:   make(map[string]*panelSession),
 		projectReads:    make(chan struct{}, maxProjectReads),
+
+		publishTransient: cfg.PublishTransient,
+		idleAfter:        cmp.Or(cfg.IdleAfter, defaultIdleAfter),
+		connected:        make(chan struct{}),
+		waking:           make(map[string]*wakeUp),
+		queues:           make(map[string]*eventQueue),
+		usage:            make(map[string]*requestUsage),
 	}
 	if cfg.DataDir != "" {
 		s.storage = pluginsinfra.NewPluginStorage(func(pluginID string) string {
@@ -177,6 +200,7 @@ func NewService(cfg Config) *Service {
 			s.emit("plugin.updated", "", "discovered")
 		}
 	})
+	s.background(s.stopIdleProcesses)
 	return s
 }
 
@@ -280,14 +304,17 @@ func (s *Service) useDiscovered(ctx context.Context, discovered []pluginsinfra.D
 // startDiscovered starts a plugin without an action of a person.
 func (s *Service) startDiscovered(ctx context.Context, pluginID string) {
 	var host *pluginsinfra.ProcessHost
+	var onDemand bool
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		if mp, ok := s.plugins[pluginID]; ok {
-			host = mp.host
+			host, onDemand = mp.host, mp.discovered.Manifest.StartsOnDemand()
 		}
 		return nil
 	})
 	switch {
 	case host == nil:
+	case onDemand:
+		host.Sleep()
 	case host.HasOutOfProcessRuntime():
 		s.background(func(ctx context.Context) { _, _ = s.startEnabled(ctx, pluginID, (*pluginsinfra.ProcessHost).Resume) })
 	default:
@@ -488,7 +515,16 @@ func (s *Service) HealthCheck(ctx context.Context, pluginID string) (domain.Runt
 	if err != nil {
 		return domain.RuntimeSnapshot{}, err
 	}
-	if _, err := host.HealthCheck(ctx); err != nil {
+	check := func() error { _, err := host.HealthCheck(ctx); return err }
+	if state, _, _, _, _, _, _, _, _ := host.RuntimeStatus(); state == domain.StateSleeping {
+		check = func() error {
+			return s.withProcess(ctx, pluginID, func(host *pluginsinfra.ProcessHost, _ domain.Manifest) error {
+				_, err := host.HealthCheck(ctx)
+				return err
+			})
+		}
+	}
+	if err := check(); err != nil {
 		snap, _ := s.Get(pluginID)
 		return snap, err
 	}
@@ -538,7 +574,7 @@ func (s *Service) registerCredentialLocked(mp *managedPlugin) {
 
 func (s *Service) snapshotLocked(mp *managedPlugin) domain.RuntimeSnapshot {
 	state, pid, restarts, exitCode, lastErr, healthMS, healthyAt, startedAt, stderrTail := mp.host.RuntimeStatus()
-	if !mp.enabled && (state == domain.StateStopped || state == domain.StateReady) {
+	if !mp.enabled && (state == domain.StateStopped || state == domain.StateReady || state == domain.StateSleeping) {
 		state = domain.StateDisabled
 	}
 	m := mp.discovered.Manifest
@@ -570,6 +606,7 @@ func (s *Service) snapshotLocked(mp *managedPlugin) domain.RuntimeSnapshot {
 		Development:   s.developmentLocked(m.ID),
 		AgentTools:    agentToolsLocked(mp),
 
+		AgentStartsStopped:  record.AgentStartsStopped,
 		WritableConnections: writableConnections(m, record.Connections),
 		Manifest:            m,
 	}

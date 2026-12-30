@@ -27,8 +27,9 @@ import (
 )
 
 const (
-	EventPRUpdated         = "pr.updated"
-	defaultMergeIntentTTL  = 60 * time.Second
+	EventPRUpdated        = "pr.updated"
+	EventCIFailed         = "pr.ci_failed"
+	defaultMergeIntentTTL = 60 * time.Second
 )
 
 var (
@@ -355,21 +356,19 @@ func (s *Service) GetMonitorView(ctx context.Context, q MonitorQuery) (MonitorVi
 				return nil
 			})
 			if transitionedToFailing {
-				ciSummary := ""
+				failed := []string{}
 				for _, chk := range detail.CI.Checks {
 					if chk.Status == "failing" || chk.Status == "failed" || chk.Conclusion == "failure" {
-						if ciSummary != "" {
-							ciSummary += "; "
-						}
-						ciSummary += chk.Name
+						failed = append(failed, chk.Name)
 					}
 				}
-				s.publishLive("pr.ci_failed", map[string]any{
-					"project_id": projectID,
-					"thread_id":  view.ThreadID,
-					"branch":     detail.PR.HeadBranch,
-					"pr_number":  detail.PR.Number,
-					"ci_summary": ciSummary,
+				s.publishLive(EventCIFailed, CIFailure{
+					ProjectID: projectID,
+					ThreadID:  view.ThreadID,
+					Branch:    detail.PR.HeadBranch,
+					PRNumber:  detail.PR.Number,
+					Checks:    failed,
+					Summary:   strings.Join(failed, "; "),
 				})
 			}
 		}
@@ -923,6 +922,16 @@ func (s *Service) resolveWorkspaceContext(
 		baseBranch = "main"
 	}
 	return repoRoot, branch, baseBranch, resolvedWTID, nil
+}
+
+// CIFailure is the payload of EventCIFailed.
+type CIFailure struct {
+	ProjectID string   `json:"project_id"`
+	ThreadID  string   `json:"thread_id"`
+	Branch    string   `json:"branch"`
+	PRNumber  int      `json:"pr_number"`
+	Checks    []string `json:"checks"`
+	Summary   string   `json:"ci_summary"`
 }
 
 func (s *Service) emitUpdated(projectID, threadID, provider string, number int, action string) {

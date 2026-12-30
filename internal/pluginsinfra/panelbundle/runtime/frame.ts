@@ -163,6 +163,7 @@ function run(port: MessagePort, init: Record<string, unknown>): void {
       case 'event':
       case 'theme':
       case 'input':
+      case 'backend':
         worker.postMessage(message);
     }
   };

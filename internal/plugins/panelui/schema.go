@@ -41,8 +41,13 @@ const (
 
 // Type is the type of a prop or of a value inside one.
 type Type struct {
-	Kind     TypeKind        `json:"type"`
-	Required bool            `json:"required"`
+	Kind     TypeKind `json:"type"`
+	Required bool     `json:"required"`
+	// Nullable lets a value be null.
+	Nullable bool `json:"nullable"`
+	// MaxItems bounds a list or a record of data. Its items are not counted as
+	// elements of the panel.
+	MaxItems int             `json:"maxItems"`
 	Enum     []any           `json:"-"`
 	Args     []string        `json:"args"`
 	Items    *Type           `json:"items"`

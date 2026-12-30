@@ -51,7 +51,7 @@ func newMCPConn(conn *rpcConn, toolsChanged func()) {
 			toolsChanged()
 		}
 	}
-	conn.onRequest = func(method string) (any, *rpcError) {
+	conn.onRequest = func(method string, _ json.RawMessage) (any, *rpcError) {
 		if method == "ping" {
 			return struct{}{}, nil
 		}

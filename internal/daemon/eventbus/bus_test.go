@@ -197,3 +197,39 @@ func TestBusCloseTerminatesSubscribersWithDraining(t *testing.T) {
 		t.Fatalf("Next after sub.Close = %v, want io.EOF", err)
 	}
 }
+
+func TestTransientEventsAreWholeOnlyForCurrentSubscribers(t *testing.T) {
+	bus := New("daemon-1", Options{})
+	defer bus.Close()
+	live, err := bus.Subscribe(SubscribeRequest{InstanceID: "daemon-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if _, err = bus.Publish("plugin.updated", map[string]int{"n": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = live.Next(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = bus.PublishTransient("plugin.panel_message", map[string]int{"row": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = bus.Publish("plugin.updated", map[string]int{"n": 2}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := live.Next(t.Context())
+	if err != nil || string(got.Payload) != `{"row":1}` {
+		t.Fatalf("live = %s, %v", got.Payload, err)
+	}
+
+	replayed, err := bus.Subscribe(SubscribeRequest{InstanceID: "daemon-1", AfterCursor: got.Cursor - 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replayed.Close()
+	kept := replayed.Replay()
+	if len(kept) != 2 || kept[0].Kind != "plugin.panel_message" || string(kept[0].Payload) != "{}" || string(kept[1].Payload) != `{"n":2}` {
+		t.Fatalf("replay = %+v", kept)
+	}
+}

@@ -120,6 +120,20 @@ func TestPluginNewAndCheck(t *testing.T) {
 	cli.want(0, []string{"Usage"}, "help")
 }
 
+func TestPluginCheckNamesWhatAProcessMay(t *testing.T) {
+	cli := pluginCLI{t: t, home: t.TempDir()}
+	dir := t.TempDir()
+	manifest := `{"schema_version": 2, "id": "acme.helper", "name": "Helper", "version": "1.0.0", "execution": "trusted-process",
+		"permissions": ["agents.run", "cards.write", "messages.read"], "events": ["ci.failed"],
+		"backend": {"transport": "stdio_jsonrpc", "command": "node", "args": ["server.mjs"]}, "contributes": {}}`
+	for name, content := range map[string]string{"plugin.json": manifest, "server.mjs": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli.want(0, []string{"start agents by itself", "create and move cards", "read what the user", "Hears:      ci.failed"}, "check", dir)
+}
+
 func TestUnknownToDaemon(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err  error

@@ -65,12 +65,17 @@ func (h *ProcessHost) request(ctx context.Context, timeout time.Duration, method
 	var secrets *redactor
 	var state plugins.LifecycleState
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		conn, secrets, state = h.conn, h.secrets, h.state
+		secrets, state = h.secrets, h.state
+		if h.conn != nil && (state == plugins.StateRunning || state == plugins.StateStarting) {
+			conn = h.conn
+			h.working++
+		}
 		return nil
 	})
-	if conn == nil || (state != plugins.StateRunning && state != plugins.StateStarting) {
+	if conn == nil {
 		return nil, h.notRunning(state)
 	}
+	defer h.worked()
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -102,7 +107,7 @@ func (h *ProcessHost) notRunning(state plugins.LifecycleState) error {
 	return &plugins.CallError{
 		Code:    plugins.CallUnavailable,
 		Message: fmt.Sprintf("plugin %s is not running (%s)", h.manifest.ID, state),
-		Cause:   plugins.ErrPluginNotRunning,
+		Cause:   plugins.ErrCallNotSent,
 	}
 }
 

@@ -2,8 +2,11 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"time"
 
@@ -93,6 +96,10 @@ func (s *Service) newHostLocked(item pluginsinfra.DiscoveredPlugin) *pluginsinfr
 		LoadConnections: func(ctx context.Context, apply func(pluginsinfra.ConnectionChange)) {
 			s.loadConnections(ctx, item.Manifest.ID, apply)
 		},
+		OnRequest: func(ctx context.Context, method domain.RequestMethod, params json.RawMessage) (any, error) {
+			return s.answerRequest(ctx, item.Manifest.ID, host, method, params)
+		},
+		ExtraEnv: s.ownFolderVariable(item.Manifest),
 		MayStart: func(ctx context.Context) error {
 			return s.checkStart(ctx, item.Manifest.ID, host)
 		},
@@ -141,7 +148,22 @@ func (s *Service) checkStart(ctx context.Context, pluginID string, host *plugins
 		s.saveWithdrawals()
 		s.emit("plugin.updated", pluginID, "approval_required")
 	}
+	if err == nil && host.HasOutOfProcessRuntime() && s.dataDir != "" {
+		err = os.MkdirAll(s.processFolder(pluginID), 0o700)
+	}
 	return err
+}
+
+// processFolder is where the process of a plugin keeps its files.
+func (s *Service) processFolder(pluginID string) string {
+	return filepath.Join(s.PluginDataDir(pluginID), "process")
+}
+
+func (s *Service) ownFolderVariable(m domain.Manifest) []string {
+	if m.Backend == nil || s.dataDir == "" {
+		return nil
+	}
+	return []string{"CONDUIT_PLUGIN_DATA=" + s.processFolder(m.ID)}
 }
 
 func (s *Service) startableLocked(pluginID string, host *pluginsinfra.ProcessHost) (*managedPlugin, error) {
@@ -200,15 +222,19 @@ func (s *Service) startEnabled(ctx context.Context, pluginID string, start func(
 	return s.Get(pluginID)
 }
 
-// background runs work that the caller does not wait for. Shutdown does.
-func (s *Service) background(work func(ctx context.Context)) {
+// background runs work that the caller does not wait for. Shutdown does. It is
+// false when the service closes and the work will not run.
+func (s *Service) background(work func(ctx context.Context)) bool {
+	var runs bool
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		if s.closing {
 			return nil
 		}
+		runs = true
 		s.workers.Go(func() { work(s.ctx) })
 		return nil
 	})
+	return runs
 }
 
 func (s *Service) handleCrash(pluginID string, exitCode int, _ string) {
@@ -221,7 +247,8 @@ func (s *Service) recoverCrashed(ctx context.Context, pluginID string) {
 	var maxRestarts int
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		mp, ok := s.plugins[pluginID]
-		if !ok || !s.autoRestart || !mp.enabled || !mp.decision.MayRun() {
+		// A process on demand starts again with its next work.
+		if !ok || !s.autoRestart || !mp.enabled || !mp.decision.MayRun() || mp.discovered.Manifest.StartsOnDemand() {
 			return nil
 		}
 		host = mp.host

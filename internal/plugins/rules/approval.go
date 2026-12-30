@@ -197,6 +197,7 @@ func grantChanges(current, stored plugins.Grants) []plugins.ApprovalChange {
 		}
 	}
 	compare(plugins.ChangePermission, stored.Permissions, current.Permissions)
+	compare(plugins.ChangeEvent, stored.Events, current.Events)
 	compare(plugins.ChangeProcess, stored.Processes, current.Processes)
 	compare(plugins.ChangeCredential, stored.Credentials, current.Credentials)
 	compare(plugins.ChangeEnvironment, stored.Environment, current.Environment)

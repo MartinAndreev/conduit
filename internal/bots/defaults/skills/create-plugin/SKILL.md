@@ -18,6 +18,8 @@ The `conduit` command has the documentation for the installed version. Trust it 
 1. **Choose the smallest kind that is enough.** Ask only when the request does not decide it.
    - Colors for a file type: `language`. A panel with lists, forms and tables: `panel`. Own drawing (canvas, 3D, charts)
      or a viewer for a file type: `html`. A database, a device or another program: `process`.
+   - Something that has to happen without an open panel (react to a finished agent, a failed build or a chat outside): `process`,
+     and read `conduit plugin docs events`.
    - An MCP server that already exists needs only a `plugin.json`: read `conduit plugin docs process`.
 2. **Make it in its own folder and Git repository**, not inside the project the user works on, unless they ask for that:
    `conduit plugin new <folder> --template <kind> --id <author>.<name>`.
@@ -36,6 +38,6 @@ The `conduit` command has the documentation for the installed version. Trust it 
    user can do it, in Settings → Plugins. Ask first if they still use the plugin from the folder.
 
 For a process: declare changing methods as `write`, enforce read-only access inside the process, keep passwords in
-connections and never in files, answers or logs.
+connections and never in files, answers or logs. Start agents (`agents.run`) only when the user asked for a plugin that does it.
 
 Publishing is a separate step: `conduit plugin docs publish`. Create a public repository only when the user asks.

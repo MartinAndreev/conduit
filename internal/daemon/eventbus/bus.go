@@ -95,32 +95,54 @@ func (b *Bus) SnapshotWindow() (head, oldest uint64) {
 
 // Publish marshals payload to JSON and emits a new cursor-ordered envelope.
 func (b *Bus) Publish(kind string, payload any) (daemon.Envelope, error) {
-	raw := json.RawMessage(`{}`)
-	if payload != nil {
-		encoded, err := json.Marshal(payload)
-		if err != nil {
-			return daemon.Envelope{}, fmt.Errorf("encode event %q payload: %w", kind, err)
-		}
-		raw = encoded
+	raw, err := encodePayload(kind, payload)
+	if err != nil {
+		return daemon.Envelope{}, err
 	}
 	return b.PublishRaw(kind, raw)
+}
+
+// PublishTransient emits an event that only the current subscribers get whole.
+// A replay has it with an empty payload, so frequent large events keep no memory
+// and the cursors have no gap.
+func (b *Bus) PublishTransient(kind string, payload any) (daemon.Envelope, error) {
+	raw, err := encodePayload(kind, payload)
+	if err != nil {
+		return daemon.Envelope{}, err
+	}
+	return b.publish(kind, raw, json.RawMessage(`{}`))
+}
+
+func encodePayload(kind string, payload any) (json.RawMessage, error) {
+	if payload == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode event %q payload: %w", kind, err)
+	}
+	return encoded, nil
 }
 
 // PublishRaw emits an envelope with a pre-encoded JSON payload. It never blocks
 // on slow subscribers: overflowing subscribers are detached and terminated with
 // daemon.ErrSlowConsumer.
 func (b *Bus) PublishRaw(kind string, payload json.RawMessage) (daemon.Envelope, error) {
+	if len(payload) == 0 {
+		payload = json.RawMessage(`{}`)
+	} else {
+		payload = append(json.RawMessage(nil), payload...)
+	}
+	return b.publish(kind, payload, payload)
+}
+
+func (b *Bus) publish(kind string, payload, retained json.RawMessage) (daemon.Envelope, error) {
 	if kind == "" {
 		return daemon.Envelope{}, errors.New("event kind is required")
 	}
 	eventID, err := id.New("evt")
 	if err != nil {
 		return daemon.Envelope{}, err
-	}
-	if len(payload) == 0 {
-		payload = json.RawMessage(`{}`)
-	} else {
-		payload = append(json.RawMessage(nil), payload...)
 	}
 	occurredAt := b.now()
 
@@ -139,7 +161,9 @@ func (b *Bus) PublishRaw(kind string, payload json.RawMessage) (daemon.Envelope,
 			PayloadVersion: daemon.EnvelopePayloadVersion,
 			Payload:        payload,
 		}
-		b.appendRingLocked(env)
+		kept := env
+		kept.Payload = retained
+		b.appendRingLocked(kept)
 		for subID, sub := range b.subscribers {
 			select {
 			case sub.ch <- env:

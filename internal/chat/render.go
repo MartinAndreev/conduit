@@ -256,6 +256,9 @@ func formatAuthorLabel(kind AuthorKind, id string) string {
 		if id == "" {
 			return "system"
 		}
+		if pluginID, ok := PluginOfAuthor(id); ok {
+			return "plugin " + pluginID
+		}
 		return "system:" + id
 	}
 }

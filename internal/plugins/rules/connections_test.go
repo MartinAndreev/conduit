@@ -139,3 +139,39 @@ func TestFieldsForOneChoice(t *testing.T) {
 		t.Errorf("a server without a host: %+v", got)
 	}
 }
+
+func TestFieldsForSeveralChoices(t *testing.T) {
+	kind := plugins.ConnectionField{ID: "kind", Label: "Kind", Type: plugins.FieldSelect, Options: []plugins.ConnectionOption{{Value: "postgres", Label: "PostgreSQL"}, {Value: "mysql", Label: "MySQL"}, {Value: "sqlite", Label: "SQLite"}}}
+	host := func(when plugins.ShowWhen) *plugins.BackendLayerSpec {
+		field := plugins.ConnectionField{ID: "host", Label: "Host", Type: plugins.FieldText, Required: true, ShowWhen: &when}
+		return &plugins.BackendLayerSpec{Transport: plugins.TransportStdioJSONRPC, Connections: &plugins.ConnectionsSpec{Fields: []plugins.ConnectionField{kind, field}}}
+	}
+	var servers plugins.ShowWhen
+	if err := json.Unmarshal([]byte(`{"field":"kind","values":["postgres","mysql"]}`), &servers); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateConnections(host(servers)); err != nil {
+		t.Fatal(err)
+	}
+	for name, when := range map[string]plugins.ShowWhen{
+		"neither":           {Field: "kind"},
+		"both":              {Field: "kind", Value: "mysql", Values: []string{"postgres"}},
+		"an empty list":     {Field: "kind", Values: []string{}},
+		"an unknown choice": {Field: "kind", Values: []string{"postgres", "oracle"}},
+	} {
+		if err := validateConnections(host(when)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	spec := *host(servers).Connections
+	for _, choice := range []string{"postgres", "mysql"} {
+		got := DecideConnection(ConnectionFacts{Spec: spec, Name: "a", Fields: map[string]any{"kind": choice}})
+		if got.Kind != ConnectionFieldMissing || got.Field != "host" {
+			t.Errorf("%s without a host: %+v", choice, got)
+		}
+	}
+	got := DecideConnection(ConnectionFacts{Spec: spec, Name: "a", Fields: map[string]any{"kind": "sqlite", "host": "left over"}})
+	if got.Kind != ConnectionValid || got.Fields["host"] != nil {
+		t.Errorf("sqlite: %+v", got)
+	}
+}

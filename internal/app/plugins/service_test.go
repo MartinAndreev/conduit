@@ -20,10 +20,25 @@ import (
 type fakeLauncher struct {
 	mu        sync.Mutex
 	processes []*fakeProcess
+	specs     []process.Spec
 	gate      chan struct{}
+	started   func(*fakeProcess)
 }
 
-func (l *fakeLauncher) Start(process.Spec) (process.Process, error) {
+// onStart runs with every process from now on.
+func (l *fakeLauncher) onStart(started func(*fakeProcess)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.started = started
+}
+
+func (l *fakeLauncher) lastSpec() process.Spec {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.specs[len(l.specs)-1]
+}
+
+func (l *fakeLauncher) Start(spec process.Spec) (process.Process, error) {
 	l.mu.Lock()
 	gate := l.gate
 	l.mu.Unlock()
@@ -34,6 +49,10 @@ func (l *fakeLauncher) Start(process.Spec) (process.Process, error) {
 	defer l.mu.Unlock()
 	p := newFakeProcess(1000 + len(l.processes))
 	l.processes = append(l.processes, p)
+	l.specs = append(l.specs, spec)
+	if l.started != nil {
+		l.started(p)
+	}
 	return p, nil
 }
 

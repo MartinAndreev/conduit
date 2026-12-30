@@ -38,6 +38,7 @@ type Grants struct {
 	WriteMethods []string `json:"write_methods,omitempty"`
 	Credentials  []string `json:"credentials,omitempty"`
 	Environment  []string `json:"environment,omitempty"`
+	Events       []string `json:"events,omitempty"`
 	// ConnectionSecrets are the secrets that the user gives for each connection.
 	ConnectionSecrets []string `json:"connection_secrets,omitempty"`
 	WriteConnections  bool     `json:"write_connections,omitempty"`
@@ -127,6 +128,7 @@ const (
 	ChangeWriteMethod ApprovalChangeKind = "write_method"
 	ChangeCredential  ApprovalChangeKind = "credential"
 	ChangeEnvironment ApprovalChangeKind = "environment"
+	ChangeEvent       ApprovalChangeKind = "event"
 	ChangeFiles       ApprovalChangeKind = "files"
 
 	ChangeConnectionSecret ApprovalChangeKind = "connection_secret"
@@ -205,6 +207,7 @@ type AccessSummary struct {
 	Level       ExecutionLevel     `json:"level"`
 	Processes   []ProcessAccess    `json:"processes,omitempty"`
 	Permissions []Permission       `json:"permissions,omitempty"`
+	Events      []EventKind        `json:"events,omitempty"`
 	Credentials []CredentialAccess `json:"credentials,omitempty"`
 	Environment []string           `json:"environment,omitempty"`
 	Tools       []ToolAccess       `json:"tools,omitempty"`

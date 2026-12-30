@@ -28,6 +28,7 @@ func DescribeAccess(m plugins.Manifest) plugins.AccessSummary {
 	out := plugins.AccessSummary{
 		Level:       m.Execution,
 		Permissions: m.Permissions,
+		Events:      m.Events,
 		Panels:      m.Contributes.Panels,
 		Renderers:   m.Contributes.Renderers,
 		Languages:   m.Contributes.Languages,
@@ -91,6 +92,9 @@ func GrantsOf(access plugins.AccessSummary) plugins.Grants {
 	for _, permission := range access.Permissions {
 		out.Permissions = append(out.Permissions, string(permission))
 	}
+	for _, event := range access.Events {
+		out.Events = append(out.Events, string(event))
+	}
 	for _, process := range access.Processes {
 		out.Processes = append(out.Processes, process.CommandLine)
 	}
@@ -116,7 +120,7 @@ func GrantsOf(access plugins.AccessSummary) plugins.Grants {
 		}
 		out.WriteConnections = access.Connections.AllowWriteToggle
 	}
-	for _, list := range []*[]string{&out.ConnectionSecrets, &out.Permissions, &out.Processes, &out.Credentials, &out.Environment, &out.WriteTools, &out.WriteMethods} {
+	for _, list := range []*[]string{&out.ConnectionSecrets, &out.Permissions, &out.Events, &out.Processes, &out.Credentials, &out.Environment, &out.WriteTools, &out.WriteMethods} {
 		slices.Sort(*list)
 		*list = slices.Compact(*list)
 	}

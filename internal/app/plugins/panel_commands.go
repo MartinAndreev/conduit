@@ -25,16 +25,24 @@ const (
 	maxStoppedCalls      = 64
 )
 
-// callBudget refills with time and pays for the calls of one session.
+// callBudget refills with time and pays for calls.
 type callBudget struct {
-	left float64
-	at   time.Time
+	left      float64
+	at        time.Time
+	perSecond float64
+	burst     float64
 }
 
-func newCallBudget(now time.Time) callBudget { return callBudget{left: panelCallBurst, at: now} }
+func newBudget(now time.Time, perSecond, burst float64) callBudget {
+	return callBudget{left: burst, at: now, perSecond: perSecond, burst: burst}
+}
+
+func newCallBudget(now time.Time) callBudget {
+	return newBudget(now, panelCallsPerSecond, panelCallBurst)
+}
 
 func (b *callBudget) spend(now time.Time) bool {
-	b.left = min(panelCallBurst, b.left+max(0, now.Sub(b.at).Seconds())*panelCallsPerSecond)
+	b.left = min(b.burst, b.left+max(0, now.Sub(b.at).Seconds())*b.perSecond)
 	b.at = now
 	if b.left < 1 {
 		return false

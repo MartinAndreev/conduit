@@ -25,6 +25,8 @@ type pluginRecord struct {
 	Waiting *domain.OriginRecord `json:"waiting,omitempty"`
 
 	Connections []domain.Connection `json:"connections,omitempty"`
+	// AgentStartsStopped: the user does not let the plugin start agents.
+	AgentStartsStopped bool `json:"agent_starts_stopped,omitempty"`
 }
 
 // nextVersion becomes true when its files are in place.

@@ -75,14 +75,16 @@
     "Table": {
       "children": "none",
       "props": {
-        "columns": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "header": {"type": "string", "required": true}, "align": {"type": "enum", "values": ["start", "end"]}, "width": {"type": "number"}, "sortable": {"type": "boolean"}, "mono": {"type": "boolean"}}}, "required": true},
-        "rows": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "cells": {"type": "record", "values": {"type": "node"}, "required": true}}}, "required": true},
+        "columns": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "header": {"type": "string", "required": true}, "align": {"type": "enum", "values": ["start", "end"]}, "width": {"type": "number"}, "sortable": {"type": "boolean"}, "mono": {"type": "boolean"}, "editor": {"type": "object", "fields": {"type": {"type": "enum", "values": ["text", "multiline", "number", "boolean", "select", "date", "time", "datetime", "json"], "required": true}, "options": {"type": "array", "maxItems": 1000, "items": {"type": "object", "fields": {"value": {"type": "string", "required": true}, "label": {"type": "string", "required": true}}}}, "nullable": {"type": "boolean"}}}}}, "required": true},
+        "rows": {"type": "array", "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "cells": {"type": "record", "values": {"type": "node"}, "required": true}, "values": {"type": "record", "values": {"type": "string", "nullable": true}}, "tone": {"type": "enum", "values": ["added", "changed", "removed"]}, "changed": {"type": "array", "items": {"type": "string"}}, "locked": {"type": "array", "items": {"type": "string"}}, "loading": {"type": "array", "items": {"type": "string"}}}}, "required": true},
         "sort": {"type": "object", "fields": {"column": {"type": "string", "required": true}, "direction": {"type": "enum", "values": ["asc", "desc"], "required": true}}},
         "onSort": {"type": "handler", "args": ["object"]},
         "selection": {"type": "enum", "values": ["none", "single", "multiple"]},
         "selected": {"type": "array", "items": {"type": "string"}},
         "onSelect": {"type": "handler", "args": ["string[]"]},
         "onOpen": {"type": "handler", "args": ["string"]},
+        "onEdit": {"type": "handler", "args": ["object"]},
+        "onEditStart": {"type": "handler", "args": ["object"]},
         "hasMore": {"type": "boolean"},
         "onLoadMore": {"type": "handler", "args": []},
         "loading": {"type": "boolean"},
@@ -291,7 +293,22 @@
         "language": {"type": "string"},
         "readOnly": {"type": "boolean"},
         "height": {"type": "number"},
-        "onSubmit": {"type": "handler", "args": ["string"]}
+        "onSubmit": {"type": "handler", "args": ["string"]},
+        "onRun": {"type": "handler", "args": ["object"]},
+        "onSelection": {"type": "handler", "args": ["object"]},
+        "completions": {"type": "array", "maxItems": 5000, "items": {"type": "object", "fields": {"label": {"type": "string", "required": true}, "kind": {"type": "enum", "values": ["table", "column", "keyword", "function", "value"]}, "detail": {"type": "string"}}}},
+        "schema": {"type": "record", "maxItems": 5000, "values": {"type": "array", "maxItems": 5000, "items": {"type": "string"}}}
+      }
+    },
+    "Diagram": {
+      "children": "none",
+      "props": {
+        "tables": {"type": "array", "maxItems": 2000, "items": {"type": "object", "fields": {"id": {"type": "string", "required": true}, "title": {"type": "string", "required": true}, "group": {"type": "string"}, "fields": {"type": "array", "maxItems": 2000, "items": {"type": "object", "fields": {"name": {"type": "string", "required": true}, "type": {"type": "string"}, "key": {"type": "enum", "values": ["primary", "foreign"]}}}, "required": true}}}, "required": true},
+        "links": {"type": "array", "maxItems": 5000, "items": {"type": "object", "fields": {"from": {"type": "object", "fields": {"table": {"type": "string", "required": true}, "field": {"type": "string", "required": true}}, "required": true}, "to": {"type": "object", "fields": {"table": {"type": "string", "required": true}, "field": {"type": "string", "required": true}}, "required": true}}}},
+        "selected": {"type": "string"},
+        "onSelect": {"type": "handler", "args": ["string"]},
+        "onOpen": {"type": "handler", "args": ["string"]},
+        "height": {"type": "number"}
       }
     }
   }

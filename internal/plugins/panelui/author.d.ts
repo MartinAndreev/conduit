@@ -25,6 +25,8 @@ declare module '@conduit/plugin' {
   export function useTheme(): Theme;
   /** What Conduit opened the panel with, or null. */
   export function useInput<T = unknown>(): T | null;
+  /** Hears what the process of the plugin sends with `conduit.panel.send`. See `conduit plugin docs events`. */
+  export function useBackendEvent<T = unknown>(name: string, listener: (data: T) => void): void;
 
   export interface Theme {
     colorScheme: 'light' | 'dark';
@@ -77,6 +79,27 @@ declare module '@conduit/plugin' {
 
   export type TableSort = NonNullable<TableProps['sort']>;
 
+  /** A cell of a `Table`, by the ids of its row and column. */
+  export interface TableCell {
+    row: string;
+    column: string;
+  }
+
+  /** `value` is the new text of the cell, null for NULL. */
+  export interface TableEdit extends TableCell {
+    value: string | null;
+  }
+
+  /** Places in the text of a `CodeEditor`. They are equal for a cursor without a selection. */
+  export interface CodeSelection {
+    from: number;
+    to: number;
+  }
+
+  export interface CodeRun extends CodeSelection {
+    text: string;
+  }
+
   // <components>
 }
 
@@ -125,6 +148,8 @@ declare module '@conduit/plugin/html' {
     /** The theme is also set on the page as CSS variables. The result stops listening. */
     onTheme(listener: (theme: Theme) => void): () => void;
     onInput(listener: (input: RendererInput | null) => void): () => void;
+    /** Hears what the process of the plugin sends with `conduit.panel.send`. The result stops listening. */
+    onBackendEvent<T = unknown>(name: string, listener: (data: T) => void): () => void;
     /** Asks for a height in pixels when the page is shown inside a chat. */
     resize(height: number): void;
     log(text: string, level?: 'debug' | 'info' | 'warn' | 'error'): void;

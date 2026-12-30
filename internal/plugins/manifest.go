@@ -23,13 +23,22 @@ var executionLevels = []ExecutionLevel{LevelData, LevelDeclarative, LevelSandbox
 // Rank orders the levels from the lowest. It is -1 for an unknown level.
 func (l ExecutionLevel) Rank() int { return slices.Index(executionLevels, l) }
 
-// Permission is a command that a panel may call in Conduit.
+// Permission is something that a panel or the process of a plugin may ask of Conduit.
 type Permission string
 
 const (
 	PermissionFilesRead      Permission = "files.read"
 	PermissionClipboardWrite Permission = "clipboard.write"
 	PermissionChatCompose    Permission = "chat.compose"
+
+	// These are for requests of the plugin's own process.
+	PermissionNotificationsCreate Permission = "notifications.create"
+	PermissionThreadsRead         Permission = "threads.read"
+	PermissionMessagesRead        Permission = "messages.read"
+	PermissionMessagesSend        Permission = "messages.send"
+	PermissionCardsRead           Permission = "cards.read"
+	PermissionCardsWrite          Permission = "cards.write"
+	PermissionAgentsRun           Permission = "agents.run"
 )
 
 // AccessMode says whether a method or a tool only reads or also changes data.
@@ -69,6 +78,7 @@ type BackendLayerSpec struct {
 	Transport          TransportKind        `json:"transport"`
 	Command            string               `json:"command,omitempty"`
 	Args               []string             `json:"args,omitempty"`
+	Start              StartMode            `json:"start,omitempty"`
 	Capabilities       []ProviderCapability `json:"capabilities,omitempty"`
 	CredentialProvider string               `json:"credential_provider,omitempty"`
 	CredentialEnvVar   string               `json:"credential_env_var,omitempty"`
@@ -185,9 +195,15 @@ type Manifest struct {
 	MinConduitVersion string            `json:"min_conduit_version,omitempty"`
 	Execution         ExecutionLevel    `json:"execution"`
 	Permissions       []Permission      `json:"permissions,omitempty"`
+	Events            []EventKind       `json:"events,omitempty"`
 	Builtin           bool              `json:"builtin,omitempty"`
 	Backend           *BackendLayerSpec `json:"backend,omitempty"`
 	Contributes       Contributions     `json:"contributes"`
+}
+
+// StartsOnDemand reports whether the process runs only while it has work.
+func (m Manifest) StartsOnDemand() bool {
+	return m.Backend != nil && m.Backend.Start == StartOnDemand
 }
 
 // SourceScope identifies where a plugin manifest was discovered.
@@ -209,10 +225,12 @@ const (
 	StateReady      LifecycleState = "ready"
 	StateStarting   LifecycleState = "starting"
 	StateRunning    LifecycleState = "running"
-	StateDegraded   LifecycleState = "degraded"
-	StateCrashed    LifecycleState = "crashed"
-	StateStopped    LifecycleState = "stopped"
-	StateDisabled   LifecycleState = "disabled"
+	// StateSleeping: the process starts by itself when there is work for it.
+	StateSleeping LifecycleState = "sleeping"
+	StateDegraded LifecycleState = "degraded"
+	StateCrashed  LifecycleState = "crashed"
+	StateStopped  LifecycleState = "stopped"
+	StateDisabled LifecycleState = "disabled"
 )
 
 // RuntimeSnapshot is the redacted read model exposed by the daemon HTTP API.
@@ -242,6 +260,8 @@ type RuntimeSnapshot struct {
 	StderrTail    []string       `json:"stderr_tail,omitempty"`
 	// AgentTools are the tools that agents have from this plugin right now.
 	AgentTools []AgentTool `json:"agent_tools,omitempty"`
+	// AgentStartsStopped: the user does not let the plugin start agents.
+	AgentStartsStopped bool `json:"agent_starts_stopped,omitempty"`
 	// WritableConnections are the names of the connections that can change data.
 	WritableConnections []string `json:"writable_connections,omitempty"`
 	Manifest            Manifest `json:"manifest"`

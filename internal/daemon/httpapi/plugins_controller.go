@@ -94,7 +94,33 @@ func (c pluginsCommandController) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/plugins/{pluginId}/start", c.server.requireBearer(http.HandlerFunc(c.start)))
 	mux.Handle("POST /api/v1/plugins/{pluginId}/stop", c.server.requireBearer(http.HandlerFunc(c.stop)))
 	mux.Handle("POST /api/v1/plugins/{pluginId}/restart", c.server.requireBearer(http.HandlerFunc(c.restart)))
+	mux.Handle("POST /api/v1/plugins/{pluginId}/agents", c.server.requireBearer(http.HandlerFunc(c.agentStarts)))
 	mux.Handle("POST /api/v1/plugins/{pluginId}/health", c.server.requireBearer(http.HandlerFunc(c.health)))
+}
+
+type agentStartsCommand struct {
+	Allowed *bool `json:"allowed" validate:"required"`
+}
+
+// agentStarts lets a plugin start agents or stops it. Anyone may stop it, but
+// only a person may let it go on.
+func (c pluginsCommandController) agentStarts(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.Plugins()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "plugins_unavailable", appdaemon.ErrPluginsUnavailable.Error())
+		return
+	}
+	var cmd agentStartsCommand
+	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if *cmd.Allowed && !c.server.isHumanRequest(r) {
+		writeError(w, http.StatusForbidden, "human_approval_required", "only a person can let a plugin start agents")
+		return
+	}
+	snap, err := svc.SetAgentStarts(r.PathValue("pluginId"), *cmd.Allowed)
+	writePluginResult(w, snap, err)
 }
 
 type reloadPluginsCommand struct {

@@ -3,7 +3,7 @@
 
 import { Calls, createHost } from './host';
 import type { ComponentFunction } from './jsx';
-import { activeRenderer, Renderer } from './render';
+import { activeRenderer, Renderer, useEffect, useRef } from './render';
 
 export type ToFrame =
   | { type: 'render'; version: number; root: unknown }
@@ -46,6 +46,30 @@ export function useTheme(): Theme {
 export function useInput<T>(): T | null {
   activeRenderer();
   return input as T | null;
+}
+
+const backendListeners = new Map<string, Set<(data: unknown) => void>>();
+
+/** Hears what the process of the plugin sends with conduit.panel.send. */
+export function useBackendEvent(name: string, listener: (data: unknown) => void): void {
+  const latest = useRef(listener);
+  latest.current = listener;
+  useEffect(() => {
+    const listeners = backendListeners.get(name) ?? new Set();
+    backendListeners.set(name, listeners);
+    const hear = (data: unknown) => latest.current(data);
+    listeners.add(hear);
+    return () => void listeners.delete(hear);
+  }, [name]);
+}
+
+function tell(run: () => unknown): void {
+  try {
+    const result = run();
+    if (result instanceof Promise) result.catch(reportError);
+  } catch (error) {
+    reportError(error);
+  }
 }
 
 export function log(level: string, text: string): void {
@@ -118,13 +142,10 @@ export function receive(message: FromFrame): void {
       return;
     case 'event': {
       const handler = renderer?.handler(String(message.handler));
-      if (!handler) return;
-      try {
-        const result = handler(...(Array.isArray(message.args) ? message.args : []));
-        if (result instanceof Promise) result.catch(reportError);
-      } catch (error) {
-        reportError(error);
-      }
+      if (handler) tell(() => handler(...(Array.isArray(message.args) ? message.args : [])));
+      return;
     }
+    case 'backend':
+      for (const listener of [...(backendListeners.get(String(message.name)) ?? [])]) tell(() => listener(message.data));
   }
 }

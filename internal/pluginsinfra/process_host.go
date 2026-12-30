@@ -55,6 +55,7 @@ type ProcessHost struct {
 
 	loadConnections ConnectionLoader
 	toolMemory      *ToolMemory
+	onRequest       RequestHandler
 
 	mu               sync.Mutex
 	generation       uint64
@@ -74,6 +75,9 @@ type ProcessHost struct {
 	secrets          *redactor
 	tools            []plugins.ServerTool
 	connections      map[string]*hostConnection
+	// working counts the calls and requests that did not end yet.
+	working int
+	usedAt  time.Time
 }
 
 // HostOptions configures a ProcessHost instance.
@@ -90,8 +94,10 @@ type HostOptions struct {
 	LoadConnections ConnectionLoader
 	// ToolMemory is shared by all hosts that a plugin gets. Nil starts a new one.
 	ToolMemory *ToolMemory
-	ExtraEnv   []string
-	Now        func() time.Time
+	// OnRequest answers what the process asks. Without it every request is refused.
+	OnRequest RequestHandler
+	ExtraEnv  []string
+	Now       func() time.Time
 }
 
 // NewProcessHost constructs an isolated process host for manifest.
@@ -123,6 +129,7 @@ func NewProcessHost(manifest plugins.Manifest, opts HostOptions) *ProcessHost {
 
 		loadConnections: opts.LoadConnections,
 		toolMemory:      toolMemory,
+		onRequest:       opts.OnRequest,
 	}
 }
 
@@ -220,7 +227,9 @@ func (h *ProcessHost) start(ctx context.Context, keepToolMemory bool) error {
 	conn.notice = func(line string) { h.appendStderr(secrets, line) }
 	state := plugins.StateRunning
 	toolsChanged := make(chan struct{}, 1)
-	if h.isMCP() {
+	if !h.isMCP() {
+		h.answerRequests(conn, secrets)
+	} else {
 		state = plugins.StateStarting
 		newMCPConn(conn, func() {
 			select {
@@ -240,6 +249,7 @@ func (h *ProcessHost) start(ctx context.Context, keepToolMemory bool) error {
 		h.pid = proc.PID()
 		h.state = state
 		h.startedAt = &now
+		h.usedAt = time.Now()
 		h.secrets = secrets
 		h.connections = map[string]*hostConnection{}
 		return nil
