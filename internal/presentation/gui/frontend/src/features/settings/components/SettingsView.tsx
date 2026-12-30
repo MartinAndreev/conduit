@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Code2,
   Cpu,
+  Database,
   FolderGit2,
   GitBranch,
   Globe,
@@ -40,6 +41,7 @@ import { UpdatesSection } from '@/features/updates';
 import { VoiceSettingsPanel } from '@/features/voice';
 import { LanguageServersPanel } from './LanguageServersPanel';
 import { GroupChatDefaultsSection } from './GroupChatDefaultsSection';
+import { StorageRetentionPanel } from './StorageRetentionPanel';
 import {
   BRANCH_PREFIX_OPTIONS,
   SETTINGS_NAV_ITEMS,
@@ -107,6 +109,7 @@ const SECTION_ICON: Record<SettingsSectionId, typeof Home> = {
   notifications: Bell,
   shortcuts: Keyboard,
   privacy: ShieldCheck,
+  storage: Database,
   voice: Mic,
   project: FolderGit2,
 };
@@ -1297,6 +1300,11 @@ export function SettingsView({
                   </SettingRow>
                 </div>
               </section>
+            )}
+
+            {/* ── STORAGE & RETENTION ── */}
+            {activeSection === 'storage' && (
+              <StorageRetentionPanel transport={daemonTransport} />
             )}
 
             {/* ── EXPERIMENTAL: VOICE ── */}

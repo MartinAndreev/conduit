@@ -36,6 +36,7 @@ import (
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
 	appremote "github.com/MartinAndreev/conduit/internal/app/remote"
 	appresources "github.com/MartinAndreev/conduit/internal/app/resources"
+	appretention "github.com/MartinAndreev/conduit/internal/app/retention"
 	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
@@ -1166,6 +1167,13 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 			})
 			svc.SetResources(resourcesSvc)
+			retentionSvc := appretention.NewService(appretention.Config{
+				Store:       store,
+				StatePath:   filepath.Join(paths.DataDir, "retention-config.json"),
+				PublishLive: publishLive,
+			})
+			svc.SetRetention(retentionSvc)
+			svc.RegisterCloser(retentionSvc)
 			awakeSvc = appawake.NewService(appawake.Config{
 				StatePath:   filepath.Join(paths.DataDir, "awake-config.json"),
 				PublishLive: publishLive,
@@ -1203,6 +1211,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			assistantSvc.StartTimerLoop(2 * time.Second)
 			schedulesSvc.StartLoop(15 * time.Second)
 			watchersSvc.StartLoop(5 * time.Second)
+			retentionSvc.StartLoop()
 			updatesSvc.Start()
 			fsWatcher := appworkspace.NewProjectWatcher(func(watchCtx context.Context) []appworkspace.WatchedRoot {
 				cat, cerr := projectsSvc.ReadCatalog(watchCtx)

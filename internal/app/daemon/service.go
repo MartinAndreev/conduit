@@ -28,6 +28,7 @@ import (
 	apppullrequests "github.com/MartinAndreev/conduit/internal/app/pullrequests"
 	appremote "github.com/MartinAndreev/conduit/internal/app/remote"
 	appresources "github.com/MartinAndreev/conduit/internal/app/resources"
+	appretention "github.com/MartinAndreev/conduit/internal/app/retention"
 	appschedules "github.com/MartinAndreev/conduit/internal/app/schedules"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
@@ -320,6 +321,7 @@ type Service struct {
 	automations     *appautomations.Service
 	remote          *appremote.Service
 	resources       *appresources.Service
+	retention       *appretention.Service
 	awake           *appawake.Service
 	voice           *appvoice.Service
 	watchers        *appwatchers.Service
@@ -605,6 +607,24 @@ func (s *Service) Resources() *appresources.Service {
 func (s *Service) SetResources(r *appresources.Service) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		s.resources = r
+		return nil
+	})
+}
+
+// Retention returns the daemon's SQLite storage retention & table-size service.
+func (s *Service) Retention() *appretention.Service {
+	var r *appretention.Service
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		r = s.retention
+		return nil
+	})
+	return r
+}
+
+// SetRetention attaches or replaces the storage retention service during initialization.
+func (s *Service) SetRetention(r *appretention.Service) {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.retention = r
 		return nil
 	})
 }

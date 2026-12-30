@@ -18,7 +18,30 @@ const (
 	EventTurnFinished = "turn.finished"
 	// EventSessionClosed is appended after session.Close returns.
 	EventSessionClosed = "session.closed"
+
+	// maxJournalToolTextBytes caps tool arguments/outputs and shell command
+	// outputs stored in event_journal so reading large source files does not
+	// bloat SQLite by tens of kilobytes per call.
+	maxJournalToolTextBytes = 2048
 )
+
+// shouldJournalProviderEvent filters out high-frequency per-token streaming
+// deltas and incremental tool/command output chunks from the durable SQLite
+// event_journal. Live UI streaming and final report assembly still observe
+// every event before this check; snapshot/final updates and lifecycle events
+// continue to be journaled normally.
+func shouldJournalProviderEvent(ev provider.ProviderEvent) bool {
+	switch body := ev.Body().(type) {
+	case provider.AssistantTextEvent:
+		return body.Update.Mode != provider.UpdateDelta
+	case provider.ReasoningSummaryEvent:
+		return body.Update.Mode != provider.UpdateDelta
+	case provider.ToolUpdatedEvent, provider.CommandOutputEvent:
+		return false
+	default:
+		return true
+	}
+}
 
 type sessionOpenedPayload struct {
 	SessionID        string                       `json:"session_id"`
@@ -148,6 +171,10 @@ func redactProviderBody(body provider.EventBody, redactor redaction.Redactor) (a
 		b.Text = mask(b.Text)
 		return b
 	}
+	maskCappedBounded := func(b provider.BoundedText) provider.BoundedText {
+		b.Text = mask(b.Text)
+		return capJournalBoundedText(b, maxJournalToolTextBytes)
+	}
 	maskSegment := func(u provider.TextSegmentUpdate) provider.TextSegmentUpdate {
 		u.Text = mask(u.Text)
 		return u
@@ -167,13 +194,13 @@ func redactProviderBody(body provider.EventBody, redactor redaction.Redactor) (a
 		v.Update = maskSegment(v.Update)
 		return v, findings
 	case provider.ToolStartedEvent:
-		v.Arguments = maskBounded(v.Arguments)
+		v.Arguments = maskCappedBounded(v.Arguments)
 		return v, findings
 	case provider.ToolUpdatedEvent:
-		v.Output = maskBounded(v.Output)
+		v.Output = maskCappedBounded(v.Output)
 		return v, findings
 	case provider.ToolCompletedEvent:
-		v.Output = maskBounded(v.Output)
+		v.Output = maskCappedBounded(v.Output)
 		return v, findings
 	case provider.CommandStartedEvent:
 		maskedArgv := make([]string, len(v.Argv))
@@ -181,14 +208,14 @@ func redactProviderBody(body provider.EventBody, redactor redaction.Redactor) (a
 			maskedArgv[i] = mask(arg)
 		}
 		v.Argv = maskedArgv
-		v.Display = maskBounded(v.Display)
+		v.Display = maskCappedBounded(v.Display)
 		v.CWD = mask(v.CWD)
 		return v, findings
 	case provider.CommandOutputEvent:
-		v.Output = maskBounded(v.Output)
+		v.Output = maskCappedBounded(v.Output)
 		return v, findings
 	case provider.CommandCompletedEvent:
-		v.Output = maskBounded(v.Output)
+		v.Output = maskCappedBounded(v.Output)
 		return v, findings
 	case provider.FileActivityEvent:
 		v.NativePath = mask(v.NativePath)
@@ -231,4 +258,20 @@ func redactProviderBody(body provider.EventBody, redactor redaction.Redactor) (a
 	default:
 		return v, findings
 	}
+}
+
+func capJournalBoundedText(b provider.BoundedText, maxBytes int) provider.BoundedText {
+	if maxBytes <= 0 || len(b.Text) <= maxBytes {
+		return b
+	}
+	if !b.OriginalBytes.Present || b.OriginalBytes.Value < uint64(len(b.Text)) {
+		b.OriginalBytes = provider.Some(uint64(len(b.Text)))
+	}
+	cut := maxBytes
+	for cut > 0 && (b.Text[cut]&0xC0) == 0x80 {
+		cut--
+	}
+	b.Text = b.Text[:cut]
+	b.Truncated = true
+	return b
 }
