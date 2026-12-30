@@ -139,6 +139,12 @@ export const SETTINGS_NAV_ITEMS: SettingsNavItem[] = [
   { id: 'shortcuts', label: 'Keyboard Shortcuts', group: 'App', keywords: 'hotkeys keybindings cmd' },
   { id: 'privacy', label: 'Privacy & Security', group: 'App', keywords: 'keychain redaction trust local-first' },
   {
+    id: 'storage',
+    label: 'Storage & Retention',
+    group: 'App',
+    keywords: 'database sqlite retention purge cleanup vacuum table size disk event_journal',
+  },
+  {
     id: 'voice',
     label: 'Voice',
     group: 'Experimental',

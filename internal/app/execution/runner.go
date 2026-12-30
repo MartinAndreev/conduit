@@ -762,13 +762,15 @@ func (r Runner) observeTurnStream(ctx context.Context, permissions *turnPermissi
 			permissions.Withdraw(body)
 		}
 
-		journalEv, _, encErr := EncodeProviderEvent(events.RunID(runID), sessionID, ev, redactor, r.now())
-		if encErr != nil {
-			out.JournalIncomplete = true
-			out.JournalErr = errors.Join(out.JournalErr, encErr)
-		} else if _, appErr := r.Events.Append(ctx, journalEv); appErr != nil {
-			out.JournalIncomplete = true
-			out.JournalErr = errors.Join(out.JournalErr, fmt.Errorf("append provider event: %w", appErr))
+		if shouldJournalProviderEvent(ev) {
+			journalEv, _, encErr := EncodeProviderEvent(events.RunID(runID), sessionID, ev, redactor, r.now())
+			if encErr != nil {
+				out.JournalIncomplete = true
+				out.JournalErr = errors.Join(out.JournalErr, encErr)
+			} else if _, appErr := r.Events.Append(ctx, journalEv); appErr != nil {
+				out.JournalIncomplete = true
+				out.JournalErr = errors.Join(out.JournalErr, fmt.Errorf("append provider event: %w", appErr))
+			}
 		}
 
 		if onEvent != nil {

@@ -1019,8 +1019,73 @@ export type SettingsSectionId =
   | 'notifications'
   | 'shortcuts'
   | 'privacy'
+  | 'storage'
   | 'voice'
   | 'project';
+
+export interface RetentionPolicyDTO {
+  enabled: boolean;
+  event_journal_days: number;
+  sessions_days: number;
+  notifications_days: number;
+  telemetry_days: number;
+  activity_traces_days: number;
+  vacuum_after_purge: boolean;
+}
+
+export interface TableStorageStatDTO {
+  name: string;
+  label: string;
+  category: string;
+  row_count: number;
+  size_bytes: number;
+  purgeable: boolean;
+}
+
+export interface StorageStatsDTO {
+  db_path: string;
+  db_file_bytes: number;
+  wal_file_bytes: number;
+  total_bytes: number;
+  freelist_bytes: number;
+  activity_traces_bytes: number;
+  activity_traces_rows: number;
+  size_method: string;
+  tables: TableStorageStatDTO[];
+  measured_at: string;
+}
+
+export interface PurgeResultDTO {
+  ran_at: string;
+  duration_ms: number;
+  event_journal_deleted: number;
+  sessions_deleted: number;
+  dispatch_intents_deleted: number;
+  context_manifests_deleted: number;
+  notifications_deleted: number;
+  approvals_deleted: number;
+  telemetry_deleted: number;
+  verifications_deleted: number;
+  activity_traces_cleared: number;
+  total_affected: number;
+  vacuum_ran: boolean;
+  bytes_before: number;
+  bytes_after: number;
+  bytes_reclaimed: number;
+}
+
+export interface RetentionSnapshotDTO {
+  policy: RetentionPolicyDTO;
+  defaults: RetentionPolicyDTO;
+  stats: StorageStatsDTO;
+  last_run?: PurgeResultDTO | null;
+  last_error?: string;
+}
+
+export interface PurgeResponseDTO {
+  result: PurgeResultDTO;
+  stats: StorageStatsDTO;
+}
 
 export interface TerminalSessionDTO {
   id: string;

@@ -5,6 +5,7 @@ export const daemonKeys = {
   health: () => [...daemonKeys.all, 'health'] as const,
   systemResources: () => [...daemonKeys.all, 'system-resources'] as const,
   systemAwake: () => [...daemonKeys.all, 'system-awake'] as const,
+  storageRetention: () => [...daemonKeys.all, 'storage-retention'] as const,
   cleanupCandidates: () => [...daemonKeys.all, 'cleanup-candidates'] as const,
   cleanupJob: (jobId: string) => [...daemonKeys.all, 'cleanup-job', jobId] as const,
   startup: () => [...daemonKeys.all, 'startup'] as const,
