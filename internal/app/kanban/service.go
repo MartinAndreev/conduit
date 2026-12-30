@@ -154,6 +154,11 @@ type MoveCardRequest struct {
 	TargetStatus    domain.Status
 	TargetPosition  int64
 	ExpectedVersion int64
+	// AtEnd puts the card after the others of its new column, and leaves it
+	// where it is in its own. TargetPosition is not used then.
+	AtEnd bool
+	// ByPlugin is the plugin that moves the card, when no person does.
+	ByPlugin string
 }
 
 // OpenCardThreadRequest opens an existing linked thread or creates a 1:1 Task
@@ -403,16 +408,7 @@ func (s *Service) CreateCard(ctx context.Context, req CreateCardRequest) (domain
 		key = fmt.Sprintf("LOCAL-%d", nextNum)
 	}
 
-	existingInCol, _ := s.store.List(ctx, domain.CardFilter{
-		ProjectID: strings.TrimSpace(req.ProjectID),
-		Status:    dec.NormalizedStatus,
-	})
-	var nextPos int64 = 100
-	for _, c := range existingInCol {
-		if c.Position >= nextPos {
-			nextPos = c.Position + 100
-		}
-	}
+	nextPos := s.endOfColumn(ctx, strings.TrimSpace(req.ProjectID), dec.NormalizedStatus)
 
 	now := s.now().UTC()
 	card := domain.Card{
@@ -496,6 +492,17 @@ func (s *Service) UpdateCard(ctx context.Context, req UpdateCardRequest) (domain
 	return updated, nil
 }
 
+func (s *Service) endOfColumn(ctx context.Context, projectID string, status domain.Status) int64 {
+	cards, _ := s.store.List(ctx, domain.CardFilter{ProjectID: projectID, Status: status})
+	var end int64 = 100
+	for _, card := range cards {
+		if card.Position >= end {
+			end = card.Position + 100
+		}
+	}
+	return end
+}
+
 // MoveCard transitions a card between Kanban columns and updates its order.
 // If the card is backed by an external PMProvider, it also attempts a remote
 // TransitionStory when the provider plugin is running.
@@ -528,7 +535,12 @@ func (s *Service) MoveCard(ctx context.Context, req MoveCardRequest) (domain.Car
 
 	fromStatus := existing.Status
 	existing.Status = req.TargetStatus
-	existing.Position = req.TargetPosition
+	switch {
+	case !req.AtEnd:
+		existing.Position = req.TargetPosition
+	case fromStatus != req.TargetStatus:
+		existing.Position = s.endOfColumn(ctx, existing.ProjectID, req.TargetStatus)
+	}
 	existing.UpdatedAt = s.now().UTC()
 	expectedVer := req.ExpectedVersion
 	if expectedVer <= 0 {
@@ -545,6 +557,7 @@ func (s *Service) MoveCard(ctx context.Context, req MoveCardRequest) (domain.Car
 		"from_status":   fromStatus,
 		"target_status": updated.Status,
 		"position":      updated.Position,
+		"by_plugin":     req.ByPlugin,
 	})
 	return updated, nil
 }

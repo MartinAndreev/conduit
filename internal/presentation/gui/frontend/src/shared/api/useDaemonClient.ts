@@ -10,6 +10,7 @@ import type {
   UpdateStatusDTO,
   WSConnectionState,
 } from '@/shared/api/types';
+import { isPluginMessage } from '@/shared/lib/pluginMessages';
 import { daemonKeys } from './keys';
 
 declare global {
@@ -152,7 +153,7 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: daemonKeys.all });
         return;
       }
-      if (env.kind === 'chat.bot_turn_activity' || env.kind === 'chat.bot_turn_started') {
+      if (env.kind === 'chat.bot_turn_activity' || env.kind === 'chat.bot_turn_started' || isPluginMessage(env.kind)) {
         return;
       }
       if (env.kind === 'chat.defaults.updated') {

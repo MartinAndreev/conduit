@@ -194,3 +194,32 @@ function QueryEditor() {
 }
 
 export const CodeEditors: StoryObj = { render: () => <QueryEditor /> };
+
+const SCHEMA = { users: ['id', 'email', 'name'], 'audit.events': ['id', 'at'] };
+const WORDS = [{ label: 'order_total', kind: 'function' as const, detail: '(order_id)' }];
+
+function SqlWithSchema() {
+  const [query, setQuery] = useState('select u. from users u;');
+  const [run, setRun] = useState('');
+  const [selection, setSelection] = useState('');
+  return (
+    <div className="w-[32rem] space-y-2 p-6 pb-64">
+      <CodeEditor
+        aria-label="Query"
+        language="postgresql"
+        value={query}
+        onChange={setQuery}
+        schema={SCHEMA}
+        completions={WORDS}
+        onRun={({ text, from, to }) => setRun(from === to ? `all, cursor at ${from}` : text.slice(from, to))}
+        onSelection={({ from, to }) => setSelection(`${from}–${to}`)}
+        lineNumbers
+      />
+      <div className="text-[11px] text-muted-foreground">
+        {selection} {run}
+      </div>
+    </div>
+  );
+}
+
+export const CodeWithCompletions: StoryObj = { render: () => <SqlWithSchema /> };

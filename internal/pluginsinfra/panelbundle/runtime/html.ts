@@ -21,6 +21,7 @@ async function open() {
   const calls = new Calls((id, command, params) => port.postMessage({ type: 'call', id, command, params }));
   const themeListeners = new Set<Listener<Theme>>();
   const inputListeners = new Set<Listener<unknown>>();
+  const backendListeners = new Map<string, Set<Listener<unknown>>>();
   let theme = init.theme as Theme;
   let input = (init.input ?? null) as unknown;
   const listen = <T>(listeners: Set<Listener<T>>, listener: Listener<T>) => {
@@ -41,6 +42,9 @@ async function open() {
       case 'input':
         input = message.input ?? null;
         inputListeners.forEach((listener) => listener(input));
+        return;
+      case 'backend':
+        backendListeners.get(message.name)?.forEach((listener) => listener(message.data));
     }
   };
   if (theme) applyTheme(theme);
@@ -58,6 +62,11 @@ async function open() {
     },
     onTheme: (listener: Listener<Theme>) => listen(themeListeners, listener),
     onInput: (listener: Listener<unknown>) => listen(inputListeners, listener),
+    onBackendEvent: (name: string, listener: Listener<unknown>) => {
+      const listeners = backendListeners.get(name) ?? new Set();
+      backendListeners.set(name, listeners);
+      return listen(listeners, listener);
+    },
     resize: (height: number) => port.postMessage({ type: 'resize', height }),
     log: (text: string, level = 'info') => port.postMessage({ type: 'log', level, text: String(text) }),
   };

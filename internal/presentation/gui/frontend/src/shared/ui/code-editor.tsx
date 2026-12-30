@@ -7,6 +7,7 @@ import { autocompletion, closeCompletion, completionStatus } from '@codemirror/a
 import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark';
 import { findCodeLanguage, LanguageSlot } from '@/shared/lib/code-languages';
 import { cn } from '@/shared/lib/utils';
+import { completionExtensions, type CodeCompletion } from './code-completions';
 import { FieldContext, useFieldControl } from './field-context';
 
 const theme = EditorView.theme(
@@ -42,6 +43,17 @@ const theme = EditorView.theme(
   { dark: true },
 );
 
+/** How often a moving selection is reported at most. */
+const SELECTION_PAUSE_MS = 150;
+
+export type { CodeCompletion };
+
+/** The places of the selection in the text. They are equal for a cursor without one. */
+export interface CodeSelection {
+  from: number;
+  to: number;
+}
+
 // Marks a change that came from the `value` prop, so that it is not reported back.
 const fromProps = Annotation.define<boolean>();
 
@@ -54,6 +66,14 @@ export interface CodeEditorProps {
   extensions?: Extension[];
   /** Cmd/Ctrl + Enter, for example to run a query. */
   onSubmit?: (value: string) => void;
+  /** Takes Cmd/Ctrl + Enter instead of `onSubmit`, with the selection. */
+  onRun?: (run: CodeSelection & { text: string }) => void;
+  onSelection?: (selection: CodeSelection) => void;
+  completions?: CodeCompletion[];
+  /** For SQL: the columns of each "table" or "schema.table". */
+  schema?: Record<string, string[]>;
+  autoFocus?: boolean;
+  'aria-invalid'?: boolean;
   readOnly?: boolean;
   lineNumbers?: boolean;
   placeholder?: string;
@@ -76,6 +96,11 @@ export function CodeEditor({
   language,
   extensions = NO_EXTENSIONS,
   onSubmit,
+  onRun,
+  onSelection,
+  completions,
+  schema,
+  autoFocus,
   readOnly = false,
   lineNumbers: showLineNumbers = false,
   placeholder,
@@ -86,8 +111,9 @@ export function CodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const settings = useRef(new Compartment());
   const languageSlot = useRef(new LanguageSlot());
-  const callbacks = useRef({ onChange, onSubmit });
-  callbacks.current = { onChange, onSubmit };
+  const suggestions = useRef(new Compartment());
+  const callbacks = useRef({ onChange, onSubmit, onRun, onSelection });
+  callbacks.current = { onChange, onSubmit, onRun, onSelection };
 
   const field = useContext(FieldContext);
   const attributes = { ...control, ...useFieldControl(control) };
@@ -109,6 +135,7 @@ export function CodeEditor({
 
   useEffect(() => {
     if (!host.current) return;
+    const selection = selectionReporter((next) => callbacks.current.onSelection?.(next));
     const view = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -118,14 +145,19 @@ export function CodeEditor({
             {
               key: 'Mod-Enter',
               run: (current) => {
-                if (!callbacks.current.onSubmit) return false;
-                callbacks.current.onSubmit(current.state.doc.toString());
+                const { onRun: run, onSubmit: submit } = callbacks.current;
+                const text = current.state.doc.toString();
+                const { from, to } = current.state.selection.main;
+                if (run) run({ text, from, to });
+                else if (submit) submit(text);
+                else return false;
                 return true;
               },
             },
           ]),
           languageSlot.current.start(findCodeLanguage(language)),
           settings.current.of(currentSettings()),
+          suggestions.current.of(completionExtensions(language, completions, schema)),
           history(),
           drawSelection(),
           indentOnInput(),
@@ -139,11 +171,13 @@ export function CodeEditor({
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromProps))) {
               callbacks.current.onChange?.(update.state.doc.toString());
             }
+            if (update.selectionSet || update.docChanged) selection.changed(update.state.selection.main);
           }),
         ],
       }),
     });
     viewRef.current = view;
+    if (autoFocus) view.focus();
 
     // A dialog listens on the document before the editor does, and would close with the suggestions.
     const onEscape = (event: KeyboardEvent) => {
@@ -156,6 +190,7 @@ export function CodeEditor({
 
     return () => {
       window.removeEventListener('keydown', onEscape, true);
+      selection.stop();
       view.destroy();
       viewRef.current = null;
     };
@@ -171,6 +206,12 @@ export function CodeEditor({
   useEffect(() => {
     if (viewRef.current) languageSlot.current.show(viewRef.current, findCodeLanguage(language));
   }, [language]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: suggestions.current.reconfigure(completionExtensions(language, completions, schema)),
+    });
+  }, [language, completions, schema]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -190,4 +231,27 @@ export function CodeEditor({
       )}
     />
   );
+}
+
+/** Reports the first move at once and the last one after a pause, so that dragging sends few messages. */
+function selectionReporter(report: (selection: CodeSelection) => void) {
+  let last: CodeSelection = { from: 0, to: 0 };
+  let next = last;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    timer = undefined;
+    if (next.from === last.from && next.to === last.to) return;
+    last = next;
+    report(next);
+    timer = setTimeout(flush, SELECTION_PAUSE_MS);
+  };
+  return {
+    changed({ from, to }: CodeSelection) {
+      next = { from, to };
+      if (timer === undefined) flush();
+    },
+    stop() {
+      clearTimeout(timer);
+    },
+  };
 }

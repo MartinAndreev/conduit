@@ -54,7 +54,8 @@ const (
 	subChatThreadSeparator = "__sub__"
 )
 
-func baseThreadID(threadID string) string {
+// BaseThreadID returns the thread that a sub-chat belongs to.
+func BaseThreadID(threadID string) string {
 	if base, _, ok := strings.Cut(strings.TrimSpace(threadID), subChatThreadSeparator); ok && strings.TrimSpace(base) != "" {
 		return base
 	}
@@ -173,6 +174,11 @@ func (s *Service) acquireBotTurnLock(ctx context.Context, conversationID string,
 	})
 	select {
 	case ch <- struct{}{}:
+		// Both can be ready at once, and a cancelled turn must not begin.
+		if err := ctx.Err(); err != nil {
+			<-ch
+			return nil, err
+		}
 		return func() { <-ch }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -753,7 +759,7 @@ func (s *Service) PauseThread(ctx context.Context, projectID, threadID, reason s
 	if cancelActive {
 		canceled = s.runtime().CancelThread(projectID, threadID)
 		if steerable, ok := s.Executor.(SteerableBotExecutor); ok {
-			steerable.EvictThreadSessions(projectID, baseThreadID(threadID))
+			steerable.EvictThreadSessions(projectID, BaseThreadID(threadID))
 		}
 	}
 	s.emit(EventChatThreadPaused, map[string]any{
@@ -1210,12 +1216,18 @@ const (
 	OriginSchedule   MessageOrigin = "schedule"
 	OriginWatcher    MessageOrigin = "watcher"
 	OriginAssistant  MessageOrigin = "assistant"
+	// OriginPlugin is a request of a plugin. The user is there to answer approvals.
+	OriginPlugin MessageOrigin = "plugin"
 )
 
 // Unattended reports whether no human waits for the turns that o starts.
 func (o MessageOrigin) Unattended() bool {
 	return o == OriginAutomation || o == OriginSchedule || o == OriginWatcher
 }
+
+// callsNamedBots reports whether bots that an answer names start too. A plugin
+// starts one agent at a time, because each start counts for its limit.
+func (o MessageOrigin) callsNamedBots() bool { return o != OriginPlugin }
 
 // SendMessageRequest posts a message (with optional attachments or `/`
 // slash command) to a group chat, Thread Private DM, or Global Bot Home Chat.
@@ -1230,6 +1242,9 @@ type SendMessageRequest struct {
 	WorkspaceDir    string
 	Async           bool
 	OnEvent         func(botID bots.BotID, ev provider.ProviderEvent)
+	// Until ends the turns of an Async request with it, also those that still
+	// wait. Without it nothing but a pause ends them.
+	Until context.Context
 }
 
 // SendMessageResult returns the persisted user message, routing/slash/compaction
@@ -1467,7 +1482,11 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	}
 
 	if req.Async {
-		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+		until := req.Until
+		if until == nil {
+			until = context.WithoutCancel(ctx)
+		}
+		bgCtx, cancel := context.WithTimeout(until, 30*time.Minute)
 		go func() {
 			defer cancel()
 			defer func() {
@@ -1479,7 +1498,7 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 			if dErr != nil {
 				slog.Warn("async bot turn dispatch finished with error", "conversation_id", conv.ID, "error", dErr)
 			}
-			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup {
+			if len(botReplies) == 0 || conv.Mode != domain.ModeGroup || !req.Origin.callsNamedBots() {
 				return
 			}
 			_, _, _, _, hopErr := s.processBotReplyMentionHops(bgCtx, conv, wsDir, botReplies, botsByID, knownInfo, groupMembers, req.Origin.Unattended(), req.OnEvent)
@@ -1498,7 +1517,7 @@ func (s *Service) SendMessage(ctx context.Context, req SendMessageRequest) (Send
 	// replies even if a sibling bot failed, through DecideBotHop (shared consecutive
 	// hop limit, default 6 -> auto-pause).
 	var hopErr error
-	if conv.Mode == domain.ModeGroup && len(botReplies) > 0 {
+	if conv.Mode == domain.ModeGroup && len(botReplies) > 0 && req.Origin.callsNamedBots() {
 		var hopReplies []domain.Message
 		var autoPaused bool
 		var pauseReason string
@@ -1910,13 +1929,7 @@ func (s *Service) dispatchTargetBots(
 			}
 			runCtx, release, err := s.runtime().WaitAcquireSlot(ctx, conv.ProjectID, conv.ThreadID, conv.ID, bid, maxPerThread, isPaused)
 			if err != nil {
-				errText := s.redactor().Redact(err.Error()).Text
-				s.emit(EventChatBotTurnComplete, map[string]any{
-					"conversation_id": conv.ID,
-					"bot_id":          bid,
-					"status":          "failed",
-					"error":           errText,
-				})
+				s.emitTurnNeverBegan(conv, bid, triggerMsg, err)
 				results[idx] = outcome{err: err}
 				return
 			}
@@ -1941,6 +1954,21 @@ func (s *Service) dispatchTargetBots(
 	return msgs, errors.Join(errs...)
 }
 
+// emitTurnNeverBegan tells those who wait for a turn that it ended before it began.
+func (s *Service) emitTurnNeverBegan(conv domain.Conversation, botID bots.BotID, trigger domain.Message, err error) {
+	ended := map[string]any{
+		"conversation_id": conv.ID,
+		"bot_id":          botID,
+		"status":          "canceled",
+		"trigger_id":      trigger.ID,
+	}
+	if !errors.Is(err, context.Canceled) {
+		ended["status"] = "failed"
+		ended["error"] = s.redactor().Redact(err.Error()).Text
+	}
+	s.emit(EventChatBotTurnComplete, ended)
+}
+
 func (s *Service) executeSingleBotTurn(
 	ctx context.Context,
 	conv domain.Conversation,
@@ -1959,12 +1987,13 @@ func (s *Service) executeSingleBotTurn(
 	// second follow-up, hop, or automation never kills an in-flight turn (C1).
 	releaseTurnLock, lockErr := s.acquireBotTurnLock(ctx, conv.ID, botProfile.ID)
 	if lockErr != nil {
+		s.emitTurnNeverBegan(conv, botProfile.ID, triggerMsg, lockErr)
 		return domain.Message{}, lockErr
 	}
 	defer releaseTurnLock()
 
 	botProfile = s.applyConversationModelOverride(conv, botProfile)
-	baseTID := baseThreadID(conv.ThreadID)
+	baseTID := BaseThreadID(conv.ThreadID)
 	s.emit(EventChatBotTurnStarted, map[string]any{
 		"conversation_id": conv.ID,
 		"mode":            conv.Mode,
@@ -1974,6 +2003,7 @@ func (s *Service) executeSingleBotTurn(
 		"dm_bot_id":       conv.DMBotID,
 		"bot_id":          botProfile.ID,
 		"hop_depth":       hopDepth,
+		"trigger_id":      triggerMsg.ID,
 	})
 	turnCompleteEmitted := false
 	defer func() {
@@ -1997,6 +2027,7 @@ func (s *Service) executeSingleBotTurn(
 			"dm_bot_id":       conv.DMBotID,
 			"bot_id":          botProfile.ID,
 			"status":          status,
+			"trigger_id":      triggerMsg.ID,
 		}
 		if errText != "" {
 			payload["error"] = errText
@@ -2162,7 +2193,7 @@ func (s *Service) executeSingleBotTurn(
 			"conversation_id": conv.ID,
 			"project_id":      conv.ProjectID,
 			"thread_id":       conv.ThreadID,
-			"base_thread_id":  baseThreadID(conv.ThreadID),
+			"base_thread_id":  BaseThreadID(conv.ThreadID),
 			"bot_id":          string(botProfile.ID),
 			"task_id":         task.TaskID,
 			"kind":            task.Kind,
@@ -2214,7 +2245,7 @@ func (s *Service) executeSingleBotTurn(
 		wtLease, allocated, werr := s.Worktrees.AllocateForBotTurn(
 			ctx,
 			conv.ProjectID,
-			baseThreadID(conv.ThreadID),
+			BaseThreadID(conv.ThreadID),
 			string(botProfile.ID),
 			botProfile.Role,
 			botProfile.WorkspaceWritable,
@@ -2362,6 +2393,7 @@ func (s *Service) executeSingleBotTurn(
 		"message_id":      saved.ID,
 		"snippet":         firstSnippetLine(boundedReply, 110),
 		"status":          "completed",
+		"trigger_id":      triggerMsg.ID,
 	})
 	if conv.Mode == domain.ModeGroup && s.OnBotTurnFinished != nil {
 		s.OnBotTurnFinished(context.WithoutCancel(ctx), conv.ProjectID, conv.ThreadID, botProfile.ID, true, "")
@@ -2552,6 +2584,11 @@ func deniedPermissionsNotice(botID bots.BotID, denied []appexec.DeniedPermission
 }
 
 func (s *Service) appendSystemMessage(ctx context.Context, conversationID, content string) (domain.Message, error) {
+	return s.appendUnattendedMessage(ctx, conversationID, "conduit", content)
+}
+
+// appendUnattendedMessage stores a message that no human wrote and that starts no bot.
+func (s *Service) appendUnattendedMessage(ctx context.Context, conversationID, authorID, content string) (domain.Message, error) {
 	red := s.redactor()
 	redNotice := red.Redact(content)
 	mid, err := s.newID("msg")
@@ -2562,7 +2599,7 @@ func (s *Service) appendSystemMessage(ctx context.Context, conversationID, conte
 		ID:                     mid,
 		ConversationID:         conversationID,
 		AuthorKind:             domain.AuthorSystem,
-		AuthorID:               "conduit",
+		AuthorID:               authorID,
 		Content:                redNotice.Text,
 		RedactionPolicyVersion: redNotice.PolicyVersion,
 		CreatedAt:              s.now(),

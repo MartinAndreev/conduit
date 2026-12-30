@@ -30,6 +30,7 @@ import (
 	appkanban "github.com/MartinAndreev/conduit/internal/app/kanban"
 	applsp "github.com/MartinAndreev/conduit/internal/app/lsp"
 	appmcp "github.com/MartinAndreev/conduit/internal/app/mcp"
+	"github.com/MartinAndreev/conduit/internal/app/pluginbridge"
 	appplugins "github.com/MartinAndreev/conduit/internal/app/plugins"
 	apppm "github.com/MartinAndreev/conduit/internal/app/pm"
 	"github.com/MartinAndreev/conduit/internal/app/projects"
@@ -50,7 +51,6 @@ import (
 	domainautomations "github.com/MartinAndreev/conduit/internal/automations"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	domaincredentials "github.com/MartinAndreev/conduit/internal/credentials"
-	domainkanban "github.com/MartinAndreev/conduit/internal/kanban"
 	"github.com/MartinAndreev/conduit/internal/buildinfo"
 	"github.com/MartinAndreev/conduit/internal/chatinfra"
 	"github.com/MartinAndreev/conduit/internal/configuration"
@@ -600,42 +600,20 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				}
 				switch kind {
 				case appkanban.EventCardMoved:
-					if m, ok := payload.(map[string]any); ok {
-						card, hasCard := m["card"].(domainkanban.Card)
-						fromStatus, _ := m["from_status"].(domainkanban.Status)
-						targetStatus, _ := m["target_status"].(domainkanban.Status)
-						if hasCard && fromStatus != targetStatus {
-							dispatchAutomationAsync(domainautomations.Event{
-								TriggerKind:   domainautomations.TriggerBoardColumnChanged,
-								ProjectID:     card.ProjectID,
-								ThreadID:      card.LinkedThreadID,
-								CardID:        card.ID,
-								CardTitle:     card.Title,
-								FromColumn:    string(fromStatus),
-								ToColumn:      string(targetStatus),
-								AssignedBotID: card.Assignee,
-								Success:       true,
-							})
-						}
+					if ev, ok := boardColumnChanged(payload); ok {
+						dispatchAutomationAsync(ev)
 					}
-				case "pr.ci_failed":
-					if m, ok := payload.(map[string]any); ok {
-						pid, _ := m["project_id"].(string)
-						tid, _ := m["thread_id"].(string)
-						branch, _ := m["branch"].(string)
-						prNum, _ := m["pr_number"].(int)
-						ciSummary, _ := m["ci_summary"].(string)
-						if pid != "" {
-							dispatchAutomationAsync(domainautomations.Event{
-								TriggerKind: domainautomations.TriggerCIFailed,
-								ProjectID:   pid,
-								ThreadID:    tid,
-								Branch:      branch,
-								PRNumber:    prNum,
-								CISummary:   ciSummary,
-								Success:     false,
-							})
-						}
+				case apppullrequests.EventCIFailed:
+					if failure, ok := payload.(apppullrequests.CIFailure); ok && failure.ProjectID != "" {
+						dispatchAutomationAsync(domainautomations.Event{
+							TriggerKind: domainautomations.TriggerCIFailed,
+							ProjectID:   failure.ProjectID,
+							ThreadID:    failure.ThreadID,
+							Branch:      failure.Branch,
+							PRNumber:    failure.PRNumber,
+							CISummary:   failure.Summary,
+							Success:     false,
+						})
 					}
 				case "pr.comment_received":
 					if m, ok := payload.(map[string]any); ok {
@@ -845,6 +823,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 						concreteMCPRT.ToolsChanged()
 					}
 				},
+				PublishTransient: func(kind string, payload any) {
+					_, _ = svc.Bus().PublishTransient(kind, payload)
+				},
 				OnEditorChange: lspSvc.FollowPlugins,
 				AutoRestart:    true,
 			})
@@ -994,6 +975,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				PublishLive: publishLive,
 				OnGlobalPausedChanged: func(_ context.Context, paused bool) {
 					schedulesSvc.SetGlobalPaused(paused)
+					if paused {
+						pluginsSvc.StopAgents()
+					}
 				},
 			})
 			if paused, perr := automationsSvc.GlobalPaused(lockCtx); perr == nil && paused {
@@ -1229,6 +1213,16 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			}, publishLive, 3*time.Second)
 			fsWatcher.Start()
 			svc.RegisterCloser(fsWatcher)
+			pluginsSvc.UseConduit(&pluginbridge.Bridge{
+				Catalog:       projectsSvc,
+				ThreadService: threadsSvc,
+				BotService:    &botsSvc,
+				Chat:          chatSvc,
+				Approvals:     approvalsSvc,
+				CardService:   kanbanSvc,
+				Automations:   automationsSvc,
+			})
+			svc.RegisterCloser(pluginbridge.StartFeed(svc.Bus(), chatSvc, pluginsSvc.Hear))
 			wireDaemonMCPStorePorts(concreteMCPRT, store, projectsSvc, &botsSvc, chatSvc, approvalsSvc, assistantSvc, terminalsSvc, browserSvc, visualsSvc, voiceSvc, pmSvc, watchersSvc, pluginsSvc)
 			return nil
 		},

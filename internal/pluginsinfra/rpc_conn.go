@@ -21,8 +21,10 @@ const (
 	// A line that does not end after this many bytes will not end at all.
 	maxEndlessLineBytes = 256 << 20
 	outboxSize          = 128
+	maxAnswering        = 16
 
 	rpcMethodNotFound = -32601
+	rpcServerError    = -32000
 )
 
 var errEndlessLine = errors.New("a line of output does not end")
@@ -81,9 +83,12 @@ type rpcConn struct {
 	// cancelNote is how this protocol tells the process that a call is given up.
 	cancelNote func(id int64, reason string) rpcNotification
 	onNotify   func(method string)
-	// onRequest answers a request of the process.
-	onRequest func(method string) (any, *rpcError)
+	// onRequest answers a request of the process. It runs apart from the reader,
+	// so it may call the process and wait.
+	onRequest func(method string, params json.RawMessage) (any, *rpcError)
 	notice    func(string)
+	// answering has one place for each request that is being answered.
+	answering chan struct{}
 
 	// ready is closed when the process may get calls from outside.
 	ready     chan struct{}
@@ -103,11 +108,13 @@ func newRPCConn(stdin io.WriteCloser) *rpcConn {
 		ready:   make(chan struct{}),
 		done:    make(chan struct{}),
 		pending: map[int64]*rpcCall{},
+
+		answering: make(chan struct{}, maxAnswering),
 		cancelNote: func(id int64, _ string) rpcNotification {
 			return rpcNotification{JSONRPC: "2.0", Method: "$/cancel", Params: map[string]any{"id": id}}
 		},
 		onNotify: func(string) {},
-		onRequest: func(method string) (any, *rpcError) {
+		onRequest: func(method string, _ json.RawMessage) (any, *rpcError) {
 			return nil, &rpcError{Code: rpcMethodNotFound, Message: "not supported: " + method}
 		},
 		notice: func(string) {},
@@ -243,6 +250,15 @@ func givenUp(ctx context.Context, method string) error {
 	return &plugins.CallError{Code: plugins.CallCancelled, Message: "the call to " + method + " was cancelled", Cause: ctx.Err()}
 }
 
+// brokenBefore is broken for a call that was surely not sent.
+func (c *rpcConn) brokenBefore(method string) error {
+	err := c.broken(method)
+	if call := (*plugins.CallError)(nil); errors.As(err, &call) {
+		call.Cause = errors.Join(plugins.ErrCallNotSent, call.Cause)
+	}
+	return err
+}
+
 func (c *rpcConn) broken(method string) error {
 	var cause error
 	_ = lockscope.WithMutexLock(&c.mu, func() error {
@@ -302,6 +318,28 @@ func (c *rpcConn) read(stdout io.Reader) error {
 	})
 }
 
+// answer waits until its reply can be sent, or the process would wait for it for
+// ever. The number of answers that wait is bounded by answering.
+func (c *rpcConn) answer(message rpcMessage) {
+	result, problem := c.onRequest(message.Method, message.Params)
+	raw, err := encodeMessage(rpcReply{JSONRPC: "2.0", ID: message.ID, Result: result, Error: problem})
+	if err != nil {
+		c.reply(message.ID, nil, &rpcError{Code: rpcServerError, Message: "the answer could not be written"})
+		return
+	}
+	select {
+	case c.outbox <- raw:
+	case <-c.done:
+	}
+}
+
+// reply is for the reader, which must never wait for the process.
+func (c *rpcConn) reply(id json.RawMessage, result any, problem *rpcError) {
+	if err := c.post(rpcReply{JSONRPC: "2.0", ID: id, Result: result, Error: problem}); err != nil {
+		c.notice("[protocol] a request of the plugin was not answered: " + err.Error())
+	}
+}
+
 func (c *rpcConn) takeByID(raw []byte) *rpcCall {
 	id, err := strconv.ParseInt(string(raw), 10, 64)
 	if err != nil {
@@ -314,10 +352,14 @@ func (c *rpcConn) handle(message rpcMessage) {
 	hasID := len(message.ID) > 0 && string(message.ID) != "null"
 	switch {
 	case message.Method != "" && hasID:
-		reply := rpcReply{JSONRPC: "2.0", ID: message.ID}
-		reply.Result, reply.Error = c.onRequest(message.Method)
-		if err := c.post(reply); err != nil {
-			c.notice("[protocol] a request of the plugin was not answered: " + err.Error())
+		select {
+		case c.answering <- struct{}{}:
+			go func() {
+				defer func() { <-c.answering }()
+				c.answer(message)
+			}()
+		default:
+			c.reply(message.ID, nil, tooManyRequests())
 		}
 	case message.Method != "":
 		c.onNotify(message.Method)

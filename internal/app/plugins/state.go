@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	domain "github.com/MartinAndreev/conduit/internal/plugins"
@@ -25,6 +26,10 @@ type pluginRecord struct {
 	Waiting *domain.OriginRecord `json:"waiting,omitempty"`
 
 	Connections []domain.Connection `json:"connections,omitempty"`
+	// AgentStartsStopped: the user does not let the plugin start agents.
+	AgentStartsStopped bool `json:"agent_starts_stopped,omitempty"`
+	// AgentStarts are the times of the starts in the last hour.
+	AgentStarts []time.Time `json:"agent_starts,omitempty"`
 }
 
 // nextVersion becomes true when its files are in place.

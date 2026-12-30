@@ -3,6 +3,7 @@
 package plugins
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,10 @@ type Config struct {
 	Credentials *appcredentials.Service
 	Launcher    process.Launcher
 	PublishLive func(kind string, payload any)
+	// PublishTransient reaches only the windows that are connected now.
+	PublishTransient func(kind string, payload any)
+	// IdleAfter is how long a process that starts on demand stays without work.
+	IdleAfter time.Duration
 	// OnEditorChange runs after the languages or language servers in use change.
 	OnEditorChange func()
 	AutoRestart    bool
@@ -55,6 +60,8 @@ type managedPlugin struct {
 	host     *pluginsinfra.ProcessHost
 	// moving is set while an update replaces the files.
 	moving bool
+	// stopped: the user stopped the process, so only the user starts it again.
+	stopped bool
 }
 
 // Service manages discovery, approvals, isolation, crash recovery, and typed
@@ -65,6 +72,12 @@ type Service struct {
 	creds          *appcredentials.Service
 	launcher       process.Launcher
 	publishLive    func(kind string, payload any)
+
+	publishTransient func(kind string, payload any)
+	idleAfter        time.Duration
+	// connected closes when conduit is set.
+	connected chan struct{}
+
 	onEditorChange func()
 	autoRestart    bool
 	now            func() time.Time
@@ -115,6 +128,15 @@ type Service struct {
 	storage      *pluginsinfra.PluginStorage
 	panelBundles panelBundleCache
 	projectReads chan struct{}
+
+	conduit Conduit
+	waking  map[string]*wakeUp
+	queues  map[string]*eventQueue
+	usage   map[string]*requestUsage
+	// moves has an open channel for each plugin whose files are being replaced.
+	moves map[string]chan struct{}
+	// startPatience is how long an event waits for a process that does not run.
+	startPatience time.Duration
 }
 
 // NewService constructs the service and reads the saved choices. It returns
@@ -157,6 +179,15 @@ func NewService(cfg Config) *Service {
 		toolMemory:      make(map[string]*pluginsinfra.ToolMemory),
 		panelSessions:   make(map[string]*panelSession),
 		projectReads:    make(chan struct{}, maxProjectReads),
+
+		publishTransient: cfg.PublishTransient,
+		idleAfter:        cmp.Or(cfg.IdleAfter, defaultIdleAfter),
+		connected:        make(chan struct{}),
+		waking:           make(map[string]*wakeUp),
+		queues:           make(map[string]*eventQueue),
+		usage:            make(map[string]*requestUsage),
+		moves:            make(map[string]chan struct{}),
+		startPatience:    defaultStartPatience,
 	}
 	if cfg.DataDir != "" {
 		s.storage = pluginsinfra.NewPluginStorage(func(pluginID string) string {
@@ -177,6 +208,7 @@ func NewService(cfg Config) *Service {
 			s.emit("plugin.updated", "", "discovered")
 		}
 	})
+	s.background(s.stopIdleProcesses)
 	return s
 }
 
@@ -280,14 +312,17 @@ func (s *Service) useDiscovered(ctx context.Context, discovered []pluginsinfra.D
 // startDiscovered starts a plugin without an action of a person.
 func (s *Service) startDiscovered(ctx context.Context, pluginID string) {
 	var host *pluginsinfra.ProcessHost
+	var onDemand bool
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
-		if mp, ok := s.plugins[pluginID]; ok {
-			host = mp.host
+		if mp, ok := s.plugins[pluginID]; ok && !mp.stopped {
+			host, onDemand = mp.host, mp.discovered.Manifest.StartsOnDemand()
 		}
 		return nil
 	})
 	switch {
 	case host == nil:
+	case onDemand:
+		host.Sleep()
 	case host.HasOutOfProcessRuntime():
 		s.background(func(ctx context.Context) { _, _ = s.startEnabled(ctx, pluginID, (*pluginsinfra.ProcessHost).Resume) })
 	default:
@@ -384,6 +419,13 @@ func (s *Service) setWanted(pluginID string, enabled bool) (*pluginsinfra.Proces
 			return fmt.Errorf("%w: %s", ErrPluginUntrusted, pluginID)
 		}
 		mp.enabled = enabled
+		mp.stopped = false
+		if !enabled {
+			s.stopAgentsLocked(pluginID)
+			if queue := s.queues[pluginID]; queue != nil {
+				queue.forget()
+			}
+		}
 		record := s.records[pluginID]
 		record.Enabled = &enabled
 		s.records[pluginID] = record
@@ -466,12 +508,19 @@ func (s *Service) hostOf(pluginID string) (*pluginsinfra.ProcessHost, error) {
 	return host, err
 }
 
-// Stop stops a plugin's isolated runtime host cleanly.
+// Stop stops a plugin's isolated runtime host cleanly. It stays stopped until
+// the user starts it: no event or call wakes it.
 func (s *Service) Stop(ctx context.Context, pluginID string) (domain.RuntimeSnapshot, error) {
 	host, err := s.hostOf(pluginID)
 	if err != nil {
 		return domain.RuntimeSnapshot{}, err
 	}
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		if mp := s.plugins[pluginID]; mp != nil {
+			mp.stopped, host = true, mp.host
+		}
+		return nil
+	})
 	if err := host.Stop(ctx); err != nil {
 		return domain.RuntimeSnapshot{}, err
 	}
@@ -488,7 +537,16 @@ func (s *Service) HealthCheck(ctx context.Context, pluginID string) (domain.Runt
 	if err != nil {
 		return domain.RuntimeSnapshot{}, err
 	}
-	if _, err := host.HealthCheck(ctx); err != nil {
+	check := func() error { _, err := host.HealthCheck(ctx); return err }
+	if state, _, _, _, _, _, _, _, _ := host.RuntimeStatus(); state == domain.StateSleeping {
+		check = func() error {
+			return s.withProcess(ctx, pluginID, func(host *pluginsinfra.ProcessHost, _ domain.Manifest) error {
+				_, err := host.HealthCheck(ctx)
+				return err
+			})
+		}
+	}
+	if err := check(); err != nil {
 		snap, _ := s.Get(pluginID)
 		return snap, err
 	}
@@ -538,7 +596,7 @@ func (s *Service) registerCredentialLocked(mp *managedPlugin) {
 
 func (s *Service) snapshotLocked(mp *managedPlugin) domain.RuntimeSnapshot {
 	state, pid, restarts, exitCode, lastErr, healthMS, healthyAt, startedAt, stderrTail := mp.host.RuntimeStatus()
-	if !mp.enabled && (state == domain.StateStopped || state == domain.StateReady) {
+	if !mp.enabled && (state == domain.StateStopped || state == domain.StateReady || state == domain.StateSleeping) {
 		state = domain.StateDisabled
 	}
 	m := mp.discovered.Manifest
@@ -570,6 +628,7 @@ func (s *Service) snapshotLocked(mp *managedPlugin) domain.RuntimeSnapshot {
 		Development:   s.developmentLocked(m.ID),
 		AgentTools:    agentToolsLocked(mp),
 
+		AgentStartsStopped:  record.AgentStartsStopped,
 		WritableConnections: writableConnections(m, record.Connections),
 		Manifest:            m,
 	}

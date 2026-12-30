@@ -181,7 +181,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	poolKey := appexec.SessionPoolKey{
 		ConversationID:      req.Conversation.ID,
 		ProjectID:           req.Conversation.ProjectID,
-		ThreadID:            baseThreadID(req.Conversation.ThreadID),
+		ThreadID:            BaseThreadID(req.Conversation.ThreadID),
 		BotID:               string(req.Bot.ID),
 		WorkspaceDir:        workspaceDir,
 		HarnessID:           string(target.HarnessID),
@@ -242,7 +242,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		Memory:             appexec.MemoryOptions{Mode: memMode},
 		RecordProposals:    recordProposals,
 		BaseCommit:         req.BaseCommit,
-		ThreadID:           baseThreadID(req.Conversation.ThreadID),
+		ThreadID:           BaseThreadID(req.Conversation.ThreadID),
 		WorktreeID:         req.WorktreeID,
 		BotID:              string(req.Bot.ID),
 		Role:               req.Bot.Role,

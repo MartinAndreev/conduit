@@ -426,8 +426,8 @@ func TestPanelStorage(t *testing.T) {
 	}
 	_, err := f.call(panel, "storage.set", `{"key":"","value":1}`)
 	wantPanelCode(t, err, PanelTooLarge)
-	if stored, err := os.ReadDir(f.svc.PluginDataDir(viewerID)); err != nil || len(stored) != 1 {
-		t.Fatalf("the values are not in the folder that goes away with the plugin: %v %v", stored, err)
+	if _, err := os.Stat(filepath.Join(f.svc.PluginDataDir(viewerID), "panel-storage.json")); err != nil {
+		t.Fatalf("the values are not in the folder that goes away with the plugin: %v", err)
 	}
 }
 

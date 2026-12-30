@@ -22,14 +22,16 @@ func (s *Service) CallBackend(ctx context.Context, pluginID, method string, para
 	if len(params) > maxParamsBytes || (len(params) > 0 && !json.Valid(params)) {
 		return nil, &domain.CallError{Code: domain.CallInvalidParams, Message: "the parameters are too large or not valid JSON"}
 	}
-	host, manifest, err := s.callable(pluginID)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkDeclared(manifest, method, host.ServerTools()); err != nil {
-		return nil, err
-	}
-	return host.CallDeclared(ctx, method, params)
+	var answer json.RawMessage
+	err := s.withProcess(ctx, pluginID, func(host *pluginsinfra.ProcessHost, manifest domain.Manifest) error {
+		if err := checkDeclared(manifest, method, host.ServerTools()); err != nil {
+			return err
+		}
+		var err error
+		answer, err = host.CallDeclared(ctx, method, params)
+		return err
+	})
+	return answer, err
 }
 
 func (s *Service) callable(pluginID string) (*pluginsinfra.ProcessHost, domain.Manifest, error) {
@@ -82,13 +84,13 @@ func agentToolsLocked(mp *managedPlugin) []domain.AgentTool {
 	if !mp.enabled || !mp.decision.MayRun() || !mp.host.HasOutOfProcessRuntime() {
 		return nil
 	}
-	if state, _, _, _, _, _, _, _, _ := mp.host.RuntimeStatus(); state != domain.StateRunning {
+	if !offersTools(mp) {
 		return nil
 	}
 	return rules.AgentToolsOf(mp.discovered.Manifest, mp.host.ServerTools())
 }
 
-// AgentTools returns the tools of all plugins that run right now. It never waits.
+// AgentTools returns the tools of all plugins that run or start on demand. It never waits.
 func (s *Service) AgentTools() []domain.AgentTool {
 	var tools []domain.AgentTool
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
@@ -118,21 +120,22 @@ func (s *Service) CallAgentTool(ctx context.Context, call domain.AgentToolCall) 
 	if tool.Access != domain.AccessRead && call.Access != domain.AccessWrite {
 		return domain.AgentToolAnswer{}, &domain.CallError{Code: domain.CallUnavailable, Message: tool.Name + " now changes data and needs an approval"}
 	}
-	host, manifest, err := s.callable(tool.PluginID)
-	if err != nil {
-		return domain.AgentToolAnswer{}, err
-	}
-	target := tool.Tool
-	for _, declared := range manifest.Contributes.Tools {
-		if declared.Name != tool.Tool {
-			continue
+	var answer domain.AgentToolAnswer
+	err := s.withProcess(ctx, tool.PluginID, func(host *pluginsinfra.ProcessHost, manifest domain.Manifest) error {
+		target := tool.Tool
+		for _, declared := range manifest.Contributes.Tools {
+			if declared.Name != tool.Tool {
+				continue
+			}
+			if declared.Access != tool.Access {
+				return &domain.CallError{Code: domain.CallUnavailable, Message: tool.Name + " has changed, ask again"}
+			}
+			target = declared.Method
 		}
-		if declared.Access != tool.Access {
-			return domain.AgentToolAnswer{}, &domain.CallError{Code: domain.CallUnavailable, Message: tool.Name + " has changed, ask again"}
-		}
-		target = declared.Method
-	}
-	answer, err := host.CallTool(ctx, target, call.Arguments)
+		var err error
+		answer, err = host.CallTool(ctx, target, call.Arguments)
+		return err
+	})
 	answer.PluginID, answer.Tool = tool.PluginID, tool.Tool
 	return answer, err
 }

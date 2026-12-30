@@ -55,6 +55,7 @@ type ProcessHost struct {
 
 	loadConnections ConnectionLoader
 	toolMemory      *ToolMemory
+	onRequest       RequestHandler
 
 	mu               sync.Mutex
 	generation       uint64
@@ -74,6 +75,13 @@ type ProcessHost struct {
 	secrets          *redactor
 	tools            []plugins.ServerTool
 	connections      map[string]*hostConnection
+	// working counts the calls and requests that did not end yet.
+	working int
+	usedAt  time.Time
+	// previous had the older files of the plugin and may still have a process.
+	previous *ProcessHost
+	// leaving is open while the last process of this host is being stopped.
+	leaving chan struct{}
 }
 
 // HostOptions configures a ProcessHost instance.
@@ -90,8 +98,13 @@ type HostOptions struct {
 	LoadConnections ConnectionLoader
 	// ToolMemory is shared by all hosts that a plugin gets. Nil starts a new one.
 	ToolMemory *ToolMemory
-	ExtraEnv   []string
-	Now        func() time.Time
+	// OnRequest answers what the process asks. Without it every request is refused.
+	OnRequest RequestHandler
+	ExtraEnv  []string
+	Now       func() time.Time
+	// Previous is the host that this one replaces. Its process is stopped before
+	// this host starts one.
+	Previous *ProcessHost
 }
 
 // NewProcessHost constructs an isolated process host for manifest.
@@ -123,6 +136,8 @@ func NewProcessHost(manifest plugins.Manifest, opts HostOptions) *ProcessHost {
 
 		loadConnections: opts.LoadConnections,
 		toolMemory:      toolMemory,
+		onRequest:       opts.OnRequest,
+		previous:        opts.Previous,
 	}
 }
 
@@ -220,7 +235,9 @@ func (h *ProcessHost) start(ctx context.Context, keepToolMemory bool) error {
 	conn.notice = func(line string) { h.appendStderr(secrets, line) }
 	state := plugins.StateRunning
 	toolsChanged := make(chan struct{}, 1)
-	if h.isMCP() {
+	if !h.isMCP() {
+		h.answerRequests(conn, secrets)
+	} else {
 		state = plugins.StateStarting
 		newMCPConn(conn, func() {
 			select {
@@ -240,6 +257,7 @@ func (h *ProcessHost) start(ctx context.Context, keepToolMemory bool) error {
 		h.pid = proc.PID()
 		h.state = state
 		h.startedAt = &now
+		h.usedAt = time.Now()
 		h.secrets = secrets
 		h.connections = map[string]*hostConnection{}
 		return nil
@@ -263,8 +281,12 @@ func (h *ProcessHost) start(ctx context.Context, keepToolMemory bool) error {
 }
 
 func (h *ProcessHost) checkMayStart(ctx context.Context, gen uint64) error {
-	err := ErrStartNotAllowed
-	if h.mayStart != nil {
+	err := h.awaitOlder(ctx)
+	switch {
+	case err != nil:
+	case h.mayStart == nil:
+		err = ErrStartNotAllowed
+	default:
 		err = h.mayStart(ctx)
 	}
 	return lockscope.WithMutexLock(&h.mu, func() error {
@@ -290,18 +312,54 @@ func (h *ProcessHost) Stop(ctx context.Context) error {
 		h.state = plugins.StateStopped
 		return nil
 	})
-	return h.terminate(ctx, stopped, fmt.Errorf("%w: it was stopped", plugins.ErrPluginNotRunning))
+	err := h.terminate(ctx, stopped, fmt.Errorf("%w: it was stopped", plugins.ErrPluginNotRunning))
+	return errors.Join(err, h.awaitOlder(ctx))
+}
+
+// awaitOlder returns when no older process of the plugin runs. Two at once
+// would write the same files and use the same connections.
+func (h *ProcessHost) awaitOlder(ctx context.Context) error {
+	var previous *ProcessHost
+	var leaving chan struct{}
+	_ = lockscope.WithMutexLock(&h.mu, func() error {
+		previous, leaving = h.previous, h.leaving
+		return nil
+	})
+	if previous != nil {
+		_ = previous.Stop(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_ = lockscope.WithMutexLock(&h.mu, func() error {
+			h.previous = nil
+			return nil
+		})
+	}
+	if leaving == nil {
+		return nil
+	}
+	select {
+	case <-leaving:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type stoppedProcess struct {
 	proc process.Process
 	conn *rpcConn
+	left chan struct{}
 }
 
 // detachLocked takes the process away from the host, so that nothing that the
-// process still does counts any more.
+// process still does counts any more. terminate has to follow.
 func (h *ProcessHost) detachLocked() stoppedProcess {
 	stopped := stoppedProcess{proc: h.proc, conn: h.conn}
+	if h.proc != nil {
+		stopped.left = make(chan struct{})
+		h.leaving = stopped.left
+	}
 	h.generation++
 	h.proc = nil
 	h.conn = nil
@@ -320,6 +378,7 @@ func (h *ProcessHost) terminate(ctx context.Context, stopped stoppedProcess, rea
 	if proc == nil {
 		return nil
 	}
+	defer close(stopped.left)
 	exited, _ := process.ObserveRootExit(proc)
 	waitExit := func(limit time.Duration) {
 		grace := time.NewTimer(limit)

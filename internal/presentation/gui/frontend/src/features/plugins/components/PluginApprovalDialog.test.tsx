@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DaemonAPIError, type DaemonTransport } from '@/shared/api/http';
 import type { PluginRuntimeSnapshotDTO } from '@/shared/api/types';
@@ -8,6 +8,7 @@ import {
   changedDatabasePlugin,
   databasePlugin,
   linkedPackagePlugin,
+  listeningPlugin,
   movedTagDatabasePlugin,
   samplePlugins,
   stagedDatabase,
@@ -115,6 +116,25 @@ describe('PluginApprovalDialog', () => {
     expect(screen.getByRole('dialog').textContent).not.toMatch(/plugins\.|The tag|Every later/);
   });
 
+  it('says what the plugin hears, and whether it sees what is written', () => {
+    const dialog = show(listeningPlugin);
+    for (const text of ['An agent finished', 'It does not see what you and the agents write', 'Start agents by itself']) {
+      expect(dialog).toHaveTextContent(text);
+    }
+    cleanup();
+    const access = { ...listeningPlugin.access, permissions: ['messages.read' as const] };
+    expect(show({ ...listeningPlugin, access })).not.toHaveTextContent('It does not see');
+  });
+
+  it.each(['en', 'bg'] as const)('names a new event in %s', (locale) => {
+    const changes = [{ kind: 'event' as const, to: 'message.created' }];
+    const plugin = { ...listeningPlugin, approval: { ...changedDatabasePlugin.approval, changes } };
+    render(<PluginApprovalDialog plugin={plugin} locale={locale} onApprove={noop} onClose={noop} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(locale === 'en' ? 'A new message in a chat' : 'Ново съобщение в чат');
+    expect(dialog.textContent).not.toContain('plugins.');
+  });
+
   it('is translated', () => {
     render(<PluginApprovalDialog plugin={changedDatabasePlugin} locale="bg" onApprove={noop} onClose={noop} />);
     const dialog = screen.getByRole('dialog', { name: 'Да се разреши ли Database отново?' });
@@ -190,5 +210,28 @@ describe('approving in Settings', () => {
     fireEvent.click(Array.from(confirm.querySelectorAll('button')).at(-1)!);
     await waitFor(() => expect(request).toHaveBeenCalledWith('POST', '/api/v1/plugins/custom.tracker/revoke'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});
+
+describe('a plugin that starts agents', () => {
+  it('is stopped with one click', async () => {
+    const request = renderPanel([listeningPlugin], () => ({ ...listeningPlugin, agent_starts_stopped: true }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Messenger/ }));
+    const allowed = screen.getByRole('switch', { name: 'May start agents by itself' });
+    expect(allowed).toBeChecked();
+    fireEvent.click(allowed);
+    expect(await screen.findByText('Messenger may no longer start agents')).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith(
+      'POST',
+      '/api/v1/plugins/acme.messenger/agents',
+      { allowed: false },
+      { 'X-Conduit-Actor': 'human' },
+    );
+  });
+
+  it('shows that it was stopped and that it sleeps', async () => {
+    renderPanel([{ ...listeningPlugin, agent_starts_stopped: true }], () => ({}));
+    expect(await screen.findByText('May not start agents')).toBeInTheDocument();
+    expect(screen.getByText('Starts when needed')).toBeInTheDocument();
   });
 });

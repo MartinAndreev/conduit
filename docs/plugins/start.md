@@ -8,7 +8,8 @@ A plugin can add:
 - a **panel** in the center or on the right, drawn with the components of Conduit or with its own HTML page;
 - a **viewer** for a type of file, for example 3D models, in the editor and in the chat;
 - a **language** for the editor: colors, and a language server;
-- a **process** of its own, or a ready MCP server, with tools that agents can use.
+- a **process** of its own, or a ready MCP server, with tools that agents can use. The process can also hear what happens in
+  Conduit and ask it to show a notification, write a message, move a card or start an agent.
 
 ## Start
 
@@ -52,6 +53,7 @@ a program: it could talk to Conduit directly.
 | `panels` | panels, components, hooks, commands and errors |
 | `viewers` | viewers for files |
 | `process` | your own process, MCP servers, agent tools, connections |
+| `events` | what happens in Conduit, requests to it, starting agents, data for open panels |
 | `languages` | editor languages and language servers |
 | `publish` | Git, versions and updates |
 | `types` | TypeScript types of all components and commands |

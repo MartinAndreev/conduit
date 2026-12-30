@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { closeCompletion, completionStatus, currentCompletions, startCompletion } from '@codemirror/autocomplete';
+import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { CodeEditor } from './code-editor';
 import { Field } from './field';
@@ -118,5 +120,58 @@ describe('CodeEditor', () => {
     type(';');
     fireEvent.keyDown(editor(), { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true });
     expect(onSubmit).toHaveBeenCalledWith('select 1;', 'select 1;');
+  });
+});
+
+describe('CodeEditor for queries', () => {
+  const view = () => EditorView.findFromDOM(screen.getByRole('textbox'))!;
+  const run = () => fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', ctrlKey: true });
+  const select = (anchor: number, head = anchor) => act(() => view().dispatch({ selection: { anchor, head } }));
+  const suggested = async () => {
+    act(() => void startCompletion(view()));
+    await waitFor(() => expect(completionStatus(view().state)).toBe('active'));
+    return currentCompletions(view().state).map((completion) => completion.label);
+  };
+
+  it('gives Cmd or Ctrl + Enter to onRun, with the selection', () => {
+    const onRun = vi.fn();
+    const onSubmit = vi.fn();
+    render(<CodeEditor value="select 1; select 2" onRun={onRun} onSubmit={onSubmit} />);
+    select(4);
+    run();
+    expect(onRun).toHaveBeenLastCalledWith({ text: 'select 1; select 2', from: 4, to: 4 });
+    select(18, 10);
+    run();
+    expect(onRun).toHaveBeenLastCalledWith({ text: 'select 1; select 2', from: 10, to: 18 });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('reports a moving selection at once and then only its last place', () => {
+    vi.useFakeTimers();
+    const onSelection = vi.fn();
+    render(<CodeEditor value="select 1" onSelection={onSelection} />);
+    select(1);
+    select(2);
+    select(3);
+    expect(onSelection.mock.calls).toEqual([[{ from: 1, to: 1 }]]);
+    act(() => void vi.advanceTimersByTime(500));
+    expect(onSelection.mock.calls).toEqual([[{ from: 1, to: 1 }], [{ from: 3, to: 3 }]]);
+    vi.useRealTimers();
+  });
+
+  it('suggests the given words and the columns after an alias, and keeps text and undo when they change', async () => {
+    const schema = { users: ['id', 'email'], 'audit.log': ['at'] };
+    const { rerender } = render(<CodeEditor value="" language="postgresql" schema={schema} />);
+    act(() => view().dispatch({ changes: { from: 0, insert: 'select u. from users u' }, selection: { anchor: 9 } }));
+    expect(await suggested()).toEqual(expect.arrayContaining(['id', 'email']));
+    act(() => void closeCompletion(view()));
+
+    rerender(<CodeEditor value="select u. from users u" language="postgresql" completions={[{ label: 'zeta_fn', kind: 'function' }]} />);
+    expect(view().state.selection.main.head).toBe(9);
+    act(() => view().dispatch({ changes: { from: 9, insert: 'zet' }, selection: { anchor: 12 } }));
+    expect(await suggested()).toContain('zeta_fn');
+    act(() => void undo(view()));
+    act(() => void undo(view()));
+    expect(view().state.doc.toString()).toBe('');
   });
 });

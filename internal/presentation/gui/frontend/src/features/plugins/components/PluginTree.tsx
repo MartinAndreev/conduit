@@ -18,10 +18,12 @@ import { Callout } from '@/shared/ui/callout';
 import { Card } from '@/shared/ui/card';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Code } from '@/shared/ui/code';
-import { CodeEditor } from '@/shared/ui/code-editor';
+import { CodeEditor, type CodeCompletion } from '@/shared/ui/code-editor';
 import { Collapsible } from '@/shared/ui/collapsible';
 import { ConfirmDialog } from '@/shared/ui/confirm-dialog';
-import { createDataTableColumnHelper, DataTable } from '@/shared/ui/data-table';
+import { createDataTableColumnHelper, DataTable, type DataTableEditing } from '@/shared/ui/data-table';
+import type { CellEditorSpec } from '@/shared/ui/data-table-editing';
+import { Diagram, type DiagramLink, type DiagramTable } from '@/shared/ui/diagram';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -234,10 +236,16 @@ interface TableColumn {
   width?: number;
   sortable?: boolean;
   mono?: boolean;
+  editor?: CellEditorSpec;
 }
 interface TableRow {
   id: string;
   cells: Record<string, PanelNode>;
+  values?: Record<string, string | null>;
+  tone?: 'added' | 'changed' | 'removed';
+  changed?: string[];
+  locked?: string[];
+  loading?: string[];
 }
 const columnHelper = createDataTableColumnHelper<TableRow>();
 const NO_IDS: string[] = [];
@@ -246,6 +254,25 @@ function textOf(node: PanelNode | undefined): string | number {
   if (node === undefined) return '';
   return typeof node === 'object' ? node.children.map(textOf).join('') : node;
 }
+
+function own<T>(record: Record<string, T> | undefined, name: string): T | undefined {
+  return record && Object.hasOwn(record, name) ? record[name] : undefined;
+}
+
+/** The raw text of a cell: from `values`, or what is shown. */
+function rawValue(row: TableRow, column: string): string | null {
+  const given = own(row.values, column);
+  return given !== undefined ? given : String(textOf(own(row.cells, column)));
+}
+
+const ROW_TONES = {
+  added: { row: 'bg-success/10 [&>td:first-child]:shadow-[inset_2px_0_0_var(--success)]', label: 'plugins.panel.rowAdded' },
+  changed: { row: '[&>td:first-child]:shadow-[inset_2px_0_0_var(--warning)]', label: 'plugins.panel.rowChanged' },
+  removed: {
+    row: 'bg-destructive/10 line-through decoration-destructive/70 [&>td:first-child]:shadow-[inset_2px_0_0_var(--destructive)]',
+    label: 'plugins.panel.rowRemoved',
+  },
+};
 
 const PanelTable: Drawn<{
   columns: TableColumn[];
@@ -256,6 +283,8 @@ const PanelTable: Drawn<{
   selected?: string[];
   onSelect?: PanelHandler;
   onOpen?: PanelHandler;
+  onEdit?: PanelHandler;
+  onEditStart?: PanelHandler;
   hasMore?: boolean;
   onLoadMore?: PanelHandler;
   loading?: boolean;
@@ -270,6 +299,8 @@ const PanelTable: Drawn<{
   selected = NO_IDS,
   onSelect,
   onOpen,
+  onEdit,
+  onEditStart,
   hasMore,
   onLoadMore,
   loading = false,
@@ -284,28 +315,60 @@ const PanelTable: Drawn<{
         const className = cn('block', column.align === 'end' && 'text-right tabular-nums', column.mono && 'font-mono');
         return columnHelper.accessor((row) => textOf(row.cells[column.id]), {
           id: column.id,
-          // Headers that sort are buttons, which don't take the capitals of the other headers.
+          // Headers that sort are buttons, which don't take the capitals of the other headers. A `mono` header is a name
+          // from somewhere else, like a column of a database, where userId and userid can be two things.
           header: () => (
-            <span data-align={column.align} className="uppercase">
+            <span data-align={column.align} className={column.mono ? 'font-mono normal-case tracking-normal' : 'uppercase'}>
               {column.header}
             </span>
           ),
           cell: ({ row }) => {
-            const node = row.original.cells[column.id];
-            return <span className={className}>{node !== undefined && <NodeView node={node} />}</span>;
+            const node = own(row.original.cells, column.id);
+            const { tone, changed } = row.original;
+            return (
+              <span className={className}>
+                {tone && column.id === columns[0]?.id && <span className="sr-only">{t(locale, ROW_TONES[tone].label)} </span>}
+                {changed?.includes(column.id) && <span className="sr-only">{t(locale, 'plugins.panel.rowChanged')} </span>}
+                {own(row.original.values, column.id) === null ? (
+                  <span className="rounded border border-dashed border-muted-foreground/40 px-1 font-mono text-[10px] italic text-muted-foreground">
+                    NULL
+                  </span>
+                ) : (
+                  node !== undefined && <NodeView node={node} />
+                )}
+              </span>
+            );
           },
           enableSorting: column.sortable ?? false,
           ...(column.width !== undefined && { size: Math.max(24, Math.min(2000, column.width)) }),
         });
       }),
-    [columns],
+    [columns, locale],
   );
+  const editing = useMemo<DataTableEditing<TableRow> | undefined>(() => {
+    if (!columns.some((column) => column.editor)) return undefined;
+    return {
+      locale,
+      editor: (id) => {
+        const column = columns.find((item) => item.id === id);
+        return column?.editor && { ...column.editor, label: column.header };
+      },
+      cell: (row, column) => ({
+        value: rawValue(row, column),
+        locked: row.locked?.includes(column),
+        loading: row.loading?.includes(column),
+      }),
+    };
+  }, [columns, locale]);
   const selectedIds = useMemo(() => new Set(selected), [selected]);
 
   const long = height !== undefined || Boolean(hasMore) || rows.length > SHORT_TABLE;
   const openRow = (row: TableRow) => {
     if (selection === 'single' && onSelect && !selectedIds.has(row.id)) emit(onSelect, [row.id]);
     else emit(onOpen, row.id);
+  };
+  const select = (row: TableRow) => {
+    if (selection === 'single' && onSelect && !selectedIds.has(row.id)) emit(onSelect, [row.id]);
   };
   const table = (
     <DataTable
@@ -325,6 +388,16 @@ const PanelTable: Drawn<{
       loading={loading && !(hasMore && rows.length > 0)}
       loadingMore={loading && Boolean(hasMore) && rows.length > 0}
       emptyMessage={empty ?? t(locale, 'plugins.panel.noRows')}
+      editing={
+        editing && {
+          ...editing,
+          onEdit: (row, column, value, old) => emit(onEdit, { row, column, value, old }),
+          onEditStart: (row, column) => emit(onEditStart, { row, column }),
+          onEditableClick: select,
+        }
+      }
+      getRowClassName={(row) => (row.tone ? ROW_TONES[row.tone].row : '')}
+      getCellClassName={(row, column) => (row.changed?.includes(column) ? 'bg-warning/20' : undefined)}
     />
   );
   if (!long) return <div className="min-w-0">{table}</div>;
@@ -488,7 +561,11 @@ const PanelCodeEditor: Drawn<{
   readOnly?: boolean;
   height?: number;
   onSubmit?: PanelHandler;
-}> = ({ value, onChange, language, readOnly, height, onSubmit }) => {
+  onRun?: PanelHandler;
+  onSelection?: PanelHandler;
+  completions?: CodeCompletion[];
+  schema?: Record<string, string[]>;
+}> = ({ value, onChange, language, readOnly, height, onSubmit, onRun, onSelection, completions, schema }) => {
   const { pluginName } = useContext(TreeContext);
   const emit = useEmit();
   const draft = useDraft(value, (text) => emit(onChange, text));
@@ -506,6 +583,10 @@ const PanelCodeEditor: Drawn<{
         language={language}
         readOnly={readOnly}
         onSubmit={onSubmit && ((text) => emit(onSubmit, text))}
+        onRun={onRun && ((run) => emit(onRun, run))}
+        onSelection={onSelection && ((selection) => emit(onSelection, selection))}
+        completions={completions}
+        schema={schema}
         className={height === undefined ? undefined : 'h-full'}
       />
     </div>
@@ -788,6 +869,32 @@ const PanelEmptyState: Drawn<{ icon?: string; title: string; description?: strin
   </EmptyState>
 );
 
+const PanelDiagram: Drawn<{
+  tables: DiagramTable[];
+  links?: DiagramLink[];
+  selected?: string;
+  onSelect?: PanelHandler;
+  onOpen?: PanelHandler;
+  height?: number;
+}> = ({ tables, links, selected, onSelect, onOpen, height }) => {
+  const { pluginName, locale } = useContext(TreeContext);
+  const emit = useEmit();
+  return (
+    <Diagram
+      aria-label={pluginName}
+      locale={locale}
+      tables={tables}
+      links={links}
+      selected={selected}
+      // Without onOpen, Enter selects.
+      onSelect={onSelect && ((id) => emit(onSelect, id))}
+      onOpen={onOpen && ((id) => emit(onOpen, id))}
+      height={height === undefined ? undefined : Math.max(160, Math.min(4000, height))}
+      className="shrink-0"
+    />
+  );
+};
+
 /** How each component of `components.json` is drawn. A test checks that none is missing. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const DRAWN: Record<string, Drawn<any>> = {
@@ -839,6 +946,7 @@ export const DRAWN: Record<string, Drawn<any>> = {
   ConfirmDialog: PanelConfirmDialog,
   Menu: PanelMenu,
   CodeEditor: PanelCodeEditor,
+  Diagram: PanelDiagram,
 };
 
 /** Only the names in `components.json` get here: `readPanelTree` drops everything else. */

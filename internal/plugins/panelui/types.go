@@ -36,7 +36,13 @@ const componentsMark = "  // <components>\n"
 
 // handlerObjects names the types of handler arguments that the schema only
 // calls "object".
-var handlerObjects = map[string]string{"Table.onSort": "TableSort"}
+var handlerObjects = map[string]string{
+	"Table.onSort":           "TableSort",
+	"Table.onEdit":           "TableEdit",
+	"Table.onEditStart":      "TableCell",
+	"CodeEditor.onRun":       "CodeRun",
+	"CodeEditor.onSelection": "CodeSelection",
+}
 
 // TypeDefinitions returns the TypeScript types of `@conduit/plugin` and
 // `@conduit/plugin/html` for one version of Conduit. They need no package: a
@@ -102,6 +108,9 @@ func typeText(t Type, place, indent string) string {
 	}
 	switch t.Kind {
 	case TypeString, TypeNumber, TypeBoolean:
+		if t.Nullable {
+			return string(t.Kind) + " | null"
+		}
 		return string(t.Kind)
 	case TypeEnum:
 		var values []string

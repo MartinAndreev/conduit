@@ -1,3 +1,4 @@
+import { pluginOfAuthor } from '@/shared/lib/pluginMessages';
 import type { ApprovalCardDTO, ChatMessageDTO } from '@/shared/api/types';
 
 export type MergedApprovalState = 'pending' | 'approved' | 'auto_approved' | 'dismissed' | 'failed' | 'expired';
@@ -179,7 +180,8 @@ export function buildMergedApprovalTimeline(
   const entryById = new Map<string, MergedApprovalEntry>();
 
   for (const msg of messages) {
-    if (msg.author_kind === 'system') {
+    // A plugin could write a text that looks like an approval.
+    if (msg.author_kind === 'system' && pluginOfAuthor(msg.author_id) === null) {
       const parsed = parseApprovalSystemMessage(msg.content);
       if (parsed) {
         const liveCard = cardById.get(parsed.id);

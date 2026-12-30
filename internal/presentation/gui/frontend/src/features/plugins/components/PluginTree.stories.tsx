@@ -268,3 +268,41 @@ export const Dialog: StoryObj = {
     <Drawn root={h('ConfirmDialog', { open: true, title: 'Drop orders?', description: 'All rows are deleted.', danger: true, onConfirm: fn, onCancel: fn })} />
   ),
 };
+
+export const EditableTable: StoryObj = {
+  render: () => (
+    <Drawn
+      root={h('Table', {
+        columns: [
+          { id: 'name', header: 'Name', editor: { type: 'text', nullable: true } },
+          { id: 'email', header: 'Email', editor: { type: 'text' } },
+          { id: 'salary', header: 'Salary', align: 'end', editor: { type: 'number' } },
+          { id: 'id', header: 'Id', mono: true },
+        ],
+        rows: [
+          { id: '1', cells: { name: 'Ann', email: 'ann@example.com', salary: '5,200.00', id: '1' }, values: { salary: '5200.00' } },
+          { id: '2', cells: { name: '', email: 'new@example.com', salary: '1.00', id: '2' }, values: { name: null }, tone: 'added' },
+          { id: '3', cells: { name: 'Bob', email: 'bob@example.org', salary: '4,100.50', id: '3' }, tone: 'changed', changed: ['email'] },
+          { id: '4', cells: { name: '', email: 'gone@example.com', salary: '0', id: '4' }, tone: 'removed', locked: ['name', 'email', 'salary'] },
+        ],
+        onEdit: fn,
+        onEditStart: fn,
+      })}
+    />
+  ),
+};
+
+export const EntityDiagram: StoryObj = {
+  render: () => (
+    <Drawn
+      root={h('Diagram', {
+        tables: [
+          { id: 'u', title: 'users', fields: [{ name: 'id', type: 'int', key: 'primary' }] },
+          { id: 'o', title: 'orders', fields: [{ name: 'user_id', type: 'int', key: 'foreign' }] },
+        ],
+        links: [{ from: { table: 'o', field: 'user_id' }, to: { table: 'u', field: 'id' } }],
+        onSelect: fn,
+      })}
+    />
+  ),
+};

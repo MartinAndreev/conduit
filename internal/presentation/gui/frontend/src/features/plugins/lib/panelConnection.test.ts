@@ -85,6 +85,12 @@ describe('PanelConnection', () => {
     expect(log.snapshot().filter((entry) => entry.level === 'warn')).toHaveLength(3);
   });
 
+  it('passes on what the process of the plugin sends', async () => {
+    const { connection, received } = start();
+    connection.sendBackendEvent('progress', { done: 3 });
+    await vi.waitFor(() => expect(received).toEqual([{ type: 'backend', name: 'progress', data: { done: 3 } }]));
+  });
+
   it('stops a panel that floods the app', async () => {
     const { port, onFlood } = start();
     for (let i = 0; i < 3000; i++) port.postMessage({ type: 'log', level: 'info', text: 'x' });

@@ -33,6 +33,82 @@ function show(root: unknown, { visible = true } = {}) {
 afterEach(() => vi.useRealTimers());
 
 describe('PluginTree', () => {
+  it('edits the cells of a table and sends only what changed, with the raw text', () => {
+    const table = h('Table', {
+      columns: [
+        { id: 'name', header: 'Name', editor: { type: 'text', nullable: true } },
+        { id: 'total', header: 'Total', editor: { type: 'number' } },
+      ],
+      rows: [
+        { id: '1', cells: { name: h('Badge', {}, 'Ann'), total: '1,000' }, values: { total: '1000' }, tone: 'changed', changed: ['total'] },
+        { id: '2', cells: { name: '', total: '' }, values: { name: null }, locked: ['total'], tone: 'removed' },
+      ],
+      selection: 'single',
+      onSelect: handler('select'),
+      onOpen: handler('open'),
+      onEdit: handler('edit'),
+      onEditStart: handler('start'),
+    });
+    const { emit } = show(table);
+    const cells = screen.getAllByRole('gridcell');
+    expect(cells[0]).toHaveTextContent('changed Ann');
+    expect(cells[2]).toHaveTextContent('removed NULL');
+    expect(cells[3]).toHaveAttribute('aria-readonly', 'true');
+
+    fireEvent.click(cells[1]);
+    fireEvent.doubleClick(cells[1]);
+    expect(emit.mock.calls).toEqual([['select', ['1']], ['start', { row: '1', column: 'total' }]]);
+    const field = screen.getByRole('textbox', { name: 'Total' });
+    expect(field).toHaveValue('1000');
+    fireEvent.change(field, { target: { value: '9007199254740993' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(emit).toHaveBeenLastCalledWith('edit', { row: '1', column: 'total', value: '9007199254740993', old: '1000' });
+  });
+
+  it('takes only bounded data for tables, completions and diagrams', () => {
+    const warn = vi.fn();
+    const read = (node: unknown) => (readPanelTree(node, warn).root as unknown as { props: Record<string, never> }).props;
+    const table = read(
+      h('Table', {
+        columns: [{ id: 'a', header: 'A', editor: { type: 'html', options: 'x' } }],
+        rows: [{ id: '1', cells: { a: 'x' }, values: { a: null, b: 7, c: 'c' }, tone: 'url(x)', style: 'x' }],
+      }),
+    );
+    expect(table.columns).toEqual([{ id: 'a', header: 'A' }]);
+    expect(table.rows).toEqual([{ id: '1', cells: { a: 'x' }, values: { a: null, c: 'c' } }]);
+
+    const editor = read(
+      h('CodeEditor', {
+        completions: Array.from({ length: 6000 }, (_, i) => ({ label: `c${i}` })),
+        schema: { users: ['id', 7], broken: 'x' },
+      }),
+    );
+    expect(editor.completions).toHaveLength(5000);
+    expect(editor.schema).toEqual({ users: ['id'] });
+    expect(warn).toHaveBeenCalledWith('CodeEditor.completions: more than 5000 items. The rest is left out.');
+  });
+
+  it('draws a diagram and tells which table was chosen', () => {
+    const { emit } = show(
+      h('Diagram', {
+        tables: [{ id: 'u', title: 'users', fields: [{ name: 'id', key: 'primary' }] }],
+        links: [{ from: { table: 'u', field: 'id' }, to: { table: 'gone', field: 'id' } }],
+        onSelect: handler('select'),
+        onOpen: handler('open'),
+      }),
+    );
+    const box = screen.getByRole('button', { name: 'users' });
+    fireEvent.click(box);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(emit.mock.calls).toEqual([['select', 'u'], ['open', 'u']]);
+  });
+
+  it('runs a query with the selection', () => {
+    const { emit } = show(h('CodeEditor', { value: 'select 1', onRun: handler('run') }));
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', ctrlKey: true });
+    expect(emit).toHaveBeenCalledWith('run', { text: 'select 1', from: 0, to: 0 });
+  });
+
   it('draws exactly the components of components.json', () => {
     expect(Object.keys(DRAWN).sort()).toEqual(Object.keys(PANEL_COMPONENTS).sort());
   });
@@ -138,6 +214,17 @@ describe('PluginTree', () => {
       ['sort', { column: 'name', direction: 'desc' }],
       ['open', '1'],
     ]);
+  });
+
+  it('leaves a technical header as it is written', () => {
+    show(
+      h('Table', {
+        columns: [{ id: 'a', header: 'userId', mono: true, sortable: true }, { id: 'b', header: 'Total' }],
+        rows: [{ id: '1', cells: { a: '1', b: '2' } }],
+      }),
+    );
+    expect(screen.getByText('userId')).toHaveClass('normal-case');
+    expect(screen.getByText('Total')).toHaveClass('uppercase');
   });
 
   it('does not draw again what did not change', () => {

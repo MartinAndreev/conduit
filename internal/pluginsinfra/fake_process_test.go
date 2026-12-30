@@ -45,7 +45,9 @@ type fakeMessage struct {
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
 	Error  *struct {
-		Code int `json:"code"`
+		Code    int             `json:"code"`
+		Message string          `json:"message,omitempty"`
+		Data    json.RawMessage `json:"data,omitempty"`
 	} `json:"error"`
 	Result json.RawMessage `json:"result"`
 }
@@ -113,6 +115,16 @@ func (p *fakePlugin) run() {
 		case "ask_host":
 			asked = m.ID
 			fakeSend(map[string]any{"id": "from-plugin", "method": "host.secret"})
+		case "ask":
+			// The answer to its own request becomes the answer to the call.
+			var params struct {
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+			}
+			_ = json.Unmarshal(m.Params, &params)
+			fakeSend(map[string]any{"id": "ask-" + string(m.ID), "method": params.Method, "params": params.Params})
+		case "events.handle":
+			reply(m.Params)
 		case "connections.open":
 			var params struct {
 				ID   string `json:"id"`
@@ -136,6 +148,9 @@ func (p *fakePlugin) run() {
 			fmt.Fprintln(os.Stderr, string(m.Params))
 			reply(nil)
 		case "":
+			if call, ok := strings.CutPrefix(strings.Trim(string(m.ID), `"`), "ask-"); ok {
+				fakeSend(map[string]any{"id": json.RawMessage(call), "result": map[string]any{"answer": m.Result, "error": m.Error}})
+			}
 			if string(m.ID) == `"from-plugin"` && m.Error != nil {
 				fakeSend(map[string]any{"id": asked, "result": map[string]any{"code": m.Error.Code}})
 			}
@@ -285,6 +300,7 @@ type fakeOptions struct {
 	load    ConnectionLoader
 	memory  *ToolMemory
 	resume  bool
+	answer  RequestHandler
 }
 
 func startFake(t *testing.T, opts fakeOptions) (*ProcessHost, chan string) {
@@ -309,6 +325,7 @@ func startFake(t *testing.T, opts fakeOptions) (*ProcessHost, chan string) {
 		LoadConnections: opts.load,
 		ToolMemory:      opts.memory,
 		ExtraEnv:        []string{fakeModeEnv + "=" + opts.mode, fakeFileEnv + "=" + opts.file},
+		OnRequest:       opts.answer,
 		OnChange:        func(_, detail string) { changes <- detail },
 	})
 	t.Cleanup(func() { _ = host.Stop(context.Background()) })

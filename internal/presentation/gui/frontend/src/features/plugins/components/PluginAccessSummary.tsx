@@ -38,6 +38,14 @@ export function PluginAccessSummary({ access, agentTools, locale }: PluginAccess
       <Section title={text('section.permissions')}>
         {access.permissions?.map((permission) => <li key={permission}>{text(`permission.${permission}`)}</li>)}
       </Section>
+      <Section title={text('section.events')}>
+        {access.events?.map((event) => <li key={event}>{text(`event.${event}`)}</li>)}
+        {(access.events?.length ?? 0) > 0 && !access.permissions?.includes('messages.read') && (
+          <li key="note" className="text-muted-foreground">
+            {text('eventsWithoutText')}
+          </li>
+        )}
+      </Section>
       <Section title={text('section.credentials')}>
         {access.credentials?.map(({ provider, env_var }) => (
           <li key={provider}>{text('credential.as', { provider, variable: env_var })}</li>

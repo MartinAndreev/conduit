@@ -141,6 +141,15 @@ func TestPluginInstallRoutes(t *testing.T) {
 	send("human", "POST", "/acme.tool/update", map[string]string{}, 200, `"waiting"`)
 	send("human", "POST", "/acme.tool/update/approve", seen, 200, `"1.1.0"`)
 
+	send("human", "POST", "/acme.tool/agents", map[string]any{}, 400, "invalid_request")
+	send("agent", "POST", "/acme.tool/agents", map[string]bool{"allowed": false}, 200, `"agent_starts_stopped":true`)
+	send("agent", "POST", "/acme.tool/agents", map[string]bool{"allowed": true}, 403, "human_approval_required")
+	decode(send("human", "POST", "/acme.tool/agents", map[string]bool{"allowed": true}, 200, ""), &snap)
+	if snap.AgentStartsStopped {
+		t.Fatal("the plugin is still stopped")
+	}
+	send("human", "POST", "/acme.other/agents", map[string]bool{"allowed": false}, 404, "not_found")
+
 	send("human", "GET", "/acme.tool/logs", nil, 200, `"acme.tool"`)
 	send("human", "GET", "/acme.other/logs", nil, 404, "not_found")
 	send("human", "DELETE", "/acme.tool?delete_data=perhaps", nil, 400, "invalid_request")

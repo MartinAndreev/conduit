@@ -58,23 +58,38 @@ func validateConnections(b *plugins.BackendLayerSpec) error {
 		if !isPlainLine(field.Hint) || utf8.RuneCountInString(field.Hint) > maxConnectionHint {
 			return fmt.Errorf("%s: a hint is one line with up to %d characters", label, maxConnectionHint)
 		}
-		if field.ShowWhen != nil && !isChoiceOf(spec.Fields[:i], *field.ShowWhen) {
-			return fmt.Errorf("%s: show_when needs an earlier select without show_when, and one of its options", label)
+		if when := field.ShowWhen; when != nil {
+			if (when.Value != "") == (when.Values != nil) {
+				return fmt.Errorf("%s: show_when needs either value or values", label)
+			}
+			if !areChoicesOf(spec.Fields[:i], *when) {
+				return fmt.Errorf("%s: show_when needs an earlier select without show_when, and its options", label)
+			}
 		}
 	}
 	return requireUnique("connection field", spec.Fields, func(f plugins.ConnectionField) string { return f.ID })
 }
 
-func isChoiceOf(earlier []plugins.ConnectionField, when plugins.ShowWhen) bool {
+func areChoicesOf(earlier []plugins.ConnectionField, when plugins.ShowWhen) bool {
+	choices := when.Choices()
+	if len(choices) == 0 || len(choices) > maxConnectionOptions {
+		return false
+	}
 	return slices.ContainsFunc(earlier, func(f plugins.ConnectionField) bool {
 		return f.ID == when.Field && f.Type == plugins.FieldSelect && f.ShowWhen == nil &&
-			slices.ContainsFunc(f.Options, func(o plugins.ConnectionOption) bool { return o.Value == when.Value })
+			!slices.ContainsFunc(choices, func(choice string) bool {
+				return !slices.ContainsFunc(f.Options, func(o plugins.ConnectionOption) bool { return o.Value == choice })
+			})
 	})
 }
 
 // isHidden reports a field that does not apply to the values of the others.
 func isHidden(field plugins.ConnectionField, values map[string]any) bool {
-	return field.ShowWhen != nil && values[field.ShowWhen.Field] != field.ShowWhen.Value
+	if field.ShowWhen == nil {
+		return false
+	}
+	chosen, ok := values[field.ShowWhen.Field].(string)
+	return !ok || !slices.Contains(field.ShowWhen.Choices(), chosen)
 }
 
 // DropHiddenSecrets removes the secrets of fields that do not apply, so that the

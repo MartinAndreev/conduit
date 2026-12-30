@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react';
+import { PluginWorkbench } from '@/features/plugins';
+import { listeningPlugin } from '@/features/plugins/model/samples';
 import { ChatPanel } from './ChatPanel';
 import { mockApprovals, mockBots, mockGroups, mockMessages, mockSlashCommands } from '@/shared/test/mock-data';
 
@@ -63,5 +65,28 @@ export const PausedLoopGuard: Story = {
     <div className="h-[680px] max-w-3xl border border-border mx-auto my-2 rounded-lg overflow-hidden">
       <ChatPanel {...args} />
     </div>
+  ),
+};
+
+export const MessageOfAPlugin: Story = {
+  args: {
+    approvals: [],
+    messages: [
+      mockMessages[0],
+      {
+        ...mockMessages[0],
+        id: 'plugin-message',
+        author_kind: 'system',
+        author_id: `plugin:${listeningPlugin.id}`,
+        content: 'Ann asks in **#shop**:\n\n> Can you look at the cart?',
+      },
+    ],
+  },
+  render: (args) => (
+    <PluginWorkbench plugins={[listeningPlugin]} transport={null} locale={args.locale} maxOpen={1}>
+      <div className="h-[680px] max-w-3xl border border-border mx-auto my-2 rounded-lg overflow-hidden">
+        <ChatPanel {...args} />
+      </div>
+    </PluginWorkbench>
   ),
 };

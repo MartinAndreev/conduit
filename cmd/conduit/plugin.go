@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -596,9 +597,16 @@ var levelWords = map[plugins.ExecutionLevel]string{
 }
 
 var permissionWords = map[plugins.Permission]string{
-	plugins.PermissionFilesRead:      "read the files of the open project",
-	plugins.PermissionClipboardWrite: "copy text to the clipboard",
-	plugins.PermissionChatCompose:    "write in the message box, without sending",
+	plugins.PermissionFilesRead:           "read the files of the open project",
+	plugins.PermissionClipboardWrite:      "copy text to the clipboard",
+	plugins.PermissionChatCompose:         "write in the message box, without sending",
+	plugins.PermissionNotificationsCreate: "show notifications",
+	plugins.PermissionThreadsRead:         "see the names of projects, threads and agents, and what waits for approval",
+	plugins.PermissionMessagesRead:        "read what the user and the agents write",
+	plugins.PermissionMessagesSend:        "write in chats",
+	plugins.PermissionCardsRead:           "read the cards on the board",
+	plugins.PermissionCardsWrite:          "create and move cards on the board",
+	plugins.PermissionAgentsRun:           "start agents by itself, which uses the subscription or credits of the user",
 }
 
 // printPlugin says in plain words what a plugin is and what it wants.
@@ -616,7 +624,10 @@ func printPlugin(out io.Writer, manifest plugins.Manifest, access plugins.Access
 		}
 	}
 	for _, permission := range access.Permissions {
-		line("May", permissionWords[permission])
+		line("May", cmp.Or(permissionWords[permission], string(permission)))
+	}
+	for _, event := range access.Events {
+		line("Hears", string(event))
 	}
 	for _, credential := range access.Credentials {
 		line("Reads", fmt.Sprintf("the saved credential %s, as %s", credential.Provider, credential.EnvVar))

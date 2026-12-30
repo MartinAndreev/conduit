@@ -48,7 +48,7 @@ var (
 	envVarRe       = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{1,63}$`)
 
 	validCapabilities = []plugins.ProviderCapability{plugins.CapabilityPM, plugins.CapabilityGitHost}
-	validPermissions  = []plugins.Permission{plugins.PermissionFilesRead, plugins.PermissionClipboardWrite, plugins.PermissionChatCompose}
+	panelPermissions  = []plugins.Permission{plugins.PermissionFilesRead, plugins.PermissionClipboardWrite, plugins.PermissionChatCompose}
 	validAccessModes  = []plugins.AccessMode{plugins.AccessRead, plugins.AccessWrite}
 
 	grammarExtensions   = []string{".json"}
@@ -74,6 +74,9 @@ func ValidateManifest(m plugins.Manifest) error {
 		return fmt.Errorf("contributes: %w", err)
 	}
 	if err := validatePermissions(m); err != nil {
+		return err
+	}
+	if err := validateListening(m); err != nil {
 		return err
 	}
 	if decision := DecideLevel(m); decision.Kind != LevelEnough {
@@ -115,7 +118,7 @@ func validatePermissions(m plugins.Manifest) error {
 		return err
 	}
 	for _, permission := range m.Permissions {
-		if !slices.Contains(validPermissions, permission) {
+		if !slices.Contains(panelPermissions, permission) && !slices.Contains(processPermissions, permission) {
 			return fmt.Errorf("unknown permission %q", permission)
 		}
 	}
@@ -141,6 +144,9 @@ func validateBackend(m plugins.Manifest) error {
 		}
 	default:
 		return fmt.Errorf("unsupported backend transport %q", b.Transport)
+	}
+	if err := validateStart(b); err != nil {
+		return err
 	}
 	if err := requireUnique("capability", b.Capabilities, func(c plugins.ProviderCapability) string { return string(c) }); err != nil {
 		return err
@@ -206,8 +212,10 @@ func validateMethods(methods []plugins.MethodSpec) error {
 		if !methodNameRe.MatchString(method.Name) {
 			return fmt.Errorf("invalid method name %q", method.Name)
 		}
-		if strings.HasPrefix(method.Name, connectionMethodPrefix) {
-			return fmt.Errorf("method %q: names that start with %q are called only by Conduit", method.Name, connectionMethodPrefix)
+		for _, reserved := range reservedMethodPrefixes {
+			if strings.HasPrefix(method.Name, reserved) {
+				return fmt.Errorf("method %q: names that start with %q belong to Conduit", method.Name, reserved)
+			}
 		}
 		if !slices.Contains(validAccessModes, method.Access) {
 			return fmt.Errorf("method %q needs access \"read\" or \"write\"", method.Name)

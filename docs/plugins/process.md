@@ -100,9 +100,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 | `command`, `args` | a program by name, like `node`, or a file in the plugin folder, like `./bin/tool`. The process starts in the plugin folder |
 | `env_passthrough` | names of variables that the process may see. Names with SECRET, TOKEN, PASSWORD or KEY are refused |
 | `credential_provider`, `credential_env_var` | one saved credential of Conduit, given in that variable |
+| `start` | `always`, or `on_demand` for a process that runs only while it has work. See `conduit plugin docs events` |
 | `health_timeout_ms`, `max_restarts` | limits |
 
-The process sees only `PATH`, `HOME` and a few more variables, and `CONDUIT_PLUGIN_ID`. The program in `command` has to be
+The process sees only `PATH`, `HOME` and a few more variables, `CONDUIT_PLUGIN_ID`, and `CONDUIT_PLUGIN_DATA` with
+a folder for the files of the plugin, which goes away with it. The program in `command` has to be
 on the computer of the user. Say so in the README.
 
 ## Agent tools
@@ -123,10 +125,10 @@ user first and shows the exact arguments, so keep them readable: one `sql` or `t
 | `default` | the value at the start, not for a secret |
 | `options` | for a `select`: texts, or `{ "value": "pg", "label": "PostgreSQL" }` |
 | `hint` | a short text below the field |
-| `show_when` | `{ "field": "kind", "value": "pg" }` shows the field only for this choice of an earlier `select`. Otherwise the process does not get it |
+| `show_when` | `{ "field": "kind", "value": "pg" }` shows the field only for this choice of an earlier `select`, and `{ "field": "kind", "values": ["postgres", "mysql"] }` for several. Give one of the two, with options of that `select`. Otherwise the process does not get the field |
 
-- Conduit sends `connections.open` with `{ id, name, fields, access }` before the first call, and again after a change.
-  `connections.close` comes with `{ id }`.
+- Conduit sends `connections.open` with `{ id, name, fields, access }` before the first call, and again after a change. A process that
+  always runs gets it right after it started. `connections.close` comes with `{ id }`.
 - `access` is `read` unless the user allowed changes, which needs `allow_write_toggle`. **The process has to enforce it.**
   Use a read-only session of the database, not a check of the text of the query.
 - Never return or log the fields. Conduit hides known secrets in answers and logs, but do not count on it.

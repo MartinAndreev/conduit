@@ -28,7 +28,8 @@
 | `version` | like `1.2.0` or `1.2.0-beta.1` |
 | `min_conduit_version` | optional. An older Conduit does not load the plugin |
 | `execution` | the level, see below |
-| `permissions` | what the panels may do, see below |
+| `permissions` | what the panels and the process may do, see below |
+| `events` | what the process hears, see `conduit plugin docs events` |
 | `backend` | the process of the plugin, see `conduit plugin docs process` |
 | `contributes` | `panels`, `renderers`, `languages`, `language_servers`, `tools` |
 
@@ -56,6 +57,8 @@ For a package runner Conduit tells the user that code is downloaded at each star
 | `files.read` | read files of the open project |
 | `clipboard.write` | copy text |
 | `chat.compose` | put text in the message box. It is never sent |
+
+The permissions of the process, like `notifications.create` and `agents.run`, are in `conduit plugin docs events`.
 
 Files that usually hold passwords and keys (`.env`, `*.pem`, `.ssh/…`) and `.git` can never be read by a panel.
 

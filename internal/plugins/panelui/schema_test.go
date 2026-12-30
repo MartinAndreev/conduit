@@ -120,6 +120,10 @@ export const d = <Tabs value="x" items={[]} />;
 export const e = <Input onChange={(value: number) => console.log(value)} />;
 // @ts-expect-error no children
 export const f = <Table columns={[]} rows={[]}>x</Table>;
+// @ts-expect-error an unknown editor
+export const g = <Table columns={[{ id: 'a', header: 'A', editor: { type: 'color' } }]} rows={[]} />;
+// @ts-expect-error a value can be NULL
+export const h = <Table columns={[]} rows={[]} onEdit={({ value }) => value.trim()} />;
 // @ts-expect-error not a component
 definePanel('x');
 `
@@ -127,6 +131,7 @@ definePanel('x');
 const everything = `import {
   Badge, Code, definePanel, Fragment, Grid, host, HostError, Stack, Table, Tree, useCallback, useEffect, useInput, useMemo, useReducer, useRef, useState, useTheme,
   type Component, type Node, type TreeNode, type TableSort,
+  CodeEditor, Diagram, type CodeRun, type CodeSelection, type TableCell, type TableEdit,
 } from '@conduit/plugin';
 
 const Row: Component<{ name: string; children?: Node }> = ({ name, children }) => <Badge>{name}{children}</Badge>;
@@ -165,6 +170,27 @@ definePanel(function App() {
         onLoadMore={() => bump(1)}
       />
       <Tree nodes={tree} />
+      <Table
+        columns={[{ id: 'a', header: 'A', editor: { type: 'select', nullable: true, options: [{ value: 'x', label: 'X' }] } }]}
+        rows={[{ id: '1', cells: { a: 'x' }, values: { a: null }, tone: 'added', changed: ['a'], locked: [], loading: ['a'] }]}
+        onEdit={(edit: TableEdit) => setMaybe(edit.value ?? edit.row)}
+        onEditStart={({ column }: TableCell) => setMaybe(column)}
+      />
+      <CodeEditor
+        language="postgresql"
+        schema={{ 'public.users': ['id'] }}
+        completions={[{ label: 'now', kind: 'function' }]}
+        onRun={({ text, from, to }: CodeRun) => setMaybe(text.slice(from, to))}
+        onSelection={({ from }: CodeSelection) => bump(from)}
+      />
+      <Diagram
+        tables={[{ id: 'u', title: 'users', group: 'public', fields: [{ name: 'id', type: 'int', key: 'primary' }] }]}
+        links={[{ from: { table: 'u', field: 'id' }, to: { table: 'u', field: 'id' } }]}
+        selected={maybe}
+        onSelect={setMaybe}
+        onOpen={(id) => host.toast(id)}
+        height={300}
+      />
       <Code block>{label} {theme.colorScheme} {input?.id ?? ''}</Code>
       <Fragment><Stack>{[1, 2].map((n) => <Badge key={n}>{n}</Badge>)}</Stack></Fragment>
     </>

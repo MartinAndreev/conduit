@@ -52,10 +52,19 @@ type ConnectionField struct {
 	ShowWhen *ShowWhen `json:"show_when,omitempty"`
 }
 
-// ShowWhen names a choice of a select field.
+// ShowWhen names one choice of a select field in Value, or several in Values.
 type ShowWhen struct {
-	Field string `json:"field"`
-	Value string `json:"value"`
+	Field  string   `json:"field"`
+	Value  string   `json:"value,omitempty"`
+	Values []string `json:"values,omitempty"`
+}
+
+// Choices are the values of the other field for which this one is shown.
+func (w ShowWhen) Choices() []string {
+	if w.Values != nil {
+		return w.Values
+	}
+	return []string{w.Value}
 }
 
 // ConnectionsSpec lets the user make named connections for the plugin.

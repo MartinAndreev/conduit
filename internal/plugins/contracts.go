@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -15,6 +16,10 @@ var ErrPluginCrashed = errors.New("plugin process crashed")
 
 // ErrPluginNotRunning indicates a plugin RPC was attempted while not running.
 var ErrPluginNotRunning = errors.New("plugin process is not running")
+
+// ErrCallNotSent is ErrPluginNotRunning when the process surely did not get the
+// call, so that it is safe to make it again.
+var ErrCallNotSent = fmt.Errorf("the call was not sent: %w", ErrPluginNotRunning)
 
 // ActorType distinguishes human actions from bot or automation actions.
 type ActorType string

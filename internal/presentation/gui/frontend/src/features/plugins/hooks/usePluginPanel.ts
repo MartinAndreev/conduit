@@ -4,6 +4,7 @@ import { DaemonAPIError, type DaemonTransport } from '@/shared/api/http';
 import { daemonKeys } from '@/shared/api/keys';
 import type { Locale, PluginRuntimeSnapshotDTO } from '@/shared/api/types';
 import { t } from '@/shared/lib/i18n';
+import { onPluginPanelMessage } from '@/shared/lib/pluginMessages';
 import { onHostThemeChange, readHostTheme } from '@/shared/lib/hostTheme';
 import { openPanelSession, type PanelSessionApi } from '../api/panelSessions';
 import { createPanelCommands, type PanelConfirmRequest } from '../lib/panelCommands';
@@ -255,6 +256,14 @@ export function usePluginPanel(options: UsePluginPanelOptions) {
       connection.current?.sendTheme(theme);
     });
   }, []);
+
+  useEffect(
+    () =>
+      onPluginPanelMessage((message) => {
+        if (message.plugin_id === plugin.id) connection.current?.sendBackendEvent(message.name, message.data);
+      }),
+    [plugin.id],
+  );
 
   useEffect(() => {
     const current = run.current;

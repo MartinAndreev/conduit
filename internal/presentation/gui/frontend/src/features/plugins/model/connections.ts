@@ -95,7 +95,11 @@ function fitText(field: PluginConnectionFieldDTO, value: string | number | boole
 
 /** The fields that apply to the choices in the draft. */
 export function visibleFields(spec: PluginConnectionsSpecDTO, draft: ConnectionDraft): PluginConnectionFieldDTO[] {
-  return spec.fields.filter(({ show_when: when }) => !when || draft.values[when.field] === when.value);
+  return spec.fields.filter(({ show_when: when }) => {
+    if (!when) return true;
+    const chosen = draft.values[when.field];
+    return typeof chosen === 'string' && (when.values ?? [when.value]).includes(chosen);
+  });
 }
 
 /** What is wrong with the draft, by field id. */

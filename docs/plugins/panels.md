@@ -81,6 +81,102 @@ export default definePanel(Panel);
   `Badge` in a cell does. For more rows use `hasMore` and `onLoadMore`.
 - Conduit stops a panel that does not answer for 5 seconds and offers to start it again.
 
+## A table that can be edited
+
+Give a column an `editor` and the user edits its cells in place. Save this as `people.tsx` and name it in `entry`:
+
+```tsx file=people.tsx
+import { Table, definePanel, host, useState } from "@conduit/plugin";
+
+interface Person {
+  id: string;
+  name: string | null;
+  role: string;
+  salary: string;
+}
+
+function People() {
+  const [people, setPeople] = useState<Person[]>([
+    { id: "1", name: "Ann", role: "admin", salary: "5200.00" },
+    { id: "2", name: null, role: "user", salary: "4100.50" },
+  ]);
+  const [edited, setEdited] = useState<string[]>([]);
+
+  return (
+    <Table
+      columns={[
+        { id: "name", header: "Name", editor: { type: "text", nullable: true } },
+        { id: "role", header: "Role", editor: { type: "select", options: [{ value: "admin", label: "Administrator" }, { value: "user", label: "User" }] } },
+        { id: "salary", header: "Salary", align: "end", editor: { type: "number" } },
+      ]}
+      rows={people.map((person) => ({
+        id: person.id,
+        cells: { name: person.name ?? "", role: person.role, salary: person.salary },
+        values: { name: person.name },
+        tone: edited.includes(person.id) ? "changed" : undefined,
+      }))}
+      onEdit={async ({ row, column, value }) => {
+        setPeople((before) => before.map((person) => (person.id === row ? { ...person, [column]: value } : person)));
+        setEdited((before) => [...before, row]);
+        await host.toast(`${column} is now ${value ?? "NULL"}`);
+      }}
+    />
+  );
+}
+
+export default definePanel(People);
+```
+
+- `type` is `text`, `multiline`, `number`, `boolean`, `select`, `date`, `time`, `datetime` or `json`.
+- A double click, or Enter or F2 on a cell, opens the editor. Enter saves, Escape cancels, Tab saves and goes to the next
+  cell, a click elsewhere saves. `multiline` and `json` open a window. In `multiline` Shift + Enter starts a new
+  line, in `json` Enter does, and Ctrl or Cmd + Enter saves. A `text` with line breaks opens the window too.
+- `onEdit` comes only when the value changed. The table keeps nothing: send new `rows`, or the old value is shown again.
+- `old` in `onEdit` is what the user saw when they began to type. New `rows` do not close an open editor, so the cell can
+  have another value by then, and the row can even be gone from them. Compare `old` with what your source has now, or you
+  write over a change of somebody else. The editor warns about it too.
+- `rows[].values` is the raw text for the editor, when the cell shows something else. `null` is NULL, and the cell says
+  so. With `nullable` the user can set NULL, by a button or by Ctrl or Cmd + Alt + N.
+- A `number` stays the text that was typed, so big integers and `0.10` stay exact. What is not a number is refused.
+- A `boolean` gives `"true"` or `"false"`. `t`, `f`, `1` and `0` are understood.
+- Dates and times are typed as text and not checked, so your database sees exactly what the user wrote. Keep the full
+  text, with microseconds and time zone, in `values`.
+- `json` that is not valid is not saved.
+- In a row, `tone` marks it `added`, `changed` or `removed`, `changed` highlights columns and `locked` names columns
+  that cannot be edited. For a value that is still loading, name the column in `loading`: the editor waits. `onEditStart`
+  tells you which cell was opened, so you can load it then. Put a column in `loading` before it is opened when its `values`
+  are not whole, or the user can save the shortened text.
+- An editable cell does not call `onOpen`. Give the table a column without an editor when rows have to open.
+
+## A code editor
+
+`CodeEditor` knows `sql`, `postgresql`, `mysql`, `sqlite`, `json`, `javascript` and more.
+
+- `onRun` gets `{ text, from, to }` on Ctrl or Cmd + Enter. `from` and `to` are the selection, and equal for the cursor.
+  `onSubmit` is not called then. `onSelection` tells where the selection is while it moves.
+- `completions` are your own suggestions, up to 5000: `{ label, kind, detail }`.
+- For SQL, `schema` is `{ "users": ["id", "name"], "audit.log": ["at"] }`. Columns are suggested also after an alias.
+
+## A diagram
+
+`Diagram` draws tables and their keys. It places the boxes itself, and the user zooms, moves around and drags boxes.
+
+```text
+<Diagram
+  tables={[
+    { id: "users", title: "users", fields: [{ name: "id", type: "int", key: "primary" }] },
+    { id: "orders", title: "orders", group: "shop", fields: [{ name: "user_id", type: "int", key: "foreign" }] },
+  ]}
+  links={[{ from: { table: "orders", field: "user_id" }, to: { table: "users", field: "id" } }]}
+  selected={selected}
+  onSelect={setSelected}
+  onOpen={(id) => host.toast(id)}
+  height={500}
+/>
+```
+
+It shows up to 200 tables and 60 fields of each. A link to a table that is not there is left out.
+
 ## Commands
 
 | Command | What it does | Permission |
