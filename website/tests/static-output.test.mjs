@@ -67,3 +67,21 @@ test("the sandbox table covers every harness, and docs repeat it", () => {
   const rows = (page) => [...read(page).matchAll(/What limits it<\/th>.*?<\/table>/gsu)].map(([table]) => table.match(/<th scope="row">/gu).length);
   assert.deepEqual([...rows("index.html"), ...rows("docs/index.html")], [5, 5]);
 });
+
+test("every file in docs has a page, and its names of topics are links", () => {
+  const docs = resolve(site, "../docs");
+  const titles = pages.filter((page) => page.startsWith("docs/")).map((page) => read(page).match(/<h1[^>]*>([^<]+)</u)[1]);
+  for (const file of readdirSync(docs, { recursive: true }).filter((name) => name.endsWith(".md"))) {
+    assert.ok(titles.includes(readFileSync(join(docs, file), "utf8").match(/^# (.+)/u)[1]), `${file} is not in src/data/docs.ts`);
+  }
+  for (const page of pages) assert.doesNotMatch(read(page), /(?<!<a href="[^"]*">)<code>conduit plugin docs [a-z]+<\/code>/u, page);
+  assert.equal(read("docs/plugins/index.html").match(/<td><a href="[^"]+"><code>/gu).length, 9);
+});
+
+test("the page with types has every component and icon", () => {
+  const html = read("docs/plugins/types/index.html");
+  const source = resolve(site, "../internal/plugins/panelui");
+  const { components } = JSON.parse(readFileSync(join(source, "components.json"), "utf8"));
+  for (const name of Object.keys(components).filter((item) => item !== "Fragment")) assert.match(html, new RegExp(`<h3 id="${name}"`, "u"));
+  for (const icon of JSON.parse(readFileSync(join(source, "icons.json"), "utf8"))) assert.ok(html.includes(`<code>${icon}</code>`), icon);
+});

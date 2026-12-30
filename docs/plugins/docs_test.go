@@ -178,3 +178,21 @@ func TestEveryTopicIsInTheList(t *testing.T) {
 		t.Error("a file outside the documentation was read")
 	}
 }
+
+// The website shows the types and has no Go to make them, so they are a file too.
+func TestTypesOnTheWebsiteAreCurrent(t *testing.T) {
+	const file = "conduit.d.ts"
+	want := panelui.TypeDefinitions("main")
+	if os.Getenv("CONDUIT_UPDATE_DOCS") != "" {
+		if err := os.WriteFile(file, []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ReplaceAll(string(got), "\r\n", "\n") != want {
+		t.Errorf("%s is old; run CONDUIT_UPDATE_DOCS=1 go test ./docs/plugins", file)
+	}
+}

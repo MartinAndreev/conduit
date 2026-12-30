@@ -16,6 +16,9 @@ pnpm test       # type check, build, then checks on the built pages
 | `src/data/roadmap.ts` | Roadmap, mirrors the Linear project |
 | `src/data/resources.ts` | Measured size, start time and memory |
 | `src/content/releases/` | Release notes |
+| `src/pages/docs.astro` | The guide |
+| `../docs/` | The other docs pages. `src/data/docs.ts` lists them |
+| `../docs/plugins/conduit.d.ts` | Types and components for plugins, made by `CONDUIT_UPDATE_DOCS=1 go test ./docs/plugins` |
 
 ## Screenshots and clips
 

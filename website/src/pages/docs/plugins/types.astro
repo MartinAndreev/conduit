@@ -1,0 +1,41 @@
+---
+import { Code } from "astro:components";
+import { docsGroups } from "../../../data/docs";
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import { commands, components, icons, pageCommands } from "../../../lib/plugin-types";
+
+const id = "plugins/types";
+const page = docsGroups.flatMap((group) => group.pages).find((item) => item.id === id)!;
+const base = import.meta.env.BASE_URL;
+const headings = [
+  { slug: "components", text: "Components" },
+  { slug: "commands", text: "Hooks and commands" },
+  { slug: "own-page", text: "Panels with their own page" },
+  { slug: "icons", text: "Icons" },
+];
+---
+
+<DocsLayout id={id} title={page.label} description={page.description} headings={headings}>
+  <p>
+    A panel with components imports these from <code>@conduit/plugin</code>. How to use them is in <a href={`${base}docs/plugins/panels/`}>Panels</a>.
+    <code>conduit plugin new</code> puts the types in the folder of the plugin, so your editor knows them. To get them again:
+  </p>
+  <Code code="conduit plugin docs types > conduit.d.ts" lang="sh" />
+
+  <h2 id="components">Components</h2>
+  <p class="names">{components.map(({ name }) => <a href={`#${name}`}><code>{name}</code></a>)}</p>
+  {components.map(({ name, code }) => (
+    <h3 id={name}>{name}</h3>
+    <Code code={code} lang="ts" />
+  ))}
+
+  <h2 id="commands">Hooks and commands</h2>
+  <Code code={commands} lang="ts" />
+
+  <h2 id="own-page">Panels with their own page</h2>
+  <p>A panel with <code>kind: "html"</code> and a viewer import these from <code>@conduit/plugin/html</code>.</p>
+  <Code code={pageCommands} lang="ts" />
+
+  <h2 id="icons">Icons</h2>
+  <p class="names">{icons.map((name) => <code>{name}</code>)}</p>
+</DocsLayout>
