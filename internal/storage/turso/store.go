@@ -30,7 +30,8 @@ var ErrSharedMemoryInit = errors.New("conduit database multi-process coordinatio
 type Options = engine.Options
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 // Open opens path with the default single-process options.
@@ -65,7 +66,7 @@ func OpenWithOptions(ctx context.Context, path string, options Options) (*Store,
 	if err != nil {
 		return nil, openFailure(err, existing)
 	}
-	store := &Store{db: db}
+	store := &Store{db: db, path: path}
 	if existing {
 		if err := prepareExistingSchema(ctx, db); err != nil {
 			db.Close()

@@ -206,6 +206,8 @@ export function useDaemonEventSync(
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-proposals'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-suggestions'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'kanban'] });
+      } else if (env.kind.startsWith('storage.')) {
+        void queryClient.invalidateQueries({ queryKey: daemonKeys.storageRetention() });
       } else if (env.kind.startsWith('memory.')) {
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-records'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'memory-proposals'] });
