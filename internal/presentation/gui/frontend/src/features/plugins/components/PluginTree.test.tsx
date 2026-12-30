@@ -62,7 +62,7 @@ describe('PluginTree', () => {
     expect(field).toHaveValue('1000');
     fireEvent.change(field, { target: { value: '9007199254740993' } });
     fireEvent.keyDown(field, { key: 'Enter' });
-    expect(emit).toHaveBeenLastCalledWith('edit', { row: '1', column: 'total', value: '9007199254740993' });
+    expect(emit).toHaveBeenLastCalledWith('edit', { row: '1', column: 'total', value: '9007199254740993', old: '1000' });
   });
 
   it('takes only bounded data for tables, completions and diagrams', () => {

@@ -88,6 +88,8 @@ declare module '@conduit/plugin' {
   /** `value` is the new text of the cell, null for NULL. */
   export interface TableEdit extends TableCell {
     value: string | null;
+    /** What the user saw when the edit began. When the cell has something else by now, somebody else changed it. */
+    old: string | null;
   }
 
   /** Places in the text of a `CodeEditor`. They are equal for a cursor without a selection. */

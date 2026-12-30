@@ -391,7 +391,7 @@ const PanelTable: Drawn<{
       editing={
         editing && {
           ...editing,
-          onEdit: (row, column, value) => emit(onEdit, { row, column, value }),
+          onEdit: (row, column, value, old) => emit(onEdit, { row, column, value, old }),
           onEditStart: (row, column) => emit(onEditStart, { row, column }),
           onEditableClick: select,
         }

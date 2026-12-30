@@ -75,8 +75,11 @@ export interface DataTableEditing<TData> {
   /** Undefined for a column that can't be edited. */
   editor: (columnId: string) => (CellEditorSpec & { label: string }) | undefined;
   cell: (row: TData, columnId: string) => CellValue;
-  /** Only when the value really changed. The table keeps no draft: give it new data. */
-  onEdit?: (rowId: string, columnId: string, value: string | null) => void;
+  /**
+   * Only when the value really changed. The table keeps no draft: give it new data. `old` is the value that the user saw
+   * when the edit began, and the row may be gone from the data by now.
+   */
+  onEdit?: (rowId: string, columnId: string, value: string | null, old: string | null) => void;
   onEditStart?: (rowId: string, columnId: string) => void;
   /** Instead of `onRowClick` for a cell that can be edited: a double click there must not open the row. */
   onEditableClick?: (row: TData) => void;
@@ -146,6 +149,11 @@ export function DataTable<TData extends RowData>({
     }
     return data.length > 0 ? data : (EMPTY_DATA as TData[]);
   }, [data, open?.row, open?.session]);
+
+  // New columns may come without editors while one is open. It stays with what was typed, and only can't save.
+  const lastEditing = useRef(editing);
+  if (editing) lastEditing.current = editing;
+  const openEditing = editing ?? lastEditing.current;
 
   const sorting = useMemo(() => (sort ? [{ id: sort.id, desc: sort.desc }] : []), [sort?.id, sort?.desc]);
   const table = useTable({
@@ -270,17 +278,25 @@ export function DataTable<TData extends RowData>({
   /** False when the value was refused and the editor stays. */
   const save = (move: CellMove | 'away', given?: string | null): boolean => {
     const current = openRef.current;
-    if (!current || !editing) return true;
+    if (!current || !openEditing) return true;
     const row = rows.findIndex((item) => item.id === current.row);
     if (row >= 0) {
-      const { value } = editing.cell(rows[row].original, current.column);
-      const decision = decideEdit(current.editor, given !== undefined ? given : current.draft, value);
-      if (decision.kind === 'invalid') {
-        dispatch({ type: 'refuse', problem: decision.problem });
+      const { value } = openEditing.cell(rows[row].original, current.column);
+      const old = current.draft === undefined ? value : (current.base ?? null);
+      const draft = given !== undefined ? given : current.draft;
+      const decision = draft === value ? ({ kind: 'unchanged' } as const) : decideEdit(current.editor, draft, old);
+      const problem =
+        decision.kind === 'invalid'
+          ? decision.problem
+          : decision.kind === 'changed' && !cellAt(row, columnIds.indexOf(current.column))
+            ? 'locked'
+            : undefined;
+      if (problem) {
+        dispatch({ type: 'refuse', problem });
         return false;
       }
       closeEditor();
-      if (decision.kind === 'changed') editing.onEdit?.(current.row, current.column, decision.value);
+      if (decision.kind === 'changed') editing!.onEdit?.(current.row, current.column, decision.value, old);
     } else closeEditor();
     if (move === 'away') return true;
     const column = columnIds.indexOf(current.column);
@@ -559,16 +575,18 @@ export function DataTable<TData extends RowData>({
                     >
                       {/* Always there, so that a table that becomes long does not make the editor anew. */}
                       <div className={cn(virtual && 'truncate')}>{content}</div>
-                      {edited && (
+                      {edited && openEditing && (
                         <CellEditor
                           key={edited.session}
                           open={edited}
-                          cell={editing!.cell(row.original, columnId)}
-                          locale={editing!.locale}
-                          label={editing!.editor(columnId)?.label ?? columnId}
+                          cell={openEditing.cell(row.original, columnId)}
+                          locale={openEditing.locale}
+                          label={openEditing.editor(columnId)?.label ?? columnId}
                           alignEnd={column > 0 && column === columnIds.length - 1}
                           owner={owner}
-                          onDraft={(value) => dispatch({ type: 'draft', value })}
+                          onDraft={(value) =>
+                            dispatch({ type: 'draft', value, from: openEditing.cell(row.original, columnId).value })
+                          }
                           onSave={save}
                           onCancel={cancel}
                           focusRef={editorFocus}

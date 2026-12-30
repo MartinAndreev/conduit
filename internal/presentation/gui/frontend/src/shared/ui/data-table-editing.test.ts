@@ -44,6 +44,15 @@ describe('decideEdit', () => {
     expect(decide('multiline', 'a\nb', 'a\r\nb')).toEqual(unchanged);
     expect(decide('multiline', 'a\nc', 'a\r\nb')).toEqual(changed('a\r\nc'));
   });
+
+  it('changes only the line breaks of the lines that changed', () => {
+    expect(decide('multiline', 'a\nb\nc', 'a\r\nb\nc')).toEqual(unchanged);
+    expect(decide('multiline', 'a\nb\nc!', 'a\r\nb\nc')).toEqual(changed('a\r\nb\nc!'));
+    expect(decide('multiline', 'a\nnew\nb\nc', 'a\r\nb\nc')).toEqual(changed('a\r\nnew\r\nb\nc'));
+    expect(decide('multiline', 'b\nc', 'a\r\nb\nc')).toEqual(changed('b\nc'));
+    expect(decide('multiline', 'a\nb', 'a\rb')).toEqual(unchanged);
+    expect(decide('multiline', 'a\nb', 'one line')).toEqual(changed('a\nb'));
+  });
 });
 
 describe('nextCell', () => {

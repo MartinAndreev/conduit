@@ -43,14 +43,14 @@ function setup({ editors = EDITORS, data = makeItems(3), ...props }: Options = {
     onEditStart,
     onEditableClick,
   };
-  const element = (items: Item[]) => (
+  const element = (items: Item[], more: Partial<DataTableProps<Item>> = {}) => (
     <div>
       <button type="button">elsewhere</button>
-      <DataTable data={items} columns={columns} getRowId={(item) => item.id} editing={editing} {...props} />
+      <DataTable data={items} columns={columns} getRowId={(item) => item.id} editing={editing} {...props} {...more} />
     </div>
   );
   const view = render(element(data));
-  return { onEdit, onEditStart, onEditableClick, update: (items: Item[]) => view.rerender(element(items)) };
+  return { onEdit, onEditStart, onEditableClick, update: (items: Item[], more?: Partial<DataTableProps<Item>>) => view.rerender(element(items, more)) };
 }
 
 const cell = (name: string) => screen.getByRole('gridcell', { name });
@@ -82,7 +82,7 @@ describe('DataTable with editors', () => {
     press('F2');
     type('Two');
     press('Enter');
-    expect(onEdit).toHaveBeenCalledWith('r2', 'name', 'Two');
+    expect(onEdit).toHaveBeenCalledWith('r2', 'name', 'Two', 'Item 2');
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     // The table keeps no draft: it shows the old data until it gets new one.
     expect(cell('Item 2')).toHaveFocus();
@@ -99,7 +99,7 @@ describe('DataTable with editors', () => {
     fireEvent.pointerDown(field());
     expect(onEdit).not.toHaveBeenCalled();
     fireEvent.pointerDown(screen.getByRole('button', { name: 'elsewhere' }));
-    expect(onEdit).toHaveBeenCalledWith('r1', 'name', 'y');
+    expect(onEdit).toHaveBeenCalledWith('r1', 'name', 'y', 'Item 1');
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
@@ -112,7 +112,7 @@ describe('DataTable with editors', () => {
     expect(field()).toHaveValue('1');
     type('10');
     press('Tab');
-    expect(onEdit).toHaveBeenCalledWith('r1', 'count', '10');
+    expect(onEdit).toHaveBeenCalledWith('r1', 'count', '10', '1');
     expect(onEditStart).toHaveBeenLastCalledWith('r2', 'count');
     press('Tab', { shiftKey: true });
     expect(onEditStart).toHaveBeenLastCalledWith('r1', 'count');
@@ -135,10 +135,10 @@ describe('DataTable with editors', () => {
     const { onEdit } = setup();
     fireEvent.doubleClick(cell('Item 1'));
     fireEvent.click(screen.getByRole('button', { name: 'Set NULL' }));
-    expect(onEdit).toHaveBeenLastCalledWith('r1', 'name', null);
+    expect(onEdit).toHaveBeenLastCalledWith('r1', 'name', null, 'Item 1');
     fireEvent.doubleClick(cell('Item 2'));
     press('n', { code: 'KeyN', ctrlKey: true, altKey: true });
-    expect(onEdit).toHaveBeenLastCalledWith('r2', 'name', null);
+    expect(onEdit).toHaveBeenLastCalledWith('r2', 'name', null, 'Item 2');
     fireEvent.doubleClick(cell('3'));
     expect(screen.queryByRole('button', { name: 'Set NULL' })).not.toBeInTheDocument();
   });
@@ -176,7 +176,7 @@ describe('DataTable with editors', () => {
     update(makeItems(3).filter((item) => item.id !== 'r2'));
     expect(field()).toHaveValue('typed');
     press('Enter');
-    expect(onEdit).toHaveBeenCalledWith('r2', 'name', 'typed');
+    expect(onEdit).toHaveBeenCalledWith('r2', 'name', 'typed', 'Item 2');
     expect(screen.queryByRole('gridcell', { name: 'r2' })).not.toBeInTheDocument();
   });
 
@@ -209,10 +209,10 @@ describe('DataTable with editors', () => {
     expect(screen.getByRole('option', { name: 'One' })).toHaveAttribute('aria-selected', 'true');
     press('ArrowDown');
     press('Enter');
-    expect(onEdit).toHaveBeenLastCalledWith('r1', 'name', 'b');
+    expect(onEdit).toHaveBeenLastCalledWith('r1', 'name', 'b', 'Item 1');
     fireEvent.doubleClick(cell('Item 2'));
     fireEvent.click(screen.getByRole('option', { name: 'NULL' }));
-    expect(onEdit).toHaveBeenLastCalledWith('r2', 'name', null);
+    expect(onEdit).toHaveBeenLastCalledWith('r2', 'name', null, 'Item 2');
     // "1" is already true.
     onEdit.mockClear();
     fireEvent.doubleClick(cell('1'));
@@ -230,7 +230,7 @@ describe('DataTable with editors', () => {
     press('Enter', { shiftKey: true });
     expect(onEdit).not.toHaveBeenCalled();
     press('Enter');
-    expect(onEdit).toHaveBeenLastCalledWith('r1', 'name', 'two\nlines');
+    expect(onEdit).toHaveBeenLastCalledWith('r1', 'name', 'two\nlines', 'Item 1');
 
     fireEvent.doubleClick(cell('1'));
     const json = screen.getByRole('textbox', { name: 'Count' });
@@ -240,6 +240,65 @@ describe('DataTable with editors', () => {
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
+  it('tells what the user saw when the edit began, and warns when the cell has changed since', () => {
+    const { onEdit, update } = setup();
+    fireEvent.doubleClick(cell('Item 1'));
+    const changed = makeItems(3);
+    changed[0].name = 'Theirs';
+    // Nothing typed yet: the newer value is shown, and the edit begins from it.
+    update(changed);
+    expect(field()).toHaveValue('Theirs');
+    type('Mine');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    const again = makeItems(3);
+    again[0].name = 'Theirs again';
+    update(again);
+    expect(field()).toHaveValue('Mine');
+    expect(screen.getByRole('status')).toHaveTextContent('changed while you were typing');
+    press('Enter');
+    expect(onEdit).toHaveBeenCalledWith('r1', 'name', 'Mine', 'Theirs');
+  });
+
+  it('keeps what was typed when the columns lose their editors, and saves when they are back', () => {
+    const { onEdit, update } = setup();
+    fireEvent.doubleClick(cell('Item 1'));
+    type('typed');
+    update(makeItems(3), { editing: undefined });
+    expect(field()).toHaveValue('typed');
+    press('Enter');
+    expect(screen.getByRole('alert')).toHaveTextContent('can no longer be edited');
+    expect(onEdit).not.toHaveBeenCalled();
+    update(makeItems(3));
+    press('Enter');
+    expect(onEdit).toHaveBeenCalledWith('r1', 'name', 'typed', 'Item 1');
+  });
+
+  it('takes several pasted lines into a long field', () => {
+    const { onEdit } = setup();
+    const paste = (text: string) => fireEvent.paste(field(), { clipboardData: { getData: () => text } });
+    fireEvent.doubleClick(cell('Item 1'));
+    // The line break at the end of a copied cell is not a second line.
+    expect(paste('one\r\n')).toBe(true);
+    expect(field().tagName).toBe('INPUT');
+    field().setSelectionRange(4, 6);
+    expect(paste('one\r\ntwo')).toBe(false);
+    expect(field().tagName).toBe('TEXTAREA');
+    expect(field()).toHaveFocus();
+    expect(field()).toHaveValue('Itemone\ntwo');
+    press('Enter');
+    expect(onEdit).toHaveBeenCalledWith('r1', 'name', 'Itemone\ntwo', 'Item 1');
+  });
+
+  it('does not save by the Enter that ends the input of a word', () => {
+    const { onEdit } = setup();
+    fireEvent.doubleClick(cell('Item 1'));
+    type('漢字');
+    press('Enter', { keyCode: 229 });
+    expect(onEdit).not.toHaveBeenCalled();
+    press('Enter', { keyCode: 13 });
+    expect(onEdit).toHaveBeenCalledWith('r1', 'name', '漢字', 'Item 1');
+  });
+
   it('uses a long field for a text with line breaks, so that they stay', () => {
     const data = makeItems(1);
     data[0].name = 'a\nb';
@@ -247,6 +306,7 @@ describe('DataTable with editors', () => {
     fireEvent.doubleClick(screen.getAllByRole('gridcell')[1]);
     expect(field().tagName).toBe('TEXTAREA');
     expect(field()).toHaveValue('a\nb');
+    expect(field().selectionStart).toBe(3);
   });
 });
 

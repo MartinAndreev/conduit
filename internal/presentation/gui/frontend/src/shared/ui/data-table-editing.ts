@@ -31,12 +31,14 @@ export interface CellPosition {
   column: string;
 }
 
-export type CellProblem = 'number' | 'json' | 'empty';
+export type CellProblem = 'number' | 'json' | 'empty' | 'locked';
 
 export interface OpenCell extends CellPosition {
   editor: CellEditorSpec;
   /** Undefined until the user changes something, so that a newer value can still be shown. */
   draft?: string | null;
+  /** The value that the draft began from. The cell can have another one by now. */
+  base?: string | null;
   problem?: CellProblem;
   /** Where the row was, in case the next data does not have it. */
   index: number;
@@ -46,7 +48,7 @@ export interface OpenCell extends CellPosition {
 
 export type CellEditingAction =
   | { type: 'open'; position: CellPosition; editor: CellEditorSpec; index: number }
-  | { type: 'draft'; value: string | null }
+  | { type: 'draft'; value: string | null; from: string | null }
   | { type: 'refuse'; problem: CellProblem }
   | { type: 'close' };
 
@@ -62,7 +64,16 @@ export function cellEditingReducer(state: CellEditingState, action: CellEditingA
       return { sessions, open: { ...action.position, editor: action.editor, index: action.index, session: sessions } };
     }
     case 'draft':
-      return state.open ? { ...state, open: { ...state.open, draft: action.value, problem: undefined } } : state;
+      if (!state.open) return state;
+      return {
+        ...state,
+        open: {
+          ...state.open,
+          draft: action.value,
+          base: state.open.draft === undefined ? action.from : state.open.base,
+          problem: undefined,
+        },
+      };
     case 'refuse':
       return state.open ? { ...state, open: { ...state.open, problem: action.problem } } : state;
     case 'close':
@@ -85,7 +96,31 @@ export type EditDecision =
   | { kind: 'changed'; value: string | null }
   | { kind: 'invalid'; problem: CellProblem };
 
-/** What saving the draft does to the value that the cell has now. */
+const LINE_BREAK = /\r\n|\r|\n/;
+
+/**
+ * Text fields turn every line break into "\n". This gives the lines that did not change the breaks that they had, and new
+ * ones the first break of the value.
+ */
+function withLineBreaksOf(value: string | null, draft: string): string {
+  const breaks = value?.match(/\r\n|\r|\n/g);
+  if (!value || !breaks) return draft;
+  const before = value.split(LINE_BREAK);
+  const after = draft.split(LINE_BREAK);
+  const shared = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < shared && before[head] === after[head]) head += 1;
+  let tail = 0;
+  while (tail < shared - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  return after.reduce((text, line, index) => {
+    if (index === 0) return line;
+    const fromEnd = after.length - index;
+    const kept = index <= head ? breaks[index - 1] : fromEnd <= tail ? breaks[breaks.length - fromEnd] : undefined;
+    return text + (kept ?? breaks[0]) + line;
+  }, '');
+}
+
+/** What saving the draft does to the value that it began from. */
 export function decideEdit(editor: CellEditorSpec, draft: string | null | undefined, value: string | null): EditDecision {
   const unchanged: EditDecision = { kind: 'unchanged' };
   if (draft === undefined || draft === value) return unchanged;
@@ -108,8 +143,7 @@ export function decideEdit(editor: CellEditorSpec, draft: string | null | undefi
     case 'json':
     case 'multiline':
     case 'text':
-      // Text fields turn every line break into "\n".
-      if (value?.includes('\r\n')) next = draft.replace(/\r?\n/g, '\r\n');
+      next = withLineBreaksOf(value, draft);
       if (next === value) return unchanged;
       if (editor.type !== 'json') break;
       if (next.trim() === '' && value === null) return unchanged;

@@ -291,11 +291,13 @@ export function classifyDaemonNotification(
   if (kind === 'plugin.notification') {
     const title = str('title');
     if (!title) return null;
+    const name = str('plugin_name') || str('plugin_id');
     return {
       category: 'plugin',
       dedupeKey: `plugin:${str('plugin_id')}:${title}:${str('text')}`,
-      title,
-      subtitle: str('plugin_name'),
+      // Not every system shows the subtitle, and a plugin must not look like Conduit.
+      title: `${name}: ${title}`,
+      subtitle: '',
       body: str('text'),
     };
   }

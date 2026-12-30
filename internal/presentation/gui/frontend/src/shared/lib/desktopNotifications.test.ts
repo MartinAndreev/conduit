@@ -34,7 +34,7 @@ describe('desktopNotifications policy', () => {
   it('says which plugin a notification is from, and can be turned off', () => {
     const sent = { plugin_id: 'acme.messenger', plugin_name: 'Messenger', title: 'Approval required', text: 'Look', level: 'info' };
     const shown = classifyDaemonNotification('plugin.notification', sent, {});
-    expect(shown).toMatchObject({ category: 'plugin', title: 'Approval required', subtitle: 'Messenger', body: 'Look' });
+    expect(shown).toMatchObject({ category: 'plugin', title: 'Messenger: Approval required', body: 'Look' });
     expect(classifyDaemonNotification('plugin.notification', {}, {})).toBeNull();
     const off = { ...DEFAULT_DESKTOP_NOTIFICATION_PREFS, notifyPlugins: false };
     expect(shouldDispatchDesktopNotification(off, 'plugin', false)).toBe(false);

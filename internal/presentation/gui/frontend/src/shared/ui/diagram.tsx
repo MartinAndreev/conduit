@@ -225,34 +225,14 @@ export function Diagram({
     event.preventDefault();
   };
 
-  const right = Math.max(layout.width, ...[...boxes.values()].map((box) => box.x + box.width));
-  const bottom = Math.max(layout.height, ...[...boxes.values()].map((box) => box.y + box.height));
-
-  return (
-    <div
-      ref={element}
-      role="group"
-      aria-label={label}
-      tabIndex={0}
-      onKeyDown={onKeyDown}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerEnd}
-      onPointerCancel={onPointerEnd}
-      // Focusing a box must move the view, not scroll this element.
-      onScroll={(event) => event.currentTarget.scrollTo?.(0, 0)}
-      style={{ height }}
-      className={cn(
-        'relative w-full min-w-0 cursor-grab touch-none overflow-hidden rounded-md border border-border bg-background select-none focus-visible:outline-1 focus-visible:outline-ring active:cursor-grabbing',
-        className,
-      )}
-    >
-      {layout.tables.length === 0 && <EmptyState className="h-full text-xs">{t(locale, 'ui.diagram.empty')}</EmptyState>}
-      <div
-        data-testid="diagram-content"
-        className="absolute top-0 left-0 origin-top-left"
-        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-      >
+  const act = useRef({ onSelect, onOpen, reveal });
+  act.current = { onSelect, onOpen, reveal };
+  // Not drawn anew while the view only moves: with many tables that is too slow for each step of a pointer.
+  const content = useMemo(() => {
+    const right = Math.max(layout.width, ...[...boxes.values()].map((box) => box.x + box.width));
+    const bottom = Math.max(layout.height, ...[...boxes.values()].map((box) => box.y + box.height));
+    return (
+      <>
         <svg aria-hidden width={right} height={bottom} className="pointer-events-none absolute top-0 left-0 overflow-visible">
           {layout.links.map((link, at) => {
             const from = boxes.get(link.from.table)!;
@@ -281,15 +261,15 @@ export function Diagram({
             aria-pressed={selected === box.id}
             aria-label={box.group ? `${box.title} (${box.group})` : box.title}
             aria-describedby={`${id}-${at}`}
-            onFocus={(event) => event.currentTarget.matches(':focus-visible') && reveal(box)}
-            onClick={() => !dragged.current && onSelect?.(box.id)}
-            onDoubleClick={() => onOpen?.(box.id)}
+            onFocus={(event) => event.currentTarget.matches(':focus-visible') && act.current.reveal(box)}
+            onClick={() => !dragged.current && act.current.onSelect?.(box.id)}
+            onDoubleClick={() => act.current.onOpen?.(box.id)}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' && event.key !== ' ') return;
               event.preventDefault();
               event.stopPropagation();
-              if (event.key === 'Enter' && onOpen) onOpen(box.id);
-              else onSelect?.(box.id);
+              if (event.key === 'Enter' && act.current.onOpen) act.current.onOpen(box.id);
+              else act.current.onSelect?.(box.id);
             }}
             style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
             className={cn(
@@ -334,6 +314,36 @@ export function Diagram({
             </div>
           </div>
         ))}
+      </>
+    );
+  }, [layout, boxes, selected, locale, id]);
+
+  return (
+    <div
+      ref={element}
+      role="group"
+      aria-label={label}
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerEnd}
+      onPointerCancel={onPointerEnd}
+      // Focusing a box must move the view, not scroll this element.
+      onScroll={(event) => event.currentTarget.scrollTo?.(0, 0)}
+      style={{ height }}
+      className={cn(
+        'relative w-full min-w-0 cursor-grab touch-none overflow-hidden rounded-md border border-border bg-background select-none focus-visible:outline-1 focus-visible:outline-ring active:cursor-grabbing',
+        className,
+      )}
+    >
+      {layout.tables.length === 0 && <EmptyState className="h-full text-xs">{t(locale, 'ui.diagram.empty')}</EmptyState>}
+      <div
+        data-testid="diagram-content"
+        className="absolute top-0 left-0 origin-top-left"
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+      >
+        {content}
       </div>
       {layout.more > 0 && (
         <p className="absolute bottom-2 left-2 rounded-md border border-border bg-popover px-2 py-1 text-[11px] text-muted-foreground">

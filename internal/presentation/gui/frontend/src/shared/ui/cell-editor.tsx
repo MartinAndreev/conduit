@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import type { Locale } from '@/shared/api/types';
 import { t } from '@/shared/lib/i18n';
@@ -34,10 +34,16 @@ const PLACEHOLDERS: Record<string, string> = { date: 'YYYY-MM-DD', time: 'HH:MM:
 
 const isMod = (event: KeyboardEvent) => event.metaKey || event.ctrlKey;
 
+/** A key that belongs to an input method. Safari, and so the window on macOS, ends the composition before its last Enter. */
+const isComposing = (event: KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
+
+/** Somebody else changed the cell after the user began to type. */
+const isOutdated = ({ open, cell }: CellEditorProps) => open.draft !== undefined && !cell.loading && cell.value !== open.base;
+
 /** The keys that every editor has. True when the key was taken. */
 function useEditorKeys({ open, cell, onSave, onCancel }: CellEditorProps) {
   return (event: KeyboardEvent): boolean => {
-    if (event.nativeEvent.isComposing) return false;
+    if (isComposing(event)) return false;
     if (event.key === 'Escape') onCancel();
     else if (event.key === 'Tab') onSave(event.shiftKey ? 'previous' : 'next');
     else if (open.editor.nullable && !cell.loading && isMod(event) && event.altKey && event.code === 'KeyN') {
@@ -48,7 +54,7 @@ function useEditorKeys({ open, cell, onSave, onCancel }: CellEditorProps) {
   };
 }
 
-function useAutoFocus(focusRef: CellEditorProps['focusRef'], loading: boolean | undefined) {
+function useAutoFocus({ focusRef, cell: { loading } }: CellEditorProps) {
   const element = useRef<HTMLElement | null>(null);
   // Selects the value, also when it arrives after the editor is open.
   useEffect(() => {
@@ -62,6 +68,7 @@ function useAutoFocus(focusRef: CellEditorProps['focusRef'], loading: boolean | 
       // A popover is not at its place yet, and scrolling to it would move the panel.
       node.focus({ preventScroll: node.closest('[data-radix-popper-content-wrapper]') !== null });
       if (node instanceof HTMLInputElement) node.select();
+      else if (node instanceof HTMLTextAreaElement) node.setSelectionRange(node.value.length, node.value.length);
     },
     [focusRef],
   );
@@ -121,23 +128,40 @@ function Floating({
   );
 }
 
-function Problem({ locale, problem }: { locale: Locale; problem: OpenCell['problem'] }) {
-  if (!problem) return null;
+function Problem(props: CellEditorProps) {
+  const { open, locale } = props;
   return (
-    <p role="alert" className="text-[11px] text-destructive">
-      {t(locale, `ui.cell.problem.${problem}`)}
-    </p>
+    <>
+      {open.problem && (
+        <p role="alert" className="text-[11px] text-destructive">
+          {t(locale, `ui.cell.problem.${open.problem}`)}
+        </p>
+      )}
+      {isOutdated(props) && (
+        <p role="status" className="text-[11px] text-warning">
+          {t(locale, 'ui.cell.outdated')}
+        </p>
+      )}
+    </>
   );
 }
 
 function InlineEditor(props: CellEditorProps) {
-  const { open, cell, locale, label, alignEnd, owner, onDraft, onSave, focusRef } = props;
+  const { open, cell, locale, label, alignEnd, owner, onDraft, onSave } = props;
   const keys = useEditorKeys(props);
-  const ref = useAutoFocus(focusRef, cell.loading);
+  const ref = useAutoFocus(props);
   const value = open.draft !== undefined ? open.draft : cell.value;
   const { type } = open.editor;
+  // The field would silently drop the line breaks. With them in the draft a long field takes its place.
+  const onPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData.getData('text').replace(/\r\n?/g, '\n');
+    if (type !== 'text' || cell.loading || !pasted.replace(/\n+$/, '').includes('\n')) return;
+    event.preventDefault();
+    const { value: text, selectionStart, selectionEnd } = event.currentTarget;
+    onDraft(text.slice(0, selectionStart ?? text.length) + pasted + text.slice(selectionEnd ?? text.length));
+  };
   return (
-    <Popover open={open.problem !== undefined}>
+    <Popover open={open.problem !== undefined || isOutdated(props)}>
       <PopoverAnchor asChild>
         <div
           className={cn(
@@ -158,8 +182,9 @@ function InlineEditor(props: CellEditorProps) {
             placeholder={cell.loading ? t(locale, 'ui.cell.loading') : value === null ? 'NULL' : PLACEHOLDERS[type]}
             className={cn('h-6 min-w-0 flex-1 bg-background px-2', type !== 'text' && 'font-mono', alignEnd && 'text-right')}
             onChange={(event) => onDraft(event.target.value)}
+            onPaste={onPaste}
             onKeyDown={(event) => {
-              if (keys(event) || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              if (keys(event) || event.key !== 'Enter' || isComposing(event)) return;
               event.preventDefault();
               onSave('stay');
             }}
@@ -169,22 +194,22 @@ function InlineEditor(props: CellEditorProps) {
         </div>
       </PopoverAnchor>
       <Floating owner={owner} className="px-2 py-1">
-        <Problem locale={locale} problem={open.problem} />
+        <Problem {...props} />
       </Floating>
     </Popover>
   );
 }
 
 function PanelEditor(props: CellEditorProps) {
-  const { open, cell, locale, label, owner, onDraft, onSave, onCancel, focusRef } = props;
+  const { open, cell, locale, label, owner, onDraft, onSave, onCancel } = props;
   const keys = useEditorKeys(props);
-  const ref = useAutoFocus(focusRef, cell.loading);
+  const ref = useAutoFocus(props);
   const json = open.editor.type === 'json';
   const value = (open.draft !== undefined ? open.draft : cell.value) ?? '';
   const onKeyDown = (event: KeyboardEvent) => {
     if (keys(event)) {
       event.stopPropagation();
-    } else if (event.key === 'Enter' && !event.nativeEvent.isComposing && (isMod(event) || (!json && !cell.loading && !event.shiftKey))) {
+    } else if (event.key === 'Enter' && !isComposing(event) && (isMod(event) || (!json && !cell.loading && !event.shiftKey))) {
       event.preventDefault();
       event.stopPropagation();
       onSave('stay');
@@ -229,7 +254,7 @@ function PanelEditor(props: CellEditorProps) {
             onKeyDown={onKeyDown}
           />
         )}
-        <Problem locale={locale} problem={open.problem} />
+        <Problem {...props} />
         <div className="flex items-center gap-1.5">
           {!cell.loading && open.editor.nullable && <NullButton locale={locale} onSave={onSave} />}
           <span className="ml-auto text-[10.5px] text-muted-foreground">{t(locale, json ? 'ui.cell.saveKeys' : 'ui.cell.saveKeysText')}</span>
@@ -246,9 +271,9 @@ function PanelEditor(props: CellEditorProps) {
 }
 
 function ChoiceEditor(props: CellEditorProps) {
-  const { open, cell, locale, label, owner, onDraft, onSave, onCancel, focusRef } = props;
+  const { open, cell, locale, label, owner, onDraft, onSave, onCancel } = props;
   const keys = useEditorKeys(props);
-  const ref = useAutoFocus(focusRef, cell.loading);
+  const ref = useAutoFocus(props);
   const [id] = useState(() => `${owner}-choice-${open.session}`);
   const boolean = open.editor.type === 'boolean';
   const choices: Array<{ value: string | null; label: string }> = [
@@ -323,6 +348,7 @@ function ChoiceEditor(props: CellEditorProps) {
             ))
           )}
         </div>
+        <Problem {...props} />
       </Floating>
     </Popover>
   );
@@ -331,9 +357,10 @@ function ChoiceEditor(props: CellEditorProps) {
 /** The editor of one cell, placed inside it. Its keys and clicks stay its own. */
 export function CellEditor(props: CellEditorProps) {
   const { type } = props.open.editor;
-  // A one-line field would silently drop the line breaks. Decided once per value that the user has not touched.
+  // A one-line field would silently drop the line breaks. It does not come back when the user removes them.
   const [lines, setLines] = useState(false);
-  if (type === 'text' && !lines && props.open.draft === undefined && props.cell.value?.includes('\n')) setLines(true);
+  const text = props.open.draft !== undefined ? props.open.draft : props.cell.value;
+  if (type === 'text' && !lines && text && /[\r\n]/.test(text)) setLines(true);
   const Editor =
     type === 'boolean' || type === 'select'
       ? ChoiceEditor

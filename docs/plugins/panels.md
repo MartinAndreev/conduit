@@ -132,6 +132,9 @@ export default definePanel(People);
   cell, a click elsewhere saves. `multiline` and `json` open a window. In `multiline` Shift + Enter starts a new
   line, in `json` Enter does, and Ctrl or Cmd + Enter saves. A `text` with line breaks opens the window too.
 - `onEdit` comes only when the value changed. The table keeps nothing: send new `rows`, or the old value is shown again.
+- `old` in `onEdit` is what the user saw when they began to type. New `rows` do not close an open editor, so the cell can
+  have another value by then, and the row can even be gone from them. Compare `old` with what your source has now, or you
+  write over a change of somebody else. The editor warns about it too.
 - `rows[].values` is the raw text for the editor, when the cell shows something else. `null` is NULL, and the cell says
   so. With `nullable` the user can set NULL, by a button or by Ctrl or Cmd + Alt + N.
 - A `number` stays the text that was typed, so big integers and `0.10` stay exact. What is not a number is refused.
