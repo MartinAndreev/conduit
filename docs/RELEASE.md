@@ -35,7 +35,7 @@ GitHub Actions builds a fresh production frontend bundle once and packages:
 |---|---|
 | macOS Apple Silicon (`arm64`) | `Conduit-<ver>-darwin-arm64.dmg`, `.zip`, `conduit-cli-<ver>-darwin-arm64.tar.gz` |
 | macOS Intel (`amd64`) | `Conduit-<ver>-darwin-amd64.dmg`, `.zip`, `conduit-cli-<ver>-darwin-amd64.tar.gz` |
-| Windows (`amd64`) | `Conduit-<ver>-windows-amd64.zip` (`conduit-gui.exe` + `conduit.exe`) |
+| Windows (`amd64`) | `Conduit-<ver>-windows-amd64-setup.exe`, `.zip` (`conduit-gui.exe` + `conduit.exe`) |
 | Linux (`amd64`) | `Conduit-<ver>-linux-amd64.tar.gz` (`conduit-gui` + `conduit` + `.desktop`) |
 | Checksums | `SHA256SUMS.txt` |
 
@@ -55,6 +55,13 @@ pre-release is offered.
 
 A build without a version (`scripts/package-macos-app.sh` without `--version`) is `Conduit Dev.app` with its own bundle
 id, so Spotlight and the Dock don't open it in place of the installed Conduit. Both use the data in `~/.conduit`.
+
+The Windows installer is [`scripts/windows/installer.iss`](../scripts/windows/installer.iss), for Inno Setup. It installs for
+one user without an administrator, so that Conduit can still update itself from the `.zip`. The release build installs,
+opens and removes it on a real Windows. `scripts/windows/resources.ps1` gives the programs their icon and version.
+
+The Windows files are not signed, so SmartScreen and antivirus programs may warn or block a new version. Report a wrong
+detection to the maker of the antivirus program.
 
 The window of the macOS disk image is described in [`scripts/dmg/README.md`](../scripts/dmg/README.md).
 

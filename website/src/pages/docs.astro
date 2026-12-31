@@ -40,7 +40,7 @@ const sections = [
     </p>
     <ul>
       <li>macOS: open the <code>.dmg</code> and drag Conduit to Applications. Use <code>arm64</code> for Apple silicon and <code>amd64</code> for Intel.</li>
-      <li>Windows: unpack the <code>.zip</code> and start <code>conduit-gui.exe</code>. The app needs the Microsoft Edge WebView2 runtime.</li>
+      <li>Windows: run the <code>setup.exe</code>. It needs no administrator. You can also unpack the <code>.zip</code> and start <code>conduit-gui.exe</code>. The app needs the Microsoft Edge WebView2 runtime.</li>
       <li>Linux: unpack the <code>.tar.gz</code> and start <code>conduit-gui</code>. The app needs GTK 3 and WebKitGTK 4.1.</li>
     </ul>
     <p>Every file also has <code>conduit</code>, the terminal UI and command line. On macOS there is a separate <code>conduit-cli</code> file with only that.</p>
@@ -63,6 +63,12 @@ cd conduit
     <h3>If macOS blocks the app</h3>
     <p>Builds without an Apple certificate are stopped by Gatekeeper. Clear the flag once:</p>
     <pre><code>xattr -cr /Applications/Conduit.app</code></pre>
+    <h3>If Windows or an antivirus program blocks the app</h3>
+    <p>The Windows files are not signed yet, so a new version may look unknown. Check that the SHA-256 of the file is the one in <code>SHA256SUMS.txt</code> of the release:</p>
+    <pre><code>Get-FileHash .\Conduit-*-setup.exe</code></pre>
+    <p>If it is the same, report the file to the maker of the antivirus program as a wrong detection.</p>
+    <h3>Remove Conduit from Windows</h3>
+    <p>Use the list of installed apps. Your data stays in <code>.conduit</code> in your user folder.</p>
   </section>
 
   <section id="first-thread">

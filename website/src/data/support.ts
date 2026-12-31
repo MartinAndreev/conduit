@@ -60,6 +60,6 @@ export const languages = ["Go", "TypeScript and JavaScript", "Python", "Rust", "
 
 export const platforms = [
   { name: "macOS", detail: "Apple silicon and Intel", files: ".dmg, .zip, CLI .tar.gz" },
-  { name: "Windows", detail: "64-bit x86", files: ".zip with the app and the CLI" },
+  { name: "Windows", detail: "64-bit x86", files: "setup.exe, .zip" },
   { name: "Linux", detail: "64-bit x86, GTK 3 and WebKitGTK 4.1", files: ".tar.gz with the app and the CLI" },
 ] as const;

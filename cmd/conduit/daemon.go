@@ -466,6 +466,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		MCPRuntime: mcpRT,
 		ListenAddr: *listenAddr,
 		OnLockAcquired: func(lockCtx context.Context) error {
+			updatesinfra.MarkRunning()
 			if recoverErr := recoverUpdate(lockCtx, paths.DataDir); recoverErr != nil {
 				return recoverErr
 			}

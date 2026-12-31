@@ -1,4 +1,6 @@
 /bin/
+# The icon and version of the Windows programs, from scripts/windows/resources.ps1.
+/cmd/*/rsrc_windows_*.syso
 /dist/
 /THIRD_PARTY_NOTICES.txt
 /node_modules/

@@ -51,6 +51,9 @@ func confirmUpdate(dataDir string) {
 	if err := updatesinfra.ConfirmStart(updatesinfra.RunningInstallation(), dataDir); err != nil {
 		slog.Warn("the end of an update could not be noted", "error", err)
 	}
+	if err := updatesinfra.NoteInstalledVersion(updatesinfra.RunningInstallation(), buildinfo.Version()); err != nil {
+		slog.Warn("the list of apps has another version of Conduit", "error", err)
+	}
 }
 
 func buildUpdatesService(svc *appdaemon.Service, chatSvc *appchat.Service, dataDir string, daemonArgs []string) *appupdates.Service {
