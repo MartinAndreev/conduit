@@ -17,7 +17,7 @@ const meta: Meta<typeof UsageStatusBar> = {
     wsCursor: 42,
     activeBranch: 'feature/con-10-workbench-polish',
     onChangeWindow: () => {},
-    onRefresh: () => {},
+    onRefresh: () => new Promise((resolve) => setTimeout(resolve, 1500)),
     onOpenSettings: () => {},
     quota: {
       window: 'month',

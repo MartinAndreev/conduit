@@ -269,7 +269,7 @@ export interface WorkbenchShellProps {
   quota: HarnessQuotaViewDTO | null;
   quotaWindow: 'day' | 'month';
   onChangeQuotaWindow: (window: 'day' | 'month') => void;
-  onRefreshQuota?: () => void;
+  onRefreshQuota?: () => unknown;
   externalTasks?: ExternalTaskItem[];
   onOpenExternalTask?: (task: ExternalTaskItem) => void;
   initialTasksProvider?: 'linear' | 'github' | 'jira' | 'local';

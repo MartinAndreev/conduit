@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ToastViewport } from '@/shared/ui/toast';
 import { UsageStatusBar } from './UsageStatusBar';
 import type { HarnessQuotaSummaryDTO } from '@/shared/api/types';
 
@@ -154,5 +155,47 @@ describe('UsageStatusBar hover-only flyout', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('turns the refresh icon until the new numbers are here', async () => {
+    let finish = () => {};
+    const onRefresh = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    render(
+      <UsageStatusBar
+        quota={{ window: 'month', summaries: sampleSummaries }}
+        windowKind="month"
+        onChangeWindow={() => {}}
+        onRefresh={onRefresh}
+        wsState="connected"
+        wsCursor={1}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Refresh harness usage' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button.querySelector('.animate-spin')).not.toBeNull();
+    finish();
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'false'), { timeout: 3000 });
+    expect(button.querySelector('.animate-spin')).toBeNull();
+  });
+
+  it('says when the refresh did not work', async () => {
+    render(
+      <>
+        <UsageStatusBar
+          quota={null}
+          windowKind="month"
+          onChangeWindow={() => {}}
+          onRefresh={() => Promise.reject(new Error('no daemon'))}
+          wsState="connected"
+          wsCursor={1}
+        />
+        <ToastViewport />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh harness usage' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not refresh the usage.*no daemon/);
   });
 });

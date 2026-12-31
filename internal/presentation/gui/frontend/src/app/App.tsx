@@ -947,7 +947,7 @@ export function App() {
         quota={core.quota}
         quotaWindow={nav.quotaWindow}
         onChangeQuotaWindow={(window) => dispatch({ type: 'set_quota_window', window })}
-        onRefreshQuota={() => void core.refetchQuota()}
+        onRefreshQuota={core.refetchQuota}
       />
     </TooltipProvider>
   );
