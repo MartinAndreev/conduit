@@ -54,6 +54,7 @@ func stagedUpdate(t *testing.T, kind updates.InstallKind) (*Swapper, *LockedArea
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(locked.Unlock) // Windows does not remove a folder with an open file.
 	if err := area.WriteJournal(swapper.Journal); err != nil {
 		t.Fatal(err)
 	}
