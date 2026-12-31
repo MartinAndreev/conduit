@@ -89,5 +89,18 @@
   "interface.not_built.title": "The interface is not built",
   "interface.not_built.body": "This copy of Conduit was built from source without its interface. Run these commands, then build Conduit again. scripts/start-gui does this for you.",
   "update.not_restored.title": "The last update is not undone yet",
-  "update.not_restored.message": "The new version did not start, and your previous data is not back in place yet. A copy of it is safe. Free some space if the disk is full, and then start Conduit again."
+  "update.not_restored.message": "The new version did not start, and your previous data is not back in place yet. A copy of it is safe. Free some space if the disk is full, and then start Conduit again.",
+  "menu.open": "Open Conduit",
+  "menu.settings": "Settings",
+  "menu.updates": "Check for Updates…",
+  "menu.quit_all": "Quit Completely…",
+  "menu.quit": "Quit",
+  "quit_all.title": "Quit Conduit completely?",
+  "quit_all.message": "The daemon in the background stops too, so nothing works until you open Conduit again.",
+  "quit_all.agents": "Agents that will stop: %d",
+  "quit_all.terminals": "Terminals that will close: %d",
+  "quit_all.unsaved": "The editor has unsaved changes, and they will be lost.",
+  "quit_all.yes": "Quit Completely",
+  "quit_all.no": "Cancel",
+  "quit_all.failed": "Conduit could not stop completely"
 }

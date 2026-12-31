@@ -34,6 +34,13 @@ const (
 // ErrNoProgram means that there is no `conduit` beside the window.
 var ErrNoProgram = errors.New("the program of the daemon is missing")
 
+var (
+	// ErrBusy means that the daemon starts or stops at the moment.
+	ErrBusy = errors.New("the daemon is starting or stopping right now")
+	// ErrStillRuns means that the daemon did not end in time.
+	ErrStillRuns = errors.New("the daemon did not stop in time")
+)
+
 // Status is what the window shows until it can work.
 type Status struct {
 	State         State  `json:"state"`
@@ -120,24 +127,52 @@ func (s *Service) Restart(ctx context.Context) {
 	s.alone(func() { s.publish(s.restart(ctx)) })
 }
 
+// Work is what stops with the daemon. It is nil when nobody can tell.
+func (s *Service) Work(ctx context.Context) *Work {
+	if running := s.Host.Look(ctx); running != nil {
+		return running.Work
+	}
+	return nil
+}
+
+// Stop ends the daemon of any version before the window quits. After it Ensure and
+// Restart do nothing, so a page that lost its connection does not start another one.
+func (s *Service) Stop(ctx context.Context) error {
+	if !s.take() {
+		return ErrBusy
+	}
+	if running := s.Host.Look(ctx); running != nil {
+		if err := s.stop(ctx, running); err != nil {
+			s.release()
+			return err
+		}
+	}
+	return nil
+}
+
 // alone skips a request while another one is at work.
 func (s *Service) alone(do func()) {
-	var taken bool
+	if !s.take() {
+		return
+	}
+	defer s.release()
+	do()
+}
+
+func (s *Service) take() (taken bool) {
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		taken = !s.busy
 		s.busy = true
 		return nil
 	})
-	if !taken {
-		return
-	}
-	defer func() {
-		_ = lockscope.WithMutexLock(&s.mu, func() error {
-			s.busy = false
-			return nil
-		})
-	}()
-	do()
+	return taken
+}
+
+func (s *Service) release() {
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		s.busy = false
+		return nil
+	})
 }
 
 func (s *Service) publish(status Status) {
@@ -176,8 +211,16 @@ func (s *Service) restart(ctx context.Context) Status {
 		return s.ensure(ctx)
 	}
 	s.publish(s.starting())
-	if err := running.Stop(ctx); err != nil {
+	if err := s.stop(ctx, running); err != nil {
 		return s.failed(ProblemNotStopped, err.Error())
+	}
+	return s.start(ctx)
+}
+
+// stop waits until the data is free, because then the daemon is really gone.
+func (s *Service) stop(ctx context.Context, running *Running) error {
+	if err := running.Stop(ctx); err != nil {
+		return err
 	}
 	var problem error
 	stopped := s.waitFor(ctx, s.StopTimeout, func() bool {
@@ -185,14 +228,13 @@ func (s *Service) restart(ctx context.Context) Status {
 		problem = err
 		return err == nil && !inUse
 	})
-	if !stopped {
-		detail := ""
-		if problem != nil {
-			detail = problem.Error()
-		}
-		return s.failed(ProblemNotStopped, detail)
+	if stopped {
+		return nil
 	}
-	return s.start(ctx)
+	if problem != nil {
+		return problem
+	}
+	return ErrStillRuns
 }
 
 func (s *Service) start(ctx context.Context) Status {

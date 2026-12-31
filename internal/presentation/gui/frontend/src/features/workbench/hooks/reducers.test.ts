@@ -42,6 +42,14 @@ describe('Workbench pure reducers', () => {
     expect(state.openFileTabs).toEqual(['cmd/conduit/main.go']);
     expect(state.selectedFilePath).toBe('cmd/conduit/main.go');
 
+    // An open tab follows a renamed folder, and a similar name stays
+    const renamed = workbenchNavReducer(
+      { ...state, openFileTabs: ['cmd/main.go', 'cmdline.go'], selectedFilePath: 'cmd/main.go' },
+      { type: 'path_renamed', from: 'cmd', to: 'app' },
+    );
+    expect(renamed.openFileTabs).toEqual(['app/main.go', 'cmdline.go']);
+    expect(renamed.selectedFilePath).toBe('app/main.go');
+
     // Close other tabs keeps only target
     state = workbenchNavReducer(state, { type: 'select_file', path: 'go.mod' });
     state = workbenchNavReducer(state, { type: 'close_other_tabs', keepPath: 'go.mod' });

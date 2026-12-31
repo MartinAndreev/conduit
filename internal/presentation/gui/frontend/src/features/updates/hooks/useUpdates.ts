@@ -49,11 +49,12 @@ export function useUpdates(transport: DaemonTransport | null | undefined, watchA
     ...options,
     mutationFn: (automatic: boolean) => commands().setAutomatic(automatic),
   });
+  const seeNews = useMutation({ ...options, mutationFn: (version: string) => commands().seeNews(version) });
   const install = useMutation({ ...options, mutationFn: (version: string) => commands().install(version) });
 
   const restart = useMutation({ ...options, mutationFn: (version: string) => commands().restart(version) });
 
-  return { status, loadFailed: query.isError, check, setAutomatic, install, restart };
+  return { status, loadFailed: query.isError, check, setAutomatic, seeNews, install, restart };
 }
 
 export type Updates = ReturnType<typeof useUpdates>;

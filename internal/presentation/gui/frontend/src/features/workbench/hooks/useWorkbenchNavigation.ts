@@ -1,3 +1,4 @@
+import { movedPath } from '@/shared/lib/movedPath';
 import { useReducer } from 'react';
 import type { PendingAttachment } from '@/features/chat';
 import {
@@ -196,6 +197,7 @@ export type WorkbenchNavAction =
   | { type: 'set_bot_memory_scope'; scope: 'global' | 'project' }
   | { type: 'select_file'; path: string }
   | { type: 'close_file_tab'; path: string }
+  | { type: 'path_renamed'; from: string; to: string }
   | { type: 'close_other_tabs'; keepPath: string }
   | { type: 'select_diff'; path: string }
   | { type: 'set_editor_mode'; mode: 'file' | 'diff' };
@@ -347,6 +349,14 @@ export function workbenchNavReducer(state: WorkbenchNavState, action: WorkbenchN
           ? nextTabs[Math.min(idx, nextTabs.length - 1)]
           : state.selectedFilePath;
       return { ...state, openFileTabs: nextTabs, selectedFilePath: nextSelected };
+    }
+    case 'path_renamed': {
+      const whereIs = (path: string) => movedPath(path, action.from, action.to);
+      return {
+        ...state,
+        openFileTabs: state.openFileTabs.map(whereIs),
+        selectedFilePath: state.selectedFilePath && whereIs(state.selectedFilePath),
+      };
     }
     case 'close_other_tabs': {
       if (!action.keepPath) return state;

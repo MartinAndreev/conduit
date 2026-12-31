@@ -30,9 +30,11 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { RefreshIcon } from '@/shared/ui/refresh-icon';
+import { pushErrorToast } from '@/shared/ui/toast';
+import { useRefresh } from '@/shared/lib/useRefresh';
 import { Switch } from '@/shared/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
-import { pushErrorToast } from '@/shared/ui/toast';
 import { useWindowVersion, versionLine } from '@/features/daemon';
 import { HarnessGlyph } from '@/features/usage';
 import { PluginsPlatformPanel } from '@/features/plugins';
@@ -86,7 +88,7 @@ export interface SettingsViewProps {
   updatesTransport?: DaemonTransport | null;
   initialSection?: SettingsSectionId;
   onReconnectWS?: () => void;
-  onRefreshQuota?: () => void;
+  onRefreshQuota?: () => unknown;
   onBackToApp?: () => void;
   onNavigateRail?: (section: RailSection) => void;
   onOpenBotsDirectory?: () => void;
@@ -177,6 +179,10 @@ export function SettingsView({
 }: SettingsViewProps) {
   const { state, dispatch, filteredNavItems } = useSettingsState(initialSection);
   const { activeSection, selectedProjectId, searchQuery, prefs } = state;
+  const { state: usageRefresh, refresh: refreshUsage } = useRefresh(
+    () => onRefreshQuota?.(),
+    (error) => pushErrorToast(error, 'Could not refresh the usage'),
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const version = versionLine(useWindowVersion(), health?.version);
 
@@ -617,8 +623,13 @@ export function SettingsView({
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-medium text-muted-foreground">Usage Telemetry & Provider Accounts</h2>
                     {onRefreshQuota && (
-                      <Button size="sm" variant="outline" onClick={onRefreshQuota}>
-                        <RefreshCw className="h-3 w-3" />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void refreshUsage()}
+                        aria-busy={usageRefresh === 'running'}
+                      >
+                        <RefreshIcon state={usageRefresh} className="h-3 w-3" />
                         <span>Refresh usage</span>
                       </Button>
                     )}

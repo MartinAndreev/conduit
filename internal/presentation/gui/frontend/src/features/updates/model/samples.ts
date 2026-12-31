@@ -11,6 +11,7 @@ const upToDate: UpdateStatusDTO = {
   progress: { phase: 'idle', downloaded: 0, total: 0 },
   running_turns: 0,
   open_terminals: 0,
+  seen_news: '0.8.1',
 };
 
 const available: UpdateStatusDTO = {

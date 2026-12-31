@@ -8,12 +8,15 @@ import type { DaemonTransport } from '@/shared/api/http';
 import type { Locale, UpdateStatusDTO } from '@/shared/api/types';
 import { useUpdates } from '../hooks/useUpdates';
 import { updateNotice } from '../model/updates';
+import { news } from '../news';
+import { NewsDialog } from './NewsDialog';
 import { UpdateDialog } from './UpdateDialog';
 import { progressText } from './UpdateProgress';
 
 /** The part of Settings with the version, a check by hand and the switch for automatic checks. */
 export function UpdatesSection({ transport, locale }: { transport: DaemonTransport; locale: Locale }) {
   const [open, setOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(false);
   const { status, loadFailed, check, setAutomatic } = useUpdates(transport);
   const notice = updateNotice(status);
   const checking = check.isPending || Boolean(status?.checking);
@@ -35,6 +38,9 @@ export function UpdatesSection({ transport, locale }: { transport: DaemonTranspo
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setNewsOpen(true)}>
+              {t(locale, 'updates.notes')}
+            </Button>
             <Button size="sm" variant="outline" disabled={!status || checking || notice === 'updating' || notice === 'ready'} onClick={() => check.mutate()}>
               {checking && <Spinner size="sm" />}
               {t(locale, checking ? 'updates.checking' : 'updates.checkNow')}
@@ -61,6 +67,7 @@ export function UpdatesSection({ transport, locale }: { transport: DaemonTranspo
       </div>
       {(loadFailed || check.isError) && <Callout tone="danger">{t(locale, 'updates.loadFailed')}</Callout>}
       {setAutomatic.isError && <Callout tone="danger">{t(locale, 'updates.saveFailed')}</Callout>}
+      <NewsDialog open={newsOpen} onClose={() => setNewsOpen(false)} news={news} locale={locale} />
       <UpdateDialog open={open} onOpenChange={setOpen} transport={transport} locale={locale} />
     </section>
   );

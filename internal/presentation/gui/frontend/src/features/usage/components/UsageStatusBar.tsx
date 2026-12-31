@@ -4,11 +4,13 @@ import {
   ChevronRight,
   GitBranch,
   KeyRound,
-  RefreshCw,
   Settings,
   SlidersHorizontal,
 } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
+import { RefreshIcon } from '@/shared/ui/refresh-icon';
+import { pushErrorToast } from '@/shared/ui/toast';
+import { useRefresh } from '@/shared/lib/useRefresh';
 import { cn, formatCostUSD, formatTokens } from '@/shared/lib/utils';
 import {
   formatResetCountdown,
@@ -25,7 +27,7 @@ export interface UsageStatusBarProps {
   quota: { window: string; summaries: HarnessQuotaSummaryDTO[] } | null;
   windowKind: 'day' | 'month';
   onChangeWindow: (window: 'day' | 'month') => void;
-  onRefresh?: () => void;
+  onRefresh?: () => unknown;
   wsState: WSConnectionState;
   wsCursor: number;
   activeBranch?: string;
@@ -99,6 +101,8 @@ function formatPlanLabel(plan?: string): string {
   return plan.charAt(0).toUpperCase() + plan.slice(1);
 }
 
+const refreshFailed = (error: unknown) => pushErrorToast(error, 'Could not refresh the usage');
+
 export function UsageStatusBar({
   quota,
   windowKind,
@@ -110,6 +114,7 @@ export function UsageStatusBar({
   onOpenSettings,
   rightSlot,
 }: UsageStatusBarProps) {
+  const { state: refreshState, refresh } = useRefresh(() => onRefresh?.(), refreshFailed);
   const hoverCloseTimerRef = useRef<number | null>(null);
 
   const cancelHoverClose = () => {
@@ -205,11 +210,12 @@ export function UsageStatusBar({
                   {onRefresh && (
                     <button
                       type="button"
-                      onClick={onRefresh}
+                      onClick={() => void refresh()}
+                      aria-busy={refreshState === 'running'}
                       aria-label="Refresh usage"
                       className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      <RefreshIcon state={refreshState} className="h-3.5 w-3.5" />
                     </button>
                   )}
                   <button
@@ -419,11 +425,12 @@ export function UsageStatusBar({
                     {onRefresh && (
                       <button
                         type="button"
-                        onClick={onRefresh}
+                        onClick={() => void refresh()}
+                        aria-busy={refreshState === 'running'}
                         aria-label="Refresh selected harness usage"
                         className="rounded p-0.5 hover:bg-accent hover:text-foreground cursor-pointer"
                       >
-                        <RefreshCw className="h-3 w-3" />
+                        <RefreshIcon state={refreshState} className="h-3 w-3" />
                       </button>
                     )}
                   </div>
@@ -590,12 +597,13 @@ export function UsageStatusBar({
         {onRefresh && (
           <button
             type="button"
-            onClick={onRefresh}
+            onClick={() => void refresh()}
+            aria-busy={refreshState === 'running'}
             title="Refresh harness usage"
             aria-label="Refresh harness usage"
             className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground cursor-pointer transition-colors"
           >
-            <RefreshCw className="h-3 w-3" />
+            <RefreshIcon state={refreshState} className="h-3 w-3" />
           </button>
         )}
       </div>

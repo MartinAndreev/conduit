@@ -92,6 +92,67 @@ describe('Tree', () => {
     expect(row('src')).not.toHaveAttribute('aria-busy');
   });
 
+  function Renaming({ onRename }: Pick<TreeProps, 'onRename'>) {
+    const [renamingId, setRenamingId] = useState<string>();
+    const [name, setName] = useState('README.md');
+    return (
+      <Example
+        items={[items[0], { id: name, label: name }]}
+        renamingId={renamingId}
+        onRenamingChange={setRenamingId}
+        onRename={async (item, next) => {
+          const id = await onRename!(item, next);
+          if (id) setName(id);
+          return id;
+        }}
+      />
+    );
+  }
+  const field = () => screen.getByRole<HTMLInputElement>('textbox');
+
+  it('renames in place with F2 and keeps the focus on the row', async () => {
+    const onRename = vi.fn(async (_item: TreeItem, name: string) => name);
+    render(<Renaming onRename={onRename} />);
+    act(() => row('README.md').focus());
+    press('F2');
+    expect(field()).toHaveFocus();
+    expect(field().value.slice(field().selectionStart!, field().selectionEnd!)).toBe('README');
+    fireEvent.change(field(), { target: { value: 'GUIDE.md' } });
+    press('s'); // Letters are for the field and not for the search in the tree.
+    expect(field()).toHaveFocus();
+    await act(async () => void press('Enter'));
+    expect(onRename).toHaveBeenCalledWith(expect.objectContaining({ id: 'README.md' }), 'GUIDE.md');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(row('GUIDE.md')).toHaveFocus();
+  });
+
+  it('cancels a rename with Escape or by leaving, and stays open after a failure', async () => {
+    const onRename = vi.fn(async () => undefined);
+    render(<Renaming onRename={onRename} />);
+    act(() => row('README.md').focus());
+    press('F2');
+    press('Escape');
+    expect(row('README.md')).toHaveFocus();
+    press('F2');
+    act(() => row('src').focus());
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(row('src')).toHaveFocus();
+    expect(onRename).not.toHaveBeenCalled();
+    act(() => row('README.md').focus());
+    press('F2');
+    fireEvent.change(field(), { target: { value: 'taken.md' } });
+    await act(async () => void press('Enter'));
+    expect(field()).toHaveFocus();
+    expect(field().value).toBe('taken.md');
+  });
+
+  it('leaves F2 alone when nothing can be renamed', () => {
+    render(<Example />);
+    act(() => row('src').focus());
+    press('F2');
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
   it('goes to a row by typing its name', () => {
     render(<Example />);
     act(() => row('src').focus());

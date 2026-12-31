@@ -8,11 +8,13 @@ import (
 	_ "embed"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -47,6 +49,8 @@ type App struct {
 	browserBridge *browserWSBridge
 	nativeWebView *nativeWebViewManager
 	unsavedFiles  atomic.Bool
+	quitting      atomic.Bool
+	inMenuBar     bool
 	localDaemon   *localdaemon.Service
 	locale        i18n.Locale
 }
@@ -375,7 +379,9 @@ func main() {
 		nativeWebView: nativeWebView,
 	}
 
-	err = wails.Run(&options.App{
+	app.inMenuBar = hasMenuBar()
+	var settings *options.App
+	settings = &options.App{
 		Title:            "Conduit",
 		Width:            1380,
 		Height:           840,
@@ -386,6 +392,7 @@ func main() {
 			Handler: views.Handler(locale, views.WithBootstrapFunc(resolveBoot)),
 		},
 		Bind: []interface{}{app},
+		HideWindowOnClose: app.inMenuBar,
 		Mac: &mac.Options{
 			TitleBar: &mac.TitleBar{
 				TitlebarAppearsTransparent: true,
@@ -410,6 +417,12 @@ func main() {
 			app.ctx = ctx
 			b.SetContext(ctx)
 			applyDockIcon(appIcon)
+			if app.inMenuBar {
+				if err := app.showMenu(locale); err != nil {
+					slog.Warn("there is no icon with a menu, so closing the window quits", "error", err)
+					settings.HideWindowOnClose = false
+				}
+			}
 			termBridge.SetContext(ctx)
 			browserBridge.SetContext(ctx)
 			nativeWebView.SetContext(ctx)
@@ -430,6 +443,7 @@ func main() {
 			}
 		},
 		OnShutdown: func(context.Context) {
+			closeMenuBar()
 			nativeWebView.CloseAll()
 			browserBridge.StopAll()
 			termBridge.StopAll()
@@ -441,8 +455,11 @@ func main() {
 			}
 			return b.BeforeClose()
 		},
-	})
-	if err != nil {
+	}
+	if paths, err := lock.ResolvePaths(context.Background(), nil); err == nil && app.inMenuBar && goruntime.GOOS != "darwin" && *daemonURL == "" && *fixture == "" {
+		settings.SingleInstanceLock = singleWindow(paths.DataDir, app.showWindow)
+	}
+	if err := wails.Run(settings); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

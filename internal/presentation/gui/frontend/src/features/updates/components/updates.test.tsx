@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { DaemonTransport } from '@/shared/api/http';
 import type { UpdateStatusDTO } from '@/shared/api/types';
+import { ToastViewport, clearToasts } from '@/shared/ui/toast';
 import { setUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import { updateSamples } from '../model/samples';
 import { UpdateIndicator } from './UpdateIndicator';
@@ -13,6 +14,7 @@ import { UpdatesSection } from './UpdatesSection';
 const openExternalURL = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/lib/openExternal', () => ({ openExternalURL }));
 
+const CHECK = /check for a new version/;
 const HUMAN = { 'X-Conduit-Actor': 'human' };
 
 /** Answers with `status`, and with what `answers` has for a command. */
@@ -33,7 +35,10 @@ function show(ui: (transport: DaemonTransport) => ReactNode, status: UpdateStatu
 const footer = (transport: DaemonTransport) => <UpdateIndicator transport={transport} version="0.8.1" locale="en" />;
 const settings = (transport: DaemonTransport) => <UpdatesSection transport={transport} locale="en" />;
 
-afterEach(() => openExternalURL.mockClear());
+afterEach(() => {
+  openExternalURL.mockClear();
+  act(clearToasts);
+});
 
 describe('UpdateIndicator', () => {
   it('shows only the version on a phone and asks nothing', () => {
@@ -43,11 +48,39 @@ describe('UpdateIndicator', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it.each([updateSamples.upToDate, updateSamples.offline])('is quiet without a newer version', async (status) => {
-    const request = show(footer, status);
-    await waitFor(() => expect(request).toHaveBeenCalled());
-    expect(screen.getByText('v0.8.1')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
+  it.each([updateSamples.upToDate, updateSamples.offline])('has only the check without a newer version', async (status) => {
+    show(footer, status);
+    expect(await screen.findByRole('button', { name: CHECK })).toHaveTextContent('v0.8.1');
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.queryByText('Up to date')).toBeNull();
+  });
+
+  it('checks from the version and says that it is the newest one', async () => {
+    const request = show(footer, updateSamples.upToDate);
+    const button = await screen.findByRole('button', { name: CHECK });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(await screen.findByText('Up to date', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(button).toHaveAttribute('aria-busy', 'false');
+    expect(request.mock.calls.filter(([, path]) => path === '/api/v1/updates/check')).toHaveLength(1);
+  });
+
+  it('offers the version that a check found', async () => {
+    show(footer, updateSamples.upToDate, { '/api/v1/updates/check': updateSamples.available });
+    fireEvent.click(await screen.findByRole('button', { name: CHECK }));
+    expect(await screen.findByRole('button', { name: /Update/ })).toHaveTextContent('v0.9.0');
+  });
+
+  it('says why a check did not work', async () => {
+    show((transport) => <>{footer(transport)}<ToastViewport /></>, updateSamples.upToDate, {
+      '/api/v1/updates/check': updateSamples.offline,
+    });
+    const button = await screen.findByRole('button', { name: CHECK });
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/GitHub cannot be reached/);
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'false'), { timeout: 3000 });
+    expect(screen.queryByText('Up to date')).toBeNull();
   });
 
   it('downloads the version that is shown', async () => {

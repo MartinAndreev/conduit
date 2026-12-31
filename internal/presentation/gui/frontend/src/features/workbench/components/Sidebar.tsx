@@ -63,7 +63,7 @@ export interface SidebarProps {
   quota: HarnessQuotaViewDTO | null;
   quotaWindow: 'day' | 'month';
   onChangeQuotaWindow: (window: 'day' | 'month') => void;
-  onRefreshQuota?: () => void;
+  onRefreshQuota?: () => unknown;
   locale: Locale;
   className?: string;
 }

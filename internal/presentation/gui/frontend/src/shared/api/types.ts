@@ -2101,4 +2101,6 @@ export interface UpdateStatusDTO {
   progress: UpdateProgressDTO;
   running_turns: number;
   open_terminals: number;
+  /** The last version whose news the user saw. Empty means none yet. */
+  seen_news: string;
 }

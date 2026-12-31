@@ -890,7 +890,8 @@ export function App() {
         selectedDiffPath={threadCtx.effectiveDiffPath}
         fileDiff={threadCtx.fileDiff}
         onSelectDiffFile={(path) => dispatch({ type: 'select_diff', path })}
-        onRefreshFiles={() => void threadCtx.refetchThreadContext()}
+        onRefreshFiles={() => threadCtx.refetchThreadContext()}
+        onPathRenamed={(from, to) => dispatch({ type: 'path_renamed', from, to })}
         editorViewMode={nav.editorViewMode}
         onChangeEditorViewMode={(mode) => dispatch({ type: 'set_editor_mode', mode })}
         todos={threadCtx.todos}
@@ -947,7 +948,7 @@ export function App() {
         quota={core.quota}
         quotaWindow={nav.quotaWindow}
         onChangeQuotaWindow={(window) => dispatch({ type: 'set_quota_window', window })}
-        onRefreshQuota={() => void core.refetchQuota()}
+        onRefreshQuota={core.refetchQuota}
       />
     </TooltipProvider>
   );

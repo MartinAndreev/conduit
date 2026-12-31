@@ -141,3 +141,36 @@ func TestRestart(t *testing.T) {
 		}
 	})
 }
+
+func TestStop(t *testing.T) {
+	t.Run("ends any version and lets nobody start another one", func(t *testing.T) {
+		host := &fakeHost{running: &Running{Version: "0.9.2", Work: &Work{Terminals: 1}}, inUse: true, next: &Running{Version: "0.9.1"}}
+		service := serviceOn(host)
+		if work := service.Work(context.Background()); work == nil || work.Terminals != 1 {
+			t.Fatalf("the work is not told: %+v", work)
+		}
+		if err := service.Stop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		service.Ensure(context.Background())
+		if host.stops != 1 || host.launches != 0 {
+			t.Fatalf("%d stops, %d launches", host.stops, host.launches)
+		}
+	})
+	t.Run("has nothing to do without a daemon", func(t *testing.T) {
+		if err := serviceOn(&fakeHost{}).Stop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("lets the window go on after a failure", func(t *testing.T) {
+		host := &fakeHost{running: &Running{Version: "0.9.1"}, inUse: true, staysAlive: true}
+		service := serviceOn(host)
+		if err := service.Stop(context.Background()); !errors.Is(err, ErrStillRuns) {
+			t.Fatal(err)
+		}
+		service.Ensure(context.Background())
+		if got := service.Status(); got.State != StateReady {
+			t.Fatalf("%+v", got)
+		}
+	})
+}

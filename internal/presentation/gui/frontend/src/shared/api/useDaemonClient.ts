@@ -66,6 +66,7 @@ declare global {
           ) => Promise<void>;
           ToggleMaximise?: () => Promise<void>;
           SetUnsavedFiles?: (unsaved: boolean) => Promise<void>;
+          SetLanguage?: (language: string) => Promise<void>;
         };
       };
     };
