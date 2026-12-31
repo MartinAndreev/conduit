@@ -130,7 +130,8 @@ jobs:
         shell: bash
         run: |
           git config --global core.autocrlf true
-          go test -count=1 ./internal/app/threads ./internal/worktreeinfra; result=$?
+          result=0
+          go test -count=1 ./internal/app/threads ./internal/worktreeinfra || result=$?
           git config --global --unset core.autocrlf
           exit $result
 

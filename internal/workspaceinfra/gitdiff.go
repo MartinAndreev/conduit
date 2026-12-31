@@ -418,7 +418,7 @@ func (g GitDiffAdapter) runGit(ctx context.Context, dir string, args ...string) 
 		runCtx, cancel = context.WithTimeout(ctx, g.timeout())
 		defer cancel()
 	}
-	cmd := exec.CommandContext(runCtx, g.gitBin(), args...)
+	cmd := exec.CommandContext(runCtx, g.gitBin(), append(worktreeinfra.LongPaths(), args...)...)
 	cmd.Dir = dir
 	cmd.Env = cleanGitEnv()
 	var stdout, stderr bytes.Buffer

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -226,7 +227,7 @@ func (g GitAdapter) InspectWorktree(ctx context.Context, repoPath, worktreePath 
 
 	if upOut, _, upErr := g.runGit(ctx, canon, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); upErr == nil && strings.TrimSpace(upOut) != "" {
 		obs.HasUpstream = true
-		if countOut, _, cntErr := g.runGit(ctx, canon, "rev-list", "--count", "@{u}..HEAD"); cntErr == nil {
+		if countOut, _, cntErr := g.runGit(ctx, canon, "rev-list", "--count", "@{u}..HEAD", "--"); cntErr == nil {
 			if n, perr := strconv.Atoi(strings.TrimSpace(countOut)); perr == nil && n >= 0 {
 				obs.UnpushedCommits = n
 			}
@@ -297,7 +298,7 @@ func (g GitAdapter) CommitsAhead(ctx context.Context, repoOrWorktreePath, baseRe
 	if err != nil {
 		return 0, err
 	}
-	out, stderr, err := g.runGit(ctx, canon, "rev-list", "--count", fmt.Sprintf("%s..%s", baseRef, headRef))
+	out, stderr, err := g.runGit(ctx, canon, "rev-list", "--count", fmt.Sprintf("%s..%s", baseRef, headRef), "--")
 	if err != nil {
 		return 0, fmt.Errorf("git rev-list --count %s..%s: %s: %w", baseRef, headRef, strings.TrimSpace(stderr), err)
 	}
@@ -447,7 +448,7 @@ func (g GitAdapter) runGit(ctx context.Context, dir string, args ...string) (str
 		runCtx, cancel = context.WithTimeout(ctx, g.timeout())
 		defer cancel()
 	}
-	cmd := exec.CommandContext(runCtx, g.gitBin(), args...)
+	cmd := exec.CommandContext(runCtx, g.gitBin(), append(LongPaths(), args...)...)
 	cmd.Dir = dir
 	cmd.Env = cleanGitEnv()
 	var stdout, stderr bytes.Buffer
@@ -455,6 +456,15 @@ func (g GitAdapter) runGit(ctx context.Context, dir string, args ...string) (str
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
+}
+
+// LongPaths are the options with which git accepts paths over 260 characters.
+// Windows needs it: a worktree is several folders deeper than its project.
+func LongPaths() []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	return []string{"-c", "core.longpaths=true"}
 }
 
 func cleanGitEnv() []string {

@@ -230,9 +230,9 @@ func (GitRemoteDetector) PRDiffContext(ctx context.Context, repoRoot, baseBranch
 
 	var commits, stat, patch string
 	if baseRef != "" {
-		commits, _ = runGit(ctx, repoRoot, "log", "--no-merges", "-n", "30", "--pretty=format:%h %s%n%b", baseRef+".."+headRef)
-		stat, _ = runGit(ctx, repoRoot, "diff", "--stat", baseRef+"..."+headRef)
-		patch, _ = runGit(ctx, repoRoot, "diff", "--unified=2", baseRef+"..."+headRef)
+		commits, _ = runGit(ctx, repoRoot, "log", "--no-merges", "-n", "30", "--pretty=format:%h %s%n%b", baseRef+".."+headRef, "--")
+		stat, _ = runGit(ctx, repoRoot, "diff", "--stat", baseRef+"..."+headRef, "--")
+		patch, _ = runGit(ctx, repoRoot, "diff", "--unified=2", baseRef+"..."+headRef, "--")
 	} else {
 		commits, _ = runGit(ctx, repoRoot, "log", "--no-merges", "-n", "10", "--pretty=format:%h %s%n%b", headRef)
 		stat, _ = runGit(ctx, repoRoot, "show", "--stat", "--pretty=format:", headRef)
