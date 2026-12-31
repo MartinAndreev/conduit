@@ -1,6 +1,10 @@
 package rules
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/MartinAndreev/conduit/internal/testtemp"
+)
 
 func TestDecidePathContainment(t *testing.T) {
 	tests := []struct {
@@ -12,9 +16,9 @@ func TestDecidePathContainment(t *testing.T) {
 		{
 			name: "root empty allowed",
 			facts: PathContainmentFacts{
-				CanonicalRoot:     "/repo/wt",
+				CanonicalRoot:     testtemp.Abs("/repo/wt"),
 				RequestedRelative: "",
-				ResolvedTarget:    "/repo/wt",
+				ResolvedTarget:    testtemp.Abs("/repo/wt"),
 			},
 			wantKind: PathAllowed,
 			wantNorm: "",
@@ -22,9 +26,9 @@ func TestDecidePathContainment(t *testing.T) {
 		{
 			name: "nested relative file allowed",
 			facts: PathContainmentFacts{
-				CanonicalRoot:     "/repo/wt",
+				CanonicalRoot:     testtemp.Abs("/repo/wt"),
 				RequestedRelative: "internal/app/main.go",
-				ResolvedTarget:    "/repo/wt/internal/app/main.go",
+				ResolvedTarget:    testtemp.Abs("/repo/wt/internal/app/main.go"),
 			},
 			wantKind: PathAllowed,
 			wantNorm: "internal/app/main.go",
@@ -32,7 +36,7 @@ func TestDecidePathContainment(t *testing.T) {
 		{
 			name: "parent traversal denied",
 			facts: PathContainmentFacts{
-				CanonicalRoot:     "/repo/wt",
+				CanonicalRoot:     testtemp.Abs("/repo/wt"),
 				RequestedRelative: "../../etc/passwd",
 			},
 			wantKind: PathTraversal,
@@ -40,7 +44,7 @@ func TestDecidePathContainment(t *testing.T) {
 		{
 			name: "absolute path denied",
 			facts: PathContainmentFacts{
-				CanonicalRoot:     "/repo/wt",
+				CanonicalRoot:     testtemp.Abs("/repo/wt"),
 				RequestedRelative: "/etc/passwd",
 			},
 			wantKind: PathAbsoluteDenied,
@@ -48,7 +52,7 @@ func TestDecidePathContainment(t *testing.T) {
 		{
 			name: "git internal denied",
 			facts: PathContainmentFacts{
-				CanonicalRoot:     "/repo/wt",
+				CanonicalRoot:     testtemp.Abs("/repo/wt"),
 				RequestedRelative: ".git/config",
 			},
 			wantKind: PathInternalDenied,
@@ -56,18 +60,18 @@ func TestDecidePathContainment(t *testing.T) {
 		{
 			name: "symlink escape denied",
 			facts: PathContainmentFacts{
-				CanonicalRoot:     "/repo/wt",
+				CanonicalRoot:     testtemp.Abs("/repo/wt"),
 				RequestedRelative: "link.txt",
-				ResolvedTarget:    "/repo/outside/secret.txt",
+				ResolvedTarget:    testtemp.Abs("/repo/outside/secret.txt"),
 			},
 			wantKind: PathSymlinkEscape,
 		},
 		{
 			name: "sibling prefix symlink escape denied",
 			facts: PathContainmentFacts{
-				CanonicalRoot:     "/repo/wt",
+				CanonicalRoot:     testtemp.Abs("/repo/wt"),
 				RequestedRelative: "link.txt",
-				ResolvedTarget:    "/repo/wt-other/secret.txt",
+				ResolvedTarget:    testtemp.Abs("/repo/wt-other/secret.txt"),
 			},
 			wantKind: PathSymlinkEscape,
 		},

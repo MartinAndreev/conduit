@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -69,6 +70,9 @@ func TestProtectedPathsBindToVersionLaunchAndPlatform(t *testing.T) {
 
 // OpenSession reports the hash and platform of its own server launch.
 func TestOpenSessionReportsOwnServerLaunch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sandbox-exec takes only paths of macOS")
+	}
 	tests := []struct {
 		name     string
 		host     sandboxHost
@@ -133,6 +137,9 @@ func TestInspectProtectedPathsStayUnknown(t *testing.T) {
 // An unparseable version from the proven own server keeps the session: the
 // version stays unknown and protected paths report why.
 func TestOpenSessionServerInfoRejectionKeepsVersionUnknown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sandbox-exec takes only paths of macOS")
+	}
 	badVersion := ServerInfoObservation{Version: "2.0.22-dev", PID: fakeServerPID, URLs: []string{testServerURL}}
 	tests := []struct {
 		name    string

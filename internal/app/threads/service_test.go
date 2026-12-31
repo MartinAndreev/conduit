@@ -246,12 +246,55 @@ func TestFreeThreadPromotionAndHybridAllocation(t *testing.T) {
 	seqLease.Release()
 }
 
+func TestWriterWorksInTheProjectFolderUntilThereIsAFirstCommit(t *testing.T) {
+	ctx := context.Background()
+	folder, err := worktreeinfra.CanonicalizeExistingPath(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, svc, _ := newTestThreadsService(t, filepath.Join(t.TempDir(), "conduit.db"), t.TempDir(), "proj_1", folder)
+	defer store.Close()
+	detail, err := svc.CreateThread(ctx, appthreads.CreateThreadRequest{ProjectID: "proj_1", Title: "No git here"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = folder
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	allocate := func() (path string, inPlace bool) {
+		t.Helper()
+		lease, ok, err := svc.AllocateForBotTurn(ctx, "proj_1", detail.Thread.ID, "coder", domainmcp.RoleCoder, true, 1, "")
+		if err != nil || !ok {
+			t.Fatalf("a bot must be able to work here: ok=%v err=%v", ok, err)
+		}
+		lease.Release()
+		return lease.WorkspaceDir, lease.InPlace
+	}
+
+	if path, inPlace := allocate(); path != folder || !inPlace {
+		t.Fatalf("without git: got %q in place=%v, want the project folder", path, inPlace)
+	}
+	git("init", "-b", "main")
+	if path, inPlace := allocate(); path != folder || !inPlace {
+		t.Fatalf("without commits: got %q in place=%v, want the project folder", path, inPlace)
+	}
+	git("-c", "user.email=test@conduit.local", "-c", "user.name=Test", "commit", "--allow-empty", "-m", "first")
+	if path, inPlace := allocate(); path == folder || inPlace {
+		t.Fatalf("with a commit: got %q in place=%v, want a worktree", path, inPlace)
+	}
+}
+
 func TestChildWorktreeReusedWhileDirtyAndAutoMergedWhenCommitted(t *testing.T) {
 	ctx := context.Background()
 	repoRoot := initGitRepo(t)
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "conduit.db")
-	store, svc, _ := newTestThreadsService(t, dbPath, dataDir, "proj_1", repoRoot)
+	store, svc, notifier := newTestThreadsService(t, dbPath, dataDir, "proj_1", repoRoot)
 	defer store.Close()
 
 	detail, err := svc.CreateThread(ctx, appthreads.CreateThreadRequest{
@@ -323,7 +366,7 @@ func TestChildWorktreeReusedWhileDirtyAndAutoMergedWhenCommitted(t *testing.T) {
 
 	// Integration worktree should now contain fix.txt!
 	if _, err := os.Stat(filepath.Join(intWT.CanonicalPath, "fix.txt")); err != nil {
-		t.Fatalf("expected auto merge-back to bring fix.txt into integration worktree: %v", err)
+		t.Fatalf("expected auto merge-back to bring fix.txt into integration worktree: %v; %v", err, notifier.all())
 	}
 
 	// 4. Next single-bot turn naturally returns coder to integration worktree.

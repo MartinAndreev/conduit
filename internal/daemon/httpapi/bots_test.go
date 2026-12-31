@@ -17,6 +17,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 type testDataDirLocker struct{ paths lock.Paths }
@@ -29,7 +30,7 @@ func TestDaemonBotsTrustAndTwoLayerMemoryAPI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	home, err := os.MkdirTemp("/tmp", "cnd-bots-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-bots-*")
 	if err != nil {
 		t.Fatal(err)
 	}

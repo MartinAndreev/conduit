@@ -13,13 +13,14 @@ import (
 	appupdates "github.com/MartinAndreev/conduit/internal/app/updates"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	"github.com/MartinAndreev/conduit/internal/updates"
 	"github.com/MartinAndreev/conduit/internal/updatesinfra"
 	"github.com/MartinAndreev/conduit/internal/updatesinfra/updatestest"
 )
 
 func TestUpdatesController(t *testing.T) {
-	home, err := os.MkdirTemp("/tmp", "cnd-updates-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-updates-*")
 	if err != nil {
 		t.Fatal(err)
 	}

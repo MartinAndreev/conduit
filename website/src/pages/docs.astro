@@ -148,6 +148,7 @@ cd conduit
     <p>
       A thread is one piece of work. It can stay in your checkout, or it can have an integration worktree with
       its own branch. Bots that write code at the same time each get a child worktree of that branch.
+      In a project without Git, or without a first commit, bots work in the project folder itself.
     </p>
     <p>
       Merge a child back from the app or with <code>conduit worktrees merge-back</code>. If there is a conflict,

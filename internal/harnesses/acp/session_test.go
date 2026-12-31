@@ -40,8 +40,12 @@ func TestLaunchUsesDescriptorExecutableArgsAndWorkspace(t *testing.T) {
 	if spec.Path != "fake-agent" || len(spec.Args) != 1 || spec.Args[0] != "acp" || spec.Dir != workspace || len(spec.Env) != 1 || spec.Env[0] != "FAKE_ACP=1" {
 		t.Fatalf("spec = %+v", spec)
 	}
+	cwd, err := json.Marshal(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
 	created := launcher.framesFor("session/new")
-	if len(created) != 1 || !strings.Contains(string(created[0].Params), `"mcpServers":[]`) || !strings.Contains(string(created[0].Params), workspace) {
+	if len(created) != 1 || !strings.Contains(string(created[0].Params), `"mcpServers":[]`) || !strings.Contains(string(created[0].Params), `"cwd":`+string(cwd)) {
 		t.Fatalf("session/new = %+v", created)
 	}
 }

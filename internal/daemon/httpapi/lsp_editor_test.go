@@ -19,6 +19,7 @@ import (
 	workspacequeries "github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 )
 
@@ -38,7 +39,7 @@ func TestEditorSaveSearchAndLSPHTTPAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	home, err := os.MkdirTemp("/tmp", "cnd-editor-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-editor-*")
 	if err != nil {
 		t.Fatal(err)
 	}

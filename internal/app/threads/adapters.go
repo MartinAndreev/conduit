@@ -8,6 +8,7 @@ import (
 	appexec "github.com/MartinAndreev/conduit/internal/app/execution"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	domain "github.com/MartinAndreev/conduit/internal/threads"
+	"github.com/MartinAndreev/conduit/internal/threads/rules"
 )
 
 var (
@@ -43,6 +44,7 @@ func (s *Service) AllocateForBotTurn(
 		return appchat.WorktreeTurnLease{}, false, err
 	}
 	return appchat.WorktreeTurnLease{
+		InPlace:      lease.Decision.Kind == rules.AllocationProjectFolderWriter,
 		WorktreeID:   lease.WorktreeID,
 		WorkspaceDir: lease.CanonicalPath,
 		BranchName:   lease.BranchName,

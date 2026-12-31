@@ -2,6 +2,7 @@ package worktreeinfra_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -312,5 +313,58 @@ func TestGitAdapterMergeBranchFastForwardAndBypassesFailingCommitMsgHook(t *test
 		if _, err := os.Stat(filepath.Join(intObs.ResolvedCanonicalPath, f)); err != nil {
 			t.Fatalf("expected merged file %s in integration worktree: %v", f, err)
 		}
+	}
+}
+
+func TestInspectRepoSaysWhyGitRefuses(t *testing.T) {
+	ctx := context.Background()
+	if _, err := (worktreeinfra.GitAdapter{}).InspectRepo(ctx, t.TempDir()); !errors.Is(err, threads.ErrNotGitRepository) {
+		t.Fatalf("a folder without git: %v", err)
+	}
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere/at/all\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (worktreeinfra.GitAdapter{}).InspectRepo(ctx, broken)
+	if !errors.Is(err, threads.ErrGitFailed) || errors.Is(err, threads.ErrNotGitRepository) || !strings.Contains(err.Error(), "fatal: ") {
+		t.Fatalf("a repository that git refuses must keep git's own reason: %v", err)
+	}
+	_, err = (worktreeinfra.GitAdapter{GitBinary: "no-such-git"}).InspectRepo(ctx, broken)
+	if !errors.Is(err, threads.ErrGitFailed) || !strings.Contains(err.Error(), "no-such-git") {
+		t.Fatalf("a missing git must be named: %v", err)
+	}
+}
+
+// Windows stops at 260 characters unless git is told otherwise.
+func TestWorktreeWithLongPaths(t *testing.T) {
+	ctx := context.Background()
+	repo := initTempGitRepo(t)
+	file := filepath.Join(strings.Repeat("a", 60), strings.Repeat("b", 60)+".txt")
+	if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(file)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, file), []byte("deep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "."}, {"commit", "-m", "deep"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	base := t.TempDir()
+	branch := "conduit/" + strings.Repeat("c", 100)
+	target := filepath.Join(base, strings.Repeat("d", max(20, 210-len(base))))
+	git := worktreeinfra.GitAdapter{}
+	obs, err := git.CreateWorktree(ctx, threads.CreateWorktreeSpec{RepoRoot: repo, TargetPath: target, BranchName: branch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !obs.IsValidGitWorktree || obs.Dirty {
+		t.Fatalf("the worktree is not whole: %+v", obs)
+	}
+	if ahead, err := git.CommitsAhead(ctx, target, "main", branch); err != nil || ahead != 0 {
+		t.Fatalf("commits ahead: %d, %v", ahead, err)
 	}
 }

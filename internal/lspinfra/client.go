@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/lsp"
 	"github.com/MartinAndreev/conduit/internal/lsp/rules"
@@ -122,7 +122,7 @@ func StartClient(ctx context.Context, profile lsp.Profile, worktreeRoot string) 
 	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	rootURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(worktreeRoot)}).String()
+	rootURI := fileuri.FromPath(worktreeRoot)
 	initParams := map[string]any{
 		"processId": os.Getpid(),
 		"rootUri":   rootURI,

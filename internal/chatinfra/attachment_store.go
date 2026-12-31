@@ -8,12 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/chat"
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 )
 
 // AttachmentStore implements chat.AttachmentBlobStore rooted at DataDir/attachments.
@@ -84,7 +84,7 @@ func (s AttachmentStore) Save(ctx context.Context, attachmentID, fileName string
 		return chat.StoredBlob{}, err
 	}
 
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(targetPath)}).String()
+	uri := fileuri.FromPath(targetPath)
 	return chat.StoredBlob{
 		StorageURI:  uri,
 		SizeBytes:   int64(len(data)),
@@ -159,11 +159,11 @@ func (s AttachmentStore) resolveOwnedPath(storageURI string) (string, error) {
 		}
 		return "", fmt.Errorf("resolve attachment root: %w", err)
 	}
-	u, err := url.Parse(strings.TrimSpace(storageURI))
-	if err != nil || u.Scheme != "file" || u.Path == "" {
+	storedPath, ok := fileuri.ToPath(storageURI)
+	if !ok {
 		return "", fmt.Errorf("%w: invalid attachment storage URI %q", chat.ErrInvalidRequest, storageURI)
 	}
-	rawPath := filepath.Clean(filepath.FromSlash(u.Path))
+	rawPath := filepath.Clean(storedPath)
 	if err := ensureWithinRoot(canonRoot, rawPath); err != nil {
 		return "", err
 	}

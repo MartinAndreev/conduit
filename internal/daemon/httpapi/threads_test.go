@@ -14,6 +14,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/projectstate"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
 	"github.com/MartinAndreev/conduit/internal/worktreeinfra"
 )
@@ -76,7 +77,7 @@ func TestThreadsAndWorktreesHTTPAPI(t *testing.T) {
 		DataDir:       t.TempDir(),
 	})
 
-	home, err := os.MkdirTemp("/tmp", "cnd-thr-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-thr-*")
 	if err != nil {
 		t.Fatal(err)
 	}

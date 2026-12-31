@@ -15,6 +15,9 @@ const (
 	// AllocationReadOnlyRepoRoot runs a read-only agent in the main repository
 	// root because a free thread has no integration worktree provisioned yet.
 	AllocationReadOnlyRepoRoot WorktreeAllocationKind = "read_only_repo_root"
+	// AllocationProjectFolderWriter runs a writer in the project folder itself,
+	// because without git history there is nothing to make a worktree from.
+	AllocationProjectFolderWriter WorktreeAllocationKind = "project_folder_writer"
 	// AllocationIntegrationReadOnly runs a read-only agent directly in the
 	// thread's main integration worktree without allocating a child worktree.
 	AllocationIntegrationReadOnly WorktreeAllocationKind = "integration_read_only"

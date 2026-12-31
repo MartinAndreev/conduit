@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/boundedtext"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/eventstream"
@@ -719,10 +719,8 @@ func splitOpenCodeParts(parts []provider.InputPart) (string, []string) {
 	for _, part := range parts {
 		if part.Kind == provider.InputArtifactRef && strings.TrimSpace(part.URI) != "" {
 			localPath := strings.TrimSpace(part.URI)
-			if strings.HasPrefix(localPath, "file://") {
-				if u, err := url.Parse(localPath); err == nil && u.Path != "" {
-					localPath = u.Path
-				}
+			if path, ok := fileuri.ToPath(localPath); ok {
+				localPath = path
 			}
 			files = append(files, localPath)
 			continue

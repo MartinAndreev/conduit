@@ -162,7 +162,7 @@ func (s *Service) awaitListener(ctx context.Context, pluginID string, patience t
 			return errNotListening
 		case ready:
 			return nil
-		case stopped, time.Now().After(patience):
+		case stopped, !time.Now().Before(patience):
 			return &domain.CallError{Code: domain.CallUnavailable, Message: "it is " + string(state), Cause: domain.ErrCallNotSent}
 		}
 		select {

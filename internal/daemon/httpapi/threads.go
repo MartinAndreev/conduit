@@ -310,7 +310,8 @@ func writeThreadsError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "worktree_unavailable", err.Error())
 	case errors.Is(err, domainthreads.ErrPRMergeForbidden):
 		writeError(w, http.StatusForbidden, "pr_merge_forbidden", err.Error())
-	case errors.Is(err, domainthreads.ErrProjectPathNotFound), errors.Is(err, domainthreads.ErrNotGitRepository):
+	case errors.Is(err, domainthreads.ErrProjectPathNotFound), errors.Is(err, domainthreads.ErrNotGitRepository),
+		errors.Is(err, domainthreads.ErrRepositoryHasNoCommits), errors.Is(err, domainthreads.ErrGitFailed):
 		writeError(w, http.StatusUnprocessableEntity, "invalid_repository", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "threads_error", err.Error())

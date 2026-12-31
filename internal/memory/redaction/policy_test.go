@@ -2,6 +2,7 @@ package redaction
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -351,6 +352,9 @@ func TestRedactAdversarialInputsAreLinear(t *testing.T) {
 		Policy{}.Redact(full)
 		if elapsed := time.Since(start); elapsed > 5*time.Second {
 			t.Errorf("%s took %v at %d bytes", name, elapsed, len(full))
+		}
+		if runtime.GOOS == "windows" {
+			continue // Its clock is too coarse to compare such short times.
 		}
 		small, large := build(50_000), build(100_000)
 		smallTime, largeTime := fastestRedact(small), fastestRedact(large)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -58,17 +59,25 @@ func (g GitAdapter) InspectRepo(ctx context.Context, repoPath string) (threads.R
 	if err != nil {
 		return threads.RepoInfo{}, fmt.Errorf("%w: %w", threads.ErrProjectPathNotFound, err)
 	}
-	topOut, _, err := g.runGit(ctx, canon, "rev-parse", "--show-toplevel")
+	topOut, stderr, err := g.runGit(ctx, canon, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return threads.RepoInfo{}, fmt.Errorf("%w: %w", threads.ErrNotGitRepository, err)
+		if ctx.Err() == nil && !hasGitMetadata(canon) {
+			return threads.RepoInfo{}, fmt.Errorf("%w: %s", threads.ErrNotGitRepository, canon)
+		}
+		// Git refuses a repository for other reasons too, such as an owner that
+		// is not the current user, and says what to do about it.
+		return threads.RepoInfo{}, gitFailure(stderr, err)
 	}
 	topCanon, err := CanonicalizeExistingPath(ctx, strings.TrimSpace(topOut))
 	if err != nil {
 		return threads.RepoInfo{}, fmt.Errorf("canonicalize repo toplevel: %w", err)
 	}
-	headSHA, _, err := g.runGit(ctx, topCanon, "rev-parse", "HEAD")
+	headSHA, stderr, err := g.runGit(ctx, topCanon, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return threads.RepoInfo{}, fmt.Errorf("resolve repository HEAD commit (ensure repository has at least one commit): %w", err)
+		if _, _, unborn := g.runGit(ctx, topCanon, "symbolic-ref", "HEAD"); unborn == nil && ctx.Err() == nil && !hasRefs(ctx, g, topCanon) {
+			return threads.RepoInfo{}, fmt.Errorf("%w: %s", threads.ErrRepositoryHasNoCommits, topCanon)
+		}
+		return threads.RepoInfo{}, gitFailure(stderr, err)
 	}
 	branch := ""
 	if symOut, _, symErr := g.runGit(ctx, topCanon, "symbolic-ref", "--short", "HEAD"); symErr == nil {
@@ -82,6 +91,33 @@ func (g GitAdapter) InspectRepo(ctx context.Context, repoPath string) (threads.R
 		DefaultBranch: branch,
 		HeadCommitSHA: strings.TrimSpace(headSHA),
 	}, nil
+}
+
+func gitFailure(stderr string, err error) error {
+	if reason := strings.TrimSpace(stderr); reason != "" {
+		return fmt.Errorf("%w: %s: %w", threads.ErrGitFailed, reason, err)
+	}
+	return fmt.Errorf("%w: %w", threads.ErrGitFailed, err)
+}
+
+// hasGitMetadata looks for .git in dir and the folders above it, so it does not
+// depend on git being installed or on what it writes.
+func hasGitMetadata(dir string) bool {
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+func hasRefs(ctx context.Context, g GitAdapter, dir string) bool {
+	out, _, err := g.runGit(ctx, dir, "for-each-ref", "--count=1")
+	return err != nil || strings.TrimSpace(out) != ""
 }
 
 // CreateWorktree creates a new Git worktree and branch from spec.StartPoint
@@ -191,7 +227,7 @@ func (g GitAdapter) InspectWorktree(ctx context.Context, repoPath, worktreePath 
 
 	if upOut, _, upErr := g.runGit(ctx, canon, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); upErr == nil && strings.TrimSpace(upOut) != "" {
 		obs.HasUpstream = true
-		if countOut, _, cntErr := g.runGit(ctx, canon, "rev-list", "--count", "@{u}..HEAD"); cntErr == nil {
+		if countOut, _, cntErr := g.runGit(ctx, canon, "rev-list", "--count", "@{u}..HEAD", "--"); cntErr == nil {
 			if n, perr := strconv.Atoi(strings.TrimSpace(countOut)); perr == nil && n >= 0 {
 				obs.UnpushedCommits = n
 			}
@@ -262,7 +298,7 @@ func (g GitAdapter) CommitsAhead(ctx context.Context, repoOrWorktreePath, baseRe
 	if err != nil {
 		return 0, err
 	}
-	out, stderr, err := g.runGit(ctx, canon, "rev-list", "--count", fmt.Sprintf("%s..%s", baseRef, headRef))
+	out, stderr, err := g.runGit(ctx, canon, "rev-list", "--count", fmt.Sprintf("%s..%s", baseRef, headRef), "--")
 	if err != nil {
 		return 0, fmt.Errorf("git rev-list --count %s..%s: %s: %w", baseRef, headRef, strings.TrimSpace(stderr), err)
 	}
@@ -412,7 +448,7 @@ func (g GitAdapter) runGit(ctx context.Context, dir string, args ...string) (str
 		runCtx, cancel = context.WithTimeout(ctx, g.timeout())
 		defer cancel()
 	}
-	cmd := exec.CommandContext(runCtx, g.gitBin(), args...)
+	cmd := exec.CommandContext(runCtx, g.gitBin(), append(LongPaths(), args...)...)
 	cmd.Dir = dir
 	cmd.Env = cleanGitEnv()
 	var stdout, stderr bytes.Buffer
@@ -420,6 +456,15 @@ func (g GitAdapter) runGit(ctx context.Context, dir string, args ...string) (str
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
+}
+
+// LongPaths are the options with which git accepts paths over 260 characters.
+// Windows needs it: a worktree is several folders deeper than its project.
+func LongPaths() []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	return []string{"-c", "core.longpaths=true"}
 }
 
 func cleanGitEnv() []string {

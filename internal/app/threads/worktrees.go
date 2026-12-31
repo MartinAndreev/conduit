@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -537,6 +538,9 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 			ThreadID:         tid,
 			RepoRootOverride: req.RepoRootOverride,
 		}); perr != nil {
+			if errors.Is(perr, domain.ErrNotGitRepository) || errors.Is(perr, domain.ErrRepositoryHasNoCommits) {
+				return s.allocateProjectFolder(ctx, pid, req.RepoRootOverride, perr)
+			}
 			return WorktreeAllocationLease{Decision: decision}, perr
 		}
 		// Re-run allocation now that the integration worktree exists so writer
@@ -568,6 +572,24 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 		releaseReservation()
 		return WorktreeAllocationLease{Decision: decision}, fmt.Errorf("%w: unexpected allocation decision %s", domain.ErrWorktreeAllocationBlocked, decision.Kind)
 	}
+}
+
+// allocateProjectFolder lets a bot work in a project that has no git history. It
+// is checked on every turn, so worktrees start with the first commit.
+func (s *Service) allocateProjectFolder(ctx context.Context, projectID, repoOverride string, reason error) (WorktreeAllocationLease, error) {
+	decision := domain.WorktreeAllocationDecision{
+		Kind:   rules.AllocationProjectFolderWriter,
+		Reason: reason.Error(),
+	}
+	root, err := s.resolveProjectRepoRoot(ctx, projectID, repoOverride)
+	if err != nil {
+		return WorktreeAllocationLease{Decision: decision}, err
+	}
+	return WorktreeAllocationLease{
+		Decision:      decision,
+		CanonicalPath: root,
+		Release:       func() {},
+	}, nil
 }
 
 func (s *Service) finalizeFencedLease(
@@ -620,16 +642,23 @@ func (s *Service) onWriterLeaseReleased(projectID, threadID, botID string, wt pr
 	syncCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
+	// The bot's turn is over, so nobody sees an error from here.
+	leftAlone := func(why string, err error) {
+		slog.Warn("the work of a bot was not merged back", "worktree", wt.ID, "why", why, "error", err)
+	}
 	repoRoot, rerr := s.resolveProjectRepoRoot(syncCtx, projectID, repoOverride)
 	if rerr != nil {
+		leftAlone("the project was not found", rerr)
 		return
 	}
 	current, gerr := s.worktrees.GetWorktree(syncCtx, projectID, wt.ID)
 	if gerr != nil {
+		leftAlone("the worktree is unknown", gerr)
 		return
 	}
 	obs, oerr := s.git.InspectWorktree(syncCtx, repoRoot, current.CanonicalPath)
 	if oerr != nil {
+		leftAlone("git could not read the worktree", oerr)
 		return
 	}
 
@@ -650,9 +679,14 @@ func (s *Service) onWriterLeaseReleased(projectID, threadID, botID string, wt pr
 		if updated, uerr := s.worktrees.UpsertWorktree(syncCtx, current, current.Version); uerr == nil {
 			current = updated
 			s.emit(EventWorktreeUpdated, updated)
+		} else {
+			slog.Warn("the state of a worktree was not saved", "worktree", wt.ID, "error", uerr)
 		}
 	}
 
+	if current.Role == projectstate.WorktreeChild && current.Availability != projectstate.WorktreeAvailable {
+		leftAlone("the worktree is "+string(current.Availability), nil)
+	}
 	if current.Role != projectstate.WorktreeChild || current.Availability != projectstate.WorktreeAvailable || current.ParentWorktreeID == "" {
 		return
 	}
@@ -676,6 +710,9 @@ func (s *Service) onWriterLeaseReleased(projectID, threadID, botID string, wt pr
 		return
 	}
 	ahead, aerr := s.git.CommitsAhead(syncCtx, parent.CanonicalPath, parent.BranchName, current.BranchName)
+	if aerr != nil {
+		leftAlone("git could not count the commits", aerr)
+	}
 	if aerr != nil || ahead <= 0 {
 		return
 	}

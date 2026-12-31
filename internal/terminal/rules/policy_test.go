@@ -1,6 +1,10 @@
 package rules
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/MartinAndreev/conduit/internal/testtemp"
+)
 
 func TestDecideDimensions(t *testing.T) {
 	d := DecideDimensions(0, 0)
@@ -22,14 +26,14 @@ func TestDecideCreateTab(t *testing.T) {
 		ActiveInWorktree: 1,
 		ActiveTotal:      3,
 		RequestedCwd:     "internal/app",
-		AllowedRoot:      "/repo/worktree-1",
+		AllowedRoot:      testtemp.Abs("/repo/worktree-1"),
 	})
-	if ok.Kind != CreateTabAllowed || ok.ResolvedCwd != "/repo/worktree-1/internal/app" {
+	if ok.Kind != CreateTabAllowed || ok.ResolvedCwd != testtemp.Abs("/repo/worktree-1/internal/app") {
 		t.Fatalf("expected allowed subdir, got %+v", ok)
 	}
 
 	escape := DecideCreateTab(CreateTabFacts{
-		AllowedRoot:  "/repo/worktree-1",
+		AllowedRoot:  testtemp.Abs("/repo/worktree-1"),
 		RequestedCwd: "../../etc",
 	})
 	if escape.Kind != CreateTabInvalidPath {
@@ -38,7 +42,7 @@ func TestDecideCreateTab(t *testing.T) {
 
 	capHit := DecideCreateTab(CreateTabFacts{
 		ActiveInWorktree: MaxTabsPerWorktree,
-		AllowedRoot:      "/repo/worktree-1",
+		AllowedRoot:      testtemp.Abs("/repo/worktree-1"),
 	})
 	if capHit.Kind != CreateTabLimitHit {
 		t.Fatalf("expected limit hit, got %+v", capHit)

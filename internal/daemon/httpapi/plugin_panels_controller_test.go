@@ -19,6 +19,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/presentation/gui/views"
 	"github.com/MartinAndreev/conduit/internal/projectstate"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 )
 
@@ -54,7 +55,7 @@ type openedPanel struct {
 func newPanelAPI(t *testing.T, files map[string]string) *panelAPI {
 	t.Helper()
 	ctx := context.Background()
-	home, err := os.MkdirTemp("/tmp", "cnd-panels-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-panels-*")
 	if err != nil {
 		t.Fatal(err)
 	}

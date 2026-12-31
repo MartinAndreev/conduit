@@ -29,6 +29,7 @@ import (
 	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 	"github.com/MartinAndreev/conduit/internal/storage/turso/catalog"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
 	"github.com/MartinAndreev/conduit/internal/tui"
 	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
@@ -61,7 +62,7 @@ func TestSimultaneousTUIAndGUILiveSyncAgainstSingleDaemon(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	homeDir, err := os.MkdirTemp("/tmp", "cnd-tui-*")
+	homeDir, err := os.MkdirTemp(testtemp.Root(), "cnd-tui-*")
 	if err != nil {
 		homeDir = t.TempDir()
 	} else {

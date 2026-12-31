@@ -3,12 +3,12 @@
 package rules
 
 import (
-	"net/url"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/lsp"
 )
 
@@ -258,18 +258,17 @@ func DecideDocumentURI(worktreeRoot, relPath string) (uri string, absPath string
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", "", false
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(target)}
-	return u.String(), target, true
+	return fileuri.FromPath(target), target, true
 }
 
 // DecideRelPathFromURI resolves a file:// URI back to a worktree-relative path
 // (returning external=true if the target lies outside worktreeRoot, e.g. stdlib).
 func DecideRelPathFromURI(worktreeRoot, rawURI string) (relPath string, external bool) {
-	u, err := url.Parse(strings.TrimSpace(rawURI))
-	if err != nil || u.Scheme != "file" {
+	target, ok := fileuri.ToPath(rawURI)
+	if !ok {
 		return "", true
 	}
-	target := filepath.Clean(filepath.FromSlash(u.Path))
+	target = filepath.Clean(target)
 	root := filepath.Clean(strings.TrimSpace(worktreeRoot))
 	if root == "" {
 		return target, true

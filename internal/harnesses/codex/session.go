@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/harnesses/codex/rules"
 	"io"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -322,12 +322,12 @@ func codexInputs(parts []provider.InputPart) ([]nativeInput, error) {
 			result = append(result, nativeInput{Type: "text", Text: part.Text})
 		case provider.InputArtifactRef:
 			localPath := strings.TrimSpace(part.URI)
-			if strings.HasPrefix(localPath, "file://") {
-				u, err := url.Parse(localPath)
-				if err != nil || u.Path == "" {
-					return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, err, "invalid attachment file URI")
+			if fileuri.Is(localPath) {
+				path, ok := fileuri.ToPath(localPath)
+				if !ok {
+					return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, nil, "invalid attachment file URI")
 				}
-				localPath = u.Path
+				localPath = path
 			}
 			if localPath == "" {
 				return nil, adaptererror.New(provider.OperationStartTurn, provider.ErrorDeliveryRejected, provider.RemoteEffectNotSent, nil, "attachment path is empty")

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package execution_test
 
 import (
@@ -23,6 +21,7 @@ import (
 	projectsvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 type mcpFakeProvider struct {
@@ -185,7 +184,7 @@ func TestRunnerRunTurnPreDispatchMCPBindAndRevokeOnClose(t *testing.T) {
 
 	runner := newTestRunner(t, store, memoryinfra.NewWorkspaceSnapshots(nil), now)
 	runner.MCPRuntime = rt
-	runner.MCPBridgeBinary = "/usr/local/bin/conduit"
+	runner.MCPBridgeBinary = testtemp.Abs("/usr/local/bin/conduit")
 
 	fake := &mcpFakeProvider{t: t}
 	res, err := runner.RunTurn(ctx, fake, appexec.RunTurnRequest{

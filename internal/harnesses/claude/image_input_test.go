@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
@@ -47,9 +48,9 @@ func TestClaudeImagePDFAndMarkdownAttachmentEncoding(t *testing.T) {
 
 	content, err := messageContent(provider.OperationStartTurn, []provider.InputPart{
 		{Kind: provider.InputInstruction, Text: "review these attachments"},
-		{Kind: provider.InputArtifactRef, URI: "file://" + imgPath, MediaType: "image/png"},
-		{Kind: provider.InputArtifactRef, URI: "file://" + pdfPath, MediaType: "application/pdf"},
-		{Kind: provider.InputArtifactRef, URI: "file://" + mdPath, MediaType: "text/markdown"},
+		{Kind: provider.InputArtifactRef, URI: fileuri.FromPath(imgPath), MediaType: "image/png"},
+		{Kind: provider.InputArtifactRef, URI: fileuri.FromPath(pdfPath), MediaType: "application/pdf"},
+		{Kind: provider.InputArtifactRef, URI: fileuri.FromPath(mdPath), MediaType: "text/markdown"},
 	})
 	if err != nil {
 		t.Fatalf("multimodal messageContent: %v", err)

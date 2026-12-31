@@ -199,10 +199,10 @@ func TestCrashAtEachStepKeepsNewWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			})
+			locked.Unlock()
 			if step == "" {
 				break
 			}
-			locked.Unlock()
 			for range 2 {
 				if _, err := repair(swapper, true, hooks{}); err != nil {
 					t.Fatalf("%s: %v", step, err)

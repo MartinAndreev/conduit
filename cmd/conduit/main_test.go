@@ -15,6 +15,7 @@ import (
 
 	domain "github.com/MartinAndreev/conduit/internal/daemon"
 	"github.com/MartinAndreev/conduit/internal/daemon/client"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 // This helper enters the actual CLI parser, including its help exit, without
@@ -130,7 +131,7 @@ func TestDaemonCLIGracefulShutdownOnSIGTERM(t *testing.T) {
 		t.Skip("SIGTERM test applies on Unix platforms")
 	}
 
-	homeDir, err := os.MkdirTemp("/tmp", "cnd-sig-*")
+	homeDir, err := os.MkdirTemp(testtemp.Root(), "cnd-sig-*")
 	if err != nil {
 		homeDir, err = os.MkdirTemp("", "cnd-sig-*")
 		if err != nil {

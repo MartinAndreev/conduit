@@ -1,5 +1,3 @@
-//go:build !windows
-
 package plugins_test
 
 import (
@@ -22,6 +20,7 @@ import (
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 const (
@@ -42,7 +41,7 @@ type agentFixture struct {
 func newAgentFixture(t *testing.T) *agentFixture {
 	ctx := context.Background()
 	// The path of a unix socket is short.
-	home, err := os.MkdirTemp("/tmp", "cnd-plugin-tools-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-plugin-tools-*")
 	if err != nil {
 		t.Fatal(err)
 	}
