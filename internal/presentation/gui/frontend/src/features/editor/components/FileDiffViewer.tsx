@@ -42,7 +42,7 @@ import { useCodeEditor } from '../hooks/useCodeEditor';
 import { usePluginLanguageName } from '../plugins/registry';
 import type { EditorCursorStats } from '../lib/editorCache';
 import { CodeMirrorEditor } from './CodeMirrorEditor';
-import { GoToLineModal, RenameSymbolModal, SymbolPaletteModal } from './EditorModals';
+import { GoToLineModal, SymbolPaletteModal } from './EditorModals';
 import { EditorStatusBar } from './EditorStatusBar';
 import { EditorTabBar } from './EditorTabBar';
 import { MissingServerNotice } from './MissingServerNotice';
@@ -132,11 +132,6 @@ export function FileDiffViewer({
   });
   const [goToLineOpen, setGoToLineOpen] = useState(false);
   const [symbolsOpen, setSymbolsOpen] = useState(false);
-  const [renameModal, setRenameModal] = useState<{
-    line: number;
-    character: number;
-    initialName: string;
-  } | null>(null);
   const [showFilters, setShowFilters] = useState(false);
 
   const showView = (path: string, view: string) => setViewByPath((current) => ({ ...current, [path]: view }));
@@ -154,7 +149,6 @@ export function FileDiffViewer({
     errorCountByPath,
     isSaving,
     formatting,
-    renaming,
     references,
     referencesOpen,
     setReferencesOpen,
@@ -426,7 +420,7 @@ export function FileDiffViewer({
         </Dialog>
       )}
 
-      {/* Go to Line (⌃G), Go to Symbol (⌘⇧O), and Rename Symbol (F2) Modals */}
+      {/* Go to Line (⌃G) and Go to Symbol (⌘⇧O) Modals */}
       <GoToLineModal
         open={goToLineOpen}
         maxLine={lineCount}
@@ -440,18 +434,6 @@ export function FileDiffViewer({
         symbols={symbols}
         onOpenChange={setSymbolsOpen}
         onSelectSymbol={(line, col) => dispatch({ type: 'jump_to', line, col })}
-      />
-      <RenameSymbolModal
-        open={Boolean(renameModal)}
-        initialName={renameModal?.initialName ?? ''}
-        busy={renaming}
-        onOpenChange={(open) => !open && setRenameModal(null)}
-        onConfirm={(newName) => {
-          if (!renameModal) return;
-          void handleRenameSymbol(renameModal.line, renameModal.character, newName).then((ok) => {
-            if (ok) setRenameModal(null);
-          });
-        }}
       />
 
       {/* File / Diff Header */}
@@ -1110,9 +1092,7 @@ export function FileDiffViewer({
             onFormat={() => void handleFormat()}
             onCodeActions={(range) => void handleCodeActions(range)}
             onReferences={(line, char, content) => void handleReferences(line, char, content)}
-            onRenameRequest={(line, character, initialName) =>
-              setRenameModal({ line, character, initialName })
-            }
+            onRename={handleRenameSymbol}
             onOpenGoToLine={() => setGoToLineOpen(true)}
             onOpenSymbols={() => {
               setSymbolsOpen(true);

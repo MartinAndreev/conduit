@@ -588,8 +588,9 @@ func (g GitDiffAdapter) Push(ctx context.Context, rootDir, remote string, setUps
 	}, nil
 }
 
-// Discard reverts unstaged working-tree edits (git checkout -- <path>) and
-// deletes untracked files safely inside rootDir.
+// Discard brings paths back to HEAD and deletes those that HEAD does not have.
+// With all, staged changes stay: only what is not staged is reverted, and
+// untracked files are deleted.
 func (g GitDiffAdapter) Discard(ctx context.Context, rootDir string, paths []string, all bool) error {
 	canonRoot, err := g.ensureGitRepo(ctx, rootDir)
 	if err != nil {
@@ -612,25 +613,31 @@ func (g GitDiffAdapter) Discard(ctx context.Context, rootDir string, paths []str
 		return fmt.Errorf("%w: at least one path is required", workspace.ErrInvalidRequest)
 	}
 	for _, rel := range cleanPaths {
-		// Check whether the file is tracked in the git index/HEAD.
-		_, _, lsErr := g.runGit(ctx, canonRoot, "ls-files", "--error-unmatch", "--", rel)
-		if lsErr == nil {
-			// Tracked file: unstage if needed, then restore from HEAD.
-			_, _, _ = g.runGit(ctx, canonRoot, "reset", "HEAD", "--", rel)
-			if _, stderr, err := g.runGit(ctx, canonRoot, "checkout", "--", rel); err != nil {
-				// Newly staged file not yet in HEAD: remove from disk after unstaging.
-				abs := filepath.Join(canonRoot, filepath.FromSlash(rel))
-				if remErr := os.RemoveAll(abs); remErr != nil {
-					return fmt.Errorf("git discard %s: %s", rel, strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
-				}
-			}
-			continue
+		if err := g.discardPath(ctx, canonRoot, rel); err != nil {
+			return err
 		}
-		// Untracked file or folder: remove cleanly from disk.
-		abs := filepath.Join(canonRoot, filepath.FromSlash(rel))
-		if err := os.RemoveAll(abs); err != nil {
-			return fmt.Errorf("remove untracked %s: %w", rel, err)
+	}
+	return nil
+}
+
+func (g GitDiffAdapter) discardPath(ctx context.Context, canonRoot, rel string) error {
+	// A file is deleted only when HEAD does not have it, never because git has
+	// failed, for example while an agent runs another git command.
+	if _, _, err := g.runGit(ctx, canonRoot, "rev-parse", "--quiet", "--verify", "HEAD:./"+rel); err == nil {
+		if _, stderr, err := g.runGit(ctx, canonRoot, "--literal-pathspecs", "checkout", "HEAD", "--", rel); err != nil {
+			return fmt.Errorf("git discard %s: %s", rel, strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
 		}
+		return nil
+	}
+	target := filepath.Join(canonRoot, filepath.FromSlash(rel))
+	if err := checkResolvedParent(canonRoot, target); err != nil {
+		return err
+	}
+	if _, stderr, err := g.runGit(ctx, canonRoot, "--literal-pathspecs", "rm", "-r", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", rel); err != nil {
+		return fmt.Errorf("git discard %s: %s", rel, strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return fmt.Errorf("remove untracked %s: %w", rel, err)
 	}
 	return nil
 }

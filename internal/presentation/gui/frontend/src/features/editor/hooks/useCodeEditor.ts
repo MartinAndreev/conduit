@@ -106,8 +106,11 @@ export type CodeEditorAction =
   | { type: 'load_file'; path: string; content: string; contentHash?: string; force?: boolean }
   | { type: 'evict_buffer'; path: string }
   | { type: 'set_draft'; content: string }
-  | { type: 'update_buffer_external'; path: string; content: string; contentHash?: string }
-  | { type: 'mark_saved'; content: string; contentHash?: string }
+  /** Text that a tool made from `from`. It is dropped when the user has typed since. */
+  | { type: 'replace_draft'; path: string; from: string; content: string }
+  /** The file has changed on disk. Unsaved text stays, unless the new text was made from it (`from`). */
+  | { type: 'update_buffer_external'; path: string; from?: string; content: string; contentHash?: string }
+  | { type: 'mark_saved'; path?: string; content: string; contentHash?: string }
   | { type: 'toggle_word_wrap' }
   | {
       type: 'set_lsp_sync';
@@ -201,8 +204,27 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
         statusMessage: null,
       };
     }
+    case 'replace_draft': {
+      const existing = state.buffersByPath[action.path];
+      if (!existing || existing.draft !== action.from) return state;
+      if (state.filePath === action.path) {
+        return codeEditorReducer(state, { type: 'set_draft', content: action.content });
+      }
+      return {
+        ...state,
+        buffersByPath: {
+          ...state.buffersByPath,
+          [action.path]: {
+            ...existing,
+            draft: action.content,
+            dirty: action.content !== existing.savedContent,
+          },
+        },
+      };
+    }
     case 'update_buffer_external': {
       const existing = state.buffersByPath[action.path];
+      if (existing?.dirty && existing.draft !== action.from) return state;
       const nextBuffers = existing
         ? {
             ...state.buffersByPath,
@@ -283,6 +305,24 @@ export function codeEditorReducer(state: CodeEditorState, action: CodeEditorActi
       };
     }
     case 'mark_saved': {
+      const path = action.path ?? state.filePath;
+      if (path !== state.filePath) {
+        // The user went to another tab while the file was being saved.
+        const buffer = state.buffersByPath[path];
+        if (!buffer) return state;
+        return {
+          ...state,
+          buffersByPath: {
+            ...state.buffersByPath,
+            [path]: {
+              ...buffer,
+              savedContent: action.content,
+              contentHash: action.contentHash ?? buffer.contentHash,
+              dirty: buffer.draft !== action.content,
+            },
+          },
+        };
+      }
       const nextDirty = state.draft !== action.content;
       const nextHash = action.contentHash ?? state.contentHash;
       const nextBuffers = state.filePath
@@ -594,6 +634,9 @@ export function useCodeEditor({
     dispatch({ type: 'jump_to', path: target.path, line: target.line, col: target.col });
   }, [onSelectFile, state.filePath]);
 
+  const filePathRef = useRef(state.filePath);
+  filePathRef.current = state.filePath;
+
   const saveMutation = useMutation({
     mutationFn: async ({
       contentToSave,
@@ -602,7 +645,8 @@ export function useCodeEditor({
       contentToSave: string;
       forceOverwrite?: boolean;
     }) => {
-      if (!api || !projectId || !state.filePath) throw new Error('Daemon unavailable');
+      const path = state.filePath;
+      if (!api || !projectId || !path) throw new Error('Daemon unavailable');
       let finalContent = contentToSave;
       if (formatOnSave && state.lspAvailable && !forceOverwrite) {
         try {
@@ -615,7 +659,7 @@ export function useCodeEditor({
           });
           if (fmt.changed && fmt.formatted) {
             finalContent = fmt.formatted;
-            dispatch({ type: 'set_draft', content: finalContent });
+            dispatch({ type: 'replace_draft', path, from: contentToSave, content: finalContent });
           }
         } catch {
           // Format failure must never block saving the user's file.
@@ -638,15 +682,16 @@ export function useCodeEditor({
           saved: true,
         })
         .then((res) => {
-          dispatch(lspSyncAction(res));
+          if (filePathRef.current === path) dispatch(lspSyncAction(res));
         })
         .catch(() => {});
-      return saved;
+      return { path, content: saved.content ?? finalContent, content_hash: saved.content_hash };
     },
     onSuccess: (saved) => {
       dispatch({
         type: 'mark_saved',
-        content: saved.content ?? state.draft,
+        path: saved.path,
+        content: saved.content,
         contentHash: saved.content_hash,
       });
       void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
@@ -657,6 +702,10 @@ export function useCodeEditor({
       if (err instanceof DaemonAPIError && err.status === 409 && err.code === 'file_conflict') {
         const body = err.data as { current?: FileContentDTO; error?: string } | undefined;
         if (body?.current) {
+          if (body.current.path !== state.filePath) {
+            pushErrorToast('Save failed', `${body.current.path} has changed on disk. Open it and save again to choose a version.`);
+            return;
+          }
           dispatch({
             type: 'set_disk_conflict',
             conflict: {
@@ -736,15 +785,18 @@ export function useCodeEditor({
             worktree_id: worktreeId,
             path: p,
             content,
+            expected_hash: (p === state.filePath ? state.contentHash : state.buffersByPath[p]?.contentHash) || undefined,
           });
-          if (p === state.filePath) {
-            dispatch({ type: 'mark_saved', content: saved.content ?? content, contentHash: saved.content_hash });
-          }
+          dispatch({ type: 'mark_saved', path: p, content: saved.content ?? content, contentHash: saved.content_hash });
         }
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'file-diff'] });
         return true;
       } catch (err) {
+        if (err instanceof DaemonAPIError && err.code === 'file_conflict') {
+          pushErrorToast('Save failed', `${err.message}. Open it and save again to choose a version.`);
+          return false;
+        }
         dispatch({
           type: 'set_status',
           message: err instanceof Error ? `Save failed: ${err.message}` : 'Save failed',
@@ -752,7 +804,7 @@ export function useCodeEditor({
         return false;
       }
     },
-    [api, projectId, queryClient, state.buffersByPath, state.dirty, state.draft, state.filePath, worktreeId],
+    [api, projectId, queryClient, state.buffersByPath, state.contentHash, state.dirty, state.draft, state.filePath, worktreeId],
   );
 
   const handleComplete = useCallback(
@@ -872,7 +924,7 @@ export function useCodeEditor({
         insert_spaces: indentMeta.indentMode === 'spaces',
       });
       if (res.changed) {
-        dispatch({ type: 'set_draft', content: res.formatted });
+        dispatch({ type: 'replace_draft', path: state.filePath, from: state.draft, content: res.formatted });
         dispatch({ type: 'set_status', message: 'Formatted document' });
       } else {
         dispatch({ type: 'set_status', message: 'Document already formatted' });
@@ -913,23 +965,42 @@ export function useCodeEditor({
     [api, projectId, state.diagnostics, state.draft, state.filePath, worktreeId],
   );
 
+  /** The server changes the files on disk, so unsaved text in another tab would not get the change. */
+  const hasUnsavedOthers = useCallback(
+    (files: { path: string }[]): boolean => {
+      const unsaved = files
+        .map((f) => f.path)
+        .filter((p) => p !== state.filePath && state.buffersByPath[p]?.dirty);
+      if (unsaved.length === 0) return false;
+      pushErrorToast('Nothing was changed', `Save ${unsaved.join(', ')} first, this changes it too.`);
+      return true;
+    },
+    [state.buffersByPath, state.filePath],
+  );
+
   const applyCodeAction = useCallback(
     async (action: LSPCodeActionDTO) => {
       setCodeActionsOpen(false);
       if (!action.edit?.files?.length) return;
+      if (hasUnsavedOthers(action.edit.files)) return;
       let appliedOtherFiles = 0;
       for (const f of action.edit.files) {
         if (f.new_content === undefined) continue;
         if (f.path === state.filePath) {
           dispatch({ type: 'set_draft', content: f.new_content });
         } else if (api && projectId) {
-          await api.commands.saveFile(projectId, {
+          const saved = await api.commands.saveFile(projectId, {
             worktree_id: worktreeId,
             path: f.path,
             content: f.new_content,
           });
           evictCachedEditorTab(tabCacheScope, f.path);
-          dispatch({ type: 'update_buffer_external', path: f.path, content: f.new_content });
+          dispatch({
+            type: 'update_buffer_external',
+            path: f.path,
+            content: f.new_content,
+            contentHash: saved.content_hash,
+          });
           appliedOtherFiles++;
         }
       }
@@ -938,7 +1009,7 @@ export function useCodeEditor({
       }
       dispatch({ type: 'set_status', message: `Applied: ${action.title}` });
     },
-    [api, projectId, queryClient, state.filePath, tabCacheScope, worktreeId],
+    [api, hasUnsavedOthers, projectId, queryClient, state.filePath, tabCacheScope, worktreeId],
   );
 
   const handleReferences = useCallback(
@@ -970,19 +1041,31 @@ export function useCodeEditor({
       if (!api || !projectId || !state.filePath || renaming) return false;
       setRenaming(true);
       try {
-        const res = await api.commands.lspRename(projectId, {
+        const request = {
           worktree_id: worktreeId,
           path: state.filePath,
           content: state.draft,
           line,
           character,
           new_name: newName,
-          apply: true,
-        });
+        };
+        const preview = await api.commands.lspRename(projectId, { ...request, apply: false });
+        if (!preview.files?.length) {
+          pushErrorToast('Nothing was changed', 'The language server cannot rename this.');
+          return false;
+        }
+        if (hasUnsavedOthers(preview.files)) return false;
+        const res = await api.commands.lspRename(projectId, { ...request, apply: true });
         for (const f of res.files ?? []) {
           if (f.new_content !== undefined) {
             evictCachedEditorTab(tabCacheScope, f.path);
-            dispatch({ type: 'update_buffer_external', path: f.path, content: f.new_content });
+            dispatch({
+              type: 'update_buffer_external',
+              path: f.path,
+              from: f.path === state.filePath ? state.draft : undefined,
+              content: f.new_content,
+              contentHash: f.content_hash,
+            });
           }
         }
         void queryClient.invalidateQueries({ queryKey: [...daemonKeys.all, 'thread-context'] });
@@ -1001,7 +1084,7 @@ export function useCodeEditor({
         setRenaming(false);
       }
     },
-    [api, projectId, queryClient, renaming, state.draft, state.filePath, tabCacheScope, worktreeId],
+    [api, hasUnsavedOthers, projectId, queryClient, renaming, state.draft, state.filePath, tabCacheScope, worktreeId],
   );
 
   const refreshSymbols = useCallback(async () => {

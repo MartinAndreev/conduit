@@ -64,7 +64,38 @@ func resolveContainedMutateTarget(ctx context.Context, rootDir, relPath string) 
 	if decision.Normalized == ".git" || strings.HasPrefix(decision.Normalized, ".git/") {
 		return "", "", "", fmt.Errorf("%w: refusing to mutate inside .git directory", workspace.ErrPathDenied)
 	}
-	return canonRoot, decision.Normalized, filepath.Join(canonRoot, filepath.FromSlash(decision.Normalized)), nil
+	target = filepath.Join(canonRoot, filepath.FromSlash(decision.Normalized))
+	if err := checkResolvedParent(canonRoot, target); err != nil {
+		return "", "", "", err
+	}
+	return canonRoot, decision.Normalized, target, nil
+}
+
+// checkResolvedParent refuses a target whose folder is, through a link, outside
+// of canonRoot or in .git. Folders that do not exist yet are skipped.
+func checkResolvedParent(canonRoot, target string) error {
+	dir := filepath.Dir(target)
+	resolved, err := canonicalizeAnyPath(dir)
+	for errors.Is(err, os.ErrNotExist) && dir != canonRoot {
+		dir = filepath.Dir(dir)
+		resolved, err = canonicalizeAnyPath(dir)
+	}
+	if err != nil {
+		return fmt.Errorf("resolve parent directory: %w", err)
+	}
+	rel, err := filepath.Rel(canonRoot, resolved)
+	if err != nil {
+		return fmt.Errorf("%w: %w", workspace.ErrPathDenied, err)
+	}
+	decision := rules.DecidePathContainment(rules.PathContainmentFacts{
+		CanonicalRoot:     canonRoot,
+		RequestedRelative: rel,
+		ResolvedTarget:    resolved,
+	})
+	if decision.Kind != rules.PathAllowed {
+		return fmt.Errorf("%w: %s", workspace.ErrPathDenied, decision.Reason)
+	}
+	return nil
 }
 
 // CreateEntry creates a new file or directory inside rootDir, failing with
@@ -86,17 +117,6 @@ func (f FSAdapter) CreateEntry(ctx context.Context, rootDir, relPath string, isD
 	parentDir := filepath.Dir(target)
 	if err := os.MkdirAll(parentDir, 0o755); err != nil {
 		return workspace.TreeEntry{}, fmt.Errorf("create parent directory: %w", err)
-	}
-	canonParent, err := canonicalizeAnyPath(parentDir)
-	if err != nil {
-		return workspace.TreeEntry{}, fmt.Errorf("resolve parent directory: %w", err)
-	}
-	if dec := rules.DecidePathContainment(rules.PathContainmentFacts{
-		CanonicalRoot:     canonRoot,
-		RequestedRelative: filepath.ToSlash(filepath.Dir(norm)),
-		ResolvedTarget:    canonParent,
-	}); dec.Kind != rules.PathAllowed {
-		return workspace.TreeEntry{}, fmt.Errorf("%w: %s", workspace.ErrPathDenied, dec.Reason)
 	}
 
 	if isDir {
@@ -134,7 +154,7 @@ func (f FSAdapter) RenameEntry(ctx context.Context, rootDir, oldRelPath, newRelP
 	if err := ctx.Err(); err != nil {
 		return workspace.TreeEntry{}, err
 	}
-	canonRoot, oldNorm, oldTarget, err := resolveContainedMutateTarget(ctx, rootDir, oldRelPath)
+	_, oldNorm, oldTarget, err := resolveContainedMutateTarget(ctx, rootDir, oldRelPath)
 	if err != nil {
 		return workspace.TreeEntry{}, err
 	}
@@ -152,23 +172,13 @@ func (f FSAdapter) RenameEntry(ctx context.Context, rootDir, oldRelPath, newRelP
 		}
 		return workspace.TreeEntry{}, fmt.Errorf("stat %q: %w", oldNorm, err)
 	}
-	if _, statErr := os.Lstat(newTarget); statErr == nil {
+	// On macOS and Windows readme.md and README.md are the same file.
+	if dstInfo, statErr := os.Lstat(newTarget); statErr == nil && !(strings.EqualFold(oldNorm, newNorm) && os.SameFile(srcInfo, dstInfo)) {
 		return workspace.TreeEntry{}, fmt.Errorf("%w: %s", workspace.ErrAlreadyExists, newNorm)
 	}
 	parentDir := filepath.Dir(newTarget)
 	if err := os.MkdirAll(parentDir, 0o755); err != nil {
 		return workspace.TreeEntry{}, fmt.Errorf("create destination parent: %w", err)
-	}
-	canonParent, err := canonicalizeAnyPath(parentDir)
-	if err != nil {
-		return workspace.TreeEntry{}, fmt.Errorf("resolve destination parent: %w", err)
-	}
-	if dec := rules.DecidePathContainment(rules.PathContainmentFacts{
-		CanonicalRoot:     canonRoot,
-		RequestedRelative: filepath.ToSlash(filepath.Dir(newNorm)),
-		ResolvedTarget:    canonParent,
-	}); dec.Kind != rules.PathAllowed {
-		return workspace.TreeEntry{}, fmt.Errorf("%w: %s", workspace.ErrPathDenied, dec.Reason)
 	}
 	if err := os.Rename(oldTarget, newTarget); err != nil {
 		return workspace.TreeEntry{}, fmt.Errorf("rename %q -> %q: %w", oldNorm, newNorm, err)
@@ -494,16 +504,7 @@ func (f FSAdapter) ReplaceInFiles(ctx context.Context, rootDir, query, replaceme
 			continue
 		}
 		orig := string(data)
-		hits := re.FindAllStringIndex(orig, -1)
-		if len(hits) == 0 {
-			continue
-		}
-		var updated string
-		if opts.Regex {
-			updated = re.ReplaceAllString(orig, replacement)
-		} else {
-			updated = re.ReplaceAllLiteralString(orig, replacement)
-		}
+		updated, hits := replaceInLines(re, orig, replacement, opts.Regex)
 		if updated == orig {
 			continue
 		}
@@ -511,8 +512,29 @@ func (f FSAdapter) ReplaceInFiles(ctx context.Context, rootDir, query, replaceme
 			return res, err
 		}
 		res.FilesModified++
-		res.Replacements += len(hits)
+		res.Replacements += hits
 		res.ModifiedPaths = append(res.ModifiedPaths, rel)
 	}
 	return res, nil
+}
+
+// replaceInLines replaces in each line on its own, because the search shows
+// matches by line. Otherwise "foo\s*" would also delete the line break after it.
+func replaceInLines(re *regexp.Regexp, text, replacement string, expand bool) (updated string, hits int) {
+	var out strings.Builder
+	for _, full := range strings.SplitAfter(text, "\n") {
+		line := strings.TrimSuffix(strings.TrimSuffix(full, "\n"), "\r")
+		if found := len(re.FindAllStringIndex(line, -1)); found > 0 {
+			hits += found
+			if expand {
+				out.WriteString(re.ReplaceAllString(line, replacement))
+			} else {
+				out.WriteString(re.ReplaceAllLiteralString(line, replacement))
+			}
+		} else {
+			out.WriteString(line)
+		}
+		out.WriteString(full[len(line):])
+	}
+	return out.String(), hits
 }

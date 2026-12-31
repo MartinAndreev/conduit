@@ -569,9 +569,11 @@ func (s *Service) Rename(ctx context.Context, req RenameRequest) (domain.RenameR
 			continue
 		}
 		if req.Apply {
-			if _, werr := fs.WriteFile(ctx, root, f.Path, updated); werr != nil {
+			saved, werr := fs.WriteFile(ctx, root, f.Path, updated)
+			if werr != nil {
 				return result, werr
 			}
+			f.ContentHash = saved.ContentHash
 		}
 		f.NewContent = updated
 		result.Files = append(result.Files, f)

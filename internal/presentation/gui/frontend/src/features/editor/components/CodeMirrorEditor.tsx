@@ -37,6 +37,7 @@ import { useEditorLanguage } from '../hooks/useEditorLanguage';
 import { LanguageProblemNotice } from './LanguageProblemNotice';
 import { buildDocCardDOM, buildSignatureHelpDOM } from '../lib/lspDocRenderer';
 import { createConduitSearchPanel } from '../lib/searchPanel';
+import { inlineRename, isRenaming, startInlineRename } from '../lib/inlineRename';
 import {
   getCachedEditorTab,
   saveCachedEditorTab,
@@ -71,7 +72,7 @@ export interface CodeMirrorEditorProps {
   onFormat?: () => void;
   onCodeActions?: (range: LSPRangeDTO) => void;
   onReferences?: (line: number, character: number, content: string) => void;
-  onRenameRequest?: (line: number, character: number, currentWord: string) => void;
+  onRename?: (line: number, character: number, newName: string) => Promise<boolean>;
   onOpenGoToLine?: () => void;
   onOpenSymbols?: () => void;
   onNavigateBack?: () => void;
@@ -597,6 +598,11 @@ function buildIndentExtensions(meta: DocumentIndentMeta) {
   return [EditorState.tabSize.of(meta.tabSize), indentUnit.of(unit)];
 }
 
+/** CodeMirror keeps text with LF. A file with the line ends of Windows gets them back in `onChange`. */
+function withLF(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 export function CodeMirrorEditor({
   locale = 'en',
   tabCacheScope = 'default',
@@ -615,7 +621,7 @@ export function CodeMirrorEditor({
   onFormat,
   onCodeActions,
   onReferences,
-  onRenameRequest,
+  onRename,
   onOpenGoToLine,
   onOpenSymbols,
   onNavigateBack,
@@ -634,6 +640,8 @@ export function CodeMirrorEditor({
   const languageSlotRef = useRef(new LanguageSlot());
   const fontSizeRef = useRef(fontSize);
   fontSizeRef.current = fontSize;
+  const eolRef = useRef('\n');
+  eolRef.current = value.includes('\r\n') ? '\r\n' : '\n';
 
   const callbacksRef = useRef({
     onChange,
@@ -643,7 +651,7 @@ export function CodeMirrorEditor({
     onFormat,
     onCodeActions,
     onReferences,
-    onRenameRequest,
+    onRename,
     onOpenGoToLine,
     onOpenSymbols,
     onNavigateBack,
@@ -662,7 +670,7 @@ export function CodeMirrorEditor({
     onFormat,
     onCodeActions,
     onReferences,
-    onRenameRequest,
+    onRename,
     onOpenGoToLine,
     onOpenSymbols,
     onNavigateBack,
@@ -761,10 +769,10 @@ export function CodeMirrorEditor({
     const lspHoverExtension = hoverTooltip(
       async (view, pos) => {
         const fn = callbacksRef.current.onHover;
-        if (!fn) return null;
+        if (!fn || isRenaming(view)) return null;
         const lineObj = view.state.doc.lineAt(pos);
         const result = await fn(lineObj.number - 1, pos - lineObj.from, view.state.doc.toString());
-        if (!result || !result.contents) return null;
+        if (!result || !result.contents || isRenaming(view)) return null;
         return {
           pos,
           above: true,
@@ -811,19 +819,14 @@ export function CodeMirrorEditor({
     };
 
     const triggerRename = (view: EditorView) => {
-      const fn = callbacksRef.current.onRenameRequest;
-      if (!fn) return false;
-      const pos = view.state.selection.main.head;
-      const lineObj = view.state.doc.lineAt(pos);
-      const wordRange = view.state.wordAt(pos);
-      const currentWord = wordRange ? view.state.doc.sliceString(wordRange.from, wordRange.to) : '';
-      fn(lineObj.number - 1, pos - lineObj.from, currentWord);
+      if (!callbacksRef.current.onRename) return false;
+      startInlineRename(view, (...args) => callbacksRef.current.onRename?.(...args) ?? Promise.resolve(false));
       return true;
     };
 
     const cached = getCachedEditorTab(tabCacheScope, filePath);
     const state =
-      cached && cached.state.doc.toString() === value
+      cached && cached.state.doc.toString() === withLF(value)
         ? cached.state
         : EditorState.create({
             doc: value,
@@ -845,6 +848,7 @@ export function CodeMirrorEditor({
               conduitEditorTheme,
               search({ top: true, createPanel: createConduitSearchPanel }),
               signatureHelpField,
+              inlineRename,
               wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
               fontSizeCompRef.current.of(buildFontSizeExtension(fontSize)),
               indentCompRef.current.of(buildIndentExtensions(indentMeta)),
@@ -997,8 +1001,7 @@ export function CodeMirrorEditor({
               }),
               EditorView.updateListener.of((update) => {
                 if (update.docChanged) {
-                  const nextDoc = update.state.doc.toString();
-                  callbacksRef.current.onChange(nextDoc);
+                  callbacksRef.current.onChange(update.state.doc.sliceString(0, undefined, eolRef.current));
                 }
 
                 if (update.docChanged || update.selectionSet) {
@@ -1068,9 +1071,15 @@ export function CodeMirrorEditor({
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
-    if (current !== value) {
+    if (current !== withLF(value)) {
+      // The cursor stays on its line and column, otherwise it goes to the end of the file.
+      const next = view.state.toText(value);
+      const head = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(head);
+      const nextLine = next.line(Math.min(line.number, next.lines));
       view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
+        changes: { from: 0, to: current.length, insert: next },
+        selection: { anchor: Math.min(nextLine.from + head - line.from, nextLine.to) },
       });
     }
   }, [value]);

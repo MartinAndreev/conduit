@@ -108,7 +108,8 @@ func DecidePathContainment(facts PathContainmentFacts) PathContainmentDecision {
 		if idx := strings.IndexByte(cleaned, '/'); idx >= 0 {
 			first = cleaned[:idx]
 		}
-		if first == ".git" {
+		// The file systems of macOS and Windows open .git by .GIT too.
+		if strings.EqualFold(first, ".git") {
 			return PathContainmentDecision{
 				Kind:   PathInternalDenied,
 				Reason: "direct access to .git internal metadata is denied",
