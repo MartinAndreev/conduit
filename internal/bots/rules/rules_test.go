@@ -546,3 +546,16 @@ func TestDecideProfileMerge(t *testing.T) {
 		t.Errorf("RequestedAutoTriggers = %d, want 1", dec.RequestedAutoTriggers)
 	}
 }
+
+func TestDecideHarnessMappingRepairsSavedAntigravityModel(t *testing.T) {
+	got := DecideHarnessMapping(HarnessMappingFacts{
+		BotID:              "butters",
+		SupportedHarnesses: configuration.Supported(),
+		HasGlobalOverride:  true,
+		GlobalOverride:     HarnessTarget{HarnessID: configuration.Antigravity, ProviderID: "google", ModelID: "gemini-neon", Variant: "xhigh"},
+	})
+	want := HarnessTarget{HarnessID: configuration.Antigravity, ModelID: "gemini-4-neon", Variant: "xhigh"}
+	if got.Kind != MappingResolved || got.Target != want {
+		t.Fatalf("decision = %+v, want target %+v", got, want)
+	}
+}

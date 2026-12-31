@@ -54,13 +54,21 @@ type configOptionValue struct {
 }
 
 func (o configOption) lists(value string) bool {
-	var walk func([]configOptionValue) bool
-	walk = func(values []configOptionValue) bool {
-		return slices.ContainsFunc(values, func(candidate configOptionValue) bool {
-			return candidate.Value == value || walk(candidate.Options)
-		})
+	return slices.Contains(o.values(), value)
+}
+
+// values returns every selectable value, including those inside groups.
+func (o configOption) values() []string {
+	var all []string
+	var walk func([]configOptionValue)
+	walk = func(values []configOptionValue) {
+		for _, candidate := range values {
+			all = append(all, candidate.Value)
+			walk(candidate.Options)
+		}
 	}
-	return walk(o.Options)
+	walk(o.Options)
+	return all
 }
 
 // modelOptionsListing returns the model-category options that list value.
@@ -98,7 +106,22 @@ func (s *session) selectModel(ctx context.Context, request provider.OpenSessionR
 	if refreshed != nil {
 		options = refreshed
 	}
-	return s.applyConfigValue(ctx, request.RequestID, "variant", s.descriptor.VariantConfigID, request.Model.Variant, options)
+	return s.applyConfigValue(ctx, request.RequestID, "variant", s.descriptor.VariantConfigID, s.offeredVariant(request.Model.Variant, options), options)
+}
+
+// offeredVariant fits the requested reasoning effort to the selected model
+// (rules.ChooseVariant): efforts differ between the models of one agent.
+func (s *session) offeredVariant(requested string, options []configOption) string {
+	facts := rules.VariantFacts{
+		Requested:   requested,
+		Optional:    s.descriptor.VariantOptional,
+		Substitutes: s.descriptor.VariantSubstitutes[requested],
+	}
+	if index := slices.IndexFunc(options, func(option configOption) bool { return option.ID == s.descriptor.VariantConfigID }); index >= 0 {
+		facts.OptionAdvertised = true
+		facts.Offered = options[index].values()
+	}
+	return rules.ChooseVariant(facts)
 }
 
 // applySelection performs one selection decision. It returns the refreshed

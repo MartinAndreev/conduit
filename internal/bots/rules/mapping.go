@@ -104,13 +104,14 @@ func DecideHarnessMapping(f HarnessMappingFacts) HarnessMappingDecision {
 			Reason: errReason,
 		}
 	}
+	providerID, modelID := configuration.CanonicalModel(chosen.HarnessID, chosen.ProviderID, chosen.ModelID)
 	return HarnessMappingDecision{
 		Kind:   MappingResolved,
 		Source: source,
 		Target: HarnessTarget{
 			HarnessID:           chosen.HarnessID,
-			ProviderID:          strings.TrimSpace(chosen.ProviderID),
-			ModelID:             strings.TrimSpace(chosen.ModelID),
+			ProviderID:          providerID,
+			ModelID:             modelID,
 			Variant:             strings.TrimSpace(chosen.Variant),
 			SpeedMode:           strings.TrimSpace(chosen.SpeedMode),
 			ContextWindowTokens: chosen.ContextWindowTokens,

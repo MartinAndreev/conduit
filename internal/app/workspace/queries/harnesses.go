@@ -12,13 +12,15 @@ type HarnessSpeedMode struct {
 
 // HarnessModelOption represents one model discovered from a local harness CLI.
 type HarnessModelOption struct {
-	ID                  string             `json:"id"`
-	Label               string             `json:"label"`
-	ProviderID          string             `json:"provider_id,omitempty"`
-	ContextWindowTokens int64              `json:"context_window_tokens,omitempty"`
-	EffortLevels        []string           `json:"effort_levels,omitempty"`
-	DefaultEffort       string             `json:"default_effort,omitempty"`
-	SpeedModes          []HarnessSpeedMode `json:"speed_modes,omitempty"`
+	ID                  string `json:"id"`
+	Label               string `json:"label"`
+	ProviderID          string `json:"provider_id,omitempty"`
+	ContextWindowTokens int64  `json:"context_window_tokens,omitempty"`
+	// EffortLevels is nil when unknown and empty when the model has no choice
+	// of reasoning effort.
+	EffortLevels  []string           `json:"effort_levels,omitzero"`
+	DefaultEffort string             `json:"default_effort,omitempty"`
+	SpeedModes    []HarnessSpeedMode `json:"speed_modes,omitempty"`
 }
 
 // HarnessPermissionMode describes one native permission mode supported by a harness.

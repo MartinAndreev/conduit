@@ -162,3 +162,31 @@ func TestSelectionFailuresAreUnsupportedAndReaped(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectionFitsTheEffortToTheModel(t *testing.T) {
+	substituting := mappedDescriptor()
+	substituting.VariantSubstitutes = map[string][]string{"max": {"ultra", "xhigh"}}
+	withoutEffort := mappedDescriptor()
+	withoutEffort.VariantConfigID = "missing"
+	withoutEffort.VariantOptional = true
+	cases := []struct {
+		name       string
+		descriptor Descriptor
+		variant    string
+		wantCalls  string
+	}{
+		{"nearest offered effort", substituting, "max", "effort=xhigh"},
+		{"model without an effort option", withoutEffort, "high", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher, err := openSelecting(t, tc.descriptor, provider.ModelSelection{Variant: tc.variant}, statefulConfigAgent(fxShapedOptions(), ""))
+			if err != nil {
+				t.Fatalf("OpenSession: %v", err)
+			}
+			if got := strings.Join(setCalls(launcher), ","); got != tc.wantCalls {
+				t.Fatalf("set calls = %q, want %q", got, tc.wantCalls)
+			}
+		})
+	}
+}

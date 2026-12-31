@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/MartinAndreev/conduit/internal/configuration"
 	"github.com/MartinAndreev/conduit/internal/harnesses/acp"
 	"github.com/MartinAndreev/conduit/internal/harnesses/antigravity/rules"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
@@ -34,6 +35,8 @@ func (p *Provider) Inspect(ctx context.Context, request provider.InspectRequest)
 }
 
 func (p *Provider) OpenSession(ctx context.Context, request provider.OpenSessionRequest) (provider.OpenSessionResult, error) {
+	request.Model.ProviderID, request.Model.ModelID = configuration.CanonicalModel(
+		configuration.Antigravity, request.Model.ProviderID, request.Model.ModelID)
 	return p.adapter.OpenSession(ctx, request)
 }
 
@@ -54,14 +57,27 @@ func Descriptor() acp.Descriptor {
 		// reasoning effort through the "thought_level" config option (values
 		// are model-dependent, e.g. low/medium/high/xhigh).
 		VariantConfigID: "thought_level",
+		// Recorded against agy 1.6.7 (2026-12-31): Gemini Carbon and the
+		// Claude models stop at high, no model offers none or max, and the
+		// orchestrator models have no thought_level at all. Conduit offered
+		// those efforts for every model, so saved bots carry them.
+		VariantSubstitutes: map[string][]string{
+			"none":       {"low"},
+			"minimal":    {"low"},
+			"xhigh":      {"high"},
+			"max":        {"xhigh", "high"},
+			"ultra":      {"xhigh", "high"},
+			"persistent": {"xhigh", "high"},
+		},
+		VariantOptional: true,
 		// Martin, 2026-11-21: Antigravity sessions require mode "auto"
 		// (workspace edits and safe commands approved automatically; default
 		// mode would turn edits and commands into auto-rejected permission
 		// requests).
 		SessionSettings:         []acp.ConfigSetting{{ConfigID: "mode", Value: "auto"}},
 		ReadOnlySessionSettings: []acp.ConfigSetting{{ConfigID: "mode", Value: "plan"}},
-		CapabilityOverrides:   capabilityOverrides,
-		NativeContextEvidence: rules.NativeContextEvidence(),
+		CapabilityOverrides:     capabilityOverrides,
+		NativeContextEvidence:   rules.NativeContextEvidence(),
 		PlanLaunch: func(execPath, workspaceDir string) acp.LaunchPlan {
 			return planLaunch(execPath, workspaceDir, "")
 		},

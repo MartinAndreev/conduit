@@ -3,6 +3,8 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -209,5 +211,27 @@ func TestConversationModelSwitchAndHandoffLifecycle(t *testing.T) {
 	}
 	if ev := steerable.evicted(); len(ev) != 2 {
 		t.Fatalf("expected eviction on reset as well, got %v", ev)
+	}
+}
+
+func TestSavedAntigravityOverrideIsRepairedOnLoad(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, nil)
+	h.chatSvc.Executor = &steerableFakeExecutor{}
+	h.chatSvc.DataDir = h.dataDir
+	conv, err := h.chatSvc.OpenThreadDM(ctx, "proj-1", "thr-1", "coder")
+	if err != nil {
+		t.Fatalf("OpenThreadDM: %v", err)
+	}
+	saved := `{"overrides":{"` + conv.ID + `":{"conversation_id":"` + conv.ID + `","selection":{"harness_id":"antigravity","provider_id":"google","model_id":"gemini-neon","variant":"xhigh"}}}}`
+	if err := os.WriteFile(filepath.Join(h.dataDir, "chat-model-overrides.json"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	view, err := h.chatSvc.GetConversationModel(ctx, conv.ID)
+	if err != nil {
+		t.Fatalf("GetConversationModel: %v", err)
+	}
+	if !view.Overridden || view.Active.ProviderID != "" || view.Active.ModelID != "gemini-4-neon" || view.Active.Variant != "xhigh" {
+		t.Fatalf("active = %+v", view.Active)
 	}
 }

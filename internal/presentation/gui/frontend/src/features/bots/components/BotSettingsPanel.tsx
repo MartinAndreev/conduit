@@ -92,6 +92,9 @@ export function BotSettingsPanel({
     handleUploadFile,
     handlePickPhoto,
   } = useBotSettingsForm(bot, onSave, harnessesCatalog);
+  // An empty list means the model has no choice of effort.
+  const effortLevels =
+    modelsForHarness.find((m) => m.id === state.model)?.effort_levels ?? activeHarness?.effort_levels;
   const isSaving = saving || state.saveStatus === 'saving';
 
   const permissionModes = activeHarness?.permission_modes ?? [
@@ -292,20 +295,19 @@ export function BotSettingsPanel({
             </div>
 
             {/* Reasoning Effort Slider */}
-            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-              <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
-                <Gauge className="h-4 w-4 text-muted-foreground" />
-                <span>Reasoning effort</span>
+            {effortLevels?.length !== 0 && (
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <div className="flex items-center gap-2.5 text-xs font-medium text-foreground">
+                  <Gauge className="h-4 w-4 text-muted-foreground" />
+                  <span>Reasoning effort</span>
+                </div>
+                <EffortSlider
+                  value={state.effort}
+                  levels={effortLevels}
+                  onChange={(effort) => dispatch({ type: 'set_field', patch: { effort } })}
+                />
               </div>
-              <EffortSlider
-                value={state.effort}
-                levels={
-                  modelsForHarness.find((m) => m.id === state.model)?.effort_levels ??
-                  activeHarness?.effort_levels
-                }
-                onChange={(effort) => dispatch({ type: 'set_field', patch: { effort } })}
-              />
-            </div>
+            )}
 
             {/* Context Window Limit */}
             {(() => {
