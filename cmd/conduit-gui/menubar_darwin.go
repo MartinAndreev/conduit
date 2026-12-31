@@ -16,13 +16,13 @@ import (
 
 // hasMenuBar also means that closing the window only hides it, because the menu
 // brings it back and can quit.
-const hasMenuBar = true
+func hasMenuBar() bool { return true }
 
 var menuBarClicked atomic.Pointer[func(menuAction)]
 
 // showMenuBar puts the groups in the menu of the icon in the menu bar, in the place of
 // the ones before.
-func showMenuBar(groups [][]menuItem, clicked func(menuAction)) {
+func showMenuBar(groups [][]menuItem, clicked func(menuAction)) error {
 	menuBarClicked.Store(&clicked)
 	C.conduitMenuBarClear()
 	for i, group := range groups {
@@ -35,7 +35,11 @@ func showMenuBar(groups [][]menuItem, clicked func(menuAction)) {
 			C.free(unsafe.Pointer(title))
 		}
 	}
+	return nil
 }
+
+// closeMenuBar has nothing to do, because the icon goes away with the program.
+func closeMenuBar() {}
 
 //export goMenuBarClicked
 func goMenuBarClicked(action C.int) {
