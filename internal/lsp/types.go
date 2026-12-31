@@ -128,3 +128,61 @@ type SyncResult struct {
 	Reason      string       `json:"reason,omitempty"`
 	Diagnostics []Diagnostic `json:"diagnostics"`
 }
+
+// TextEdit describes a single LSP range replacement in a document.
+type TextEdit struct {
+	Range   Range  `json:"range"`
+	NewText string `json:"new_text"`
+}
+
+// FileTextEdits groups edits targeting a single worktree-relative file.
+type FileTextEdits struct {
+	URI        string     `json:"uri,omitempty"`
+	Path       string     `json:"path"`
+	Edits      []TextEdit `json:"edits"`
+	NewContent string     `json:"new_content,omitempty"`
+}
+
+// WorkspaceEdit groups text edits across one or more files.
+type WorkspaceEdit struct {
+	Files []FileTextEdits `json:"files"`
+}
+
+// FormatOptions configures textDocument/formatting.
+type FormatOptions struct {
+	TabSize      int  `json:"tab_size"`
+	InsertSpaces bool `json:"insert_spaces"`
+}
+
+// FormatResult returns both structured edits and the resulting formatted document text.
+type FormatResult struct {
+	Edits     []TextEdit `json:"edits"`
+	Formatted string     `json:"formatted"`
+	Changed   bool       `json:"changed"`
+}
+
+// CodeAction represents one LSP Quick Fix / Refactoring action.
+type CodeAction struct {
+	Title       string         `json:"title"`
+	Kind        string         `json:"kind,omitempty"`
+	IsPreferred bool           `json:"is_preferred,omitempty"`
+	Edit        *WorkspaceEdit `json:"edit,omitempty"`
+}
+
+// DocumentSymbol represents an outline symbol (function, class, type, method, etc.).
+type DocumentSymbol struct {
+	Name           string           `json:"name"`
+	Detail         string           `json:"detail,omitempty"`
+	Kind           int              `json:"kind"`
+	Range          Range            `json:"range"`
+	SelectionRange Range            `json:"selection_range"`
+	ContainerName  string           `json:"container_name,omitempty"`
+	Children       []DocumentSymbol `json:"children,omitempty"`
+}
+
+// RenameResult reports the files updated by textDocument/rename.
+type RenameResult struct {
+	Files         []FileTextEdits `json:"files"`
+	FilesModified int             `json:"files_modified"`
+	EditsApplied  int             `json:"edits_applied"`
+}

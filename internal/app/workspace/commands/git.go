@@ -98,6 +98,22 @@ func (h GitHandler) Push(ctx context.Context, cmd GitPushCommand) (domain.GitPus
 	return res, nil
 }
 
+func (h GitHandler) Discard(ctx context.Context, cmd GitStageCommand) error {
+	discarder, ok := h.Git.(domain.GitDiscardPort)
+	if !ok || discarder == nil {
+		return errors.New("git discard adapter unavailable")
+	}
+	root, err := h.Roots.Resolve(ctx, cmd.ProjectID, cmd.WorktreeID)
+	if err != nil {
+		return err
+	}
+	if err := discarder.Discard(ctx, root, cmd.Paths, cmd.All); err != nil {
+		return err
+	}
+	h.emit(cmd.ProjectID, cmd.WorktreeID, "discarded")
+	return nil
+}
+
 func (h GitHandler) emit(projectID, worktreeID, action string) {
 	if h.PublishLive != nil {
 		h.PublishLive("workbench.git_updated", map[string]any{

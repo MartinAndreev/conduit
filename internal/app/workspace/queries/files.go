@@ -29,6 +29,14 @@ type SearchFilesQuery struct {
 	WorktreeID string
 	Query      string
 	MaxMatches int
+	Options    domain.SearchOptions
+}
+
+// ListFileIndexQuery describes a flat worktree file path index query for Quick Open.
+type ListFileIndexQuery struct {
+	ProjectID  string
+	WorktreeID string
+	MaxFiles   int
 }
 
 // FilesHandler serves read-only file tree, preview, and worktree search queries.
@@ -39,6 +47,24 @@ type FilesHandler struct {
 }
 
 func (h FilesHandler) SearchFiles(ctx context.Context, q SearchFilesQuery) (domain.SearchResponse, error) {
+	root, err := h.Roots.Resolve(ctx, q.ProjectID, q.WorktreeID)
+	if err != nil {
+		return domain.SearchResponse{}, err
+	}
+	opts := q.Options
+	if opts.MaxMatches <= 0 {
+		opts.MaxMatches = q.MaxMatches
+	}
+	useAdvanced := opts.CaseSensitive || opts.Regex || opts.WholeWord ||
+		strings.TrimSpace(opts.IncludeGlob) != "" || strings.TrimSpace(opts.ExcludeGlob) != ""
+	if useAdvanced {
+		if adv, ok := h.Search.(domain.AdvancedSearchPort); ok && adv != nil {
+			return adv.SearchFilesWithOptions(ctx, root, q.Query, opts)
+		}
+		if adv, ok := h.FS.(domain.AdvancedSearchPort); ok && adv != nil {
+			return adv.SearchFilesWithOptions(ctx, root, q.Query, opts)
+		}
+	}
 	searcher := h.Search
 	if searcher == nil {
 		if s, ok := h.FS.(domain.FileSearchPort); ok {
@@ -48,11 +74,24 @@ func (h FilesHandler) SearchFiles(ctx context.Context, q SearchFilesQuery) (doma
 	if searcher == nil {
 		return domain.SearchResponse{}, errors.New("workspace search adapter unavailable")
 	}
+	return searcher.SearchFiles(ctx, root, q.Query, q.MaxMatches)
+}
+
+func (h FilesHandler) ListFileIndex(ctx context.Context, q ListFileIndexQuery) (domain.FileIndexResponse, error) {
+	indexer, ok := h.FS.(domain.FileIndexPort)
+	if !ok || indexer == nil {
+		return domain.FileIndexResponse{}, errors.New("workspace file index adapter unavailable")
+	}
 	root, err := h.Roots.Resolve(ctx, q.ProjectID, q.WorktreeID)
 	if err != nil {
-		return domain.SearchResponse{}, err
+		return domain.FileIndexResponse{}, err
 	}
-	return searcher.SearchFiles(ctx, root, q.Query, q.MaxMatches)
+	resp, err := indexer.ListFileIndex(ctx, root, q.MaxFiles)
+	if err != nil {
+		return domain.FileIndexResponse{}, err
+	}
+	resp.WorktreeID = strings.TrimSpace(q.WorktreeID)
+	return resp, nil
 }
 
 func (h FilesHandler) ListFiles(ctx context.Context, q ListFilesQuery) (domain.FileTreeResponse, error) {

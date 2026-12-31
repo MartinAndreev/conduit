@@ -4,6 +4,8 @@ package workspaceinfra
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -332,6 +334,8 @@ func (f FSAdapter) ReadFile(ctx context.Context, rootDir, relPath string) (works
 	if previewDecision.Kind == rules.PreviewText {
 		text := string(data)
 		out.Content = text
+		sum := sha256.Sum256(data)
+		out.ContentHash = "sha256:" + hex.EncodeToString(sum[:])
 		if out.Language == "text" {
 			out.Language = DetectLanguageFromContent(decision.Normalized, text)
 		}

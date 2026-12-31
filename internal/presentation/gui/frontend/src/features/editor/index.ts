@@ -8,4 +8,17 @@ export {
 } from './hooks/useCodeEditor';
 export { CodeMirrorEditor, type CodeMirrorEditorProps } from './components/CodeMirrorEditor';
 export { EditorTabBar, type EditorTabBarProps } from './components/EditorTabBar';
-export { FileDiffViewer, type FileDiffViewerProps, type FileViewer } from './components/FileDiffViewer';
+export {
+  FileDiffViewer,
+  type FileDiffViewerProps,
+  type FileViewer,
+  type EditorExternalCommand,
+} from './components/FileDiffViewer';
+export { QuickOpenModal, type QuickOpenModalProps } from './components/QuickOpenModal';
+export { EditorStatusBar, type EditorStatusBarProps } from './components/EditorStatusBar';
+export {
+  detectDocumentMeta,
+  fuzzyScorePath,
+  evictCachedEditorTab,
+  evictCachedEditorScope,
+} from './lib/editorCache';
