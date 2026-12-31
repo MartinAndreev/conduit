@@ -35,6 +35,8 @@ type HarnessInspector struct {
 	OpenCodeKeyLookup    func(ctx context.Context) (key, orgID string, ok bool)
 	OpenCodeKeysLookup   func(ctx context.Context) []openCodeGoCredential
 	CodexRateLimitsProbe func(ctx context.Context) ([]byte, bool)
+	// AntigravityModels replaces running `agy models`.
+	AntigravityModels func(ctx context.Context, executable string) ([]byte, error)
 
 	mu               sync.Mutex
 	cachedAt         time.Time
@@ -42,6 +44,8 @@ type HarnessInspector struct {
 	probeCacheAt     time.Time
 	agyCacheAt       time.Time
 	cachedAgyUsage   *queries.HarnessQuotaSummaryView
+	agyModelsAt      time.Time
+	cachedAgyModels  []queries.HarnessModelOption
 	claudeLiveAt     time.Time
 	cachedClaudeLive *queries.HarnessQuotaSummaryView
 	codexLiveAt      time.Time
@@ -84,12 +88,14 @@ func (h *HarnessInspector) DiscoverHarnesses(ctx context.Context) ([]queries.Har
 	}
 
 	home := h.home()
-	items := []queries.HarnessCatalogItem{
-		h.discoverClaude(home),
-		h.discoverCodex(home),
-		h.discoverOpenCode(ctx, home),
-		h.discoverAntigravity(home),
-	}
+	// OpenCode and Antigravity each run their CLI, so they are asked together.
+	var openCode, antigravity queries.HarnessCatalogItem
+	var probes sync.WaitGroup
+	probes.Go(func() { openCode = h.discoverOpenCode(ctx, home) })
+	probes.Go(func() { antigravity = h.discoverAntigravity(ctx, home) })
+	items := []queries.HarnessCatalogItem{h.discoverClaude(home), h.discoverCodex(home)}
+	probes.Wait()
+	items = append(items, openCode, antigravity)
 
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		h.cachedCatalog = append([]queries.HarnessCatalogItem(nil), items...)
@@ -459,14 +465,13 @@ func (h *HarnessInspector) discoverOpenCode(ctx context.Context, home string) qu
 	}
 }
 
-func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatalogItem {
+func (h *HarnessInspector) discoverAntigravity(ctx context.Context, home string) queries.HarnessCatalogItem {
 	exe, installed := findExecutable("agy", filepath.Join(home, ".local", "bin", "agy"))
-	agyEfforts := []string{"none", "low", "medium", "high", "xhigh", "max"}
-	models := []queries.HarnessModelOption{
-		{ID: "gemini-neon", Label: "Gemini Neon", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
-		{ID: "gemini-carbon", Label: "Gemini Carbon", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
-		{ID: "gemini-helium", Label: "Gemini Helium", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
-		{ID: "gemini-hydrogen", Label: "Gemini Hydrogen", ProviderID: "google", ContextWindowTokens: 1_000_000, EffortLevels: agyEfforts, DefaultEffort: "high"},
+	models := fallbackAntigravityModels()
+	if installed || h.AntigravityModels != nil {
+		if listed := h.antigravityModels(ctx, exe); len(listed) > 0 {
+			models = listed
+		}
 	}
 	return queries.HarnessCatalogItem{
 		ID:               "antigravity",
@@ -474,7 +479,7 @@ func (h *HarnessInspector) discoverAntigravity(home string) queries.HarnessCatal
 		Installed:        installed,
 		ExecutablePath:   exe,
 		SupportsReadOnly: false,
-		EffortLevels:     agyEfforts,
+		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
 		PermissionModes: []queries.HarnessPermissionMode{
 			{ID: "plan", Label: "Plan (read-only)", Writable: false},
 			{ID: "accept-edits", Label: "Accept edits (approval-gated)", Writable: true},

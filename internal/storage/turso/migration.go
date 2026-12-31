@@ -55,7 +55,9 @@ func migrateSchemaOnce(ctx context.Context, db *sql.DB) (failure, cleanup error)
 		return fmt.Errorf("open migration connection: %w", err), nil
 	}
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return fmt.Errorf("reserve schema migration: %w", err), conn.Close()
+		// A refused BEGIN may still leave a transaction open in the engine,
+		// and the next attempt would get this connection from the pool.
+		return fmt.Errorf("reserve schema migration: %w", err), discardConnection(conn)
 	}
 	committed, failure := migrateInTransaction(ctx, conn)
 	if committed {

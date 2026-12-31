@@ -43,6 +43,12 @@ type Descriptor struct {
 	// ModelSelection.Variant, which means reasoning effort for every harness.
 	ProviderConfigID string
 	VariantConfigID  string
+	// VariantSubstitutes lists, per requested effort, the values to use when
+	// the selected model does not offer it, best first.
+	VariantSubstitutes map[string][]string
+	// VariantOptional is true when some models of the agent have no effort
+	// option; a requested effort is then left out for them.
+	VariantOptional bool
 	// SessionSettings are session config values the harness requires. They
 	// are applied after session/new and model selection; a setting the agent
 	// cannot honour fails OpenSession.

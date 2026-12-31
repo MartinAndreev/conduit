@@ -90,6 +90,8 @@ func (st *modelOverrideStore) ensureLoadedLocked(path string) {
 		return
 	}
 	for k, v := range disk.Overrides {
+		v.Selection.ProviderID, v.Selection.ModelID = configuration.CanonicalModel(
+			v.Selection.HarnessID, v.Selection.ProviderID, v.Selection.ModelID)
 		st.overrides[k] = v
 	}
 	for k, v := range disk.PendingHandoffs {

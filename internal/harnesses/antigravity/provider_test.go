@@ -335,11 +335,11 @@ func TestOpenSessionFailsClosedOnUnsupportedModeProviderOrVariant(t *testing.T) 
 		},
 		{
 			name:  "non-empty provider is unsupported",
-			model: provider.ModelSelection{ProviderID: "google"},
+			model: provider.ModelSelection{ProviderID: "openai"},
 		},
 		{
 			name:  "unlisted thought_level variant",
-			model: provider.ModelSelection{ModelID: "gemini-3.8-flash", Variant: "xhigh"},
+			model: provider.ModelSelection{ModelID: "gemini-3.8-flash", Variant: "extreme"},
 		},
 		{
 			name:           "native -32602 rejection on thought_level",
@@ -675,4 +675,42 @@ func (p *fakeProcess) KillTree() error {
 func (p *fakeProcess) Wait() processruntime.Result {
 	<-p.done
 	return processruntime.Result{ExitedAt: time.Now()}
+}
+
+// Bots saved by earlier versions carry provider "google", a model name `agy`
+// does not know and an effort the model may not offer. They must still open.
+func TestSelectionsSavedByEarlierVersionsOpen(t *testing.T) {
+	cases := []struct {
+		model provider.ModelSelection
+		want  []string
+	}{
+		{
+			model: provider.ModelSelection{ProviderID: "google", ModelID: "gemini-neon", Variant: "xhigh"},
+			want:  []string{`"configId":"model","value":"gemini-4-neon"`, `"configId":"thought_level","value":"xhigh"`, `"configId":"mode","value":"auto"`},
+		},
+		{
+			model: provider.ModelSelection{ProviderID: "google", ModelID: "gemini-3.8-flash", Variant: "max"},
+			// high is already current, so no call sets it.
+			want: []string{`"configId":"model","value":"gemini-3.8-flash"`, `"configId":"mode","value":"auto"`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.model.ModelID, func(t *testing.T) {
+			launcher := &fakeLauncher{t: t, responses: loadResponses(t)}
+			adapter := New(acp.Config{Launcher: launcher, StopGrace: 200 * time.Millisecond})
+			opened, err := adapter.OpenSession(context.Background(), openRequest(t.TempDir(), tc.model))
+			if err != nil {
+				t.Fatalf("OpenSession: %v", err)
+			}
+			defer func() {
+				_, _ = opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+			}()
+			sets := strings.Join(launcher.paramsFor("session/set_config_option"), "\n")
+			for _, want := range tc.want {
+				if !strings.Contains(sets, want) {
+					t.Errorf("set_config_option = %s, missing %s", sets, want)
+				}
+			}
+		})
+	}
 }

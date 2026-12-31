@@ -83,10 +83,10 @@ const FALLBACK_CATALOG: HarnessCatalogItemDTO[] = [
     installed: false,
     supports_read_only: false,
     permission_modes: [],
-    effort_levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    effort_levels: ['low', 'medium', 'high', 'xhigh'],
     models: [
-      { id: 'gemini-neon', label: 'Gemini Neon', effort_levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
-      { id: 'gemini-carbon', label: 'Gemini Carbon', effort_levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'gemini-4-neon', label: 'Gemini Neon', effort_levels: ['low', 'medium', 'high', 'xhigh'] },
+      { id: 'gemini-4-carbon', label: 'Gemini Carbon', effort_levels: ['low', 'medium', 'high'] },
     ],
   },
   {

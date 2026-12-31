@@ -139,6 +139,7 @@ func ValidateModelSelection(sel ModelSelection, supported []configuration.Harnes
 		SpeedMode:           NormalizeSpeedMode(sel.SpeedMode),
 		ContextWindowTokens: sel.ContextWindowTokens,
 	}
+	normalized.ProviderID, normalized.ModelID = configuration.CanonicalModel(normalized.HarnessID, normalized.ProviderID, normalized.ModelID)
 	if len(supported) == 0 {
 		supported = configuration.Supported()
 	}
