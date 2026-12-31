@@ -9,7 +9,8 @@
     "preview": "astro preview",
     "check": "astro check",
     "test": "astro check && astro build && node --test tests/*.test.mjs",
-    "capture": "node capture/capture.mjs"
+    "capture": "node capture/capture.mjs",
+    "capture:clips": "node capture/clips.mjs"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
