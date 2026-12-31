@@ -3,33 +3,38 @@ import {
   BookOpen,
   Brain,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Circle,
+  Copy,
   File,
   FileDiff,
+  FilePlus,
   Folder,
   FolderOpen,
+  FolderPlus,
   GitCommitHorizontal,
   GitPullRequest,
   ListTodo,
   Loader2,
   Maximize2,
   Minus,
+  Pencil,
   Pin,
   Plus,
   RefreshCw,
+  RotateCcw,
   StickyNote,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { Input, Textarea } from '@/shared/ui/input';
 import { pushErrorToast, pushToast } from '@/shared/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 import { Tree, type TreeItem } from '@/shared/ui/tree';
 import { useInspectorState } from '@/features/inspector';
+import { createEditorCommands } from '@/features/editor';
 import { usePRMonitor } from '../hooks/usePRMonitor';
 import { PRMonitorPanel } from './PRMonitorPanel';
 import { WatchersCard } from './WatchersCard';
@@ -155,9 +160,129 @@ export function InspectorPanel({
   const scopePrefix = `${projectId ?? ''}:${worktreeId ?? ''}`;
   const [loadedDirs, setLoadedDirs] = useState<Record<string, TreeEntryDTO[]>>({});
   const [openDirs, setOpenDirs] = useState<ReadonlySet<string>>(new Set());
-  const fileItems = useMemo(() => fileTreeItems(fileTree?.entries ?? [], loadedDirs), [fileTree, loadedDirs]);
   const [commitMessage, setCommitMessage] = useState('');
   const [gitBusy, setGitBusy] = useState(false);
+
+  type FileModalState =
+    | { kind: 'create'; isDir: boolean; baseDir: string }
+    | { kind: 'rename'; oldPath: string }
+    | { kind: 'delete'; path: string; isDir: boolean }
+    | { kind: 'discard'; paths?: string[]; all?: boolean };
+  const [fileModal, setFileModal] = useState<FileModalState | null>(null);
+  const [fileModalInput, setFileModalInput] = useState('');
+  const [fileModalBusy, setFileModalBusy] = useState(false);
+
+  const editorCommands = useMemo(
+    () => (transport ? createEditorCommands(transport) : null),
+    [transport],
+  );
+
+  const openCreateModal = useCallback((isDir: boolean, baseDir = '') => {
+    setFileModal({ kind: 'create', isDir, baseDir });
+    setFileModalInput(baseDir ? `${baseDir}/` : '');
+  }, []);
+
+  const openRenameModal = useCallback((oldPath: string) => {
+    setFileModal({ kind: 'rename', oldPath });
+    setFileModalInput(oldPath);
+  }, []);
+
+  const copyRelativePath = useCallback((relPath: string) => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(relPath).then(() => {
+        pushToast({ title: `Copied ${relPath}`, variant: 'success', durationMs: 2000 });
+      });
+    }
+  }, []);
+
+  const runFileModalSubmit = useCallback(async () => {
+    if (!fileModal || !editorCommands || !projectId || fileModalBusy) return;
+    setFileModalBusy(true);
+    try {
+      if (fileModal.kind === 'create') {
+        const clean = fileModalInput.trim().replace(/^\/+/, '');
+        if (!clean) return;
+        const created = await editorCommands.createEntry(projectId, {
+          worktree_id: worktreeId,
+          path: clean,
+          is_dir: fileModal.isDir,
+          content: '',
+        });
+        setLoadedDirs({});
+        onRefreshFiles?.();
+        pushToast({
+          title: `Created ${fileModal.isDir ? 'folder' : 'file'} ${created.path}`,
+          variant: 'success',
+          durationMs: 2500,
+        });
+        if (!fileModal.isDir) {
+          onSelectFile(created.path);
+        }
+        setFileModal(null);
+      } else if (fileModal.kind === 'rename') {
+        const nextPath = fileModalInput.trim().replace(/^\/+/, '');
+        if (!nextPath || nextPath === fileModal.oldPath) {
+          setFileModal(null);
+          return;
+        }
+        const renamed = await editorCommands.renameEntry(projectId, {
+          worktree_id: worktreeId,
+          old_path: fileModal.oldPath,
+          new_path: nextPath,
+        });
+        setLoadedDirs({});
+        onRefreshFiles?.();
+        pushToast({ title: `Renamed to ${renamed.path}`, variant: 'success', durationMs: 2500 });
+        if (renamed.kind === 'file') {
+          onSelectFile(renamed.path);
+        }
+        setFileModal(null);
+      } else if (fileModal.kind === 'delete') {
+        await editorCommands.deleteEntry(projectId, fileModal.path, worktreeId);
+        setLoadedDirs({});
+        onRefreshFiles?.();
+        pushToast({ title: `Deleted ${fileModal.path}`, variant: 'success', durationMs: 2500 });
+        setFileModal(null);
+      } else if (fileModal.kind === 'discard') {
+        await editorCommands.gitDiscard(projectId, {
+          worktree_id: worktreeId,
+          paths: fileModal.paths,
+          all: fileModal.all,
+        });
+        onRefreshFiles?.();
+        pushToast({
+          title: fileModal.all ? 'Discarded all uncommitted changes' : `Discarded ${fileModal.paths?.[0] ?? 'changes'}`,
+          variant: 'success',
+          durationMs: 2500,
+        });
+        setFileModal(null);
+      }
+    } catch (err) {
+      pushErrorToast(
+        fileModal.kind === 'discard' ? 'Git discard failed' : 'File operation failed',
+        err instanceof Error ? err.message : 'Request failed',
+      );
+    } finally {
+      setFileModalBusy(false);
+    }
+  }, [editorCommands, fileModal, fileModalBusy, fileModalInput, onRefreshFiles, onSelectFile, projectId, worktreeId]);
+
+  const fileItems = useMemo(
+    () =>
+      fileTreeItems(
+        fileTree?.entries ?? [],
+        loadedDirs,
+        transport && projectId
+          ? {
+              onNewFileIn: (dir) => openCreateModal(false, dir),
+              onCopyPath: copyRelativePath,
+              onRename: openRenameModal,
+              onDelete: (p, isDir) => setFileModal({ kind: 'delete', path: p, isDir }),
+            }
+          : undefined,
+      ),
+    [copyRelativePath, fileTree, loadedDirs, openCreateModal, openRenameModal, projectId, transport],
+  );
 
   const runGitAction = useCallback(
     async (
@@ -265,6 +390,36 @@ export function InspectorPanel({
       {/* Active Section Title */}
       <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5 text-[11px] font-semibold text-foreground/90">
         <span className="truncate">{tabs.find((item) => item.id === activeTab)?.label ?? t(locale, 'inspector.files')}</span>
+        {activeTab === 'files' && transport && projectId && (
+          <div className="flex items-center gap-0.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="New file"
+                  onClick={() => openCreateModal(false)}
+                >
+                  <FilePlus className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New file</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="New folder"
+                  onClick={() => openCreateModal(true)}
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New folder</TooltipContent>
+            </Tooltip>
+          </div>
+        )}
         {activeTab === 'changes' && changes && (
           <span className="font-mono text-[10px] space-x-1.5">
             <span className="text-emerald-400">+{changes.total_additions}</span>
@@ -407,6 +562,14 @@ export function InspectorPanel({
                         − Unstage all
                       </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={gitBusy}
+                      onClick={() => setFileModal({ kind: 'discard', all: true })}
+                      className="text-rose-300/80 hover:text-rose-200 cursor-pointer disabled:opacity-40"
+                    >
+                      ↺ Discard all
+                    </button>
                   </div>
                 )}
               </div>
@@ -503,6 +666,16 @@ export function InspectorPanel({
                             <Plus className="h-3 w-3" />
                           </button>
                         )}
+                        <button
+                          type="button"
+                          disabled={gitBusy}
+                          aria-label={`Discard ${chg.path}`}
+                          title="Discard changes"
+                          onClick={() => setFileModal({ kind: 'discard', paths: [chg.path] })}
+                          className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-rose-300 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -867,6 +1040,82 @@ export function InspectorPanel({
           </div>
         )}
       </div>
+      {/* File CRUD & Git Discard Dialog */}
+      {fileModal && (
+        <Dialog open onOpenChange={(open) => !open && !fileModalBusy && setFileModal(null)}>
+          <DialogContent dismissible={!fileModalBusy} className="max-w-sm gap-3 p-4">
+            <DialogTitle className="text-sm">
+              {fileModal.kind === 'create'
+                ? fileModal.isDir
+                  ? 'New Folder'
+                  : 'New File'
+                : fileModal.kind === 'rename'
+                  ? 'Rename / Move'
+                  : fileModal.kind === 'delete'
+                    ? `Delete ${fileModal.isDir ? 'folder' : 'file'}?`
+                    : fileModal.all
+                      ? 'Discard all changes?'
+                      : 'Discard file changes?'}
+            </DialogTitle>
+            <DialogDescription className="text-xs break-all">
+              {fileModal.kind === 'create'
+                ? 'Enter a worktree-relative path (nested parent folders are created automatically).'
+                : fileModal.kind === 'rename'
+                  ? `Rename or move ${fileModal.oldPath}`
+                  : fileModal.kind === 'delete'
+                    ? `Permanently delete ${fileModal.path}? This cannot be undone.`
+                    : fileModal.all
+                      ? 'Revert all modified files to HEAD and remove all untracked files in this worktree?'
+                      : `Revert changes to ${fileModal.paths?.[0]}? Unsaved edits or untracked content will be lost.`}
+            </DialogDescription>
+
+            {(fileModal.kind === 'create' || fileModal.kind === 'rename') ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runFileModalSubmit();
+                }}
+                className="space-y-3"
+              >
+                <Input
+                  autoFocus
+                  value={fileModalInput}
+                  onChange={(e) => setFileModalInput(e.target.value)}
+                  placeholder={fileModal.kind === 'create' && fileModal.isDir ? 'src/components' : 'src/example.ts'}
+                  aria-label="Target path"
+                  className="h-8 font-mono text-xs"
+                  disabled={fileModalBusy}
+                />
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="ghost" disabled={fileModalBusy} onClick={() => setFileModal(null)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={fileModalBusy || !fileModalInput.trim()}>
+                    {fileModalBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    <span>{fileModal.kind === 'create' ? 'Create' : 'Rename'}</span>
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex justify-end gap-2 pt-1">
+                <Button type="button" size="sm" variant="ghost" disabled={fileModalBusy} onClick={() => setFileModal(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={fileModalBusy}
+                  onClick={() => void runFileModalSubmit()}
+                >
+                  {fileModalBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  <span>{fileModal.kind === 'delete' ? 'Delete' : 'Discard'}</span>
+                </Button>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
     </aside>
   );
 }
@@ -875,18 +1124,78 @@ const FOLDER_ICON = <Folder className="h-3.5 w-3.5 shrink-0 text-violet-400/80" 
 const OPEN_FOLDER_ICON = <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-400/80" />;
 const FILE_ICON = <File className="h-3.5 w-3.5 shrink-0 text-sky-400/75" />;
 
-function fileTreeItems(entries: TreeEntryDTO[], loadedDirs: Record<string, TreeEntryDTO[]>): TreeItem[] {
+interface TreeCRUDActions {
+  onNewFileIn: (dir: string) => void;
+  onCopyPath: (path: string) => void;
+  onRename: (path: string) => void;
+  onDelete: (path: string, isDir: boolean) => void;
+}
+
+function fileTreeItems(
+  entries: TreeEntryDTO[],
+  loadedDirs: Record<string, TreeEntryDTO[]>,
+  actions?: TreeCRUDActions,
+): TreeItem[] {
   return entries.map((entry) => {
-    if (entry.kind !== 'dir') return { id: entry.path, label: entry.name, icon: FILE_ICON };
+    const isDir = entry.kind === 'dir';
+    const detail = actions ? (
+      <span
+        className="hidden items-center gap-0.5 group-hover:inline-flex"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {isDir && (
+          <button
+            type="button"
+            title={`New file in ${entry.path}`}
+            aria-label={`New file in ${entry.path}`}
+            onClick={() => actions.onNewFileIn(entry.path)}
+            className="rounded p-0.5 text-muted-foreground hover:bg-background/80 hover:text-foreground cursor-pointer"
+          >
+            <FilePlus className="h-2.5 w-2.5" />
+          </button>
+        )}
+        <button
+          type="button"
+          title={`Copy relative path (${entry.path})`}
+          aria-label={`Copy path ${entry.path}`}
+          onClick={() => actions.onCopyPath(entry.path)}
+          className="rounded p-0.5 text-muted-foreground hover:bg-background/80 hover:text-foreground cursor-pointer"
+        >
+          <Copy className="h-2.5 w-2.5" />
+        </button>
+        <button
+          type="button"
+          title={`Rename ${entry.name}`}
+          aria-label={`Rename ${entry.path}`}
+          onClick={() => actions.onRename(entry.path)}
+          className="rounded p-0.5 text-muted-foreground hover:bg-background/80 hover:text-foreground cursor-pointer"
+        >
+          <Pencil className="h-2.5 w-2.5" />
+        </button>
+        <button
+          type="button"
+          title={`Delete ${entry.name}`}
+          aria-label={`Delete ${entry.path}`}
+          onClick={() => actions.onDelete(entry.path, isDir)}
+          className="rounded p-0.5 text-muted-foreground hover:bg-background/80 hover:text-rose-300 cursor-pointer"
+        >
+          <Trash2 className="h-2.5 w-2.5" />
+        </button>
+      </span>
+    ) : undefined;
+
+    if (!isDir) {
+      return { id: entry.path, label: entry.name, icon: FILE_ICON, detail };
+    }
     const children = entry.children?.length ? entry.children : loadedDirs[entry.path];
     return {
       id: entry.path,
       label: entry.name,
       icon: FOLDER_ICON,
       openIcon: OPEN_FOLDER_ICON,
+      detail,
       expandable: true,
-      // A folder without anything inside has nothing to load.
-      children: children ? fileTreeItems(children, loadedDirs) : entry.has_children ? undefined : [],
+      children: children ? fileTreeItems(children, loadedDirs, actions) : entry.has_children ? undefined : [],
     };
   });
 }

@@ -141,7 +141,31 @@ func StartClient(ctx context.Context, profile lsp.Profile, worktreeRoot string) 
 				},
 				"publishDiagnostics": map[string]any{},
 				"definition":         map[string]any{},
-				"hover":              map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
+				"references":         map[string]any{},
+				"formatting":         map[string]any{},
+				"rename": map[string]any{
+					"prepareSupport": false,
+				},
+				"codeAction": map[string]any{
+					"codeActionLiteralSupport": map[string]any{
+						"codeActionKind": map[string]any{
+							"valueSet": []string{
+								"",
+								"quickfix",
+								"refactor",
+								"refactor.extract",
+								"refactor.inline",
+								"refactor.rewrite",
+								"source",
+								"source.organizeImports",
+							},
+						},
+					},
+				},
+				"documentSymbol": map[string]any{
+					"hierarchicalDocumentSymbolSupport": true,
+				},
+				"hover": map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
 			},
 		},
 	}
@@ -701,6 +725,253 @@ func extractHoverText(v any) string {
 		return strings.Join(parts, "\n\n")
 	}
 	return ""
+}
+
+// Format queries textDocument/formatting and returns raw TextEdits.
+func (c *Client) Format(ctx context.Context, uri string, opts lsp.FormatOptions) ([]lsp.TextEdit, error) {
+	tabSize := opts.TabSize
+	if tabSize <= 0 {
+		tabSize = 4
+	}
+	raw, err := c.call(ctx, "textDocument/formatting", map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"options": map[string]any{
+			"tabSize":      tabSize,
+			"insertSpaces": opts.InsertSpaces,
+		},
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil, err
+	}
+	var rawEdits []struct {
+		Range   lsp.Range `json:"range"`
+		NewText string    `json:"newText"`
+	}
+	if err := json.Unmarshal(raw, &rawEdits); err != nil {
+		return nil, nil
+	}
+	out := make([]lsp.TextEdit, 0, len(rawEdits))
+	for _, e := range rawEdits {
+		out = append(out, lsp.TextEdit{Range: e.Range, NewText: e.NewText})
+	}
+	return out, nil
+}
+
+// References queries textDocument/references and maps URIs to worktree-relative paths.
+func (c *Client) References(ctx context.Context, uri string, pos lsp.Position, includeDecl bool) ([]lsp.Location, error) {
+	raw, err := c.call(ctx, "textDocument/references", map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"position":     pos,
+		"context": map[string]any{
+			"includeDeclaration": includeDecl,
+		},
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil, err
+	}
+	var rawLocs []struct {
+		URI   string    `json:"uri"`
+		Range lsp.Range `json:"range"`
+	}
+	if err := json.Unmarshal(raw, &rawLocs); err != nil {
+		return nil, nil
+	}
+	out := make([]lsp.Location, 0, len(rawLocs))
+	for _, l := range rawLocs {
+		if l.URI == "" {
+			continue
+		}
+		rel, external := rules.DecideRelPathFromURI(c.worktreeRoot, l.URI)
+		out = append(out, lsp.Location{
+			URI:      l.URI,
+			Path:     rel,
+			External: external,
+			Range:    l.Range,
+		})
+	}
+	return out, nil
+}
+
+// Rename queries textDocument/rename and normalizes the returned WorkspaceEdit.
+func (c *Client) Rename(ctx context.Context, uri string, pos lsp.Position, newName string) (*lsp.WorkspaceEdit, error) {
+	raw, err := c.call(ctx, "textDocument/rename", map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"position":     pos,
+		"newName":      newName,
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil, err
+	}
+	return c.parseWorkspaceEdit(raw), nil
+}
+
+// CodeActions queries textDocument/codeAction for a range and optional diagnostics.
+func (c *Client) CodeActions(ctx context.Context, uri string, rng lsp.Range, diags []lsp.Diagnostic) ([]lsp.CodeAction, error) {
+	lspDiags := make([]map[string]any, 0, len(diags))
+	for _, d := range diags {
+		m := map[string]any{
+			"range":    d.Range,
+			"severity": d.Severity,
+			"message":  d.Message,
+		}
+		if d.Source != "" {
+			m["source"] = d.Source
+		}
+		if d.Code != "" {
+			m["code"] = d.Code
+		}
+		lspDiags = append(lspDiags, m)
+	}
+	raw, err := c.call(ctx, "textDocument/codeAction", map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"range":        rng,
+		"context": map[string]any{
+			"diagnostics": lspDiags,
+		},
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil, err
+	}
+	var rawActions []struct {
+		Title       string          `json:"title"`
+		Kind        string          `json:"kind"`
+		IsPreferred bool            `json:"isPreferred"`
+		Edit        json.RawMessage `json:"edit"`
+	}
+	if err := json.Unmarshal(raw, &rawActions); err != nil {
+		return nil, nil
+	}
+	out := make([]lsp.CodeAction, 0, len(rawActions))
+	for _, a := range rawActions {
+		if strings.TrimSpace(a.Title) == "" {
+			continue
+		}
+		var wsEdit *lsp.WorkspaceEdit
+		if len(a.Edit) > 0 && string(a.Edit) != "null" {
+			wsEdit = c.parseWorkspaceEdit(a.Edit)
+		}
+		// Only surface actions that carry concrete edits we can apply directly.
+		if wsEdit == nil || len(wsEdit.Files) == 0 {
+			continue
+		}
+		out = append(out, lsp.CodeAction{
+			Title:       a.Title,
+			Kind:        a.Kind,
+			IsPreferred: a.IsPreferred,
+			Edit:        wsEdit,
+		})
+	}
+	return out, nil
+}
+
+// DocumentSymbols queries textDocument/documentSymbol (supporting both
+// hierarchical DocumentSymbol[] and flat SymbolInformation[]).
+func (c *Client) DocumentSymbols(ctx context.Context, uri string) ([]lsp.DocumentSymbol, error) {
+	raw, err := c.call(ctx, "textDocument/documentSymbol", map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+	})
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil, err
+	}
+	type rawDocSymbol struct {
+		Name           string         `json:"name"`
+		Detail         string         `json:"detail"`
+		Kind           int            `json:"kind"`
+		Range          lsp.Range      `json:"range"`
+		SelectionRange lsp.Range      `json:"selectionRange"`
+		Children       []rawDocSymbol `json:"children"`
+		ContainerName  string         `json:"containerName"`
+		Location       *struct {
+			Range lsp.Range `json:"range"`
+		} `json:"location"`
+	}
+	var rawSyms []rawDocSymbol
+	if err := json.Unmarshal(raw, &rawSyms); err != nil {
+		return nil, nil
+	}
+	var convert func(list []rawDocSymbol) []lsp.DocumentSymbol
+	convert = func(list []rawDocSymbol) []lsp.DocumentSymbol {
+		out := make([]lsp.DocumentSymbol, 0, len(list))
+		for _, s := range list {
+			if strings.TrimSpace(s.Name) == "" {
+				continue
+			}
+			rng := s.Range
+			sel := s.SelectionRange
+			if s.Location != nil && rng == (lsp.Range{}) {
+				rng = s.Location.Range
+				sel = s.Location.Range
+			}
+			if sel == (lsp.Range{}) {
+				sel = rng
+			}
+			out = append(out, lsp.DocumentSymbol{
+				Name:           s.Name,
+				Detail:         s.Detail,
+				Kind:           s.Kind,
+				Range:          rng,
+				SelectionRange: sel,
+				ContainerName:  s.ContainerName,
+				Children:       convert(s.Children),
+			})
+		}
+		return out
+	}
+	return convert(rawSyms), nil
+}
+
+func (c *Client) parseWorkspaceEdit(raw json.RawMessage) *lsp.WorkspaceEdit {
+	type rawEdit struct {
+		Range   lsp.Range `json:"range"`
+		NewText string    `json:"newText"`
+	}
+	var payload struct {
+		Changes         map[string][]rawEdit `json:"changes"`
+		DocumentChanges []struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+			Edits []rawEdit `json:"edits"`
+		} `json:"documentChanges"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil
+	}
+	byURI := make(map[string][]lsp.TextEdit)
+	order := make([]string, 0)
+	addEdit := func(u string, edits []rawEdit) {
+		if u == "" || len(edits) == 0 {
+			return
+		}
+		if _, exists := byURI[u]; !exists {
+			order = append(order, u)
+		}
+		for _, e := range edits {
+			byURI[u] = append(byURI[u], lsp.TextEdit{Range: e.Range, NewText: e.NewText})
+		}
+	}
+	for u, edits := range payload.Changes {
+		addEdit(u, edits)
+	}
+	for _, dc := range payload.DocumentChanges {
+		addEdit(dc.TextDocument.URI, dc.Edits)
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	files := make([]lsp.FileTextEdits, 0, len(order))
+	for _, u := range order {
+		rel, external := rules.DecideRelPathFromURI(c.worktreeRoot, u)
+		if external || rel == "" {
+			continue
+		}
+		files = append(files, lsp.FileTextEdits{
+			URI:   u,
+			Path:  rel,
+			Edits: byURI[u],
+		})
+	}
+	return &lsp.WorkspaceEdit{Files: files}
 }
 
 // Close gracefully sends LSP shutdown + exit, then terminates the server's

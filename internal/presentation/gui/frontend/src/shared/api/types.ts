@@ -595,8 +595,31 @@ export interface FileContentDTO {
   size_bytes: number;
   line_count: number;
   mod_time: string;
+  content_hash?: string;
   content?: string;
   reason?: string;
+}
+
+export interface FileIndexResponseDTO {
+  root_path: string;
+  worktree_id?: string;
+  files: string[];
+  truncated?: boolean;
+}
+
+export interface SearchOptionsDTO {
+  case_sensitive?: boolean;
+  regex?: boolean;
+  whole_word?: boolean;
+  include_glob?: string;
+  exclude_glob?: string;
+  limit?: number;
+}
+
+export interface ReplaceResponseDTO {
+  files_modified: number;
+  replacements: number;
+  modified_paths?: string[];
 }
 
 export interface ChangeEntryDTO {
@@ -1222,6 +1245,51 @@ export interface LSPHoverResultDTO {
   contents: string;
   range?: LSPRangeDTO;
   definition?: LSPLocationDTO | null;
+}
+
+export interface LSPTextEditDTO {
+  range: LSPRangeDTO;
+  new_text: string;
+}
+
+export interface LSPFileTextEditsDTO {
+  uri?: string;
+  path: string;
+  edits: LSPTextEditDTO[];
+  new_content?: string;
+}
+
+export interface LSPWorkspaceEditDTO {
+  files: LSPFileTextEditsDTO[];
+}
+
+export interface LSPFormatResultDTO {
+  edits: LSPTextEditDTO[];
+  formatted: string;
+  changed: boolean;
+}
+
+export interface LSPCodeActionDTO {
+  title: string;
+  kind?: string;
+  is_preferred?: boolean;
+  edit?: LSPWorkspaceEditDTO | null;
+}
+
+export interface LSPDocumentSymbolDTO {
+  name: string;
+  detail?: string;
+  kind: number;
+  range: LSPRangeDTO;
+  selection_range: LSPRangeDTO;
+  container_name?: string;
+  children?: LSPDocumentSymbolDTO[];
+}
+
+export interface LSPRenameResultDTO {
+  files: LSPFileTextEditsDTO[];
+  files_modified: number;
+  edits_applied: number;
 }
 
 export interface HarnessQuotaViewDTO {

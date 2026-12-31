@@ -25,6 +25,47 @@ type lspPositionRequestDTO struct {
 	Character  int    `json:"character" validate:"gte=0"`
 }
 
+type lspFormatRequestDTO struct {
+	WorktreeID   string `json:"worktree_id" validate:"omitempty,max=256"`
+	Path         string `json:"path" validate:"required,max=1024"`
+	Content      string `json:"content"`
+	TabSize      int    `json:"tab_size" validate:"omitempty,gte=1,lte=16"`
+	InsertSpaces *bool  `json:"insert_spaces"`
+}
+
+type lspCodeActionsRequestDTO struct {
+	WorktreeID  string                 `json:"worktree_id" validate:"omitempty,max=256"`
+	Path        string                 `json:"path" validate:"required,max=1024"`
+	Content     string                 `json:"content"`
+	Range       domainlsp.Range        `json:"range"`
+	Diagnostics []domainlsp.Diagnostic `json:"diagnostics"`
+}
+
+type lspReferencesRequestDTO struct {
+	WorktreeID         string `json:"worktree_id" validate:"omitempty,max=256"`
+	Path               string `json:"path" validate:"required,max=1024"`
+	Content            string `json:"content"`
+	Line               int    `json:"line" validate:"gte=0"`
+	Character          int    `json:"character" validate:"gte=0"`
+	IncludeDeclaration *bool  `json:"include_declaration"`
+}
+
+type lspRenameRequestDTO struct {
+	WorktreeID string `json:"worktree_id" validate:"omitempty,max=256"`
+	Path       string `json:"path" validate:"required,max=1024"`
+	Content    string `json:"content"`
+	Line       int    `json:"line" validate:"gte=0"`
+	Character  int    `json:"character" validate:"gte=0"`
+	NewName    string `json:"new_name" validate:"required,min=1,max=256"`
+	Apply      *bool  `json:"apply"`
+}
+
+type lspSymbolsRequestDTO struct {
+	WorktreeID string `json:"worktree_id" validate:"omitempty,max=256"`
+	Path       string `json:"path" validate:"required,max=1024"`
+	Content    string `json:"content"`
+}
+
 // lspQueryController serves read-only LSP profile discovery, completion,
 // go-to-definition, and hover queries.
 type lspQueryController struct {
@@ -46,8 +87,13 @@ func registerLSPControllers(s *Server, mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/projects/{projectId}/lsp/definition", s.requireBearer(http.HandlerFunc(q.definition)))
 	mux.Handle("POST /api/v1/projects/{projectId}/lsp/hover", s.requireBearer(http.HandlerFunc(q.hover)))
 	mux.Handle("POST /api/v1/projects/{projectId}/lsp/signature-help", s.requireBearer(http.HandlerFunc(q.signatureHelp)))
+	mux.Handle("POST /api/v1/projects/{projectId}/lsp/format", s.requireBearer(http.HandlerFunc(q.format)))
+	mux.Handle("POST /api/v1/projects/{projectId}/lsp/code-actions", s.requireBearer(http.HandlerFunc(q.codeActions)))
+	mux.Handle("POST /api/v1/projects/{projectId}/lsp/references", s.requireBearer(http.HandlerFunc(q.references)))
+	mux.Handle("POST /api/v1/projects/{projectId}/lsp/symbols", s.requireBearer(http.HandlerFunc(q.symbols)))
 
 	mux.Handle("POST /api/v1/projects/{projectId}/lsp/sync", s.requireBearer(http.HandlerFunc(c.syncDocument)))
+	mux.Handle("POST /api/v1/projects/{projectId}/lsp/rename", s.requireBearer(http.HandlerFunc(c.rename)))
 }
 
 func (c lspQueryController) listProfiles(w http.ResponseWriter, r *http.Request) {
@@ -211,6 +257,149 @@ func (c lspQueryController) signatureHelp(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"signature": sig})
+}
+
+func (c lspQueryController) format(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.LSP()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "lsp_unavailable", appdaemon.ErrLSPUnavailable.Error())
+		return
+	}
+	var req lspFormatRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	insertSpaces := true
+	if req.InsertSpaces != nil {
+		insertSpaces = *req.InsertSpaces
+	}
+	res, err := svc.Format(r.Context(), applsp.FormatRequest{
+		ProjectID:    strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID:   strings.TrimSpace(req.WorktreeID),
+		RelPath:      strings.TrimSpace(req.Path),
+		Content:      req.Content,
+		TabSize:      req.TabSize,
+		InsertSpaces: insertSpaces,
+	})
+	if err != nil {
+		writeLSPError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (c lspQueryController) codeActions(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.LSP()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "lsp_unavailable", appdaemon.ErrLSPUnavailable.Error())
+		return
+	}
+	var req lspCodeActionsRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	actions, err := svc.CodeActions(r.Context(), applsp.CodeActionsRequest{
+		ProjectID:   strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID:  strings.TrimSpace(req.WorktreeID),
+		RelPath:     strings.TrimSpace(req.Path),
+		Content:     req.Content,
+		Range:       req.Range,
+		Diagnostics: req.Diagnostics,
+	})
+	if err != nil {
+		writeLSPError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"actions": actions})
+}
+
+func (c lspQueryController) references(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.LSP()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "lsp_unavailable", appdaemon.ErrLSPUnavailable.Error())
+		return
+	}
+	var req lspReferencesRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	includeDecl := true
+	if req.IncludeDeclaration != nil {
+		includeDecl = *req.IncludeDeclaration
+	}
+	locs, err := svc.References(r.Context(), applsp.ReferencesRequest{
+		ProjectID:          strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID:         strings.TrimSpace(req.WorktreeID),
+		RelPath:            strings.TrimSpace(req.Path),
+		Content:            req.Content,
+		Line:               req.Line,
+		Character:          req.Character,
+		IncludeDeclaration: includeDecl,
+	})
+	if err != nil {
+		writeLSPError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"locations": locs})
+}
+
+func (c lspQueryController) symbols(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.LSP()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "lsp_unavailable", appdaemon.ErrLSPUnavailable.Error())
+		return
+	}
+	var req lspSymbolsRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	syms, err := svc.DocumentSymbols(r.Context(), applsp.SymbolsRequest{
+		ProjectID:  strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID: strings.TrimSpace(req.WorktreeID),
+		RelPath:    strings.TrimSpace(req.Path),
+		Content:    req.Content,
+	})
+	if err != nil {
+		writeLSPError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"symbols": syms})
+}
+
+func (c lspCommandController) rename(w http.ResponseWriter, r *http.Request) {
+	svc := c.server.service.LSP()
+	if svc == nil {
+		writeError(w, http.StatusServiceUnavailable, "lsp_unavailable", appdaemon.ErrLSPUnavailable.Error())
+		return
+	}
+	var req lspRenameRequestDTO
+	if err := decodeAndValidateJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	apply := true
+	if req.Apply != nil {
+		apply = *req.Apply
+	}
+	res, err := svc.Rename(r.Context(), applsp.RenameRequest{
+		ProjectID:  strings.TrimSpace(r.PathValue("projectId")),
+		WorktreeID: strings.TrimSpace(req.WorktreeID),
+		RelPath:    strings.TrimSpace(req.Path),
+		Content:    req.Content,
+		Line:       req.Line,
+		Character:  req.Character,
+		NewName:    strings.TrimSpace(req.NewName),
+		Apply:      apply,
+	})
+	if err != nil {
+		writeLSPError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func writeLSPError(w http.ResponseWriter, err error) {

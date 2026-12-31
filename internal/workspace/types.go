@@ -20,9 +20,27 @@ const (
 var (
 	ErrInvalidRequest = errors.New("workspace: invalid request")
 	ErrNotFound       = errors.New("workspace: target not found")
+	ErrAlreadyExists  = errors.New("workspace: target already exists")
+	ErrConflict       = errors.New("workspace: file changed on disk")
 	ErrPathDenied     = errors.New("workspace: path is outside allowed worktree root")
 	ErrNotGitRepo     = errors.New("workspace: directory is not a git repository")
 )
+
+// FileConflictError wraps ErrConflict with the latest on-disk FileContent so
+// the editor can offer Reload or Overwrite instead of silently clobbering edits.
+type FileConflictError struct {
+	Current FileContent
+	Reason  string
+}
+
+func (e *FileConflictError) Error() string {
+	if e.Reason != "" {
+		return e.Reason
+	}
+	return ErrConflict.Error()
+}
+
+func (e *FileConflictError) Unwrap() error { return ErrConflict }
 
 // EntryKind distinguishes files and directories in a file tree response.
 type EntryKind string
@@ -54,15 +72,25 @@ type FileTreeResponse struct {
 
 // FileContent represents a bounded file preview returned to the Workbench UI.
 type FileContent struct {
-	Path      string                `json:"path"`
-	Name      string                `json:"name"`
-	Language  string                `json:"language"`
-	Preview   rules.FilePreviewKind `json:"preview"`
-	SizeBytes int64                 `json:"size_bytes"`
-	LineCount int                   `json:"line_count"`
-	ModTime   time.Time             `json:"mod_time"`
-	Content   string                `json:"content,omitempty"`
-	Reason    string                `json:"reason,omitempty"`
+	Path        string                `json:"path"`
+	Name        string                `json:"name"`
+	Language    string                `json:"language"`
+	Preview     rules.FilePreviewKind `json:"preview"`
+	SizeBytes   int64                 `json:"size_bytes"`
+	LineCount   int                   `json:"line_count"`
+	ModTime     time.Time             `json:"mod_time"`
+	ContentHash string                `json:"content_hash,omitempty"`
+	Content     string                `json:"content,omitempty"`
+	Reason      string                `json:"reason,omitempty"`
+}
+
+// FileIndexResponse returns a bounded flat list of relative file paths for
+// instant Quick Open (Cmd+P) fuzzy search.
+type FileIndexResponse struct {
+	RootPath   string   `json:"root_path"`
+	WorktreeID string   `json:"worktree_id,omitempty"`
+	Files      []string `json:"files"`
+	Truncated  bool     `json:"truncated,omitempty"`
 }
 
 // ChangeStatus is a normalized single-letter Git status indicator.
@@ -165,10 +193,28 @@ type SearchMatch struct {
 	Preview string `json:"preview"`
 }
 
+// SearchOptions configures worktree-wide search and replace.
+type SearchOptions struct {
+	CaseSensitive bool   `json:"case_sensitive,omitempty"`
+	Regex         bool   `json:"regex,omitempty"`
+	WholeWord     bool   `json:"whole_word,omitempty"`
+	IncludeGlob   string `json:"include_glob,omitempty"`
+	ExcludeGlob   string `json:"exclude_glob,omitempty"`
+	MaxMatches    int    `json:"limit,omitempty"`
+}
+
 // SearchResponse holds bounded worktree text search matches.
 type SearchResponse struct {
 	Query     string        `json:"query"`
 	RootPath  string        `json:"root_path"`
 	Matches   []SearchMatch `json:"matches"`
 	Truncated bool          `json:"truncated,omitempty"`
+}
+
+// ReplaceResponse reports how many files and occurrences were updated by a
+// worktree-wide replace operation.
+type ReplaceResponse struct {
+	FilesModified int      `json:"files_modified"`
+	Replacements  int      `json:"replacements"`
+	ModifiedPaths []string `json:"modified_paths"`
 }

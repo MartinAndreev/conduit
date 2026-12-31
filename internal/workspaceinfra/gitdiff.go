@@ -588,6 +588,53 @@ func (g GitDiffAdapter) Push(ctx context.Context, rootDir, remote string, setUps
 	}, nil
 }
 
+// Discard reverts unstaged working-tree edits (git checkout -- <path>) and
+// deletes untracked files safely inside rootDir.
+func (g GitDiffAdapter) Discard(ctx context.Context, rootDir string, paths []string, all bool) error {
+	canonRoot, err := g.ensureGitRepo(ctx, rootDir)
+	if err != nil {
+		return err
+	}
+	if all {
+		if _, stderr, err := g.runGit(ctx, canonRoot, "checkout", "--", "."); err != nil {
+			return fmt.Errorf("git discard tracked: %s", strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
+		}
+		if _, stderr, err := g.runGit(ctx, canonRoot, "clean", "-fd"); err != nil {
+			return fmt.Errorf("git clean untracked: %s", strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
+		}
+		return nil
+	}
+	cleanPaths, err := g.validateContainedPaths(canonRoot, paths)
+	if err != nil {
+		return err
+	}
+	if len(cleanPaths) == 0 {
+		return fmt.Errorf("%w: at least one path is required", workspace.ErrInvalidRequest)
+	}
+	for _, rel := range cleanPaths {
+		// Check whether the file is tracked in the git index/HEAD.
+		_, _, lsErr := g.runGit(ctx, canonRoot, "ls-files", "--error-unmatch", "--", rel)
+		if lsErr == nil {
+			// Tracked file: unstage if needed, then restore from HEAD.
+			_, _, _ = g.runGit(ctx, canonRoot, "reset", "HEAD", "--", rel)
+			if _, stderr, err := g.runGit(ctx, canonRoot, "checkout", "--", rel); err != nil {
+				// Newly staged file not yet in HEAD: remove from disk after unstaging.
+				abs := filepath.Join(canonRoot, filepath.FromSlash(rel))
+				if remErr := os.RemoveAll(abs); remErr != nil {
+					return fmt.Errorf("git discard %s: %s", rel, strings.TrimSpace(firstNonEmptyStr(stderr, err.Error())))
+				}
+			}
+			continue
+		}
+		// Untracked file or folder: remove cleanly from disk.
+		abs := filepath.Join(canonRoot, filepath.FromSlash(rel))
+		if err := os.RemoveAll(abs); err != nil {
+			return fmt.Errorf("remove untracked %s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
 func firstNonEmptyStr(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {

@@ -166,7 +166,7 @@ export function Tree({
             onClick={() => activate(row)}
             style={{ paddingLeft: `${(level - 1) * 12 + 6}px` }}
             className={cn(
-              'flex w-full cursor-pointer items-center gap-1.5 rounded py-1 pr-2 text-left text-[11px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+              'group flex w-full cursor-pointer items-center gap-1.5 rounded py-1 pr-2 text-left text-[11px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
               selected
                 ? 'bg-accent font-medium text-foreground'
                 : 'text-foreground/80 hover:bg-accent/50 hover:text-foreground',

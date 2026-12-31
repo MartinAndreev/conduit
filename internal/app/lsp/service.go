@@ -18,6 +18,7 @@ import (
 	domain "github.com/MartinAndreev/conduit/internal/lsp"
 	"github.com/MartinAndreev/conduit/internal/lsp/rules"
 	"github.com/MartinAndreev/conduit/internal/lspinfra"
+	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 )
 
 // Config configures the daemon-owned LSP bridge service.
@@ -44,6 +45,57 @@ type PositionRequest struct {
 	Content    string
 	Line       int
 	Character  int
+}
+
+// FormatRequest formats a document buffer via its active LSP server.
+type FormatRequest struct {
+	ProjectID    string
+	WorktreeID   string
+	RelPath      string
+	Content      string
+	TabSize      int
+	InsertSpaces bool
+}
+
+// CodeActionsRequest queries Quick Fixes / Refactorings for a range.
+type CodeActionsRequest struct {
+	ProjectID   string
+	WorktreeID  string
+	RelPath     string
+	Content     string
+	Range       domain.Range
+	Diagnostics []domain.Diagnostic
+}
+
+// ReferencesRequest queries all workspace references of a symbol.
+type ReferencesRequest struct {
+	ProjectID          string
+	WorktreeID         string
+	RelPath            string
+	Content            string
+	Line               int
+	Character          int
+	IncludeDeclaration bool
+}
+
+// RenameRequest renames a symbol across the worktree.
+type RenameRequest struct {
+	ProjectID  string
+	WorktreeID string
+	RelPath    string
+	Content    string
+	Line       int
+	Character  int
+	NewName    string
+	Apply      bool
+}
+
+// SymbolsRequest queries document outline symbols for breadcrumbs / Go to Symbol.
+type SymbolsRequest struct {
+	ProjectID  string
+	WorktreeID string
+	RelPath    string
+	Content    string
 }
 
 type serverKey struct {
@@ -365,6 +417,192 @@ func (s *Service) SignatureHelp(ctx context.Context, req PositionRequest) (*doma
 		return nil, err
 	}
 	return client.SignatureHelp(ctx, uri, domain.Position{Line: req.Line, Character: req.Character})
+}
+
+// Format runs textDocument/formatting and returns both edits and formatted text.
+func (s *Service) Format(ctx context.Context, req FormatRequest) (domain.FormatResult, error) {
+	client, uri, err := s.clientForPosition(ctx, PositionRequest{
+		ProjectID:  req.ProjectID,
+		WorktreeID: req.WorktreeID,
+		RelPath:    req.RelPath,
+		Content:    req.Content,
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrNoProfileForFile) || errors.Is(err, domain.ErrServerUnavailable) {
+			return domain.FormatResult{Edits: []domain.TextEdit{}, Formatted: req.Content, Changed: false}, nil
+		}
+		return domain.FormatResult{}, err
+	}
+	edits, err := client.Format(ctx, uri, domain.FormatOptions{
+		TabSize:      req.TabSize,
+		InsertSpaces: req.InsertSpaces,
+	})
+	if err != nil {
+		return domain.FormatResult{}, err
+	}
+	if edits == nil {
+		edits = []domain.TextEdit{}
+	}
+	formatted := domain.ApplyTextEdits(req.Content, edits)
+	return domain.FormatResult{
+		Edits:     edits,
+		Formatted: formatted,
+		Changed:   formatted != req.Content,
+	}, nil
+}
+
+// CodeActions queries Quick Fixes / Refactorings for the requested range and
+// populates NewContent for each affected file so the frontend can apply them safely.
+func (s *Service) CodeActions(ctx context.Context, req CodeActionsRequest) ([]domain.CodeAction, error) {
+	root, err := s.resolveRoot(ctx, req.ProjectID, req.WorktreeID)
+	if err != nil {
+		return nil, err
+	}
+	client, uri, err := s.clientForPosition(ctx, PositionRequest{
+		ProjectID:  req.ProjectID,
+		WorktreeID: req.WorktreeID,
+		RelPath:    req.RelPath,
+		Content:    req.Content,
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrNoProfileForFile) || errors.Is(err, domain.ErrServerUnavailable) {
+			return []domain.CodeAction{}, nil
+		}
+		return nil, err
+	}
+	actions, err := client.CodeActions(ctx, uri, req.Range, req.Diagnostics)
+	if err != nil {
+		return nil, err
+	}
+	if actions == nil {
+		return []domain.CodeAction{}, nil
+	}
+	fs := workspaceinfra.FSAdapter{}
+	for i := range actions {
+		if actions[i].Edit == nil {
+			continue
+		}
+		for j := range actions[i].Edit.Files {
+			f := &actions[i].Edit.Files[j]
+			src := ""
+			if filepath.ToSlash(f.Path) == filepath.ToSlash(req.RelPath) {
+				src = req.Content
+			} else if read, rerr := fs.ReadFile(ctx, root, f.Path); rerr == nil {
+				src = read.Content
+			}
+			f.NewContent = domain.ApplyTextEdits(src, f.Edits)
+		}
+	}
+	return actions, nil
+}
+
+// References returns all workspace locations referencing the symbol at cursor.
+func (s *Service) References(ctx context.Context, req ReferencesRequest) ([]domain.Location, error) {
+	client, uri, err := s.clientForPosition(ctx, PositionRequest{
+		ProjectID:  req.ProjectID,
+		WorktreeID: req.WorktreeID,
+		RelPath:    req.RelPath,
+		Content:    req.Content,
+		Line:       req.Line,
+		Character:  req.Character,
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrNoProfileForFile) || errors.Is(err, domain.ErrServerUnavailable) {
+			return []domain.Location{}, nil
+		}
+		return nil, err
+	}
+	locs, err := client.References(ctx, uri, domain.Position{Line: req.Line, Character: req.Character}, req.IncludeDeclaration)
+	if err != nil {
+		return nil, err
+	}
+	if locs == nil {
+		locs = []domain.Location{}
+	}
+	return locs, nil
+}
+
+// Rename queries textDocument/rename, computes NewContent for every affected
+// worktree file, and optionally writes the changes to disk when req.Apply is true.
+func (s *Service) Rename(ctx context.Context, req RenameRequest) (domain.RenameResult, error) {
+	root, err := s.resolveRoot(ctx, req.ProjectID, req.WorktreeID)
+	if err != nil {
+		return domain.RenameResult{}, err
+	}
+	client, uri, err := s.clientForPosition(ctx, PositionRequest{
+		ProjectID:  req.ProjectID,
+		WorktreeID: req.WorktreeID,
+		RelPath:    req.RelPath,
+		Content:    req.Content,
+		Line:       req.Line,
+		Character:  req.Character,
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrNoProfileForFile) || errors.Is(err, domain.ErrServerUnavailable) {
+			return domain.RenameResult{Files: []domain.FileTextEdits{}}, nil
+		}
+		return domain.RenameResult{}, err
+	}
+	wsEdit, err := client.Rename(ctx, uri, domain.Position{Line: req.Line, Character: req.Character}, req.NewName)
+	if err != nil {
+		return domain.RenameResult{}, err
+	}
+	if wsEdit == nil || len(wsEdit.Files) == 0 {
+		return domain.RenameResult{Files: []domain.FileTextEdits{}}, nil
+	}
+
+	fs := workspaceinfra.FSAdapter{}
+	result := domain.RenameResult{
+		Files: make([]domain.FileTextEdits, 0, len(wsEdit.Files)),
+	}
+	for _, f := range wsEdit.Files {
+		src := ""
+		if filepath.ToSlash(f.Path) == filepath.ToSlash(req.RelPath) && req.Content != "" {
+			src = req.Content
+		} else if read, rerr := fs.ReadFile(ctx, root, f.Path); rerr == nil {
+			src = read.Content
+		} else {
+			continue
+		}
+		updated := domain.ApplyTextEdits(src, f.Edits)
+		if updated == src {
+			continue
+		}
+		if req.Apply {
+			if _, werr := fs.WriteFile(ctx, root, f.Path, updated); werr != nil {
+				return result, werr
+			}
+		}
+		f.NewContent = updated
+		result.Files = append(result.Files, f)
+		result.FilesModified++
+		result.EditsApplied += len(f.Edits)
+	}
+	return result, nil
+}
+
+// DocumentSymbols returns hierarchical outline symbols for a file.
+func (s *Service) DocumentSymbols(ctx context.Context, req SymbolsRequest) ([]domain.DocumentSymbol, error) {
+	client, uri, err := s.clientForPosition(ctx, PositionRequest{
+		ProjectID:  req.ProjectID,
+		WorktreeID: req.WorktreeID,
+		RelPath:    req.RelPath,
+		Content:    req.Content,
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrNoProfileForFile) || errors.Is(err, domain.ErrServerUnavailable) {
+			return []domain.DocumentSymbol{}, nil
+		}
+		return nil, err
+	}
+	syms, err := client.DocumentSymbols(ctx, uri)
+	if err != nil {
+		return nil, err
+	}
+	if syms == nil {
+		syms = []domain.DocumentSymbol{}
+	}
+	return syms, nil
 }
 
 // ActivePIDs returns PIDs of currently running LSP server processes (useful for tests/diagnostics).

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Compartment, EditorState, StateEffect, StateField, type Text } from '@codemirror/state';
 import {
+  crosshairCursor,
   drawSelection,
   EditorView,
   highlightActiveLine,
@@ -8,14 +9,27 @@ import {
   hoverTooltip,
   keymap,
   lineNumbers,
+  rectangularSelection,
   showTooltip,
   type Tooltip,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { bracketMatching, foldGutter, indentOnInput } from '@codemirror/language';
-import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
+import { bracketMatching, foldGutter, indentOnInput, indentUnit } from '@codemirror/language';
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  type CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete';
 import { setDiagnostics, type Diagnostic as CMDiagnostic } from '@codemirror/lint';
-import { search, searchKeymap } from '@codemirror/search';
+import {
+  highlightSelectionMatches,
+  search,
+  searchKeymap,
+  selectNextOccurrence,
+  selectSelectionMatches,
+} from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { LanguageSlot } from '@/shared/lib/code-languages';
 import { resolveEditorLanguage } from '../plugins/registry';
@@ -23,25 +37,45 @@ import { useEditorLanguage } from '../hooks/useEditorLanguage';
 import { LanguageProblemNotice } from './LanguageProblemNotice';
 import { buildDocCardDOM, buildSignatureHelpDOM } from '../lib/lspDocRenderer';
 import { createConduitSearchPanel } from '../lib/searchPanel';
+import {
+  getCachedEditorTab,
+  saveCachedEditorTab,
+  type DocumentIndentMeta,
+  type EditorCursorStats,
+} from '../lib/editorCache';
 import type {
   LSPCompletionItemDTO,
   LSPDiagnosticDTO,
   LSPHoverResultDTO,
   LSPLocationDTO,
+  LSPRangeDTO,
   LSPSignatureHelpDTO,
   Locale,
 } from '@/shared/api/types';
 
 export interface CodeMirrorEditorProps {
   locale?: Locale;
+  tabCacheScope?: string;
   filePath: string;
   language?: string;
   value: string;
   wordWrap: boolean;
+  fontSize?: number;
+  indentMeta?: DocumentIndentMeta;
   diagnostics: LSPDiagnosticDTO[];
   jumpTarget?: { path?: string; line: number; col: number; nonce: number } | null;
   onChange: (nextValue: string) => void;
   onSave: () => void;
+  onCursorChange?: (stats: EditorCursorStats) => void;
+  onChangeFontSize?: (next: number) => void;
+  onFormat?: () => void;
+  onCodeActions?: (range: LSPRangeDTO) => void;
+  onReferences?: (line: number, character: number, content: string) => void;
+  onRenameRequest?: (line: number, character: number, currentWord: string) => void;
+  onOpenGoToLine?: () => void;
+  onOpenSymbols?: () => void;
+  onNavigateBack?: () => void;
+  onNavigateForward?: () => void;
   onComplete?: (line: number, character: number, content: string) => Promise<LSPCompletionItemDTO[]>;
   onDefinition?: (line: number, character: number, content: string) => Promise<void>;
   onOpenLocation?: (loc: LSPLocationDTO) => void;
@@ -463,6 +497,10 @@ const conduitEditorTheme = EditorView.theme(
       backgroundColor: 'rgba(139, 82, 245, 0.42)',
       outline: '1px solid rgba(196, 181, 253, 0.85)',
     },
+    '.cm-selectionMatch': {
+      backgroundColor: 'rgba(96, 165, 250, 0.2)',
+      borderRadius: '2px',
+    },
   },
   { dark: true },
 );
@@ -533,16 +571,55 @@ function findEnclosingCallOpenParen(doc: Text, pos: number): number | null {
   return null;
 }
 
+function computeCursorStats(state: EditorState): EditorCursorStats {
+  const main = state.selection.main;
+  const lineObj = state.doc.lineAt(main.head);
+  let selectedChars = 0;
+  for (const r of state.selection.ranges) {
+    selectedChars += Math.abs(r.to - r.from);
+  }
+  return {
+    line: lineObj.number,
+    col: main.head - lineObj.from + 1,
+    selectedChars,
+    cursorCount: state.selection.ranges.length,
+  };
+}
+
+function buildFontSizeExtension(size: number) {
+  return EditorView.theme({
+    '&': { fontSize: `${size}px` },
+  });
+}
+
+function buildIndentExtensions(meta: DocumentIndentMeta) {
+  const unit = meta.indentMode === 'tabs' ? '\t' : ' '.repeat(meta.tabSize);
+  return [EditorState.tabSize.of(meta.tabSize), indentUnit.of(unit)];
+}
+
 export function CodeMirrorEditor({
   locale = 'en',
+  tabCacheScope = 'default',
   filePath,
   language,
   value,
   wordWrap,
+  fontSize = 12,
+  indentMeta = { indentMode: 'spaces', tabSize: 2, eol: 'LF' },
   diagnostics,
   jumpTarget,
   onChange,
   onSave,
+  onCursorChange,
+  onChangeFontSize,
+  onFormat,
+  onCodeActions,
+  onReferences,
+  onRenameRequest,
+  onOpenGoToLine,
+  onOpenSymbols,
+  onNavigateBack,
+  onNavigateForward,
   onComplete,
   onDefinition,
   onOpenLocation,
@@ -552,11 +629,25 @@ export function CodeMirrorEditor({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const wrapCompRef = useRef(new Compartment());
+  const fontSizeCompRef = useRef(new Compartment());
+  const indentCompRef = useRef(new Compartment());
   const languageSlotRef = useRef(new LanguageSlot());
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
 
   const callbacksRef = useRef({
     onChange,
     onSave,
+    onCursorChange,
+    onChangeFontSize,
+    onFormat,
+    onCodeActions,
+    onReferences,
+    onRenameRequest,
+    onOpenGoToLine,
+    onOpenSymbols,
+    onNavigateBack,
+    onNavigateForward,
     onComplete,
     onDefinition,
     onOpenLocation,
@@ -566,6 +657,16 @@ export function CodeMirrorEditor({
   callbacksRef.current = {
     onChange,
     onSave,
+    onCursorChange,
+    onChangeFontSize,
+    onFormat,
+    onCodeActions,
+    onReferences,
+    onRenameRequest,
+    onOpenGoToLine,
+    onOpenSymbols,
+    onNavigateBack,
+    onNavigateForward,
     onComplete,
     onDefinition,
     onOpenLocation,
@@ -573,7 +674,7 @@ export function CodeMirrorEditor({
     onSignatureHelp,
   };
 
-  // Mount CodeMirror 6 when switching files/languages.
+  // Mount CodeMirror 6 when switching files/languages, restoring cached EditorState + scroll if available.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -687,123 +788,278 @@ export function CodeMirrorEditor({
       return true;
     };
 
-    const state = EditorState.create({
-      doc: value,
-      extensions: [
-        lineNumbers(),
-        highlightActiveLineGutter(),
-        highlightActiveLine(),
-        history(),
-        foldGutter(),
-        drawSelection(),
-        indentOnInput(),
-        bracketMatching(),
-        oneDark,
-        conduitEditorTheme,
-        search({ top: true, createPanel: createConduitSearchPanel }),
-        signatureHelpField,
-        wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
-        languageSlotRef.current.start(resolveEditorLanguage(language, filePath)),
-        autocompletion({
-          override: [lspCompletionSource],
-          icons: true,
-        }),
-        lspHoverExtension,
-        keymap.of([
-          {
-            key: 'Mod-s',
-            preventDefault: true,
-            run: () => {
-              callbacksRef.current.onSave();
-              return true;
-            },
-          },
-          {
-            key: 'F12',
-            preventDefault: true,
-            run: triggerDefinition,
-          },
-          {
-            key: 'Mod-Shift-Space',
-            preventDefault: true,
-            run: (view) => {
-              const pos = view.state.selection.main.head;
-              const openPos = findEnclosingCallOpenParen(view.state.doc, pos);
-              return fetchSigHelp(view, openPos ?? pos);
-            },
-          },
-          {
-            key: 'Escape',
-            run: (view) => {
-              if (view.state.field(signatureHelpField, false) !== null) {
-                clearSigHelp(view);
-                return true;
-              }
-              return false;
-            },
-          },
-          indentWithTab,
-          ...searchKeymap,
-          ...defaultKeymap,
-          ...historyKeymap,
-        ]),
-        EditorView.domEventHandlers({
-          mousedown: (event, view) => {
-            if (!(event.metaKey || event.ctrlKey)) return false;
-            const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-            if (pos == null) return false;
-            const fn = callbacksRef.current.onDefinition;
-            if (!fn) return false;
-            event.preventDefault();
-            const lineObj = view.state.doc.lineAt(pos);
-            void fn(lineObj.number - 1, pos - lineObj.from, view.state.doc.toString());
-            return true;
-          },
-        }),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            const nextDoc = update.state.doc.toString();
-            callbacksRef.current.onChange(nextDoc);
-          }
+    const triggerReferences = (view: EditorView) => {
+      const fn = callbacksRef.current.onReferences;
+      if (!fn) return false;
+      const pos = view.state.selection.main.head;
+      const lineObj = view.state.doc.lineAt(pos);
+      fn(lineObj.number - 1, pos - lineObj.from, view.state.doc.toString());
+      return true;
+    };
 
-          if (update.docChanged || update.selectionSet) {
-            const pos = update.state.selection.main.head;
-            const ch = pos > 0 ? update.state.doc.sliceString(pos - 1, pos) : '';
-            if (update.docChanged && (ch === '(' || ch === ',')) {
-              const openPos = findEnclosingCallOpenParen(update.state.doc, pos);
-              scheduleSigHelp(update.view, openPos ?? pos, 0);
-            } else if (update.docChanged && ch === ')') {
-              const stillInside = findEnclosingCallOpenParen(update.state.doc, pos);
-              if (stillInside === null) {
-                clearSigHelp(update.view);
-              } else {
-                scheduleSigHelp(update.view, stillInside, 120);
-              }
-            } else {
-              const openPos = findEnclosingCallOpenParen(update.state.doc, pos);
-              if (openPos !== null) {
-                scheduleSigHelp(update.view, openPos, 160);
-              } else if (update.state.field(signatureHelpField, false) !== null) {
-                clearSigHelp(update.view);
-              }
-            }
-          }
-        }),
-      ],
-    });
+    const triggerCodeActions = (view: EditorView) => {
+      const fn = callbacksRef.current.onCodeActions;
+      if (!fn) return false;
+      const main = view.state.selection.main;
+      const startLine = view.state.doc.lineAt(main.from);
+      const endLine = view.state.doc.lineAt(main.to);
+      fn({
+        start: { line: startLine.number - 1, character: main.from - startLine.from },
+        end: { line: endLine.number - 1, character: main.to - endLine.from },
+      });
+      return true;
+    };
+
+    const triggerRename = (view: EditorView) => {
+      const fn = callbacksRef.current.onRenameRequest;
+      if (!fn) return false;
+      const pos = view.state.selection.main.head;
+      const lineObj = view.state.doc.lineAt(pos);
+      const wordRange = view.state.wordAt(pos);
+      const currentWord = wordRange ? view.state.doc.sliceString(wordRange.from, wordRange.to) : '';
+      fn(lineObj.number - 1, pos - lineObj.from, currentWord);
+      return true;
+    };
+
+    const cached = getCachedEditorTab(tabCacheScope, filePath);
+    const state =
+      cached && cached.state.doc.toString() === value
+        ? cached.state
+        : EditorState.create({
+            doc: value,
+            extensions: [
+              EditorState.allowMultipleSelections.of(true),
+              lineNumbers(),
+              highlightActiveLineGutter(),
+              highlightActiveLine(),
+              history(),
+              foldGutter(),
+              drawSelection(),
+              rectangularSelection(),
+              crosshairCursor(),
+              indentOnInput(),
+              bracketMatching(),
+              closeBrackets(),
+              highlightSelectionMatches(),
+              oneDark,
+              conduitEditorTheme,
+              search({ top: true, createPanel: createConduitSearchPanel }),
+              signatureHelpField,
+              wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
+              fontSizeCompRef.current.of(buildFontSizeExtension(fontSize)),
+              indentCompRef.current.of(buildIndentExtensions(indentMeta)),
+              languageSlotRef.current.start(resolveEditorLanguage(language, filePath)),
+              autocompletion({
+                override: [lspCompletionSource],
+                icons: true,
+              }),
+              lspHoverExtension,
+              keymap.of([
+                {
+                  key: 'Mod-s',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onSave();
+                    return true;
+                  },
+                },
+                {
+                  key: 'Mod-d',
+                  preventDefault: true,
+                  run: selectNextOccurrence,
+                },
+                {
+                  key: 'Mod-Shift-l',
+                  preventDefault: true,
+                  run: selectSelectionMatches,
+                },
+                {
+                  key: 'Shift-Alt-f',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onFormat?.();
+                    return true;
+                  },
+                },
+                {
+                  key: 'Mod-.',
+                  preventDefault: true,
+                  run: triggerCodeActions,
+                },
+                {
+                  key: 'F12',
+                  preventDefault: true,
+                  run: triggerDefinition,
+                },
+                {
+                  key: 'Shift-F12',
+                  preventDefault: true,
+                  run: triggerReferences,
+                },
+                {
+                  key: 'F2',
+                  preventDefault: true,
+                  run: triggerRename,
+                },
+                {
+                  key: 'Ctrl-g',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onOpenGoToLine?.();
+                    return true;
+                  },
+                },
+                {
+                  key: 'Mod-Shift-o',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onOpenSymbols?.();
+                    return true;
+                  },
+                },
+                {
+                  key: 'Ctrl--',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onNavigateBack?.();
+                    return true;
+                  },
+                },
+                {
+                  key: 'Ctrl-Shift--',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onNavigateForward?.();
+                    return true;
+                  },
+                },
+                {
+                  key: 'Mod-=',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onChangeFontSize?.(Math.min(22, fontSizeRef.current + 1));
+                    return true;
+                  },
+                },
+                {
+                  key: 'Mod--',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onChangeFontSize?.(Math.max(10, fontSizeRef.current - 1));
+                    return true;
+                  },
+                },
+                {
+                  key: 'Mod-0',
+                  preventDefault: true,
+                  run: () => {
+                    callbacksRef.current.onChangeFontSize?.(12);
+                    return true;
+                  },
+                },
+                {
+                  key: 'Mod-Shift-Space',
+                  preventDefault: true,
+                  run: (view) => {
+                    const pos = view.state.selection.main.head;
+                    const openPos = findEnclosingCallOpenParen(view.state.doc, pos);
+                    return fetchSigHelp(view, openPos ?? pos);
+                  },
+                },
+                {
+                  key: 'Escape',
+                  run: (view) => {
+                    if (view.state.field(signatureHelpField, false) !== null) {
+                      clearSigHelp(view);
+                      return true;
+                    }
+                    return false;
+                  },
+                },
+                ...closeBracketsKeymap,
+                indentWithTab,
+                ...searchKeymap,
+                ...defaultKeymap,
+                ...historyKeymap,
+              ]),
+              EditorView.domEventHandlers({
+                mousedown: (event, view) => {
+                  if (!(event.metaKey || event.ctrlKey)) return false;
+                  const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+                  if (pos == null) return false;
+                  const fn = callbacksRef.current.onDefinition;
+                  if (!fn) return false;
+                  event.preventDefault();
+                  const lineObj = view.state.doc.lineAt(pos);
+                  void fn(lineObj.number - 1, pos - lineObj.from, view.state.doc.toString());
+                  return true;
+                },
+              }),
+              EditorView.updateListener.of((update) => {
+                if (update.docChanged) {
+                  const nextDoc = update.state.doc.toString();
+                  callbacksRef.current.onChange(nextDoc);
+                }
+
+                if (update.docChanged || update.selectionSet) {
+                  callbacksRef.current.onCursorChange?.(computeCursorStats(update.state));
+                  const pos = update.state.selection.main.head;
+                  const ch = pos > 0 ? update.state.doc.sliceString(pos - 1, pos) : '';
+                  if (update.docChanged && (ch === '(' || ch === ',')) {
+                    const openPos = findEnclosingCallOpenParen(update.state.doc, pos);
+                    scheduleSigHelp(update.view, openPos ?? pos, 0);
+                  } else if (update.docChanged && ch === ')') {
+                    const stillInside = findEnclosingCallOpenParen(update.state.doc, pos);
+                    if (stillInside === null) {
+                      clearSigHelp(update.view);
+                    } else {
+                      scheduleSigHelp(update.view, stillInside, 120);
+                    }
+                  } else {
+                    const openPos = findEnclosingCallOpenParen(update.state.doc, pos);
+                    if (openPos !== null) {
+                      scheduleSigHelp(update.view, openPos, 160);
+                    } else if (update.state.field(signatureHelpField, false) !== null) {
+                      clearSigHelp(update.view);
+                    }
+                  }
+                }
+              }),
+            ],
+          });
 
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
+    callbacksRef.current.onCursorChange?.(computeCursorStats(view.state));
+
+    // Restore scroll coordinates when returning to a previously open tab.
+    if (cached && cached.state === state) {
+      requestAnimationFrame(() => {
+        if (!disposed && viewRef.current === view) {
+          view.scrollDOM.scrollTop = cached.scrollTop;
+          view.scrollDOM.scrollLeft = cached.scrollLeft;
+        }
+      });
+    }
 
     return () => {
       disposed = true;
       if (sigTimer) clearTimeout(sigTimer);
+      if (filePath) {
+        saveCachedEditorTab(
+          tabCacheScope,
+          filePath,
+          view.state,
+          view.scrollDOM.scrollTop,
+          view.scrollDOM.scrollLeft,
+        );
+      }
       view.destroy();
       viewRef.current = null;
     };
-    // Intentionally recreate editor instance only when switching file/language.
+    // Intentionally recreate view only when switching file/language/scope.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filePath, language]);
+  }, [tabCacheScope, filePath, language]);
 
   const { problem, languageName, dismissProblem } = useEditorLanguage(viewRef, languageSlotRef, filePath, language);
 
@@ -827,6 +1083,24 @@ export function CodeMirrorEditor({
       effects: wrapCompRef.current.reconfigure(wordWrap ? EditorView.lineWrapping : []),
     });
   }, [wordWrap]);
+
+  // Dynamically update font size via Compartment.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: fontSizeCompRef.current.reconfigure(buildFontSizeExtension(fontSize)),
+    });
+  }, [fontSize]);
+
+  // Dynamically update indentation settings via Compartment.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: indentCompRef.current.reconfigure(buildIndentExtensions(indentMeta)),
+    });
+  }, [indentMeta.indentMode, indentMeta.tabSize]);
 
   // Apply live LSP diagnostics into CodeMirror's lint layer.
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Bot,
@@ -40,7 +40,7 @@ import { ProjectSettingsModal, type SaveProjectSettingsInput } from './ProjectSe
 import { UsageStatusBar } from '@/features/usage';
 import { KeepAwakePopover, ResourceMonitorPopover } from '@/features/resources';
 import { ChatPanel, composeInChat, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
-import { FileDiffViewer } from '@/features/editor';
+import { FileDiffViewer, QuickOpenModal, type EditorExternalCommand } from '@/features/editor';
 import { InspectorPanel } from '@/features/inspector';
 import { BotHomeView, BotsDirectoryView } from '@/features/bots';
 import { NotificationsView } from '@/features/notifications';
@@ -518,10 +518,16 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     }
   }, [railSection]);
 
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
+  const [editorExternalCmd, setEditorExternalCmd] = useState<EditorExternalCommand | null>(null);
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const closedTabsRef = useRef<string[]>([]);
+
   const handleOpenFile = useCallback(
     (path: string, line?: number, col?: number) => {
       props.onSelectFile(path);
       props.onChangeEditorViewMode('file');
+      setRecentFiles((prev) => [path, ...prev.filter((p) => p !== path)].slice(0, 25));
       if (railSection !== 'workspace') {
         props.onSelectRailSection('workspace');
       }
@@ -531,6 +537,26 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
       }
     },
     [layoutDispatch, props.onChangeEditorViewMode, props.onSelectFile, props.onSelectRailSection, railSection],
+  );
+
+  const handleCloseFileTab = useCallback(
+    (path: string) => {
+      closedTabsRef.current = [path, ...closedTabsRef.current.filter((p) => p !== path)].slice(0, 20);
+      props.onCloseFileTab?.(path);
+    },
+    [props.onCloseFileTab],
+  );
+
+  const handleCloseOtherTabs = useCallback(
+    (keepPath: string) => {
+      for (const p of props.openFileTabs ?? []) {
+        if (p !== keepPath) {
+          closedTabsRef.current = [p, ...closedTabsRef.current.filter((x) => x !== p)].slice(0, 20);
+        }
+      }
+      props.onCloseOtherTabs?.(keepPath);
+    },
+    [props.onCloseOtherTabs, props.openFileTabs],
   );
 
   const handleOpenInConduitBrowser = useCallback(
@@ -599,6 +625,88 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const activeProjectId = hasActiveProjectThread && activeSelection.kind === 'thread' ? activeSelection.projectId : undefined;
   const activeWorktreeId =
     activeSelection.kind === 'thread' ? activeWorktree?.worktree.ID || activeSelection.worktreeId : undefined;
+
+  // Global VS Code-lite keyboard shortcuts (⌘P Quick Open, ⌘⇧F Search, ⌘⇧H Replace, ⌘⇧O Symbols, ⌘W Close Tab, ⌘⇧T Reopen Tab, ⌃Tab Cycle Tabs).
+  useEffect(() => {
+    if (!activeProjectId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') &&
+        !target.closest('.cm-editor');
+
+      // ⌘P: Quick Open File
+      if (mod && !e.shiftKey && !e.altKey && key === 'p') {
+        e.preventDefault();
+        setQuickOpenOpen(true);
+        return;
+      }
+
+      // ⌘⇧F: Worktree Search / ⌘⇧H: Worktree Replace
+      if (mod && e.shiftKey && !e.altKey && (key === 'f' || key === 'h')) {
+        e.preventDefault();
+        if (railSection !== 'workspace') props.onSelectRailSection('workspace');
+        props.onChangeEditorViewMode('file');
+        layoutDispatch({ type: 'open_editor_if_single' });
+        setEditorExternalCmd({ kind: key === 'h' ? 'replace' : 'search', nonce: Date.now() + Math.random() });
+        return;
+      }
+
+      // ⌘⇧O: Go to Symbol in active editor file
+      if (mod && e.shiftKey && !e.altKey && key === 'o' && props.selectedFilePath) {
+        e.preventDefault();
+        if (railSection !== 'workspace') props.onSelectRailSection('workspace');
+        props.onChangeEditorViewMode('file');
+        layoutDispatch({ type: 'open_editor_if_single' });
+        setEditorExternalCmd({ kind: 'symbols', nonce: Date.now() + Math.random() });
+        return;
+      }
+
+      // ⌘⇧T: Reopen last closed editor tab
+      if (mod && e.shiftKey && !e.altKey && key === 't' && !inEditable) {
+        const last = closedTabsRef.current.shift();
+        if (last) {
+          e.preventDefault();
+          handleOpenFile(last);
+        }
+        return;
+      }
+
+      // ⌘W: Close active editor tab (when editor is visible & has open tabs)
+      const editorVisible = splitView || centerTab === 'editor';
+      if (mod && !e.shiftKey && !e.altKey && key === 'w' && editorVisible && (props.openFileTabs?.length ?? 0) > 0 && !inEditable) {
+        e.preventDefault();
+        setEditorExternalCmd({ kind: 'close_active_tab', nonce: Date.now() + Math.random() });
+        return;
+      }
+
+      // ⌃Tab / ⌃⇧Tab: Cycle open editor tabs
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab' && editorVisible && (props.openFileTabs?.length ?? 0) > 1) {
+        e.preventDefault();
+        const tabs = props.openFileTabs ?? [];
+        const curIdx = props.selectedFilePath ? tabs.indexOf(props.selectedFilePath) : 0;
+        const delta = e.shiftKey ? -1 : 1;
+        const nextIdx = (curIdx + delta + tabs.length) % tabs.length;
+        handleOpenFile(tabs[nextIdx]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeProjectId,
+    centerTab,
+    handleOpenFile,
+    layoutDispatch,
+    props.onChangeEditorViewMode,
+    props.onSelectRailSection,
+    props.openFileTabs,
+    props.selectedFilePath,
+    railSection,
+    splitView,
+  ]);
 
   const handleOpenPluginSettings = useCallback(() => {
     setMobileDrawer('none');
@@ -1435,9 +1543,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                           openFileTabs={props.openFileTabs}
                           activeFilePath={props.selectedFilePath}
                           jumpRequest={editorJumpRequest}
+                          externalCommand={editorExternalCmd}
                           onSelectFile={handleOpenFile}
-                          onCloseFileTab={props.onCloseFileTab}
-                          onCloseOtherTabs={props.onCloseOtherTabs}
+                          onCloseFileTab={handleCloseFileTab}
+                          onCloseOtherTabs={handleCloseOtherTabs}
                         />
                       )}
                     </div>
@@ -1516,9 +1625,10 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         openFileTabs={props.openFileTabs}
                         activeFilePath={props.selectedFilePath}
                         jumpRequest={editorJumpRequest}
+                        externalCommand={editorExternalCmd}
                         onSelectFile={handleOpenFile}
-                        onCloseFileTab={props.onCloseFileTab}
-                        onCloseOtherTabs={props.onCloseOtherTabs}
+                        onCloseFileTab={handleCloseFileTab}
+                        onCloseOtherTabs={handleCloseOtherTabs}
                       />
                     )}
                     {centerTab === 'notes' && (
@@ -1991,6 +2101,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           </button>
         </nav>
       )}
+
+      {/* Quick Open File Palette (⌘P) */}
+      <QuickOpenModal
+        open={quickOpenOpen}
+        onOpenChange={setQuickOpenOpen}
+        transport={props.daemonTransport}
+        projectId={activeProjectId}
+        worktreeId={activeWorktreeId}
+        openTabs={props.openFileTabs}
+        recentFiles={recentFiles}
+        onSelectFile={(path, line) => handleOpenFile(path, line)}
+      />
 
       {/* Create Project Modal */}
       {props.onCreateProject && (

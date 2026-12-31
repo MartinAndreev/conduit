@@ -3,11 +3,13 @@ import type { DaemonBootstrapConfig } from './types';
 export class DaemonAPIError extends Error {
   status: number;
   code: string;
+  data?: unknown;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, data?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -50,14 +52,18 @@ export class DaemonTransport {
     if (!resp.ok) {
       let code = resp.statusText;
       let msg = `HTTP ${resp.status}`;
+      let data: unknown;
       try {
         const errBody = await resp.json();
+        data = errBody;
         if (errBody?.error?.code) code = errBody.error.code;
+        else if (typeof errBody?.code === 'string') code = errBody.code;
         if (errBody?.error?.message) msg = errBody.error.message;
+        else if (typeof errBody?.error === 'string') msg = errBody.error;
       } catch {
         // non-JSON error body
       }
-      throw new DaemonAPIError(resp.status, code, msg);
+      throw new DaemonAPIError(resp.status, code, msg, data);
     }
     if (resp.status === 204) {
       return undefined as T;

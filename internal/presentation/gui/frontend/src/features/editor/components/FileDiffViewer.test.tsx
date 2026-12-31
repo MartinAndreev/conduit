@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { DaemonAPIError } from '@/shared/api/http';
 import { setPluginLanguages } from '../plugins/registry';
 import { getUnsavedFiles } from '@/shared/lib/unsavedFiles';
 import { FileDiffViewer } from './FileDiffViewer';
@@ -262,5 +263,102 @@ describe('FileDiffViewer with viewers of plugins', () => {
     renderViewer({ viewersFor, file });
     expect(screen.getByText('drawn')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Text' })).toBeNull();
+  });
+});
+
+describe('FileDiffViewer VS Code-lite upgrades', () => {
+  it('renders status bar with Ln/Col, indent cycling, and font controls', () => {
+    renderViewer();
+    expect(screen.getByRole('status', { name: 'Editor status bar' })).toBeInTheDocument();
+    expect(screen.getByText(/Ln 1, Col 1/)).toBeInTheDocument();
+    const indentBtn = screen.getByRole('button', { name: /Spaces: 4/i });
+    fireEvent.click(indentBtn);
+    expect(screen.getByRole('button', { name: /Tabs: 4/i })).toBeInTheDocument();
+  });
+
+  it('surfaces disk conflict banner on 409 file_conflict and supports Reload from Disk', async () => {
+    const request = vi.fn().mockImplementation((method: string, path: string) => {
+      if (method === 'PUT' && path.endsWith('/file')) {
+        return Promise.reject(
+          new DaemonAPIError(409, 'file_conflict', 'app.php changed on disk', {
+            code: 'file_conflict',
+            error: 'app.php changed on disk',
+            current: {
+              name: 'app.php',
+              path: 'app.php',
+              language: 'php',
+              preview: 'text',
+              content: '<?php echo "from disk";',
+              content_hash: 'sha256:disknew',
+              size_bytes: 23,
+              line_count: 1,
+              mod_time: '2026-12-25T19:01:00Z',
+            },
+          }),
+        );
+      }
+      return Promise.resolve({ status: 'no_profile', available: false, diagnostics: [] });
+    });
+
+    renderViewer({
+      projectId: 'proj-1',
+      file: {
+        name: 'app.php',
+        path: 'app.php',
+        language: 'php',
+        preview: 'text',
+        content: '<?php echo 1;',
+        content_hash: 'sha256:orig',
+        size_bytes: 13,
+        line_count: 1,
+        mod_time: '2026-12-25T19:00:00Z',
+      },
+      transport: { request } as unknown as React.ComponentProps<typeof FileDiffViewer>['transport'],
+    });
+
+    fireEvent.change(screen.getByLabelText('Mock Code Editor'), { target: { value: '<?php echo "local";' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('app.php changed on disk');
+    fireEvent.click(screen.getByRole('button', { name: /Reload from Disk/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Mock Code Editor')).toHaveValue('<?php echo "from disk";');
+    });
+  });
+
+  it('jumps to Source mode when clicking a new line number in inline diff', () => {
+    const onChangeMode = vi.fn();
+    const onSelectFile = vi.fn();
+    renderViewer({
+      mode: 'diff',
+      onChangeMode,
+      onSelectFile,
+      diff: {
+        path: 'app.php',
+        status: 'M',
+        language: 'php',
+        additions: 1,
+        deletions: 0,
+        unified: '',
+        hunks: [
+          {
+            header: '@@ -1,1 +1,2 @@',
+            old_start: 1,
+            old_count: 1,
+            new_start: 1,
+            new_count: 2,
+            lines: [
+              { kind: 'context', old_line: 1, new_line: 1, content: '<?php' },
+              { kind: 'add', new_line: 2, content: 'echo 42;' },
+            ],
+          },
+        ],
+      },
+    });
+
+    fireEvent.click(screen.getByTitle('Open app.php at line 2'));
+    expect(onSelectFile).toHaveBeenCalledWith('app.php');
+    expect(onChangeMode).toHaveBeenCalledWith('file');
   });
 });
