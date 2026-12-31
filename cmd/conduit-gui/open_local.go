@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 )
 
 func resolveExistingLocalPath(rawPath string) (string, error) {
@@ -15,12 +17,12 @@ func resolveExistingLocalPath(rawPath string) (string, error) {
 	if trimmed == "" {
 		return "", fmt.Errorf("local path is empty")
 	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
-		u, err := url.Parse(trimmed)
-		if err != nil {
-			return "", fmt.Errorf("invalid file URL: %w", err)
+	if fileuri.Is(trimmed) {
+		path, ok := fileuri.ToPath(trimmed)
+		if !ok {
+			return "", fmt.Errorf("not a file on this computer: %s", trimmed)
 		}
-		trimmed = u.Path
+		trimmed = path
 	} else {
 		// Strip optional #L10-L20 fragment if passed directly.
 		if idx := strings.IndexByte(trimmed, '#'); idx >= 0 {
