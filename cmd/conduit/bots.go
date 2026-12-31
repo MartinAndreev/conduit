@@ -10,10 +10,12 @@ import (
 	"strings"
 
 	appbots "github.com/MartinAndreev/conduit/internal/app/bots"
+	appchat "github.com/MartinAndreev/conduit/internal/app/chat"
 	appprojects "github.com/MartinAndreev/conduit/internal/app/projects"
 	domainbots "github.com/MartinAndreev/conduit/internal/bots"
 	"github.com/MartinAndreev/conduit/internal/botsinfra"
 	"github.com/MartinAndreev/conduit/internal/memory/redaction"
+	"github.com/MartinAndreev/conduit/internal/projects"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
 )
 
@@ -32,6 +34,21 @@ func (r catalogPathResolver) ProjectCanonicalPath(ctx context.Context, projectID
 		}
 	}
 	return "", false, nil
+}
+
+// ListProjects leaves out the projects whose folder is gone.
+func (r catalogPathResolver) ListProjects(ctx context.Context) ([]appchat.ProjectSummary, error) {
+	cat, err := r.catalog.ReadCatalog(ctx)
+	if err != nil && len(cat.Entries) == 0 {
+		return nil, err
+	}
+	var list []appchat.ProjectSummary
+	for _, entry := range cat.Entries {
+		if entry.Directory.Kind == projects.Available {
+			list = append(list, appchat.ProjectSummary{Name: entry.Project.Name, Path: entry.Project.CanonicalPath})
+		}
+	}
+	return list, nil
 }
 
 func buildBotsService(dataDir string, store *turso.Store, resolver domainbots.ProjectPathResolver, publish func(kind string, payload any)) appbots.Service {

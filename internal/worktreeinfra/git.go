@@ -58,17 +58,25 @@ func (g GitAdapter) InspectRepo(ctx context.Context, repoPath string) (threads.R
 	if err != nil {
 		return threads.RepoInfo{}, fmt.Errorf("%w: %w", threads.ErrProjectPathNotFound, err)
 	}
-	topOut, _, err := g.runGit(ctx, canon, "rev-parse", "--show-toplevel")
+	topOut, stderr, err := g.runGit(ctx, canon, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return threads.RepoInfo{}, fmt.Errorf("%w: %w", threads.ErrNotGitRepository, err)
+		if ctx.Err() == nil && !hasGitMetadata(canon) {
+			return threads.RepoInfo{}, fmt.Errorf("%w: %s", threads.ErrNotGitRepository, canon)
+		}
+		// Git refuses a repository for other reasons too, such as an owner that
+		// is not the current user, and says what to do about it.
+		return threads.RepoInfo{}, gitFailure(stderr, err)
 	}
 	topCanon, err := CanonicalizeExistingPath(ctx, strings.TrimSpace(topOut))
 	if err != nil {
 		return threads.RepoInfo{}, fmt.Errorf("canonicalize repo toplevel: %w", err)
 	}
-	headSHA, _, err := g.runGit(ctx, topCanon, "rev-parse", "HEAD")
+	headSHA, stderr, err := g.runGit(ctx, topCanon, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return threads.RepoInfo{}, fmt.Errorf("resolve repository HEAD commit (ensure repository has at least one commit): %w", err)
+		if _, _, unborn := g.runGit(ctx, topCanon, "symbolic-ref", "HEAD"); unborn == nil && ctx.Err() == nil && !hasRefs(ctx, g, topCanon) {
+			return threads.RepoInfo{}, fmt.Errorf("%w: %s", threads.ErrRepositoryHasNoCommits, topCanon)
+		}
+		return threads.RepoInfo{}, gitFailure(stderr, err)
 	}
 	branch := ""
 	if symOut, _, symErr := g.runGit(ctx, topCanon, "symbolic-ref", "--short", "HEAD"); symErr == nil {
@@ -82,6 +90,33 @@ func (g GitAdapter) InspectRepo(ctx context.Context, repoPath string) (threads.R
 		DefaultBranch: branch,
 		HeadCommitSHA: strings.TrimSpace(headSHA),
 	}, nil
+}
+
+func gitFailure(stderr string, err error) error {
+	if reason := strings.TrimSpace(stderr); reason != "" {
+		return fmt.Errorf("%w: %s: %w", threads.ErrGitFailed, reason, err)
+	}
+	return fmt.Errorf("%w: %w", threads.ErrGitFailed, err)
+}
+
+// hasGitMetadata looks for .git in dir and the folders above it, so it does not
+// depend on git being installed or on what it writes.
+func hasGitMetadata(dir string) bool {
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+func hasRefs(ctx context.Context, g GitAdapter, dir string) bool {
+	out, _, err := g.runGit(ctx, dir, "for-each-ref", "--count=1")
+	return err != nil || strings.TrimSpace(out) != ""
 }
 
 // CreateWorktree creates a new Git worktree and branch from spec.StartPoint

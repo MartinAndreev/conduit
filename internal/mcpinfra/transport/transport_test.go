@@ -1,10 +1,9 @@
-//go:build !windows
-
 package transport
 
 import (
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -19,6 +18,7 @@ func TestOwnerRootParallelOwnersAndDeadSiblingSweep(t *testing.T) {
 		t.Fatalf("NewOwnerRoot 1: %v", err)
 	}
 	defer root1.Close()
+	defer os.RemoveAll(root1.BaseRoot)
 
 	ep1, err := root1.OpenSessionEndpoint("sess0001")
 	if err != nil {
@@ -30,11 +30,11 @@ func TestOwnerRootParallelOwnersAndDeadSiblingSweep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WriteSessionFile: %v", err)
 	}
-	if info, err := os.Lstat(ep1.SocketPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode mismatch: info=%v err=%v", info, err)
+	if info, err := os.Lstat(ep1.SocketPath); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("socket is missing: info=%v err=%v", info, err)
 	}
-	if info, err := os.Lstat(cfgPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("config file mode mismatch: info=%v err=%v", info, err)
+	for _, path := range []string{ep1.SocketPath, cfgPath} {
+		requireOnlyThisUser(t, path)
 	}
 
 	// Simulate a dead sibling owner directory (unlocked .owner.lock + stale socket).
@@ -72,6 +72,13 @@ func TestOwnerRootParallelOwnersAndDeadSiblingSweep(t *testing.T) {
 	}
 	if _, err := os.Lstat(cfgPath); err != nil {
 		t.Fatalf("live sibling mcp.json was erroneously deleted: %v", err)
+	}
+
+	if err := root1.Close(); err != nil {
+		t.Fatalf("close owner 1: %v", err)
+	}
+	if _, err := os.Lstat(root1.OwnerDir); !os.IsNotExist(err) {
+		t.Fatalf("a closed owner must leave nothing behind, got err=%v", err)
 	}
 }
 
@@ -153,5 +160,61 @@ func TestPeerIdentityAndHandshake(t *testing.T) {
 	}
 	if err := <-errCh; err != nil {
 		t.Fatalf("server side error: %v", err)
+	}
+}
+
+// The process at the other end is a different one here, as with a real harness.
+func TestPeerIdentityOfAStartedProcess(t *testing.T) {
+	if path := os.Getenv("CONDUIT_TEST_DIAL"); path != "" {
+		conn, err := DialSession(path, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = conn.Read(make([]byte, 1))
+		return
+	}
+	root, err := NewOwnerRoot(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewOwnerRoot: %v", err)
+	}
+	defer os.RemoveAll(root.BaseRoot)
+	defer root.Close()
+	ep, err := root.OpenSessionEndpoint("sess0003")
+	if err != nil {
+		t.Fatalf("OpenSessionEndpoint: %v", err)
+	}
+	defer ep.Close()
+
+	child := exec.Command(os.Args[0], "-test.run=^TestPeerIdentityOfAStartedProcess$")
+	child.Env = append(os.Environ(), "CONDUIT_TEST_DIAL="+ep.SocketPath)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Wait() }()
+	if err := ep.Listener.(*net.UnixListener).SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := ep.Listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	creds, err := PeerIdentity(conn)
+	if err != nil {
+		t.Fatalf("PeerIdentity: %v", err)
+	}
+	if !creds.PIDVerified || creds.PID != child.Process.Pid || !creds.UIDVerified || creds.UID != uint32(os.Getuid()) {
+		t.Fatalf("unexpected peer %+v, want process %d of this user", creds, child.Process.Pid)
+	}
+	own, ok := ProcessStartTime(os.Getpid())
+	if !ok {
+		t.Fatal("own start time is unknown")
+	}
+	if !IsDescendantOf(creds.PID, os.Getpid(), own) {
+		t.Fatal("a started process must count as a descendant")
+	}
+	if IsDescendantOf(os.Getpid(), creds.PID, 0) {
+		t.Fatal("a parent must not count as a descendant of its child")
 	}
 }

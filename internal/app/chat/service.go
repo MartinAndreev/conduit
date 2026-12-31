@@ -92,6 +92,7 @@ type Service struct {
 	Blobs             domain.AttachmentBlobStore
 	Bots              BotCatalogPort
 	Projects          bots.ProjectPathResolver
+	ProjectList       ProjectListPort
 	Worktrees         WorktreeAllocatorPort
 	Executor          BotTurnExecutor
 	Capabilities      HarnessCapabilityInspector
@@ -2238,6 +2239,12 @@ func (s *Service) executeSingleBotTurn(
 		}
 	}
 
+	if scopeKind == domainmcp.ScopeGlobalHome {
+		if note := s.homeProjectsNote(ctx); note != "" {
+			parts = append([]provider.InputPart{{Kind: provider.InputInstruction, Text: note}}, parts...)
+		}
+	}
+
 	effectiveWS := wsDir
 	var worktreeID string
 	var baseCommit string
@@ -2264,6 +2271,12 @@ func (s *Service) executeSingleBotTurn(
 			}
 			worktreeID = wtLease.WorktreeID
 			baseCommit = wtLease.BaseCommit
+			if wtLease.InPlace {
+				parts = append([]provider.InputPart{{Kind: provider.InputInstruction, Text: fmt.Sprintf(
+					"Workspace: %s, the project folder itself. The project has no git history, so there is no isolated copy: your edits change the user's files at once, git cannot bring them back, and teammates may be editing the same files. Do not run `git init` or commit unless the user asks.",
+					effectiveWS,
+				)}}, parts...)
+			}
 			if wtLease.BranchName != "" {
 				dirtyLabel := "clean"
 				if wtLease.Dirty {

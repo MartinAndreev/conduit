@@ -187,6 +187,15 @@ func conduitStateTargetedDenyPermissions(workspacePath string) []string {
 	return denies
 }
 
+// readRuleFor covers everything under dir. Claude compares Windows paths in their
+// POSIX form, where C:\Users is //c/Users.
+func readRuleFor(dir string) string {
+	if drive, rest, ok := strings.Cut(dir, ":"); ok && len(drive) == 1 {
+		dir = "//" + strings.ToLower(drive) + strings.ReplaceAll(rest, `\`, "/")
+	}
+	return "Read(" + dir + "/**)"
+}
+
 func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool, workspacePath string, fastMode bool) string {
 	inConduitDir := isInsideConduitStateDir(workspacePath)
 	if !writable && len(mcpServers) == 0 && !inConduitDir && !fastMode {
@@ -217,14 +226,14 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool,
 			if _, dup := seenRoots[root]; !dup {
 				seenRoots[root] = struct{}{}
 				denyRead = append(denyRead, root)
-				denyPerm = append(denyPerm, "Read("+root+"/**)")
+				denyPerm = append(denyPerm, readRuleFor(root))
 			}
 		}
 		if dir := strings.TrimSpace(srv.SessionDir); dir != "" {
 			if _, dup := seenDirs[dir]; !dup {
 				seenDirs[dir] = struct{}{}
 				allowRead = append(allowRead, dir)
-				allowPerm = append(allowPerm, "Read("+dir+"/**)")
+				allowPerm = append(allowPerm, readRuleFor(dir))
 			}
 		}
 	}

@@ -71,7 +71,6 @@ import (
 	domainprojects "github.com/MartinAndreev/conduit/internal/projects"
 	domainterminal "github.com/MartinAndreev/conduit/internal/terminal"
 	domainthreads "github.com/MartinAndreev/conduit/internal/threads"
-	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
 	"github.com/MartinAndreev/conduit/internal/memoryinfra"
 	"github.com/MartinAndreev/conduit/internal/pminfra"
 	"github.com/MartinAndreev/conduit/internal/presentation/gui/views"
@@ -463,14 +462,12 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 			_, _ = svc.Bus().Publish(kind, payload)
 		}
 	})
-	if mcpErr != nil && !errors.Is(mcpErr, transport.ErrWindowsTransportUnsupported) {
+	if mcpErr != nil {
 		fmt.Fprintf(stderr, "initialize daemon mcp runtime: %v\n", mcpErr)
 		return 1
 	}
-	if mcpErr == nil {
-		mcpRT = rt
-		concreteMCPRT = rt
-	}
+	mcpRT = rt
+	concreteMCPRT = rt
 
 	var srv *httpapi.Server
 	svc, err = appdaemon.New(appdaemon.Config{
@@ -676,6 +673,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 				Blobs:         chatinfra.NewAttachmentStore(paths.DataDir),
 				Bots:          botsSvc,
 				Projects:      catalogPathResolver{catalog: projectsSvc},
+				ProjectList:   catalogPathResolver{catalog: projectsSvc},
 				Worktrees:     threadsSvc,
 				Executor:      chatExec,
 				ContextLimits: harnessInspector,

@@ -2,6 +2,7 @@ package worktreeinfra_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -312,5 +313,24 @@ func TestGitAdapterMergeBranchFastForwardAndBypassesFailingCommitMsgHook(t *test
 		if _, err := os.Stat(filepath.Join(intObs.ResolvedCanonicalPath, f)); err != nil {
 			t.Fatalf("expected merged file %s in integration worktree: %v", f, err)
 		}
+	}
+}
+
+func TestInspectRepoSaysWhyGitRefuses(t *testing.T) {
+	ctx := context.Background()
+	if _, err := (worktreeinfra.GitAdapter{}).InspectRepo(ctx, t.TempDir()); !errors.Is(err, threads.ErrNotGitRepository) {
+		t.Fatalf("a folder without git: %v", err)
+	}
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /nowhere/at/all\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (worktreeinfra.GitAdapter{}).InspectRepo(ctx, broken)
+	if !errors.Is(err, threads.ErrGitFailed) || errors.Is(err, threads.ErrNotGitRepository) || !strings.Contains(err.Error(), "fatal: ") {
+		t.Fatalf("a repository that git refuses must keep git's own reason: %v", err)
+	}
+	_, err = (worktreeinfra.GitAdapter{GitBinary: "no-such-git"}).InspectRepo(ctx, broken)
+	if !errors.Is(err, threads.ErrGitFailed) || !strings.Contains(err.Error(), "no-such-git") {
+		t.Fatalf("a missing git must be named: %v", err)
 	}
 }

@@ -126,6 +126,18 @@ jobs:
       - name: Test how Claude Code is found
         run: go test -count=1 -run Claude ./internal/workspaceinfra
 
+      - name: Test how agents reach Conduit and its projects
+        run: go test -count=1 ./internal/mcpinfra/... ./internal/app/mcp ./internal/app/execution ./internal/app/threads ./internal/worktreeinfra
+
+      - name: Test the tools with the real program
+        run: go test -v -count=1 -run TestAHarnessReachesTheToolsOfConduit ./cmd/conduit
+
+      - name: TEMPORARY all tests
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: go test -count=1 -timeout 8m ./cmd/conduit ./internal/... 2>&1 | grep -v "no test files" | tail -600
+
       - name: Test the icon beside the clock
         run: go test -v -count=1 ./internal/presentation/gui/tray
 

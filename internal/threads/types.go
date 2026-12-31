@@ -99,6 +99,8 @@ var (
 	ErrPRMergeForbidden            = errors.New("threads: PR merge requires an explicit human action and is forbidden for bots/MCP")
 	ErrProjectPathNotFound         = errors.New("threads: project repository path not found")
 	ErrNotGitRepository            = errors.New("threads: project directory is not a git repository")
+	ErrRepositoryHasNoCommits      = errors.New("threads: the git repository has no commits yet")
+	ErrGitFailed                   = errors.New("threads: git cannot read the project")
 )
 
 // Thread is a first-class Conduit work/conversation unit inside a project.

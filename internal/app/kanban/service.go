@@ -650,7 +650,7 @@ func (s *Service) OpenOrCreateThread(ctx context.Context, req OpenCardThreadRequ
 		// If worktree provisioning failed because the project has no Git repository,
 		// fall back to a worktree-less Free thread linked to the card so no ghost
 		// task thread is left behind while still opening a 1:1 discussion thread.
-		if errors.Is(err, threaddomain.ErrNotGitRepository) || errors.Is(err, threaddomain.ErrProjectPathNotFound) {
+		if errors.Is(err, threaddomain.ErrNotGitRepository) || errors.Is(err, threaddomain.ErrRepositoryHasNoCommits) || errors.Is(err, threaddomain.ErrProjectPathNotFound) {
 			fallback, ferr := s.threads.CreateThread(ctx, appthreads.CreateThreadRequest{
 				ProjectID:      pid,
 				Kind:           threaddomain.ThreadKindFree,

@@ -537,6 +537,9 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 			ThreadID:         tid,
 			RepoRootOverride: req.RepoRootOverride,
 		}); perr != nil {
+			if errors.Is(perr, domain.ErrNotGitRepository) || errors.Is(perr, domain.ErrRepositoryHasNoCommits) {
+				return s.allocateProjectFolder(ctx, pid, req.RepoRootOverride, perr)
+			}
 			return WorktreeAllocationLease{Decision: decision}, perr
 		}
 		// Re-run allocation now that the integration worktree exists so writer
@@ -568,6 +571,24 @@ func (s *Service) AllocateWorktreeForBot(ctx context.Context, req AllocateWorktr
 		releaseReservation()
 		return WorktreeAllocationLease{Decision: decision}, fmt.Errorf("%w: unexpected allocation decision %s", domain.ErrWorktreeAllocationBlocked, decision.Kind)
 	}
+}
+
+// allocateProjectFolder lets a bot work in a project that has no git history. It
+// is checked on every turn, so worktrees start with the first commit.
+func (s *Service) allocateProjectFolder(ctx context.Context, projectID, repoOverride string, reason error) (WorktreeAllocationLease, error) {
+	decision := domain.WorktreeAllocationDecision{
+		Kind:   rules.AllocationProjectFolderWriter,
+		Reason: reason.Error(),
+	}
+	root, err := s.resolveProjectRepoRoot(ctx, projectID, repoOverride)
+	if err != nil {
+		return WorktreeAllocationLease{Decision: decision}, err
+	}
+	return WorktreeAllocationLease{
+		Decision:      decision,
+		CanonicalPath: root,
+		Release:       func() {},
+	}, nil
 }
 
 func (s *Service) finalizeFencedLease(

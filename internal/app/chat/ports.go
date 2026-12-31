@@ -35,7 +35,10 @@ type WorktreeTurnLease struct {
 	Role         string
 	Dirty        bool
 	BaseCommit   string
-	Release      func()
+	// InPlace means that the bot writes in the project folder itself, because the
+	// project has no git history.
+	InPlace bool
+	Release func()
 }
 
 // WorktreeAllocatorPort allocates hybrid integration/child worktrees for bot

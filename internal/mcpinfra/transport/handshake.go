@@ -33,9 +33,6 @@ var (
 	ErrInvalidAuthFrame = errors.New("invalid mcp auth handshake frame")
 	// ErrPeerVerificationFailed reports that kernel peer identity could not be verified.
 	ErrPeerVerificationFailed = errors.New("kernel peer identity verification failed")
-	// ErrWindowsTransportUnsupported is returned on Windows until the dedicated
-	// go-winio Named Pipe implementation is added (CON-4 decision D2).
-	ErrWindowsTransportUnsupported = errors.New("windows named pipe mcp transport is not yet supported")
 )
 
 // PeerCredentials captures kernel-reported identity of the remote end of a
