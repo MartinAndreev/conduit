@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Braces, Code2, Hash, Loader2, Pencil } from 'lucide-react';
+import { Braces, Code2, Hash, Loader2 } from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import type { LSPDocumentSymbolDTO } from '@/shared/api/types';
@@ -234,79 +234,6 @@ export function SymbolPaletteModal({
             ))
           )}
         </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export function RenameSymbolModal({
-  open,
-  initialName,
-  busy,
-  onOpenChange,
-  onConfirm,
-}: {
-  open: boolean;
-  initialName: string;
-  busy: boolean;
-  onOpenChange: (open: boolean) => void;
-  onConfirm: (newName: string) => void;
-}) {
-  const [name, setName] = useState(initialName);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setName(initialName);
-    window.setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 0);
-  }, [open, initialName]);
-
-  if (!open) return null;
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent dismissible={!busy} className="max-w-sm gap-3 p-4">
-        <DialogTitle className="flex items-center gap-2 text-sm">
-          <Pencil className="h-4 w-4 text-violet-400" />
-          <span>Rename Symbol</span>
-        </DialogTitle>
-        <DialogDescription className="text-xs">
-          Rename across all workspace files referencing this symbol via LSP.
-        </DialogDescription>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!name.trim() || busy) return;
-            onConfirm(name.trim());
-          }}
-          className="space-y-3"
-        >
-          <input
-            ref={inputRef}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            aria-label="New symbol name"
-            className="h-8 w-full rounded-md border border-input bg-background px-2.5 font-mono text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-          />
-          <div className="flex justify-end gap-2">
-            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={busy || !name.trim()}>
-              {busy ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Renaming…</span>
-                </>
-              ) : (
-                <span>Rename</span>
-              )}
-            </Button>
-          </div>
-        </form>
       </DialogContent>
     </Dialog>
   );

@@ -244,3 +244,109 @@ func TestSyncDocumentSaysHowToInstallAMissingServer(t *testing.T) {
 		t.Fatalf("unexpected result for a file without a server: %+v", unknown)
 	}
 }
+
+func TestRealGoplsForgetsOldTextOfFilesThatChangedOnDisk(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	if _, ok := lspinfra.FindServerExecutable("gopls", home); !ok {
+		t.Skip("gopls not installed on host")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := "package shop\n\nvar a = total(1)\n"
+	for name, content := range map[string]string{
+		"go.mod": "module example.com/shop\n\ngo 1.22\n", "user.go": user, "price.go": "package shop\n\nfunc total(a int) int { return a }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewService(Config{Roots: queries.WorktreeRootResolver{Projects: staticRootResolver{path: root}}})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+	sync := func(name, content string) int {
+		t.Helper()
+		res, err := svc.SyncDocument(ctx, SyncRequest{ProjectID: "p", RelPath: name, Content: content, WaitBudget: 3 * time.Second})
+		if err != nil || !res.Available {
+			t.Fatalf("sync %s: %+v, %v", name, res, err)
+		}
+		return len(res.Diagnostics)
+	}
+
+	// The user looks at price.go, where total has another name only in the editor, and closes it.
+	sync("price.go", "package shop\n\nfunc sum(a int) int { return a }\n")
+	if sync("user.go", user) == 0 {
+		t.Fatal("want an error while the editor has another name")
+	}
+	if err := os.WriteFile(filepath.Join(root, "price.go"), []byte("package shop\n\nfunc total(a int) int { return a + 1 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); sync("user.go", user+"// typed\n") > 0; time.Sleep(300 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the error stays after price.go has changed on disk")
+		}
+	}
+}
+
+// An agent changes files while the server runs. A rename must not use the places of the old text.
+func TestRealGoplsRenamesInFilesThatChangedOnDisk(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	if _, ok := lspinfra.FindServerExecutable("gopls", home); !ok {
+		t.Skip("gopls not installed on host")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	price := "package shop\n\nfunc total(a int) int { return a }\n"
+	write("go.mod", "module example.com/shop\n\ngo 1.22\n")
+	write("price.go", price)
+	write("opened.go", "package shop\n\nvar a = total(1)\n")
+	write("draft.go", "package shop\n\nvar b = total(1)\n")
+	write("never.go", "package shop\n\nvar c = total(1)\n")
+
+	svc := NewService(Config{Roots: queries.WorktreeRootResolver{Projects: staticRootResolver{path: root}}})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	defer func() { _ = svc.Shutdown(context.Background()) }()
+	for name, text := range map[string]string{
+		"opened.go": "package shop\n\nvar a = total(1)\n",
+		"draft.go":  "package shop\n\n// A draft that the user has thrown away.\n\nvar b = total(1)\n",
+		"price.go":  price,
+	} {
+		if res, err := svc.SyncDocument(ctx, SyncRequest{ProjectID: "p", RelPath: name, Content: text}); err != nil || !res.Available {
+			t.Fatalf("sync %s: %+v, %v", name, res, err)
+		}
+	}
+
+	write("opened.go", "package shop\n\n// An agent wrote this.\nvar other = 12345\nvar a = total(1)\n")
+	write("never.go", "package shop\n\n// An agent wrote this.\nvar more = 12345\nvar c = total(1)\n")
+	write("new.go", "package shop\n\nvar d = total(1)\n")
+
+	res, err := svc.Rename(ctx, RenameRequest{ProjectID: "p", RelPath: "price.go", Content: price, Line: 2, Character: 6, NewName: "sum", Apply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FilesModified != 5 {
+		t.Errorf("changed %d files, want 5", res.FilesModified)
+	}
+	for name, want := range map[string]string{
+		"price.go":  "package shop\n\nfunc sum(a int) int { return a }\n",
+		"opened.go": "package shop\n\n// An agent wrote this.\nvar other = 12345\nvar a = sum(1)\n",
+		"draft.go":  "package shop\n\nvar b = sum(1)\n",
+		"never.go":  "package shop\n\n// An agent wrote this.\nvar more = 12345\nvar c = sum(1)\n",
+		"new.go":    "package shop\n\nvar d = sum(1)\n",
+	} {
+		if got, _ := os.ReadFile(filepath.Join(root, name)); string(got) != want {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+}

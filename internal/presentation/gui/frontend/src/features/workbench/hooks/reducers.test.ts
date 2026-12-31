@@ -200,6 +200,28 @@ describe('Workbench pure reducers', () => {
     expect(edState.buffersByPath['main.go']).toBeUndefined();
   });
 
+  it('keeps unsaved text when a tool or another tab changes the file', () => {
+    let state = codeEditorReducer(initialCodeEditorState, { type: 'load_file', path: 'a.go', content: 'a', contentHash: 'h1' });
+    state = codeEditorReducer(state, { type: 'set_draft', content: 'a edited' });
+
+    // A slow format and save of a.go end after the user went to b.go.
+    state = codeEditorReducer(state, { type: 'load_file', path: 'b.go', content: 'b', contentHash: 'h2' });
+    state = codeEditorReducer(state, { type: 'replace_draft', path: 'a.go', from: 'a edited', content: 'a formatted' });
+    state = codeEditorReducer(state, { type: 'mark_saved', path: 'a.go', content: 'a formatted', contentHash: 'h3' });
+    expect(state).toMatchObject({ filePath: 'b.go', draft: 'b', savedContent: 'b', contentHash: 'h2', dirty: false });
+    expect(state.buffersByPath['a.go']).toMatchObject({ draft: 'a formatted', contentHash: 'h3', dirty: false });
+
+    // The user has typed while the tool was working.
+    state = codeEditorReducer(state, { type: 'set_draft', content: 'b typed' });
+    state = codeEditorReducer(state, { type: 'replace_draft', path: 'b.go', from: 'b', content: 'b formatted' });
+    state = codeEditorReducer(state, { type: 'update_buffer_external', path: 'b.go', from: 'b', content: 'b renamed', contentHash: 'h4' });
+    expect(state).toMatchObject({ draft: 'b typed', contentHash: 'h2', dirty: true });
+
+    // The new text was made from what the user sees.
+    state = codeEditorReducer(state, { type: 'update_buffer_external', path: 'b.go', from: 'b typed', content: 'b renamed', contentHash: 'h4' });
+    expect(state).toMatchObject({ draft: 'b renamed', contentHash: 'h4', dirty: false });
+  });
+
   it('manages Markdown Notes workspace draft, pin, save, and cross-link form transitions', () => {
     const sample = mockNotes[0];
     let state = notesWorkspaceReducer(initialNotesWorkspaceState, { type: 'select_note', note: sample });

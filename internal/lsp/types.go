@@ -141,6 +141,8 @@ type FileTextEdits struct {
 	Path       string     `json:"path"`
 	Edits      []TextEdit `json:"edits"`
 	NewContent string     `json:"new_content,omitempty"`
+	// ContentHash is of the saved file, when the edits were written to disk.
+	ContentHash string `json:"content_hash,omitempty"`
 }
 
 // WorkspaceEdit groups text edits across one or more files.

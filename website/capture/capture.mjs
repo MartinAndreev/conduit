@@ -13,6 +13,7 @@ import { chromium } from "playwright-core";
 import sharp from "sharp";
 import * as f from "./fixtures.mjs";
 import { startMockDaemon } from "./mock-daemon.mjs";
+import { screencast } from "./screencast.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const site = resolve(here, "..");
@@ -143,28 +144,11 @@ const scenes = {
 };
 
 async function record(page, name, width, height, play) {
-  const cdp = await page.context().newCDPSession(page);
-  const frames = [];
-  cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
-    frames.push([metadata.timestamp, data]);
-    cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-  });
-  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 95, maxWidth: width, maxHeight: height });
-  await play();
-  await cdp.send("Page.stopScreencast");
-  const dir = mkdtempSync(join(work, `${name}-`));
-  let list = "";
-  frames.forEach(([ts, data], i) => {
-    writeFileSync(join(dir, `${i}.jpg`), Buffer.from(data, "base64"));
-    list += `file '${i}.jpg'\nduration ${Math.max(0.01, (frames[i + 1]?.[0] ?? ts + 2.4) - ts).toFixed(3)}\n`;
-  });
-  writeFileSync(join(dir, "list.txt"), `${list}file '${frames.length - 1}.jpg'\n`);
-  const input = ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(dir, "list.txt"), "-an"];
+  const { list, last, count } = await screencast(page, { width, height, dir: mkdtempSync(join(work, `${name}-`)) }, play);
   const vf = `fps=24,scale=${width}:${height}:flags=lanczos,format=yuv420p`;
-  execFileSync("ffmpeg", [...input, "-vf", vf, "-c:v", "libx264", "-preset", "slow", "-crf", "25", "-movflags", "+faststart", join(media, `${name}.mp4`)]);
-  const last = readFileSync(join(dir, `${frames.length - 1}.jpg`));
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list, "-an", "-vf", vf, "-c:v", "libx264", "-preset", "slow", "-crf", "25", "-movflags", "+faststart", join(media, `${name}.mp4`)]);
   await sharp(last).webp({ quality: 86 }).toFile(join(media, `${name}.webp`));
-  console.log("recorded", name, `${frames.length} frames`);
+  console.log("recorded", name, `${count} frames`);
 }
 
 scenes.run = async () => {

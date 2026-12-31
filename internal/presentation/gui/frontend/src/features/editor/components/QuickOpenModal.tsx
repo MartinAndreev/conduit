@@ -66,9 +66,9 @@ export function QuickOpenModal({
 
   // Support `file.go:42` syntax just like VS Code!
   const { pathQuery, lineNumber } = useMemo(() => {
-    const match = query.match(/^(.*?):(\d+)$/);
+    const match = query.match(/^(.*?):(\d*)$/);
     if (match) {
-      return { pathQuery: match[1].trim(), lineNumber: Math.max(1, parseInt(match[2], 10)) };
+      return { pathQuery: match[1].trim(), lineNumber: match[2] ? Math.max(1, parseInt(match[2], 10)) : undefined };
     }
     return { pathQuery: query.trim(), lineNumber: undefined };
   }, [query]);

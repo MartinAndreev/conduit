@@ -1065,7 +1065,7 @@ export function InspectorPanel({
                   : fileModal.kind === 'delete'
                     ? `Permanently delete ${fileModal.path}? This cannot be undone.`
                     : fileModal.all
-                      ? 'Revert all modified files to HEAD and remove all untracked files in this worktree?'
+                      ? 'Revert all changes that are not staged and delete all untracked files in this worktree? This cannot be undone.'
                       : `Revert changes to ${fileModal.paths?.[0]}? Unsaved edits or untracked content will be lost.`}
             </DialogDescription>
 

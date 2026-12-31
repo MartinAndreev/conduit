@@ -11,6 +11,9 @@ git tag v0.8.0
 git push origin v0.8.0
 ```
 
+Merge the release note in `website/src/content/releases/` first, with GIFs of what is new. See
+[the website](../website/README.md#screenshots-and-clips) for how to record them.
+
 GitHub Actions builds a fresh production frontend bundle once and packages:
 
 | Platform | Artifacts |

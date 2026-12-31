@@ -1257,6 +1257,8 @@ export interface LSPFileTextEditsDTO {
   path: string;
   edits: LSPTextEditDTO[];
   new_content?: string;
+  /** Of the saved file, when the edits were written to disk. */
+  content_hash?: string;
 }
 
 export interface LSPWorkspaceEditDTO {
