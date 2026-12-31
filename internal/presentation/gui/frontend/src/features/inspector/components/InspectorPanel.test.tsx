@@ -57,13 +57,13 @@ describe('InspectorPanel files', () => {
     expect(onSelectFile).toHaveBeenCalledWith('cmd/main.go');
   });
 
-  function renameTree(rename: () => unknown) {
+  function showTree(answer: () => unknown, tree: FileTreeResponse | null = fileTree) {
     const request = vi.fn(async (method: string, path: string) => {
       if (method === 'GET') {
         const dir = new URLSearchParams(path.split('?')[1]).get('path')!;
         return { entries: [{ name: 'main.go', path: `${dir}/main.go`, kind: 'file' }] };
       }
-      return rename();
+      return answer();
     });
     const onPathRenamed = vi.fn();
     const onSelectFile = vi.fn();
@@ -72,7 +72,7 @@ describe('InspectorPanel files', () => {
         <InspectorPanel
           activeTab="files"
           onSelectTab={() => {}}
-          fileTree={fileTree}
+          fileTree={tree}
           onSelectFile={onSelectFile}
           onPathRenamed={onPathRenamed}
           changes={null}
@@ -99,7 +99,7 @@ describe('InspectorPanel files', () => {
   };
 
   it('renames a file in its row, in the same folder, without opening it', async () => {
-    const { request, onPathRenamed, onSelectFile } = renameTree(() => ({ path: 'cmd/app.go', kind: 'file' }));
+    const { request, onPathRenamed, onSelectFile } = showTree(() => ({ path: 'cmd/app.go', kind: 'file' }));
     fireEvent.click(screen.getByRole('treeitem', { name: 'cmd' }));
     fireEvent.keyDown(await screen.findByRole('treeitem', { name: /main.go/ }), { key: 'F2' });
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -117,7 +117,7 @@ describe('InspectorPanel files', () => {
   });
 
   it('opens the field from the pencil, and says why a name is not possible', async () => {
-    renameTree(() => {
+    showTree(() => {
       throw new Error('already exists: go.sum');
     });
     fireEvent.click(screen.getByRole('button', { name: 'Rename go.mod' }));
@@ -128,11 +128,51 @@ describe('InspectorPanel files', () => {
 
   it('does not rename a folder with unsaved files', async () => {
     setUnsavedFiles('test', ['cmd/main.go']);
-    const { request } = renameTree(() => ({}));
+    const { request } = showTree(() => ({}));
     fireEvent.click(screen.getByRole('button', { name: 'Rename cmd' }));
     await type('app');
     expect(screen.getByRole('alert')).toHaveTextContent(/Save cmd\/main.go first/);
     expect(request).not.toHaveBeenCalled();
     setUnsavedFiles('test', []);
+  });
+
+  it('creates a file in a folder that was closed, and opens it', async () => {
+    const { request, onSelectFile } = showTree(() => ({ path: 'cmd/app.go', kind: 'file' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New file in cmd' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Name of the new file' })).toHaveFocus();
+    expect(await screen.findByRole('treeitem', { name: /main.go/ })).toBeInTheDocument();
+    await type('app.go');
+    expect(request).toHaveBeenCalledWith('POST', '/api/v1/projects/p1/files/create', expect.objectContaining({
+      path: 'cmd/app.go',
+      is_dir: false,
+    }));
+    expect(onSelectFile).toHaveBeenCalledWith('cmd/app.go');
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('creates a folder at the top of a project without files', async () => {
+    const { request, onSelectFile } = showTree(() => ({ path: 'src/ui', kind: 'dir' }), null);
+    fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
+    await type('src/ui/');
+    expect(request).toHaveBeenCalledWith('POST', '/api/v1/projects/p1/files/create', expect.objectContaining({
+      path: 'src/ui',
+      is_dir: true,
+    }));
+    expect(onSelectFile).not.toHaveBeenCalled();
+  });
+
+  it('creates nothing after Escape, and keeps a name that is taken', async () => {
+    const { request } = showTree(() => {
+      throw new Error('already exists: go.mod');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+    await type('go.mod');
+    expect(screen.getByRole('alert')).toHaveTextContent(/Nothing was created.*already exists/);
+    expect(screen.getByRole('textbox')).toHaveValue('go.mod');
   });
 });

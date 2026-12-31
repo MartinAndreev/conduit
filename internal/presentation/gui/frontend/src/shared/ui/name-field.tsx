@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/shared/lib/utils';
 
-export interface RenameFieldProps {
+export interface NameFieldProps {
+  /** The name now, or empty for something new. */
   name: string;
+  label: string;
   /** Leaves the extension out of the selection, so typing keeps it. */
   keepExtension?: boolean;
-  /** With `false` nothing was renamed and the field stays open. */
-  onRename: (name: string) => Promise<boolean>;
+  /** With `false` the name was not taken and the field stays open. */
+  onSubmit: (name: string) => Promise<boolean>;
   /** `byKey` is false when the user went elsewhere. */
   onClose: (byKey: boolean) => void;
 }
 
-/** A field in place of a name. Enter renames, Escape or a click elsewhere cancels. */
-export function RenameField({ name, keepExtension, onRename, onClose }: RenameFieldProps) {
+/** A field in place of a name. Enter takes the name, Escape or a click elsewhere cancels. */
+export function NameField({ name, label, keepExtension, onSubmit, onClose }: NameFieldProps) {
   const [value, setValue] = useState(name);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -27,9 +29,9 @@ export function RenameField({ name, keepExtension, onRename, onClose }: RenameFi
     const next = value.trim();
     if (!next || next === name) return onClose(true);
     setBusy(true);
-    const renamed = await onRename(next);
+    const taken = await onSubmit(next);
     setBusy(false);
-    if (renamed) onClose(true);
+    if (taken) onClose(true);
     else input.current?.focus();
   };
 
@@ -39,8 +41,8 @@ export function RenameField({ name, keepExtension, onRename, onClose }: RenameFi
       value={value}
       readOnly={busy}
       aria-busy={busy || undefined}
-      aria-label={`New name of ${name}`}
-      title="Enter to rename, Esc to cancel"
+      aria-label={label}
+      title={`Enter to ${name ? 'rename' : 'create'}, Esc to cancel`}
       spellCheck={false}
       autoCapitalize="off"
       autoCorrect="off"
