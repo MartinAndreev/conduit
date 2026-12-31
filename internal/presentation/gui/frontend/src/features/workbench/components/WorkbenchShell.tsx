@@ -29,6 +29,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Dialog, DialogCloseButton, DialogContent, DialogTitle } from '@/shared/ui/dialog';
 import { useFileViewers } from '../hooks/useFileViewers';
+import { useAppMenu } from '../hooks/useAppMenu';
 import { useWorkbenchLayout } from '../hooks/useWorkbenchLayout';
 import { isActiveThread } from '../hooks/useWorkbenchNavigation';
 import { ActivityRail } from './ActivityRail';
@@ -64,7 +65,8 @@ import { BrowserPanel } from '@/features/browser';
 import { NotesEditorView } from '@/features/notes';
 import { ProjectMemoryInspectorView } from '@/features/memory';
 import { RemoteAccessPanel } from '@/features/remote';
-import { UpdateIndicator } from '@/features/updates';
+import { UpdateIndicator, useUpdates } from '@/features/updates';
+import { pushErrorToast } from '@/shared/ui/toast';
 import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
@@ -328,6 +330,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const { sidebarOpen, inspectorOpen, splitView, settingsSection, activeNoteId } = layout;
   const [createModalProjectId, setCreateModalProjectId] = useState<string | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [settingsOpenings, setSettingsOpenings] = useState(0);
   const [settingsProjectId, setSettingsProjectId] = useState<string | null>(null);
   const [editorJumpRequest, setEditorJumpRequest] = useState<{
     path: string;
@@ -416,6 +419,22 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     layoutDispatch({ type: 'set_settings_section', section });
     props.onSelectRailSection('settings');
   };
+
+  const { check: checkUpdates } = useUpdates(props.updatesTransport);
+  const openGeneralSettings = () => {
+    // Settings may be open at another section, and this one was asked for.
+    setSettingsOpenings((count) => count + 1);
+    handleOpenSettings('general');
+  };
+  useAppMenu(locale, {
+    onSettings: openGeneralSettings,
+    onCheckUpdates: () => {
+      openGeneralSettings();
+      if (props.updatesTransport) {
+        checkUpdates.mutate(undefined, { onError: (error) => pushErrorToast(error, t(locale, 'updates.loadFailed')) });
+      }
+    },
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -884,6 +903,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           />
         ) : railSection === 'settings' ? (
           <SettingsView
+            key={settingsOpenings}
             locale={locale}
             onChangeLocale={props.onChangeLocale}
             health={props.health}

@@ -47,6 +47,7 @@ type App struct {
 	browserBridge *browserWSBridge
 	nativeWebView *nativeWebViewManager
 	unsavedFiles  atomic.Bool
+	quitting      atomic.Bool
 	localDaemon   *localdaemon.Service
 	locale        i18n.Locale
 }
@@ -386,6 +387,7 @@ func main() {
 			Handler: views.Handler(locale, views.WithBootstrapFunc(resolveBoot)),
 		},
 		Bind: []interface{}{app},
+		HideWindowOnClose: hasMenuBar,
 		Mac: &mac.Options{
 			TitleBar: &mac.TitleBar{
 				TitlebarAppearsTransparent: true,
@@ -410,6 +412,7 @@ func main() {
 			app.ctx = ctx
 			b.SetContext(ctx)
 			applyDockIcon(appIcon)
+			app.showMenu(locale)
 			termBridge.SetContext(ctx)
 			browserBridge.SetContext(ctx)
 			nativeWebView.SetContext(ctx)
