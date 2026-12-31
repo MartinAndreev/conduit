@@ -17,6 +17,7 @@ Push-Location $repoDir
 try {
     & "$PSScriptRoot/build-frontend.ps1"
     New-Item -ItemType Directory -Force -Path bin | Out-Null
+    & "$PSScriptRoot/windows/resources.ps1"
     & go build -tags 'desktop,production' -o bin/conduit-gui.exe ./cmd/conduit-gui
     # The window starts the daemon that lies beside it.
     if ($LASTEXITCODE -eq 0) { & go build -o bin/conduit.exe ./cmd/conduit }

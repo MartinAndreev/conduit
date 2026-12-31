@@ -101,6 +101,13 @@ function formatPlanLabel(plan?: string): string {
   return plan.charAt(0).toUpperCase() + plan.slice(1);
 }
 
+const LIVE_PROBLEM_TEXT: Record<NonNullable<HarnessQuotaSummaryDTO['live_problem']>, string> = {
+  signed_out:
+    'Only tokens are shown, because Claude Code is not signed in with a subscription on this computer. Run claude in a terminal and sign in, then refresh.',
+  expired: 'Only tokens are shown, because the sign-in of Claude Code has expired. Send a message with Claude Code to renew it, then refresh.',
+  unavailable: 'Only tokens are shown, because Anthropic did not give the usage of your subscription. Try again later.',
+};
+
 const refreshFailed = (error: unknown) => pushErrorToast(error, 'Could not refresh the usage');
 
 export function UsageStatusBar({
@@ -570,7 +577,9 @@ export function UsageStatusBar({
 
                     {typeof activeHarness.used_percent !== 'number' && (
                       <div className="text-[10.5px] text-muted-foreground/80 leading-relaxed">
-                        Showing local CLI telemetry. Connect your provider account in Settings for live subscription %.
+                        {activeHarness.live_problem
+                          ? LIVE_PROBLEM_TEXT[activeHarness.live_problem]
+                          : 'Showing local CLI telemetry. Connect your provider account in Settings for live subscription %.'}
                       </div>
                     )}
                   </div>

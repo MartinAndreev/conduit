@@ -436,7 +436,8 @@ func ParseClaudeUsageJSON(raw []byte, now time.Time) (queries.HarnessQuotaSummar
 	return summary, true
 }
 
-func (h *HarnessInspector) fetchClaudeLiveUsage(ctx context.Context, home string, now time.Time) (queries.HarnessQuotaSummaryView, bool) {
+// fetchClaudeLiveUsage has no problem when the summary is good.
+func (h *HarnessInspector) fetchClaudeLiveUsage(ctx context.Context, home string, now time.Time) (queries.HarnessQuotaSummaryView, queries.LiveUsageProblem) {
 	var cached *queries.HarnessQuotaSummaryView
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		if h.cachedClaudeLive != nil && now.Sub(h.claudeLiveAt) < liveUsageCacheTTL {
@@ -446,19 +447,19 @@ func (h *HarnessInspector) fetchClaudeLiveUsage(ctx context.Context, home string
 		return nil
 	})
 	if cached != nil {
-		return *cached, true
+		return *cached, ""
 	}
 
 	cred, ok := h.resolveClaudeOAuthCredential(ctx, home, now)
 	if !ok {
-		return queries.HarnessQuotaSummaryView{}, false
+		return queries.HarnessQuotaSummaryView{}, queries.LiveUsageSignedOut
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, h.claudeUsageEndpoint(), nil)
 	if err != nil {
-		return queries.HarnessQuotaSummaryView{}, false
+		return queries.HarnessQuotaSummaryView{}, queries.LiveUsageUnavailable
 	}
 	req.Header.Set("Authorization", "Bearer "+cred.AccessToken)
 	req.Header.Set("anthropic-beta", claudeOAuthBetaHeader)
@@ -466,19 +467,22 @@ func (h *HarnessInspector) fetchClaudeLiveUsage(ctx context.Context, home string
 
 	resp, err := h.httpClient().Do(req)
 	if err != nil {
-		return queries.HarnessQuotaSummaryView{}, false
+		return queries.HarnessQuotaSummaryView{}, queries.LiveUsageUnavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return queries.HarnessQuotaSummaryView{}, queries.LiveUsageExpired
+	}
 	if resp.StatusCode != http.StatusOK {
-		return queries.HarnessQuotaSummaryView{}, false
+		return queries.HarnessQuotaSummaryView{}, queries.LiveUsageUnavailable
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLiveUsageBodyBytes))
 	if err != nil {
-		return queries.HarnessQuotaSummaryView{}, false
+		return queries.HarnessQuotaSummaryView{}, queries.LiveUsageUnavailable
 	}
 	parsed, ok := ParseClaudeUsageJSON(body, now)
 	if !ok {
-		return queries.HarnessQuotaSummaryView{}, false
+		return queries.HarnessQuotaSummaryView{}, queries.LiveUsageUnavailable
 	}
 	if cred.SubscriptionType != "" {
 		parsed.PlanType = cred.SubscriptionType
@@ -489,7 +493,7 @@ func (h *HarnessInspector) fetchClaudeLiveUsage(ctx context.Context, home string
 		h.claudeLiveAt = now
 		return nil
 	})
-	return parsed, true
+	return parsed, ""
 }
 
 // ParseOpenCodeCredentialValue extracts a bearer token and optional org ID from

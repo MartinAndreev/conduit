@@ -6,9 +6,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/MartinAndreev/conduit/internal/app/workspace/queries"
 )
 
 func TestParseClaudeUsageJSON(t *testing.T) {
@@ -140,9 +143,9 @@ func TestLiveUsageFetchersCacheAndInvalidate(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	cs, ok := inspector.fetchClaudeLiveUsage(ctx, t.TempDir(), now)
-	if !ok || cs.UsedPercent == nil || *cs.UsedPercent != 41 || cs.PlanType != "max" {
-		t.Fatalf("unexpected claude live usage: ok=%v summary=%+v", ok, cs)
+	cs, problem := inspector.fetchClaudeLiveUsage(ctx, t.TempDir(), now)
+	if problem != "" || cs.UsedPercent == nil || *cs.UsedPercent != 41 || cs.PlanType != "max" {
+		t.Fatalf("unexpected claude live usage: problem=%q summary=%+v", problem, cs)
 	}
 	os, ok := inspector.fetchOpenCodeGoLiveUsage(ctx, t.TempDir(), now)
 	if !ok || os.UsedPercent == nil || *os.UsedPercent != 11 {
@@ -162,6 +165,49 @@ func TestLiveUsageFetchersCacheAndInvalidate(t *testing.T) {
 	_, _ = inspector.fetchOpenCodeGoLiveUsage(ctx, t.TempDir(), now.Add(11*time.Second))
 	if claudeHits.Load() != 2 || ocHits.Load() != 2 {
 		t.Fatalf("expected 2 hits each after invalidation, got claude=%d oc=%d", claudeHits.Load(), ocHits.Load())
+	}
+}
+
+func TestClaudeUsageSaysWhyThereAreNoPercentages(t *testing.T) {
+	now := time.Date(2026, 12, 24, 18, 25, 0, 0, time.UTC)
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer server.Close()
+	home := t.TempDir()
+	inspector := &HarnessInspector{
+		HomeDir: func() (string, error) { return home, nil }, Now: func() time.Time { return now },
+		HTTPClient: server.Client(), ClaudeUsageURL: server.URL,
+	}
+	// As the installer of Claude Code leaves it, with or without the folder in PATH.
+	program := filepath.Join(home, ".local", "bin", "claude")
+	if runtime.GOOS == "windows" {
+		program += ".exe"
+	}
+	t.Setenv("PATH", "")
+	putFile(t, program, "")
+
+	expect := func(want queries.LiveUsageProblem) {
+		t.Helper()
+		all, err := inspector.ReadLocalHarnessUsage(t.Context(), now.Add(-24*time.Hour), now)
+		if err != nil || len(all) == 0 || all[0].HarnessID != "claude" || !all[0].Installed || all[0].LiveProblem != want {
+			t.Fatalf("want %q: %+v %v", want, all, err)
+		}
+	}
+	expect(queries.LiveUsageSignedOut)
+	putFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"test","subscriptionType":"max"}}`)
+	status = http.StatusUnauthorized
+	expect(queries.LiveUsageExpired)
+	status = http.StatusInternalServerError
+	expect(queries.LiveUsageUnavailable)
+}
+
+func putFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+		t.Fatal(err)
 	}
 }
 

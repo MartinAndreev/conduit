@@ -10,6 +10,7 @@ on:
       - '.github/workflows/release.yml'
       - 'scripts/package-macos-app.sh'
       - 'scripts/dmg/**'
+      - 'scripts/windows/**'
       - 'scripts/third-party-notices.mjs'
   workflow_dispatch:
     inputs:
@@ -224,6 +225,7 @@ jobs:
           $env:GOOS = "windows"
           $env:GOARCH = "amd64"
           $ldflags = "-s -w -X github.com/MartinAndreev/conduit/internal/buildinfo.version=${{ steps.ver.outputs.clean }}"
+          ./scripts/windows/resources.ps1 -Version "${{ steps.ver.outputs.clean }}"
           go build -tags "desktop,production" -ldflags "$ldflags -H windowsgui" -o "$stage/conduit-gui.exe" ./cmd/conduit-gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build -ldflags "$ldflags" -o "$stage/conduit.exe" ./cmd/conduit
@@ -233,11 +235,36 @@ jobs:
           Copy-Item LICENSE.md, THIRD_PARTY_NOTICES.txt $stage
           Compress-Archive -Path "$stage/*" -DestinationPath "dist-release/Conduit-${{ steps.ver.outputs.clean }}-windows-amd64.zip" -Force
 
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.clean }}"
+          $numeric = ($version -split '[-+]')[0] + '.0'
+          $source = Resolve-Path "dist-release/Conduit-$version-windows-amd64"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" "/DNumericVersion=$numeric" "/DSource=$source" "/O$(Resolve-Path dist-release)" scripts/windows/installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install, open and remove Conduit
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.clean }}"
+          ./scripts/windows/test-installer.ps1 -Setup (Resolve-Path "dist-release/Conduit-$version-windows-amd64-setup.exe") -Version $version
+
+      - name: Upload the pictures of the test
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-test
+          path: installer-test
+          retention-days: 3
+
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-windows-amd64
-          path: dist-release/Conduit-*-windows-amd64.zip
+          path: |
+            dist-release/Conduit-*-windows-amd64.zip
+            dist-release/Conduit-*-windows-amd64-setup.exe
           retention-days: 1
 
   build-linux:
@@ -344,7 +371,7 @@ jobs:
             ## Downloads
             - **macOS (Apple Silicon):** `Conduit-*-darwin-arm64.dmg` (or `.zip`)
             - **macOS (Intel):** `Conduit-*-darwin-amd64.dmg` (or `.zip`)
-            - **Windows (x64):** `Conduit-*-windows-amd64.zip` (`conduit-gui.exe` + `conduit.exe`)
+            - **Windows (x64):** `Conduit-*-windows-amd64-setup.exe`, or the `.zip` without installing
             - **Linux (x64):** `Conduit-*-linux-amd64.tar.gz` (`conduit-gui` + `conduit` + `.desktop`)
 
             > **macOS note (if unsigned / ad-hoc build):** If Gatekeeper warns that Conduit cannot be verified, run:

@@ -41,6 +41,15 @@ type HarnessQuotaWindowView struct {
 	CacheTokens   int64      `json:"cache_tokens,omitempty"`
 }
 
+// LiveUsageProblem is why a summary has no percentages of the subscription.
+type LiveUsageProblem string
+
+const (
+	LiveUsageSignedOut   LiveUsageProblem = "signed_out"
+	LiveUsageExpired     LiveUsageProblem = "expired"
+	LiveUsageUnavailable LiveUsageProblem = "unavailable"
+)
+
 // HarnessQuotaSummaryView is a snake_case read-model DTO for one harness bar.
 type HarnessQuotaSummaryView struct {
 	HarnessID        string                   `json:"harness_id"`
@@ -62,6 +71,7 @@ type HarnessQuotaSummaryView struct {
 	ExtraUsage       *HarnessExtraUsageView   `json:"extra_usage,omitempty"`
 	UpdatedAt        *time.Time               `json:"updated_at,omitempty"`
 	Windows          []HarnessQuotaWindowView `json:"windows,omitempty"`
+	LiveProblem      LiveUsageProblem         `json:"live_problem,omitempty"`
 }
 
 // HarnessQuotaView is the read-model returned for the Sidebar Footer Quota Bar.
@@ -162,6 +172,7 @@ func (h QuotaHandler) SummarizeQuota(ctx context.Context, q SummarizeQuotaQuery)
 			for _, loc := range localItems {
 				if idx, exists := byID[loc.HarnessID]; exists {
 					summaries[idx].Installed = summaries[idx].Installed || loc.Installed
+					summaries[idx].LiveProblem = loc.LiveProblem
 					if summaries[idx].UsedPercent == nil && loc.UsedPercent != nil {
 						summaries[idx].UsedPercent = loc.UsedPercent
 					}

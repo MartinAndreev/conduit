@@ -134,8 +134,9 @@ func findExecutable(name string, fallbacks ...string) (string, bool) {
 		if candidate == "" {
 			continue
 		}
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, true
+		// Adds .exe on Windows.
+		if p, err := exec.LookPath(candidate); err == nil {
+			return p, true
 		}
 	}
 	return "", false
@@ -508,8 +509,8 @@ func (h *HarnessInspector) ReadLocalHarnessUsage(
 		defer wg.Done()
 		_, claudeInstalled := findExecutable("claude", filepath.Join(home, ".local", "bin", "claude"))
 		localSummary, localOK := readClaudeLocalUsage(ctx, home, now, since, until, claudeInstalled)
-		liveSummary, liveOK := h.fetchClaudeLiveUsage(ctx, home, now)
-		if liveOK {
+		liveSummary, problem := h.fetchClaudeLiveUsage(ctx, home, now)
+		if problem == "" {
 			merged := localSummary
 			merged.HarnessID = "claude"
 			merged.Installed = claudeInstalled || liveSummary.Installed
@@ -533,6 +534,7 @@ func (h *HarnessInspector) ReadLocalHarnessUsage(
 			return
 		}
 		if localOK {
+			localSummary.LiveProblem = problem
 			if claudeInstalled && localSummary.PlanType == "" {
 				if plan := h.probeClaudePlan(ctx, home); plan != "" {
 					localSummary.PlanType = plan

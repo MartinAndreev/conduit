@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -368,8 +369,20 @@ func (l dataDirLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error
 // is installed. A conduit that the user already has in PATH comes first.
 func offerOwnCommand() {
 	if self, err := os.Executable(); err == nil {
-		_ = os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(self))
+		addToPath(filepath.Dir(self))
 	}
+}
+
+// findUserPrograms adds the folder where Claude Code installs itself. On Windows its
+// installer leaves that to the user. Elsewhere the login shell of the user has it.
+func findUserPrograms() {
+	if home, err := os.UserHomeDir(); err == nil && runtime.GOOS == "windows" {
+		addToPath(filepath.Join(home, ".local", "bin"))
+	}
+}
+
+func addToPath(folder string) {
+	_ = os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+folder)
 }
 
 func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
@@ -394,6 +407,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	findUserPrograms()
 	offerOwnCommand()
 
 	var homeFn func() (string, error)
@@ -466,6 +480,7 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		MCPRuntime: mcpRT,
 		ListenAddr: *listenAddr,
 		OnLockAcquired: func(lockCtx context.Context) error {
+			updatesinfra.MarkRunning()
 			if recoverErr := recoverUpdate(lockCtx, paths.DataDir); recoverErr != nil {
 				return recoverErr
 			}

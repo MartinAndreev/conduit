@@ -28,6 +28,7 @@ func prepareInstallation() (installation updates.Installation, restart bool, err
 	})
 	if !restart {
 		updatesinfra.HoldWindow(installation)
+		updatesinfra.MarkRunning()
 	}
 	return installation, restart, err
 }

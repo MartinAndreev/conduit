@@ -198,4 +198,20 @@ describe('UsageStatusBar hover-only flyout', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh harness usage' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Could not refresh the usage.*no daemon/);
   });
+
+  it('says why Claude has no percentages', () => {
+    const claude = { ...sampleSummaries[0], used_percent: undefined, live_problem: 'signed_out' as const };
+    render(
+      <UsageStatusBar
+        quota={{ window: 'month', summaries: [claude] }}
+        windowKind="month"
+        onChangeWindow={() => {}}
+        wsState="connected"
+        wsCursor={1}
+      />,
+    );
+    fireEvent.click(screen.getByText('60.0k').closest('button')!);
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /Claude/ }));
+    expect(screen.getByTestId('usage-detail-flyout')).toHaveTextContent(/not signed in with a subscription/);
+  });
 });
