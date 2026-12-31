@@ -1,6 +1,9 @@
 package rules
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // AgentRequestKind is the automatic answer policy for an agent→client request.
 type AgentRequestKind string
@@ -66,6 +69,10 @@ type PermissionAnswerFacts struct {
 	// StructuredMCPServer is the structured MCP server identity from protocol
 	// metadata (toolCall._meta.mcpServer / serverName), NEVER free-text display Title.
 	StructuredMCPServer string
+	// DispatchedMCPServer is the server a call goes to through the agent's own
+	// MCP tool (Descriptor.MCPCallOf). The agent runs exactly that call, so
+	// ToolKind says nothing more about it.
+	DispatchedMCPServer string
 	// AllowedMCPServers lists Conduit-managed MCP server names (e.g. "conduit")
 	// eligible for pre-approval.
 	AllowedMCPServers []string
@@ -82,7 +89,8 @@ type PermissionAnswerDecision struct {
 // DecidePermissionAnswer allows a permission request ONLY when its structured
 // MCP server identity exactly matches one of AllowedMCPServers and its tool
 // kind is not a privileged built-in harness tool (execute/edit/write/delete/move/fetch/read).
-// Agent-controlled display titles are NEVER trusted for auto-approval.
+// Agent-controlled display titles are NEVER trusted for auto-approval. A call
+// through the agent's own MCP tool is decided by its server alone.
 func DecidePermissionAnswer(f PermissionAnswerFacts) PermissionAnswerDecision {
 	if isPreApprovedMCPRequest(f) {
 		for _, option := range f.Options {
@@ -113,6 +121,9 @@ func DecidePermissionAnswer(f PermissionAnswerFacts) PermissionAnswerDecision {
 func isPreApprovedMCPRequest(f PermissionAnswerFacts) bool {
 	if len(f.AllowedMCPServers) == 0 {
 		return false
+	}
+	if f.DispatchedMCPServer != "" {
+		return slices.Contains(f.AllowedMCPServers, f.DispatchedMCPServer)
 	}
 	switch strings.ToLower(strings.TrimSpace(f.ToolKind)) {
 	case "execute", "edit", "write", "delete", "move", "fetch", "read", "search":

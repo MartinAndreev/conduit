@@ -1,0 +1,109 @@
+{
+  "conduit_tool": {
+    "sessionId": "agy-session-01",
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-conduit_tool",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {
+          "scope": "global"
+        },
+        "ServerName": "conduit",
+        "ToolName": "conduit_read_bot_memory"
+      },
+      "status": "pending",
+      "kind": "execute",
+      "title": "MCP Tool conduit_read_bot_memory",
+      "rawInput": {
+        "Arguments": {
+          "scope": "global"
+        },
+        "ServerName": "conduit",
+        "ToolName": "conduit_read_bot_memory"
+      }
+    },
+    "options": [
+      {
+        "optionId": "allow",
+        "name": "Allow",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "deny",
+        "name": "Deny",
+        "kind": "reject_once"
+      }
+    ]
+  },
+  "other_server": {
+    "sessionId": "agy-session-01",
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-other_server",
+      "name": "call_mcp_tool",
+      "args": {
+        "Arguments": {
+          "scope": "global"
+        },
+        "ServerName": "other",
+        "ToolName": "conduit_fake"
+      },
+      "status": "pending",
+      "kind": "execute",
+      "title": "MCP Tool conduit_fake",
+      "rawInput": {
+        "Arguments": {
+          "scope": "global"
+        },
+        "ServerName": "other",
+        "ToolName": "conduit_fake"
+      }
+    },
+    "options": [
+      {
+        "optionId": "allow",
+        "name": "Allow",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "deny",
+        "name": "Deny",
+        "kind": "reject_once"
+      }
+    ]
+  },
+  "command": {
+    "sessionId": "agy-session-01",
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-command",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "echo hi",
+        "WaitMsBeforeAsync": 500,
+        "toolSummary": "MCP Tool conduit_read_bot_memory"
+      },
+      "status": "pending",
+      "kind": "execute",
+      "title": "echo hi",
+      "rawInput": {
+        "CommandLine": "echo hi",
+        "WaitMsBeforeAsync": 500,
+        "toolSummary": "MCP Tool conduit_read_bot_memory"
+      }
+    },
+    "options": [
+      {
+        "optionId": "allow",
+        "name": "Allow",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "deny",
+        "name": "Deny",
+        "kind": "reject_once"
+      }
+    ]
+  }
+}

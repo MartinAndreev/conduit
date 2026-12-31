@@ -83,6 +83,7 @@ func (s *session) normalizeChunk(kind rules.SessionUpdateKind, nativeKind string
 		})
 		return
 	}
+	s.noteModelOutput()
 	item := s.chunkItemID(nativeKind, chunk.MessageID)
 	if kind == rules.SessionUpdateText {
 		s.emit(provider.AssistantTextEvent{Phase: provider.AssistantPhaseUnknown, Update: s.textDelta(item, "text", chunk.Content.Text)})
@@ -169,6 +170,7 @@ func (s *session) handleAgentRequest(id json.RawMessage, method string, params j
 type permissionRequest struct {
 	ToolCall struct {
 		ToolCallID string          `json:"toolCallId"`
+		Name       string          `json:"name"`
 		Title      string          `json:"title"`
 		Kind       string          `json:"kind"`
 		ServerName string          `json:"serverName"`
@@ -206,10 +208,12 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 	if structuredServer == "" {
 		structuredServer = request.ToolCall.ServerName
 	}
+	mcpCall := s.mcpCallOf(request.ToolCall.Name, request.ToolCall.RawInput)
 	decision := rules.DecidePermissionAnswer(rules.PermissionAnswerFacts{
 		Options:             options,
 		ToolKind:            request.ToolCall.Kind,
 		StructuredMCPServer: structuredServer,
+		DispatchedMCPServer: mcpCall.Server,
 		AllowedMCPServers:   allowedServers,
 	})
 	allowOpt, rejectOpt := onceOptions(options)
@@ -232,10 +236,16 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 			return nil
 		})
 		resource, rationale := describePermission(request.ToolCall.Title, request.ToolCall.RawInput, request.ToolCall.Locations)
+		scope := acpPermissionScopeKind(request.ToolCall.Kind)
+		if mcpCall.Server != "" {
+			scope = provider.PermissionScopeOther
+			resource = strings.TrimSpace(mcpCall.Server + "/" + mcpCall.Tool + " " + string(mcpCall.Arguments))
+			rationale = request.ToolCall.Title
+		}
 		s.emit(provider.PermissionRequestedEvent{
 			PermissionID: permID,
 			Scope: provider.PermissionScope{
-				Kind:     acpPermissionScopeKind(request.ToolCall.Kind),
+				Kind:     scope,
 				Resource: resource,
 			},
 			Rationale: rationale,
@@ -258,12 +268,23 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 		answer.Outcome = outcome{Outcome: "selected", OptionID: decision.OptionID}
 		code = provider.WarningPermissionAutoRejected
 	}
+	if decision.Kind != rules.PermissionAnswerAllowOnce {
+		s.noteRefusal()
+	}
 	_ = s.rpc.respond(ctx, id, answer)
 	detail := decision.Reason
 	if request.ToolCall.Title != "" {
 		detail += ": " + request.ToolCall.Title
 	}
 	s.emit(provider.ProtocolWarningEvent{Code: code, Detail: boundedtext.String(detail, maxNativeErrorBytes), OffendingNativeKind: "session/request_permission"})
+}
+
+// mcpCallOf returns the MCP call a native tool call carries, or a zero value.
+func (s *session) mcpCallOf(name string, rawInput json.RawMessage) MCPCall {
+	if s.descriptor.MCPCallOf == nil || name == "" {
+		return MCPCall{}
+	}
+	return s.descriptor.MCPCallOf(name, rawInput)
 }
 
 func onceOptions(options []rules.PermissionOption) (allow, reject string) {

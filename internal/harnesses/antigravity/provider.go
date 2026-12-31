@@ -5,6 +5,7 @@ package antigravity
 
 import (
 	"context"
+	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -70,6 +71,10 @@ func Descriptor() acp.Descriptor {
 			"persistent": {"xhigh", "high"},
 		},
 		VariantOptional: true,
+		MCPCallOf:       mcpCallOf,
+		// Recorded against agy 1.6.7 (2026-12-31): after "deny" the tool call
+		// fails, the prompt ends with end_turn, and the model is not asked again.
+		RefusalEndsTurn: true,
 		// Martin, 2026-11-21: Antigravity sessions require mode "auto"
 		// (workspace edits and safe commands approved automatically; default
 		// mode would turn edits and commands into auto-rejected permission
@@ -82,6 +87,24 @@ func Descriptor() acp.Descriptor {
 			return planLaunch(execPath, workspaceDir, "")
 		},
 	}
+}
+
+// mcpCallOf reads `call_mcp_tool`, through which agy calls the MCP servers of
+// the client (recorded on 1.6.7). Its kind is "execute", like a shell command.
+// agy itself writes the name and accepts no other keys; keys are matched
+// exactly, because encoding/json would also take "servername".
+func mcpCallOf(name string, rawInput json.RawMessage) acp.MCPCall {
+	if name != "call_mcp_tool" {
+		return acp.MCPCall{}
+	}
+	var input map[string]json.RawMessage
+	var call acp.MCPCall
+	if json.Unmarshal(rawInput, &input) != nil || json.Unmarshal(input["ServerName"], &call.Server) != nil ||
+		json.Unmarshal(input["ToolName"], &call.Tool) != nil {
+		return acp.MCPCall{}
+	}
+	call.Arguments = input["Arguments"]
+	return call
 }
 
 // VersionCommand is the probe a discovery owner may run.

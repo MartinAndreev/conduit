@@ -182,10 +182,7 @@ func (s *session) StartTurn(ctx context.Context, request provider.StartTurnReque
 	if err != nil {
 		return provider.StartTurnResult{}, err
 	}
-	params := struct {
-		SessionID string         `json:"sessionId"`
-		Prompt    []contentBlock `json:"prompt"`
-	}{SessionID: native, Prompt: blocks}
+	params := promptParams{SessionID: native, Prompt: blocks}
 	sent, sendErr := s.rpc.send(ctx, "session/prompt", params, func(reply rpcResponse) { s.handlePromptReply(turn, reply) })
 	if err := s.settleTurnDispatch(request, turn, sent, sendErr); err != nil {
 		return provider.StartTurnResult{}, err
@@ -286,6 +283,9 @@ func (s *session) handlePromptReply(turn boundTurn, reply rpcResponse) {
 	}
 	<-settled
 	_ = lockscope.WithMutexLock(&s.turnMu, func() error {
+		if s.continueAfterRefusal(turn, reply) {
+			return nil
+		}
 		var current *turnState
 		var previous provider.TurnState
 		_ = lockscope.WithMutexLock(&s.mu, func() error {
@@ -301,7 +301,7 @@ func (s *session) handlePromptReply(turn boundTurn, reply rpcResponse) {
 			return nil
 		}
 		s.at(hookBeforeTerminal)
-		s.finishTurn(turn, previous, reply)
+		s.finishTurn(turn, previous, reply, current.usage)
 		_ = lockscope.WithMutexLock(&s.mu, func() error {
 			if s.turn == current {
 				s.turn = nil
@@ -328,13 +328,19 @@ type promptUsage struct {
 	CachedWriteTokens *uint64 `json:"cachedWriteTokens"`
 }
 
-// finishTurn publishes the native terminal of one turn: usage and warnings
-// first, then the turn state. Transport loss reports a lost turn instead.
-func (s *session) finishTurn(turn boundTurn, previous provider.TurnState, reply rpcResponse) {
-	var transportErr *transportError
-	var nativeErr *rpcError
+func decodePromptResult(reply rpcResponse) (promptResult, bool) {
 	var result promptResult
 	decoded := reply.err == nil && json.Unmarshal(reply.result, &result) == nil
+	return result, decoded
+}
+
+// finishTurn publishes the native terminal of one turn: usage and warnings
+// first, then the turn state. Transport loss reports a lost turn instead.
+// earlier is the usage of the turn's prompts before the last one.
+func (s *session) finishTurn(turn boundTurn, previous provider.TurnState, reply rpcResponse, earlier *promptUsage) {
+	var transportErr *transportError
+	var nativeErr *rpcError
+	result, decoded := decodePromptResult(reply)
 	decision := rules.DecidePromptOutcome(rules.PromptOutcomeFacts{
 		TransportStopped: errors.As(reply.err, &transportErr),
 		NativeError:      errors.As(reply.err, &nativeErr),
@@ -357,7 +363,7 @@ func (s *session) finishTurn(turn boundTurn, previous provider.TurnState, reply 
 	case rules.PromptCompletedWithWarning:
 		s.emitTurn(turn, provider.ProtocolWarningEvent{Code: "native_stop_reason", Detail: boundedtext.String(result.StopReason, maxNativeErrorBytes), OffendingNativeKind: "session/prompt"})
 	}
-	if usage, ok := s.turnUsage(turn, result.Usage); ok {
+	if usage, ok := s.turnUsage(turn, addPromptUsage(earlier, result.Usage)); ok {
 		s.emitTurn(turn, usage)
 	}
 	s.emitTurn(turn, provider.TurnStateEvent{Previous: previous, Current: provider.TurnNativeTerminal, TerminalReason: result.StopReason})
@@ -431,6 +437,7 @@ func (s *session) InterruptTurn(ctx context.Context, request provider.InterruptR
 		if decision.Kind != rules.InterruptAllowed {
 			return adaptererror.New(provider.OperationInterruptTurn, provider.ErrorStaleBinding, provider.RemoteEffectNotSent, nil, decision.Reason)
 		}
+		s.turn.interrupting = true
 		native = s.nativeSession
 		return nil
 	})

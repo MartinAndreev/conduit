@@ -38,6 +38,14 @@ type turnState struct {
 	dispatchSettled bool
 	settled         chan struct{}
 	ending          bool
+	// refused is true from a refused permission until the model speaks again.
+	refused bool
+	// interrupting is true once a cancel was asked for, before it is sent.
+	interrupting bool
+	// continuations and usage cover the prompts that this turn already had
+	// before the current one (continueAfterRefusal).
+	continuations int
+	usage         *promptUsage
 }
 
 type pendingPermission struct {
@@ -399,6 +407,9 @@ func (s *session) RespondPermission(ctx context.Context, resp provider.Permissio
 		if pending.rejectOptionID != "" {
 			answer.Outcome = outcome{Outcome: "selected", OptionID: pending.rejectOptionID}
 		}
+	}
+	if answer.Outcome.Outcome == "cancelled" || answer.Outcome.OptionID == pending.rejectOptionID {
+		s.noteRefusal()
 	}
 	if err := s.rpc.respond(ctx, pending.rpcID, answer); err != nil {
 		return provider.DeliveryReceipt{}, adaptererror.Delivery(provider.OperationRespondPermission, resp.RequestID, false, err)

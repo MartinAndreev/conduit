@@ -54,5 +54,13 @@ Source: "{#Source}\*"; DestDir: "{app}"; Flags: replacesameversion
 Name: "{autoprograms}\Conduit"; Filename: "{app}\conduit-gui.exe"
 Name: "{autodesktop}\Conduit"; Filename: "{app}\conduit-gui.exe"; Tasks: desktopicon
 
+; The window makes both for its notifications, see cmd/conduit-gui/notify_windows.go.
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Conduit"; ValueType: none; Flags: dontcreatekey uninsdeletekey
+
+[UninstallDelete]
+Type: files; Name: "{localappdata}\Conduit\notification.png"
+Type: dirifempty; Name: "{localappdata}\Conduit"
+
 [Run]
 Filename: "{app}\conduit-gui.exe"; Description: "{cm:LaunchProgram,Conduit}"; Flags: nowait postinstall skipifsilent

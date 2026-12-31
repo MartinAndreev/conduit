@@ -403,6 +403,9 @@ func loadResponses(t *testing.T) map[string]json.RawMessage {
 
 // fakeLauncher runs an in-process Antigravity ACP agent driven by sanitized fixtures.
 type fakeLauncher struct {
+	// permissions are asked one per prompt, as recorded from agy 1.6.7: a
+	// denial ends the prompt, an approval lets the model answer.
+	permissions           []json.RawMessage
 	t                     *testing.T
 	responses             map[string]json.RawMessage
 	unauthenticatedNew    bool
@@ -557,6 +560,14 @@ func (l *fakeLauncher) serve(proc *fakeProcess) {
 	}
 	var pendingCancelPromptID json.RawMessage
 	var pendingPermPromptID json.RawMessage
+	var askedPromptID json.RawMessage
+	usage := map[string]any{"inputTokens": 10, "outputTokens": 1}
+	answer := func(promptID json.RawMessage) {
+		write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+			"sessionId": "agy-session-01", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "messageId": "step-9", "content": map[string]any{"type": "text", "text": "answer"}},
+		}})
+		write(map[string]any{"jsonrpc": "2.0", "id": promptID, "result": map[string]any{"stopReason": "end_turn", "usage": usage}})
+	}
 	scanner := bufio.NewScanner(proc.agentInput)
 	for scanner.Scan() {
 		rawLine := append([]byte(nil), scanner.Bytes()...)
@@ -567,6 +578,19 @@ func (l *fakeLauncher) serve(proc *fakeProcess) {
 			Result json.RawMessage `json:"result"`
 		}
 		if json.Unmarshal(rawLine, &frame) != nil {
+			continue
+		}
+		if frame.Method == "" && len(askedPromptID) != 0 {
+			_ = lockscope.WithMutexLock(&l.mu, func() error {
+				l.permReply = string(rawLine)
+				return nil
+			})
+			if strings.Contains(string(frame.Result), `"allow"`) {
+				answer(askedPromptID)
+			} else {
+				write(map[string]any{"jsonrpc": "2.0", "id": askedPromptID, "result": map[string]any{"stopReason": "end_turn", "usage": usage}})
+			}
+			askedPromptID = nil
 			continue
 		}
 		if frame.Method == "" {
@@ -613,6 +637,21 @@ func (l *fakeLauncher) serve(proc *fakeProcess) {
 			}
 			write(map[string]any{"jsonrpc": "2.0", "id": frame.ID, "result": result})
 		case "session/prompt":
+			if l.permissions != nil {
+				if len(l.permissions) == 0 {
+					answer(frame.ID)
+					continue
+				}
+				var asked struct {
+					ToolCall json.RawMessage `json:"toolCall"`
+				}
+				_ = json.Unmarshal(l.permissions[0], &asked)
+				write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "agy-session-01", "update": asked.ToolCall}})
+				write(map[string]any{"jsonrpc": "2.0", "id": "ask", "method": "session/request_permission", "params": l.permissions[0]})
+				l.permissions = l.permissions[1:]
+				askedPromptID = frame.ID
+				continue
+			}
 			if l.waitCancelOnPrompt {
 				pendingCancelPromptID = frame.ID
 				continue

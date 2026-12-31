@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 )
 
 func TestResolveExistingLocalPath(t *testing.T) {
@@ -19,6 +21,10 @@ func TestResolveExistingLocalPath(t *testing.T) {
 	}
 	if got != spaced {
 		t.Fatalf("expected %q, got %q", spaced, got)
+	}
+
+	if got, err := resolveExistingLocalPath(fileuri.FromPath(spaced)); err != nil || got != spaced {
+		t.Fatalf("own address resolved to %q, %v; want %q", got, err, spaced)
 	}
 
 	gotDirect, err := resolveExistingLocalPath(spaced + "#L5")

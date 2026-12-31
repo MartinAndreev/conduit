@@ -161,5 +161,8 @@ jobs:
       - name: Test the icon beside the clock
         run: go test -v -count=1 ./internal/presentation/gui/tray
 
+      - name: Test the window and its notifications
+        run: go test -v -count=1 -tags "desktop,production" ./cmd/conduit-gui
+
       - name: Build conduit-gui desktop binary
         run: go build -tags "desktop,production" ./cmd/conduit-gui

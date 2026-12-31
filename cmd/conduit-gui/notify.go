@@ -12,7 +12,7 @@ import (
 )
 
 // sendNativeDesktopNotification dispatches a native OS notification banner
-// (macOS Notification Center, Linux via notify-send, Windows via PowerShell toast).
+// (macOS Notification Center, Linux via notify-send, Windows toast).
 // On macOS a binary outside Conduit.app has no identity of its own, so it goes through
 // osascript, and macOS shows that only if Script Editor is allowed. All user strings are passed strictly as argv parameters
 // rather than interpolated into shell/script source.
@@ -72,31 +72,6 @@ end run`
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("linux notification failed: %w (%s)", err, strings.TrimSpace(string(out)))
 		}
-		return nil
-
-	case "windows":
-		ps, err := exec.LookPath("powershell")
-		if err != nil {
-			return nil
-		}
-		// Pass title/body via environment variables to avoid script injection.
-		psScript := `[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; ` +
-			`$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); ` +
-			`$nodes = $xml.GetElementsByTagName('text'); ` +
-			`$nodes.Item(0).AppendChild($xml.CreateTextNode($env:CONDUIT_NOTIFY_TITLE)) | Out-Null; ` +
-			`$nodes.Item(1).AppendChild($xml.CreateTextNode($env:CONDUIT_NOTIFY_BODY)) | Out-Null; ` +
-			`$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); ` +
-			`[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Conduit').Show($toast)`
-		fullBody := cleanBody
-		if cleanSub != "" {
-			fullBody = cleanSub + " — " + cleanBody
-		}
-		cmd := exec.CommandContext(cmdCtx, ps, "-NoProfile", "-NonInteractive", "-Command", psScript)
-		cmd.Env = append(cmd.Environ(),
-			"CONDUIT_NOTIFY_TITLE="+cleanTitle,
-			"CONDUIT_NOTIFY_BODY="+fullBody,
-		)
-		_ = cmd.Run()
 		return nil
 
 	default:
