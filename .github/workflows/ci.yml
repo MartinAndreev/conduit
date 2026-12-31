@@ -113,7 +113,7 @@ jobs:
     steps:
       # Some tests compare the files of the repository, so they must not change.
       - name: Keep line endings
-        run: git config --global core.autocrlf false
+        run: git config --system core.autocrlf false
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -131,7 +131,7 @@ jobs:
         run: |
           git config --global core.autocrlf true
           go test -count=1 ./internal/app/threads ./internal/worktreeinfra; result=$?
-          git config --global core.autocrlf false
+          git config --global --unset core.autocrlf
           exit $result
 
       - name: Run Go test suite
