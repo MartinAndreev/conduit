@@ -56,3 +56,32 @@ func TestDecidePermissionAnswerRequiresStructuredMCPServerIdentity(t *testing.T)
 		}
 	}
 }
+
+func TestDecidePermissionAnswerTrustsTheAgentsOwnMCPTool(t *testing.T) {
+	opts := []PermissionOption{
+		{OptionID: "opt_allow", Kind: "allow_once"},
+		{OptionID: "opt_reject", Kind: "reject_once"},
+	}
+	for server, want := range map[string]PermissionAnswerKind{
+		"conduit":      PermissionAnswerAllowOnce,
+		"Conduit":      PermissionAnswerRejectOnce,
+		"conduit_evil": PermissionAnswerRejectOnce,
+		"github":       PermissionAnswerRejectOnce,
+		"":             PermissionAnswerRejectOnce,
+	} {
+		dec := DecidePermissionAnswer(PermissionAnswerFacts{
+			Options: opts, ToolKind: "execute", DispatchedMCPServer: server, AllowedMCPServers: []string{"conduit"},
+		})
+		if dec.Kind != want {
+			t.Errorf("server %q: got %+v, want %s", server, dec, want)
+		}
+	}
+	// Metadata cannot overrule the server that the call really goes to.
+	dec := DecidePermissionAnswer(PermissionAnswerFacts{
+		Options: opts, ToolKind: "other", StructuredMCPServer: "conduit", DispatchedMCPServer: "github",
+		AllowedMCPServers: []string{"conduit"},
+	})
+	if dec.Kind != PermissionAnswerRejectOnce {
+		t.Errorf("foreign dispatched server was allowed: %+v", dec)
+	}
+}

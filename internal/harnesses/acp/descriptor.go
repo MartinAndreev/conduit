@@ -49,6 +49,14 @@ type Descriptor struct {
 	// VariantOptional is true when some models of the agent have no effort
 	// option; a requested effort is then left out for them.
 	VariantOptional bool
+	// MCPCallOf returns the MCP call that a native tool call carries, for an
+	// agent that calls every MCP server through one tool of its own. name is
+	// the tool the agent runs, not a title the model writes. A call without
+	// MCP gives a zero value. Nil means the agent has no such tool.
+	MCPCallOf func(name string, rawInput json.RawMessage) MCPCall
+	// RefusalEndsTurn is true when the agent ends the turn on a refused
+	// permission without telling the model, which then never answers.
+	RefusalEndsTurn bool
 	// SessionSettings are session config values the harness requires. They
 	// are applied after session/new and model selection; a setting the agent
 	// cannot honour fails OpenSession.
@@ -69,6 +77,13 @@ type Descriptor struct {
 	// hash) for one session. When nil, Adapter starts Config.ExecutablePath
 	// directly with Descriptor.Args and Descriptor.Env and an empty hash.
 	PlanLaunch func(executable, workspaceDir string) LaunchPlan
+}
+
+// MCPCall names one call of an MCP tool.
+type MCPCall struct {
+	Server    string
+	Tool      string
+	Arguments json.RawMessage
 }
 
 // LaunchPlan is the planned subprocess invocation of one ACP agent together

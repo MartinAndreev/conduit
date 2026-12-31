@@ -65,6 +65,8 @@ const (
 type ToolCategoryFacts struct {
 	// NativeKind is the ACP ToolKind; empty when not (yet) reported.
 	NativeKind string
+	// MCP is true when the call goes to an MCP server, whatever its kind.
+	MCP bool
 }
 
 type ToolCategoryDecision struct {
@@ -76,6 +78,9 @@ type ToolCategoryDecision struct {
 // DecideToolCategory maps the ACP tool kind. The caller fixes the category at
 // the first observation of a tool call so its events never switch family.
 func DecideToolCategory(f ToolCategoryFacts) ToolCategoryDecision {
+	if f.MCP {
+		return ToolCategoryDecision{Kind: ToolCategoryGeneric, Reason: "tool calls an MCP server"}
+	}
 	switch f.NativeKind {
 	case "execute":
 		return ToolCategoryDecision{Kind: ToolCategoryCommand, Reason: "execute tool runs a command"}

@@ -13,6 +13,7 @@ import (
 // is fixed at the first observation; later fields refine display and paths.
 type toolCall struct {
 	category  rules.ToolCategoryDecision
+	name      string
 	title     string
 	rawInput  json.RawMessage
 	paths     []string
@@ -22,6 +23,7 @@ type toolCall struct {
 
 type toolCallUpdate struct {
 	ToolCallID string          `json:"toolCallId"`
+	Name       string          `json:"name"`
 	Title      *string         `json:"title"`
 	Kind       *string         `json:"kind"`
 	Status     *string         `json:"status"`
@@ -80,7 +82,9 @@ func (s *session) advanceToolCall(update toolCallUpdate) toolStep {
 			if update.Kind != nil {
 				kind = *update.Kind
 			}
-			call = &toolCall{category: rules.DecideToolCategory(rules.ToolCategoryFacts{NativeKind: kind})}
+			call = &toolCall{name: update.Name, category: rules.DecideToolCategory(rules.ToolCategoryFacts{
+				NativeKind: kind, MCP: s.mcpCallOf(update.Name, update.RawInput).Server != "",
+			})}
 			s.tools[update.ToolCallID] = call
 		}
 		if update.Title != nil {
@@ -105,9 +109,14 @@ func (s *session) advanceToolCall(update toolCallUpdate) toolStep {
 			call.started = true
 			call.completed = true
 		}
+		title, rawInput := call.title, call.rawInput
+		if mcp := s.mcpCallOf(call.name, call.rawInput); mcp.Server != "" {
+			// The name other harnesses give the same tool.
+			title, rawInput = "mcp__"+mcp.Server+"__"+mcp.Tool, mcp.Arguments
+		}
 		step = toolStep{
 			id: provider.NativeToolCallID(update.ToolCallID), progress: progress, category: call.category,
-			title: call.title, rawInput: call.rawInput, paths: append([]string(nil), call.paths...), output: output,
+			title: title, rawInput: rawInput, paths: append([]string(nil), call.paths...), output: output,
 		}
 		return nil
 	})
