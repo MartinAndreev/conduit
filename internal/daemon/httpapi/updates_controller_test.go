@@ -74,6 +74,7 @@ func TestUpdatesController(t *testing.T) {
 		send(actor, http.MethodPost, "/install", `{"version":"2.0.0"}`, http.StatusForbidden, "human_approval_required")
 		send(actor, http.MethodPost, "/restart", `{"version":"2.0.0"}`, http.StatusForbidden, "human_approval_required")
 		send(actor, http.MethodPut, "/settings", `{"automatic":false}`, http.StatusForbidden, "human_approval_required")
+		send(actor, http.MethodPut, "/news", `{"version":"1.0.0"}`, http.StatusForbidden, "human_approval_required")
 	}
 	if !updatesSvc.Status().Automatic {
 		t.Error("an agent turned the checks off")
@@ -84,4 +85,6 @@ func TestUpdatesController(t *testing.T) {
 	send("human", http.MethodPost, "/install", `{}`, http.StatusBadRequest, "invalid_request")
 	send("human", http.MethodPut, "/settings", `{}`, http.StatusBadRequest, "invalid_request")
 	send("human", http.MethodPut, "/settings", `{"automatic":false}`, http.StatusOK, `"automatic":false`)
+	send("human", http.MethodPut, "/news", `{}`, http.StatusBadRequest, "invalid_request")
+	send("human", http.MethodPut, "/news", `{"version":"1.0.0"}`, http.StatusOK, `"seen_news":"1.0.0"`)
 }

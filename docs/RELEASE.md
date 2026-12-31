@@ -14,6 +14,21 @@ git push origin v0.8.0
 Merge the release note in `website/src/content/releases/` first, with GIFs of what is new. See
 [the website](../website/README.md#screenshots-and-clips) for how to record them.
 
+### The "What is new" dialog
+
+After an update Conduit shows the most important changes once, with the same GIFs as the post. For a version with news:
+
+1. Copy the file of the last version in
+   [`features/updates/news/`](../internal/presentation/gui/frontend/src/features/updates/news/) to `vX-Y-Z.ts`, and
+   change the version, the clips from `website/public/media/vX-Y-Z/` and the texts in English and Bulgarian. Two to five
+   items are enough.
+2. In `index.ts` there, put the new file in `news`, add the version before it to `earlierNews`, and delete its file, so
+   that the app has the clips of one version only.
+
+The build fails when a clip is missing. The tests fail when a text is empty, the clips are over 3 MB together, or there is
+no post for a link. Leave these files as they are for a version without news: people who have seen the last ones see
+nothing.
+
 GitHub Actions builds a fresh production frontend bundle once and packages:
 
 | Platform | Artifacts |

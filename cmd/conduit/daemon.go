@@ -42,6 +42,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/app/startup"
 	appterminal "github.com/MartinAndreev/conduit/internal/app/terminal"
 	appthreads "github.com/MartinAndreev/conduit/internal/app/threads"
+	appupdates "github.com/MartinAndreev/conduit/internal/app/updates"
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
 	appvoice "github.com/MartinAndreev/conduit/internal/app/voice"
 	appwatchers "github.com/MartinAndreev/conduit/internal/app/watchers"
@@ -467,6 +468,9 @@ func runDaemonCommand(args []string, stdout, stderr io.Writer) int {
 		OnLockAcquired: func(lockCtx context.Context) error {
 			if recoverErr := recoverUpdate(lockCtx, paths.DataDir); recoverErr != nil {
 				return recoverErr
+			}
+			if noteErr := appupdates.NoteFirstStart(paths.DataDir, buildinfo.Version()); noteErr != nil {
+				slog.Warn("the first start could not be noted", "error", noteErr)
 			}
 			// Open conduit.db strictly AFTER acquiring the single-writer lock
 			// so a second daemon never touches the database and DataDir exists.

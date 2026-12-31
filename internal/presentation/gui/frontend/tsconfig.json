@@ -18,7 +18,8 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "@panelui/*": ["../../../plugins/panelui/*"]
+      "@panelui/*": ["../../../plugins/panelui/*"],
+      "@media/*": ["../../../../website/public/media/*"]
     }
   },
   "include": ["src", ".storybook"]

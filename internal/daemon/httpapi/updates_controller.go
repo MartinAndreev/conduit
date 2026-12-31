@@ -27,6 +27,7 @@ func registerUpdateControllers(s *Server, mux *http.ServeMux) {
 	handle("GET /api/v1/updates", c.status)
 	handle("POST /api/v1/updates/check", c.check)
 	handle("PUT /api/v1/updates/settings", c.settings)
+	handle("PUT /api/v1/updates/news", c.news)
 	handle("POST /api/v1/updates/install", c.install)
 	handle("POST /api/v1/updates/restart", c.restart)
 }
@@ -63,6 +64,24 @@ func (c updatesController) settings(svc *appupdates.Service, w http.ResponseWrit
 // updateVersionCommand names the version that the user saw.
 type updateVersionCommand struct {
 	Version string `json:"version" validate:"required,max=64"`
+}
+
+// news remembers whose news the user saw, so that no window shows them again.
+func (c updatesController) news(svc *appupdates.Service, w http.ResponseWriter, r *http.Request) {
+	if !c.requireHuman(w, r) {
+		return
+	}
+	var cmd updateVersionCommand
+	if err := decodeAndValidateJSONBody(r, &cmd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	status, err := svc.SeeNews(cmd.Version)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "settings_not_saved", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (c updatesController) install(svc *appupdates.Service, w http.ResponseWriter, r *http.Request) {

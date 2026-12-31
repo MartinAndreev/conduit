@@ -8,6 +8,9 @@ export function createUpdatesCommands(transport: DaemonTransport) {
     check: () => transport.request<UpdateStatusDTO>('POST', '/api/v1/updates/check', {}),
     setAutomatic: (automatic: boolean) =>
       transport.request<UpdateStatusDTO>('PUT', '/api/v1/updates/settings', { automatic }, HUMAN),
+    /** No window shows the news of this version by itself again. */
+    seeNews: (version: string) =>
+      transport.request<UpdateStatusDTO>('PUT', '/api/v1/updates/news', { version }, HUMAN),
     /** Only downloads. `version` is the one that the user saw. */
     install: (version: string) =>
       transport.request<UpdateStatusDTO>('POST', '/api/v1/updates/install', { version }, HUMAN),

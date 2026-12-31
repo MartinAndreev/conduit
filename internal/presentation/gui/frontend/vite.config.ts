@@ -6,12 +6,16 @@ import tailwindcss from '@tailwindcss/vite';
 // The components that a plugin panel may use. The daemon embeds the same file.
 const panelui = path.resolve(__dirname, '../../../plugins/panelui');
 
+// The clips of the release posts. The "What is new" dialog has the same ones.
+const media = path.resolve(__dirname, '../../../../website/public/media');
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@panelui': panelui,
+      '@media': media,
     },
   },
   build: {
@@ -29,7 +33,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    fs: { allow: ['.', panelui] },
+    fs: { allow: ['.', panelui, media] },
   },
   test: {
     environment: 'jsdom',

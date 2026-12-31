@@ -65,7 +65,7 @@ import { BrowserPanel } from '@/features/browser';
 import { NotesEditorView } from '@/features/notes';
 import { ProjectMemoryInspectorView } from '@/features/memory';
 import { RemoteAccessPanel } from '@/features/remote';
-import { UpdateIndicator, useUpdates } from '@/features/updates';
+import { NewsAfterUpdate, UpdateIndicator, useUpdates } from '@/features/updates';
 import { pushErrorToast } from '@/shared/ui/toast';
 import { movedPath } from '@/shared/lib/movedPath';
 import { RailSectionPlaceholder } from './PlaceholderViews';
@@ -2186,6 +2186,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           locale={locale}
         />
       )}
+
+      <NewsAfterUpdate transport={props.updatesTransport} busy={pendingApprovalsCount > 0} locale={locale} />
 
       {/* Global Orca-style Bottom Usage Bar + Resource Monitor & Active PTYs (desktop) */}
       {!isMobile && (

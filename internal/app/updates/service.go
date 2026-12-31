@@ -26,6 +26,7 @@ const (
 
 	settingsFile = "updates-config.json"
 	resultFile   = "update-result.json"
+	newsFile     = "whats-new.json"
 
 	progressEvery = 250 * time.Millisecond
 	closeTimeout  = 3 * time.Second
@@ -86,6 +87,8 @@ type Status struct {
 	Progress       Progress       `json:"progress"`
 	RunningTurns   int            `json:"running_turns"`
 	OpenTerminals  int            `json:"open_terminals"`
+	// SeenNews is the last version whose news the user saw. Empty means none yet.
+	SeenNews string `json:"seen_news"`
 }
 
 type settings struct {
@@ -109,6 +112,7 @@ type Service struct {
 
 	mu           sync.Mutex
 	automatic    bool
+	seenNews     string
 	checking     bool
 	checkedAt    *time.Time
 	checkProblem domain.Problem
@@ -150,6 +154,10 @@ func NewService(cfg Config) *Service {
 	var stored settings
 	if readJSON(filepath.Join(cfg.DataDir, settingsFile), &stored) == nil {
 		s.automatic = stored.Automatic
+	}
+	var seen news
+	if readJSON(filepath.Join(cfg.DataDir, newsFile), &seen) == nil {
+		s.seenNews = seen.Seen
 	}
 	if last, found := takeResult(cfg.DataDir); found {
 		s.progress = Progress{Phase: domain.PhaseFailed, Problem: last.Problem, Detail: last.Detail}
@@ -232,6 +240,7 @@ func (s *Service) Status() Status {
 	var latest domain.Release
 	_ = lockscope.WithMutexLock(&s.mu, func() error {
 		status.Automatic = s.automatic
+		status.SeenNews = s.seenNews
 		status.Checking = s.checking
 		status.CheckedAt = s.checkedAt
 		status.CheckProblem = s.checkProblem

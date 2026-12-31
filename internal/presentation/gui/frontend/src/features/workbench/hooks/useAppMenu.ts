@@ -8,7 +8,7 @@ export interface AppMenuActions {
   onCheckUpdates: () => void;
 }
 
-/** The menu of the icon in the macOS menu bar. The window opens by itself, and the rest is for the page. */
+/** The menu of the icon in the macOS menu bar, or beside the clock on other systems. The window opens by itself, and the rest is for the page. */
 export function useAppMenu(locale: Locale, actions: AppMenuActions) {
   const latest = useRef(actions);
   useEffect(() => {
