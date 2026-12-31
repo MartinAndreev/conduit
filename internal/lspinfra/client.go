@@ -58,6 +58,11 @@ type Client struct {
 	diagnostics map[string][]lsp.Diagnostic
 	diagWaiters map[string][]chan struct{}
 	closed      bool
+
+	// diskMu also keeps the messages about files in order.
+	diskMu      sync.Mutex
+	disk        map[string]fileStamp
+	diskChecked time.Time
 }
 
 // StartClient launches an LSP server process and runs the LSP initialize/initialized handshake.
@@ -71,6 +76,9 @@ func StartClient(ctx context.Context, profile lsp.Profile, worktreeRoot string) 
 	scopeToPlugin(cmd, profile)
 	configureLSPCmd(cmd)
 	cmd.Stderr = io.Discard
+
+	// Before the start, so that no change after it is missed.
+	disk, diskChecked := listFiles(worktreeRoot, profile), time.Now()
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -100,6 +108,8 @@ func StartClient(ctx context.Context, profile lsp.Profile, worktreeRoot string) 
 		openedDocs:   make(map[string]int),
 		diagnostics:  make(map[string][]lsp.Diagnostic),
 		diagWaiters:  make(map[string][]chan struct{}),
+		disk:         disk,
+		diskChecked:  diskChecked,
 	}
 
 	go c.readLoop()

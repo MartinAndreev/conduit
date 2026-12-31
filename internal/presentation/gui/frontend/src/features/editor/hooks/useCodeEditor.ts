@@ -638,6 +638,8 @@ export function useCodeEditor({
   filePathRef.current = state.filePath;
 
   const saveMutation = useMutation({
+    // A conflict has its own bar above the text.
+    meta: { suppressErrorToast: true },
     mutationFn: async ({
       contentToSave,
       forceOverwrite,
@@ -718,6 +720,7 @@ export function useCodeEditor({
           return;
         }
       }
+      pushErrorToast(err, 'Save failed');
       dispatch({
         type: 'set_status',
         message: err instanceof Error ? `Save failed: ${err.message}` : 'Save failed',

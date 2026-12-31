@@ -315,6 +315,7 @@ func (s *Service) SyncDocument(ctx context.Context, req SyncRequest) (domain.Syn
 	if budget <= 0 {
 		budget = 900 * time.Millisecond
 	}
+	client.FollowDisk(uri)
 	diags, err := client.SyncDocument(ctx, uri, langID, req.Content, req.Saved, budget)
 	if err != nil {
 		return domain.SyncResult{}, err
@@ -470,6 +471,7 @@ func (s *Service) CodeActions(ctx context.Context, req CodeActionsRequest) ([]do
 		}
 		return nil, err
 	}
+	client.ReadFromDisk(uri)
 	actions, err := client.CodeActions(ctx, uri, req.Range, req.Diagnostics)
 	if err != nil {
 		return nil, err
@@ -512,6 +514,7 @@ func (s *Service) References(ctx context.Context, req ReferencesRequest) ([]doma
 		}
 		return nil, err
 	}
+	client.FollowDisk(uri)
 	locs, err := client.References(ctx, uri, domain.Position{Line: req.Line, Character: req.Character}, req.IncludeDeclaration)
 	if err != nil {
 		return nil, err
@@ -543,6 +546,7 @@ func (s *Service) Rename(ctx context.Context, req RenameRequest) (domain.RenameR
 		}
 		return domain.RenameResult{}, err
 	}
+	client.ReadFromDisk(uri)
 	wsEdit, err := client.Rename(ctx, uri, domain.Position{Line: req.Line, Character: req.Character}, req.NewName)
 	if err != nil {
 		return domain.RenameResult{}, err

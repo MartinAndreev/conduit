@@ -56,6 +56,8 @@ describe('QuickOpenModal', () => {
     });
 
     const input = screen.getByLabelText('Quick Open file search');
+    fireEvent.change(input, { target: { value: 'service.go:' } });
+    expect(screen.getByText('service.go')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'service.go:42' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
