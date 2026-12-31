@@ -123,6 +123,9 @@ jobs:
       - name: Go vet desktop GUI
         run: go vet -tags "desktop,production" ./cmd/conduit-gui ./internal/presentation/gui/tray
 
+      - name: Test how Claude Code is found
+        run: go test -count=1 -run Claude ./internal/workspaceinfra
+
       - name: Test the icon beside the clock
         run: go test -v -count=1 ./internal/presentation/gui/tray
 

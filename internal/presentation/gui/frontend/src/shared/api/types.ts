@@ -1022,6 +1022,8 @@ export interface HarnessQuotaSummaryDTO {
   extra_usage?: HarnessExtraUsageDTO;
   updated_at?: string;
   windows?: HarnessQuotaWindowDTO[];
+  /** Why there are no percentages of the subscription. */
+  live_problem?: 'signed_out' | 'expired' | 'unavailable';
 }
 
 export type SettingsSectionId =
