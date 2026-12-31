@@ -166,6 +166,9 @@ func TestFetchRunsNothing(t *testing.T) {
 }
 
 func TestOptionLikeNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("git does not allow such a name there")
+	}
 	mark := filepath.Join(t.TempDir(), "it-ran")
 	repo := newTestRepo(t)
 	commit := repo.commit(map[string]string{"plugin.json": "{}"})

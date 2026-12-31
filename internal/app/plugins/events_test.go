@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -556,7 +557,7 @@ func TestTheProcessGetsItsOwnFolder(t *testing.T) {
 	f := newListener(t, "always")
 	f.reopen(domain.StateRunning)
 	folder := filepath.Join(f.svc.PluginDataDir(trackerID), "process")
-	if info, err := os.Stat(folder); err != nil || info.Mode().Perm() != 0o700 {
+	if info, err := os.Stat(folder); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
 		t.Fatalf("folder: %v, %v", info, err)
 	}
 	if env := f.launcher.lastSpec().Env; !slices.Contains(env, "CONDUIT_PLUGIN_DATA="+folder) {

@@ -26,6 +26,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/projectstate"
 	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 )
 
@@ -74,7 +75,7 @@ func TestNotesMCPAndProjectMemoryInspectorLifecycle(t *testing.T) {
 		StateService:      stateSvc,
 	})
 
-	home, err := os.MkdirTemp("/tmp", "cnd-nm-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-nm-*")
 	if err != nil {
 		t.Fatal(err)
 	}

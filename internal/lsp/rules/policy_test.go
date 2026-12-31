@@ -4,7 +4,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/lsp"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 func TestProfileMatchingAndMerge(t *testing.T) {
@@ -81,18 +83,19 @@ func TestWhichServerGetsAFile(t *testing.T) {
 }
 
 func TestDocumentURIContainment(t *testing.T) {
-	uri, _, ok := DecideDocumentURI("/repo/wt1", "internal/app/main.go")
-	if !ok || uri != "file:///repo/wt1/internal/app/main.go" {
+	root := testtemp.Abs("/repo/wt1")
+	uri, _, ok := DecideDocumentURI(root, "internal/app/main.go")
+	if !ok || uri != fileuri.FromPath(root)+"/internal/app/main.go" {
 		t.Fatalf("unexpected uri: %q ok=%v", uri, ok)
 	}
-	if _, _, ok := DecideDocumentURI("/repo/wt1", "../../etc/passwd"); ok {
+	if _, _, ok := DecideDocumentURI(root, "../../etc/passwd"); ok {
 		t.Fatal("expected traversal path to be rejected")
 	}
-	rel, ext := DecideRelPathFromURI("/repo/wt1", "file:///repo/wt1/pkg/foo.go")
+	rel, ext := DecideRelPathFromURI(root, fileuri.FromPath(root)+"/pkg/foo.go")
 	if ext || rel != "pkg/foo.go" {
 		t.Fatalf("expected internal rel path, got rel=%q ext=%v", rel, ext)
 	}
-	_, ext2 := DecideRelPathFromURI("/repo/wt1", "file:///usr/local/go/src/fmt/print.go")
+	_, ext2 := DecideRelPathFromURI(root, fileuri.FromPath(testtemp.Abs("/usr/local/go/src/fmt/print.go")))
 	if !ext2 {
 		t.Fatal("expected stdlib URI to be marked external")
 	}

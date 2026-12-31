@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
@@ -28,9 +29,9 @@ func TestPromptBlocksEncodesImageAndEmbeddedResources(t *testing.T) {
 
 	parts := []provider.InputPart{
 		{Kind: provider.InputInstruction, Text: "Review these attachments"},
-		{Kind: provider.InputArtifactRef, URI: "file://" + pngPath, MediaType: "image/png"},
-		{Kind: provider.InputArtifactRef, URI: "file://" + mdPath, MediaType: "text/markdown"},
-		{Kind: provider.InputArtifactRef, URI: "file://" + pdfPath, MediaType: "application/pdf"},
+		{Kind: provider.InputArtifactRef, URI: fileuri.FromPath(pngPath), MediaType: "image/png"},
+		{Kind: provider.InputArtifactRef, URI: fileuri.FromPath(mdPath), MediaType: "text/markdown"},
+		{Kind: provider.InputArtifactRef, URI: fileuri.FromPath(pdfPath), MediaType: "application/pdf"},
 	}
 
 	blocks, err := promptBlocks(parts, true, true)

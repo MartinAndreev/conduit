@@ -16,6 +16,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 func TestBotProfileSettingsAndDefaultToggleHTTPAPI(t *testing.T) {
@@ -34,7 +35,7 @@ func TestBotProfileSettingsAndDefaultToggleHTTPAPI(t *testing.T) {
 		History: store.BotMemoryHistory(),
 	}
 
-	home, err := os.MkdirTemp("/tmp", "cnd-botprof-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-botprof-*")
 	if err != nil {
 		t.Fatal(err)
 	}

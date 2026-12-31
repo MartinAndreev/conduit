@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/MartinAndreev/conduit/internal/updates"
@@ -73,6 +74,9 @@ func writeTarGz(t *testing.T, headers []tar.Header) string {
 }
 
 func TestUnpackKeepsWhatAnAppNeeds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a macOS app is not unpacked there")
+	}
 	archive := writeZip(t, []archiveEntry{
 		{name: "Conduit.app/Contents/MacOS/Conduit", content: "program", mode: 0o755},
 		{name: "Conduit.app/Contents/Frameworks/A/Versions/1/A", content: "library"},

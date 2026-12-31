@@ -15,12 +15,13 @@ import (
 	appprojects "github.com/MartinAndreev/conduit/internal/app/projects"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 func TestChatDefaultsAPI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	home, err := os.MkdirTemp("/tmp", "cnd-defaults-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-defaults-*")
 	if err != nil {
 		t.Fatal(err)
 	}

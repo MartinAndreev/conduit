@@ -3,6 +3,7 @@ package opencode
 import (
 	"errors"
 	"io/fs"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,9 @@ func TestSeatbeltProfileText(t *testing.T) {
 }
 
 func TestServerLaunchOnDarwinRunsUnderSandbox(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sandbox-exec takes only paths of macOS")
+	}
 	facts := fakeSandboxHost("darwin", true, "/Users/u", nil).sandboxFacts()
 	launch := planServerLaunch("opencode", "/work", "pw", facts)
 	if launch.sandbox.Kind != rules.SandboxApply {
@@ -79,6 +83,9 @@ func TestServerLaunchOnDarwinRunsUnderSandbox(t *testing.T) {
 }
 
 func TestServerLaunchProfileDeniesSymlinkResolvedPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sandbox-exec takes only paths of macOS")
+	}
 	tests := []struct {
 		name     string
 		links    map[string]string
@@ -110,6 +117,9 @@ func TestServerLaunchProfileDeniesSymlinkResolvedPath(t *testing.T) {
 }
 
 func TestServerLaunchSymlinkFactsAreAdmitted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sandbox-exec takes only paths of macOS")
+	}
 	tests := []struct {
 		name     string
 		links    map[string]string
@@ -229,6 +239,9 @@ func TestLaunchConfigHashCoversEveryArgument(t *testing.T) {
 // A ~/.conduit symlink whose target is missing resolves to "not exist" like an
 // absent directory; it must stay unresolved and never get the recorded hash.
 func TestDanglingConduitSymlinkIsUnresolved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sandbox-exec takes only paths of macOS")
+	}
 	for name, lstatErr := range map[string]error{"dangling symlink": nil, "lstat refused": fs.ErrPermission} {
 		t.Run(name, func(t *testing.T) {
 			host := withSymlinks(fakeSandboxHost("darwin", true, "/Users/u", nil), nil, map[string]error{"/Users/u/.conduit": fs.ErrNotExist})
@@ -255,6 +268,9 @@ func TestDanglingConduitSymlinkIsUnresolved(t *testing.T) {
 }
 
 func TestServerLaunchGivesBackOnlyItsOwnWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sandbox-exec takes only paths of macOS")
+	}
 	host := withSymlinks(fakeSandboxHost("darwin", true, "/Users/u", nil), map[string]string{
 		"/Users/u/.conduit":             "/data/conduit",
 		"/Users/u/.conduit/worktrees/w": "/data/conduit/worktrees/w",

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	domain "github.com/MartinAndreev/conduit/internal/visuals"
 )
 
@@ -142,12 +143,12 @@ func resolveContainedPath(workspaceReal, raw string) (string, bool) {
 	if idx := strings.IndexAny(cleaned, "?#"); idx >= 0 {
 		cleaned = cleaned[:idx]
 	}
-	if strings.HasPrefix(strings.ToLower(cleaned), "file://") {
-		parsed, err := url.Parse(cleaned)
-		if err != nil || (parsed.Host != "" && parsed.Host != "localhost") {
+	if fileuri.Is(cleaned) {
+		path, ok := fileuri.ToPath(cleaned)
+		if !ok {
 			return "", false
 		}
-		cleaned = parsed.Path
+		cleaned = path
 	} else {
 		if unescaped, err := url.PathUnescape(cleaned); err == nil {
 			cleaned = unescaped

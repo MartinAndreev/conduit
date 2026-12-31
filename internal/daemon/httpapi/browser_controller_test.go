@@ -20,6 +20,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/process"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -57,7 +58,7 @@ func TestBrowserMultiTabCDPScreencastMCPAndBoundedCleanup(t *testing.T) {
 	}))
 	defer devServer.Close()
 
-	home, err := os.MkdirTemp("/tmp", "cnd-browser-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-browser-*")
 	if err != nil {
 		t.Fatal(err)
 	}

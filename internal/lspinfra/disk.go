@@ -3,11 +3,11 @@ package lspinfra
 import (
 	"io/fs"
 	"maps"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 	"github.com/MartinAndreev/conduit/internal/lsp"
 )
@@ -94,7 +94,7 @@ func (c *Client) closeDocument(uri string) {
 }
 
 func (c *Client) uriOf(rel string) string {
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(c.worktreeRoot, rel))}).String()
+	return fileuri.FromPath(filepath.Join(c.worktreeRoot, rel))
 }
 
 func diskChanges(before, now map[string]fileStamp, uriOf func(rel string) string) []fileEvent {

@@ -18,11 +18,12 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 func TestPluginConnectionsController(t *testing.T) {
 	ctx := context.Background()
-	home, err := os.MkdirTemp("/tmp", "cnd-connections-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-connections-*")
 	if err != nil {
 		t.Fatal(err)
 	}

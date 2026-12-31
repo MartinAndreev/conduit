@@ -23,6 +23,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/plugins"
 	"github.com/MartinAndreev/conduit/internal/pminfra"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 type mcpTestRoots map[string]string
@@ -105,7 +106,7 @@ func openBridgeClient(t *testing.T, handle *appmcp.LeaseHandle) (send func(strin
 
 func TestMCPAssistantPMReadAndApprovalGatedWrite(t *testing.T) {
 	ctx := context.Background()
-	tmpDir, err := os.MkdirTemp("/tmp", "cnd-pm-mcp-*")
+	tmpDir, err := os.MkdirTemp(testtemp.Root(), "cnd-pm-mcp-*")
 	if err != nil {
 		t.Fatalf("mkdirtemp: %v", err)
 	}

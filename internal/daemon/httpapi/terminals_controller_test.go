@@ -18,6 +18,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	domain "github.com/MartinAndreev/conduit/internal/terminal"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -32,7 +33,7 @@ func TestTerminalCQRSHTTPAndWebSocketStreaming(t *testing.T) {
 	ctx := context.Background()
 	workDir := t.TempDir()
 
-	home, err := os.MkdirTemp("/tmp", "cnd-term-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-term-*")
 	if err != nil {
 		t.Fatal(err)
 	}

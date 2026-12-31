@@ -17,6 +17,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/projectstate"
 	projectstatesvc "github.com/MartinAndreev/conduit/internal/projectstate/service"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	"github.com/MartinAndreev/conduit/internal/workspace"
 	"github.com/MartinAndreev/conduit/internal/workspaceinfra"
 )
@@ -74,7 +75,7 @@ func TestWorkbenchCQRSControllersAndCORS(t *testing.T) {
 		StateService:  stateSvc,
 	})
 
-	home, err := os.MkdirTemp("/tmp", "cnd-wb-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-wb-*")
 	if err != nil {
 		t.Fatal(err)
 	}

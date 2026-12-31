@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
@@ -25,7 +26,7 @@ func TestCodexImagePDFAndMarkdownAttachmentEncoding(t *testing.T) {
 	inputs, err := codexInputs([]provider.InputPart{
 		{Kind: provider.InputInstruction, Text: "fix alignment"},
 		{Kind: provider.InputArtifactRef, URI: "file:///tmp/shot.png", MediaType: "image/png"},
-		{Kind: provider.InputArtifactRef, URI: "file://" + mdPath, MediaType: "text/markdown"},
+		{Kind: provider.InputArtifactRef, URI: fileuri.FromPath(mdPath), MediaType: "text/markdown"},
 		{Kind: provider.InputArtifactRef, URI: "file:///tmp/design.pdf", MediaType: "application/pdf"},
 	})
 	if err != nil {

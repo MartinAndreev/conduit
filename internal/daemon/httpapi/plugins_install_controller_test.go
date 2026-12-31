@@ -17,11 +17,12 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 func TestPluginInstallRoutes(t *testing.T) {
 	ctx := context.Background()
-	home, err := os.MkdirTemp("/tmp", "cnd-install-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-install-*")
 	if err != nil {
 		t.Fatal(err)
 	}

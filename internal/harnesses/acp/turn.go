@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/harnesses/acp/rules"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/boundedtext"
@@ -127,12 +127,8 @@ func localPathFromURI(rawURI string) (string, bool) {
 	if trimmed == "" {
 		return "", false
 	}
-	if strings.HasPrefix(trimmed, "file://") {
-		u, err := url.Parse(trimmed)
-		if err != nil || u.Path == "" {
-			return "", false
-		}
-		return u.Path, true
+	if fileuri.Is(trimmed) {
+		return fileuri.ToPath(trimmed)
 	}
 	if filepath.IsAbs(trimmed) {
 		return trimmed, true

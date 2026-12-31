@@ -294,7 +294,7 @@ func TestChildWorktreeReusedWhileDirtyAndAutoMergedWhenCommitted(t *testing.T) {
 	repoRoot := initGitRepo(t)
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "conduit.db")
-	store, svc, _ := newTestThreadsService(t, dbPath, dataDir, "proj_1", repoRoot)
+	store, svc, notifier := newTestThreadsService(t, dbPath, dataDir, "proj_1", repoRoot)
 	defer store.Close()
 
 	detail, err := svc.CreateThread(ctx, appthreads.CreateThreadRequest{
@@ -366,7 +366,7 @@ func TestChildWorktreeReusedWhileDirtyAndAutoMergedWhenCommitted(t *testing.T) {
 
 	// Integration worktree should now contain fix.txt!
 	if _, err := os.Stat(filepath.Join(intWT.CanonicalPath, "fix.txt")); err != nil {
-		t.Fatalf("expected auto merge-back to bring fix.txt into integration worktree: %v", err)
+		t.Fatalf("expected auto merge-back to bring fix.txt into integration worktree: %v; %v", err, notifier.all())
 	}
 
 	// 4. Next single-bot turn naturally returns coder to integration worktree.

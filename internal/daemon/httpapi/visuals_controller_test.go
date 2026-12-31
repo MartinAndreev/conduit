@@ -12,12 +12,13 @@ import (
 	appvisuals "github.com/MartinAndreev/conduit/internal/app/visuals"
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 	domain "github.com/MartinAndreev/conduit/internal/visuals"
 )
 
 func TestVisualsControllerGetAndETag(t *testing.T) {
 	ctx := context.Background()
-	home, err := os.MkdirTemp("/tmp", "cnd-visuals-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-visuals-*")
 	if err != nil {
 		t.Fatal(err)
 	}

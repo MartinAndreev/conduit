@@ -20,6 +20,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemon/httpapi"
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	"github.com/MartinAndreev/conduit/internal/plugins"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 type stubCLIProbe struct{}
@@ -39,7 +40,7 @@ func (stubCLIProbe) Probe(_ context.Context, provider string) (creddomain.CLISes
 
 func TestPluginsAndCredentialsCQRSControllers(t *testing.T) {
 	ctx := context.Background()
-	home, err := os.MkdirTemp("/tmp", "cnd-plugins-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-plugins-*")
 	if err != nil {
 		t.Fatal(err)
 	}

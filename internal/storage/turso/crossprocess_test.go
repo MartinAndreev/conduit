@@ -196,7 +196,8 @@ func TestOpenRefusesPathWithDSNParameters(t *testing.T) {
 			t.Fatalf("open %+v = %v", options, err)
 		}
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+	// Windows does not allow such a name at all.
+	if _, err := os.Stat(path); err == nil || (runtime.GOOS != "windows" && !errors.Is(err, os.ErrNotExist)) {
 		t.Fatalf("refused path was created: %v", err)
 	}
 	entries, err := os.ReadDir(filepath.Dir(path))

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 func TestLaunchEnvironmentStripsCredentialsAndSessionVariables(t *testing.T) {
@@ -215,7 +216,7 @@ func TestOpenSessionNegotiatesNativeSchema(t *testing.T) {
 func TestOpenSessionInsideConduitWorktreeAllowsWorktreeReadWhileDenyingStateFiles(t *testing.T) {
 	fake := newFakeClaude(t)
 	req := openRequest(t, noneContract)
-	req.Workspace.Path = "/tmp/test-home/.conduit/worktrees/conduit-go/thr-1"
+	req.Workspace.Path = testtemp.Abs("/tmp/test-home/.conduit/worktrees/conduit-go/thr-1")
 	req.Workspace.Writable = false
 
 	opened, err := New(testConfig(fake)).OpenSession(context.Background(), req)
@@ -230,7 +231,11 @@ func TestOpenSessionInsideConduitWorktreeAllowsWorktreeReadWhileDenyingStateFile
 		t.Fatalf("missing --settings in args %q", spec.Args)
 	}
 	settingsJSON := spec.Args[settingsIdx+1]
-	if !strings.Contains(settingsJSON, `"allowRead":["/tmp/test-home/.conduit/worktrees/conduit-go/thr-1"]`) {
+	allowed, err := json.Marshal([]string{req.Workspace.Path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(settingsJSON, `"allowRead":`+string(allowed)) {
 		t.Fatalf("expected worktree in sandbox allowRead, got %s", settingsJSON)
 	}
 	if strings.Contains(settingsJSON, `"Read(~/.conduit/**)"`) {

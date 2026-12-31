@@ -13,6 +13,7 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/mcpinfra/transport"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 type testLocker struct{ paths lock.Paths }
@@ -23,7 +24,7 @@ func (l testLocker) Acquire(ctx context.Context) (appdaemon.LockHandle, error) {
 
 func TestDaemonShutdownDrainsOwnedMCPRuntimeAndCleansSockets(t *testing.T) {
 	ctx := context.Background()
-	home, err := os.MkdirTemp("/tmp", "cnd-d-")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-d-")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}

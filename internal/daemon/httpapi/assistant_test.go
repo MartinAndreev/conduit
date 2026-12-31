@@ -20,11 +20,12 @@ import (
 	"github.com/MartinAndreev/conduit/internal/daemoninfra/lock"
 	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/storage/turso"
+	"github.com/MartinAndreev/conduit/internal/testtemp"
 )
 
 func TestApprovalsNotificationsAndDeferredTasksHTTPAPI(t *testing.T) {
 	ctx := context.Background()
-	home, err := os.MkdirTemp("/tmp", "cnd-asst-*")
+	home, err := os.MkdirTemp(testtemp.Root(), "cnd-asst-*")
 	if err != nil {
 		t.Fatal(err)
 	}

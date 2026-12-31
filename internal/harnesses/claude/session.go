@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/MartinAndreev/conduit/internal/fileuri"
 	"github.com/MartinAndreev/conduit/internal/harnesses/claude/rules"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/adaptererror"
 	"github.com/MartinAndreev/conduit/internal/harnesses/internal/boundedtext"
@@ -554,12 +554,12 @@ func localPathFromFileURI(rawURI string) (string, error) {
 	if trimmed == "" {
 		return "", errors.New("empty attachment URI")
 	}
-	if strings.HasPrefix(trimmed, "file://") {
-		u, err := url.Parse(trimmed)
-		if err != nil || u.Path == "" {
+	if fileuri.Is(trimmed) {
+		path, ok := fileuri.ToPath(trimmed)
+		if !ok {
 			return "", errors.New("invalid file URI")
 		}
-		return u.Path, nil
+		return path, nil
 	}
 	return trimmed, nil
 }

@@ -107,6 +107,37 @@ jobs:
       - name: Build conduit-gui desktop binary
         run: go build -tags desktop,production ./cmd/conduit-gui
 
+  test-windows:
+    name: Windows Go Tests
+    runs-on: windows-latest
+    steps:
+      # Some tests compare the files of the repository, so they must not change.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Git for Windows changes line endings unless told otherwise.
+      - name: Test worktrees with the settings that most people have
+        if: always()
+        shell: bash
+        run: |
+          git config --global core.autocrlf true
+          go test -count=1 ./internal/app/threads ./internal/worktreeinfra; result=$?
+          git config --global core.autocrlf false
+          exit $result
+
+      - name: Run Go test suite
+        if: always()
+        run: go test -count=1 -timeout 8m ./cmd/conduit ./internal/...
+
   gui-windows:
     name: Windows Desktop GUI (Wails + icon beside the clock)
     runs-on: windows-latest
@@ -125,18 +156,6 @@ jobs:
 
       - name: Test how Claude Code is found
         run: go test -count=1 -run Claude ./internal/workspaceinfra
-
-      - name: Test how agents reach Conduit and its projects
-        run: go test -count=1 ./internal/mcpinfra/... ./internal/app/mcp ./internal/app/execution ./internal/app/threads ./internal/worktreeinfra
-
-      - name: Test the tools with the real program
-        run: go test -v -count=1 -run TestAHarnessReachesTheToolsOfConduit ./cmd/conduit
-
-      - name: TEMPORARY all tests
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: go test -count=1 -timeout 8m ./cmd/conduit ./internal/... 2>&1 | grep -v "no test files" | tail -600
 
       - name: Test the icon beside the clock
         run: go test -v -count=1 ./internal/presentation/gui/tray
