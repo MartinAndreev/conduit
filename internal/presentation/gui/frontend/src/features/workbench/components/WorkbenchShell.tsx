@@ -67,6 +67,7 @@ import { ProjectMemoryInspectorView } from '@/features/memory';
 import { RemoteAccessPanel } from '@/features/remote';
 import { UpdateIndicator, useUpdates } from '@/features/updates';
 import { pushErrorToast } from '@/shared/ui/toast';
+import { movedPath } from '@/shared/lib/movedPath';
 import { RailSectionPlaceholder } from './PlaceholderViews';
 import type { DaemonTransport } from '@/shared/api/http';
 import { cn } from '@/shared/lib/utils';
@@ -254,7 +255,8 @@ export interface WorkbenchShellProps {
   selectedDiffPath?: string;
   fileDiff: FileDiffDTO | null;
   onSelectDiffFile: (path: string) => void;
-  onRefreshFiles?: () => void;
+  onRefreshFiles?: () => unknown;
+  onPathRenamed?: (from: string, to: string) => void;
   editorViewMode: 'file' | 'diff';
   onChangeEditorViewMode: (mode: 'file' | 'diff') => void;
   todos: TodoDTO[];
@@ -541,6 +543,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   const [editorExternalCmd, setEditorExternalCmd] = useState<EditorExternalCommand | null>(null);
   const [recentFiles, setRecentFiles] = useState<string[]>([]);
   const closedTabsRef = useRef<string[]>([]);
+
+  const handlePathRenamed = (from: string, to: string) => {
+    props.onPathRenamed?.(from, to);
+    setRecentFiles((prev) => prev.map((path) => movedPath(path, from, to)));
+  };
 
   const handleOpenFile = useCallback(
     (path: string, line?: number, col?: number) => {
@@ -1743,6 +1750,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                   selectedDiffPath={props.selectedDiffPath}
                   onSelectDiffFile={handleOpenDiff}
                   onRefreshFiles={props.onRefreshFiles}
+                  onPathRenamed={handlePathRenamed}
                   todos={props.todos}
                   handovers={props.handovers}
                   memoryRecords={props.memoryRecords}
@@ -1899,6 +1907,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                   setMobileDrawer('none');
                 }}
                 onRefreshFiles={props.onRefreshFiles}
+                onPathRenamed={handlePathRenamed}
                 todos={props.todos}
                 handovers={props.handovers}
                 memoryRecords={props.memoryRecords}

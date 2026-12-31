@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
+import { RenameField } from './rename-field';
 import { Spinner } from './spinner';
 
 export interface TreeItem {
@@ -30,6 +31,14 @@ export interface TreeProps {
   onLoadChildren?: (item: TreeItem) => Promise<unknown>;
   /** Items whose children are being loaded outside of `onLoadChildren`. */
   loadingIds?: ReadonlySet<string>;
+  /**
+   * Lets F2 rename a row in place. Gives back the new id, or nothing when the item was not renamed, and then
+   * the field stays open.
+   */
+  onRename?: (item: TreeItem, name: string) => Promise<string | undefined>;
+  /** The item that has a field in place of its label. */
+  renamingId?: string;
+  onRenamingChange?: (id: string | undefined) => void;
   className?: string;
 }
 
@@ -62,6 +71,9 @@ export function Tree({
   onSelect,
   onLoadChildren,
   loadingIds,
+  onRename,
+  renamingId,
+  onRenamingChange,
   className,
   'aria-label': ariaLabel,
 }: TreeProps) {
@@ -70,6 +82,13 @@ export function Tree({
   const [loads, setLoads] = useState<Record<string, 'loading' | 'failed' | undefined>>({});
   const elements = useRef(new Map<string, HTMLElement>());
   const typed = useRef({ text: '', at: 0 });
+  // The row that gets the focus back after a rename. With a new name it can come later.
+  const returnTo = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (renamingId !== undefined || returnTo.current === undefined) return;
+    elements.current.get(returnTo.current)?.focus();
+  }, [rows, renamingId]);
 
   const has = (id?: string) => id !== undefined && rows.some((row) => row.item.id === id);
   // Tab stops at one row only; the arrows move inside.
@@ -131,6 +150,10 @@ export function Tree({
       case ' ':
         activate(row);
         break;
+      case 'F2':
+        if (!onRename) return;
+        onRenamingChange?.(row.item.id);
+        break;
       default:
         if (event.key.length !== 1) return;
         focusRow(findTyped(event.key, index));
@@ -145,6 +168,7 @@ export function Tree({
         const { item, level, expandable, expanded } = row;
         const load = loadingIds?.has(item.id) ? 'loading' : loads[item.id];
         const selected = item.id === selectedId;
+        const renaming = Boolean(onRename) && item.id === renamingId;
         const Arrow = expanded ? ChevronDown : ChevronRight;
         return (
           <div
@@ -161,7 +185,10 @@ export function Tree({
             aria-selected={selected}
             aria-busy={load === 'loading' || undefined}
             tabIndex={item.id === tabStop ? 0 : -1}
-            onFocus={() => setFocusedId(item.id)}
+            onFocus={() => {
+              returnTo.current = undefined;
+              setFocusedId(item.id);
+            }}
             onKeyDown={(event) => onKeyDown(event, row, index)}
             onClick={() => activate(row)}
             style={{ paddingLeft: `${(level - 1) * 12 + 6}px` }}
@@ -186,8 +213,24 @@ export function Tree({
               <span className="w-3 shrink-0" />
             )}
             {(expanded && item.openIcon) || item.icon}
-            <span className="truncate">{item.label}</span>
-            {(load === 'failed' || item.detail) && (
+            {renaming ? (
+              <RenameField
+                name={item.label}
+                keepExtension={!expandable}
+                onRename={async (name) => {
+                  const id = await onRename?.(item, name);
+                  returnTo.current = id;
+                  return id !== undefined;
+                }}
+                onClose={(byKey) => {
+                  if (byKey) returnTo.current ??= item.id;
+                  onRenamingChange?.(undefined);
+                }}
+              />
+            ) : (
+              <span className="truncate">{item.label}</span>
+            )}
+            {!renaming && (load === 'failed' || item.detail) && (
               <span className={cn('ml-auto shrink-0 pl-2 text-[10px]', load === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
                 {load === 'failed' ? 'Could not load' : item.detail}
               </span>

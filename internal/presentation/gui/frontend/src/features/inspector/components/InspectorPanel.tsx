@@ -41,6 +41,8 @@ import { WatchersCard } from './WatchersCard';
 import { MarkdownPreview } from '@/features/notes';
 import { isPluginTab, PluginIcon, PluginPanelSlot, type PluginTab } from '@/features/plugins';
 import type { DaemonTransport } from '@/shared/api/http';
+import { getUnsavedFiles } from '@/shared/lib/unsavedFiles';
+import { movedPath } from '@/shared/lib/movedPath';
 import { useActionFeedback } from '@/shared/lib/useActionFeedback';
 import { cn, formatRelativeTime } from '@/shared/lib/utils';
 import { t } from '@/shared/lib/i18n';
@@ -71,7 +73,9 @@ export interface InspectorPanelProps {
   changes: ChangesSummaryDTO | null;
   selectedDiffPath?: string;
   onSelectDiffFile: (path: string) => void;
-  onRefreshFiles?: () => void;
+  onRefreshFiles?: () => unknown;
+  /** A file or a folder has another path now. */
+  onPathRenamed?: (from: string, to: string) => void;
   todos: TodoDTO[];
   handovers: HandoverDTO[];
   memoryRecords: ProjectMemoryItemDTO[];
@@ -115,6 +119,7 @@ export function InspectorPanel({
   selectedDiffPath,
   onSelectDiffFile,
   onRefreshFiles,
+  onPathRenamed,
   todos,
   handovers,
   memoryRecords,
@@ -160,12 +165,12 @@ export function InspectorPanel({
   const scopePrefix = `${projectId ?? ''}:${worktreeId ?? ''}`;
   const [loadedDirs, setLoadedDirs] = useState<Record<string, TreeEntryDTO[]>>({});
   const [openDirs, setOpenDirs] = useState<ReadonlySet<string>>(new Set());
+  const [renamingPath, setRenamingPath] = useState<string>();
   const [commitMessage, setCommitMessage] = useState('');
   const [gitBusy, setGitBusy] = useState(false);
 
   type FileModalState =
     | { kind: 'create'; isDir: boolean; baseDir: string }
-    | { kind: 'rename'; oldPath: string }
     | { kind: 'delete'; path: string; isDir: boolean }
     | { kind: 'discard'; paths?: string[]; all?: boolean };
   const [fileModal, setFileModal] = useState<FileModalState | null>(null);
@@ -182,11 +187,6 @@ export function InspectorPanel({
     setFileModalInput(baseDir ? `${baseDir}/` : '');
   }, []);
 
-  const openRenameModal = useCallback((oldPath: string) => {
-    setFileModal({ kind: 'rename', oldPath });
-    setFileModalInput(oldPath);
-  }, []);
-
   const copyRelativePath = useCallback((relPath: string) => {
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(relPath).then(() => {
@@ -194,6 +194,71 @@ export function InspectorPanel({
       });
     }
   }, []);
+
+  const fetchDirectory = useCallback(
+    async (relPath: string): Promise<TreeEntryDTO[]> => {
+      if (!transport || !projectId) return [];
+      const params = new URLSearchParams({ path: relPath, depth: '2' });
+      if (worktreeId) params.set('worktree_id', worktreeId);
+      const res = await transport.request<FileTreeResponse>(
+        'GET',
+        `/api/v1/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`,
+      );
+      return res.entries ?? [];
+    },
+    [transport, projectId, worktreeId],
+  );
+
+  const loadDirectory = useCallback(
+    async (relPath: string) => {
+      const entries = await fetchDirectory(relPath);
+      setLoadedDirs((prev) => ({ ...prev, [relPath]: entries }));
+    },
+    [fetchDirectory],
+  );
+
+  /** Reads the opened folders again, so they do not turn empty. The ones that are gone are left out. */
+  const reloadDirs = useCallback(
+    async (whereIs: (path: string) => string = (path) => path) => {
+      const paths = Object.keys(loadedDirs).map(whereIs);
+      const answers = await Promise.allSettled(paths.map(fetchDirectory));
+      setLoadedDirs(
+        Object.fromEntries(
+          answers.flatMap((answer, i) => (answer.status === 'fulfilled' ? [[paths[i], answer.value]] : [])),
+        ),
+      );
+    },
+    [fetchDirectory, loadedDirs],
+  );
+
+  /** A name with a slash moves: from the same folder, or from the top when it starts with one. */
+  const renameEntry = useCallback(
+    async ({ id: from }: TreeItem, name: string) => {
+      if (!editorCommands || !projectId) return undefined;
+      const unsaved = getUnsavedFiles().filter((path) => movedPath(path, from, '') !== path);
+      if (unsaved.length > 0) {
+        pushErrorToast(`Save ${unsaved.join(', ')} first.`, 'Nothing was renamed');
+        return undefined;
+      }
+      const target = name.startsWith('/') ? name.replace(/^\/+/, '') : from.slice(0, from.lastIndexOf('/') + 1) + name;
+      try {
+        const { path: to } = await editorCommands.renameEntry(projectId, {
+          worktree_id: worktreeId,
+          old_path: from,
+          new_path: target,
+        });
+        const whereIs = (path: string) => movedPath(path, from, to);
+        onPathRenamed?.(from, to);
+        setOpenDirs((prev) => new Set([...prev].map(whereIs)));
+        await Promise.allSettled([reloadDirs(whereIs), onRefreshFiles?.()]);
+        return to;
+      } catch (err) {
+        pushErrorToast(err, 'Nothing was renamed');
+        return undefined;
+      }
+    },
+    [editorCommands, onPathRenamed, onRefreshFiles, projectId, reloadDirs, worktreeId],
+  );
 
   const runFileModalSubmit = useCallback(async () => {
     if (!fileModal || !editorCommands || !projectId || fileModalBusy) return;
@@ -208,7 +273,7 @@ export function InspectorPanel({
           is_dir: fileModal.isDir,
           content: '',
         });
-        setLoadedDirs({});
+        void reloadDirs();
         onRefreshFiles?.();
         pushToast({
           title: `Created ${fileModal.isDir ? 'folder' : 'file'} ${created.path}`,
@@ -219,27 +284,9 @@ export function InspectorPanel({
           onSelectFile(created.path);
         }
         setFileModal(null);
-      } else if (fileModal.kind === 'rename') {
-        const nextPath = fileModalInput.trim().replace(/^\/+/, '');
-        if (!nextPath || nextPath === fileModal.oldPath) {
-          setFileModal(null);
-          return;
-        }
-        const renamed = await editorCommands.renameEntry(projectId, {
-          worktree_id: worktreeId,
-          old_path: fileModal.oldPath,
-          new_path: nextPath,
-        });
-        setLoadedDirs({});
-        onRefreshFiles?.();
-        pushToast({ title: `Renamed to ${renamed.path}`, variant: 'success', durationMs: 2500 });
-        if (renamed.kind === 'file') {
-          onSelectFile(renamed.path);
-        }
-        setFileModal(null);
       } else if (fileModal.kind === 'delete') {
         await editorCommands.deleteEntry(projectId, fileModal.path, worktreeId);
-        setLoadedDirs({});
+        void reloadDirs();
         onRefreshFiles?.();
         pushToast({ title: `Deleted ${fileModal.path}`, variant: 'success', durationMs: 2500 });
         setFileModal(null);
@@ -259,13 +306,13 @@ export function InspectorPanel({
       }
     } catch (err) {
       pushErrorToast(
+        err,
         fileModal.kind === 'discard' ? 'Git discard failed' : 'File operation failed',
-        err instanceof Error ? err.message : 'Request failed',
       );
     } finally {
       setFileModalBusy(false);
     }
-  }, [editorCommands, fileModal, fileModalBusy, fileModalInput, onRefreshFiles, onSelectFile, projectId, worktreeId]);
+  }, [editorCommands, fileModal, fileModalBusy, fileModalInput, onRefreshFiles, onSelectFile, projectId, reloadDirs, worktreeId]);
 
   const fileItems = useMemo(
     () =>
@@ -276,12 +323,12 @@ export function InspectorPanel({
           ? {
               onNewFileIn: (dir) => openCreateModal(false, dir),
               onCopyPath: copyRelativePath,
-              onRename: openRenameModal,
+              onRename: setRenamingPath,
               onDelete: (p, isDir) => setFileModal({ kind: 'delete', path: p, isDir }),
             }
           : undefined,
       ),
-    [copyRelativePath, fileTree, loadedDirs, openCreateModal, openRenameModal, projectId, transport],
+    [copyRelativePath, fileTree, loadedDirs, openCreateModal, projectId, transport],
   );
 
   const runGitAction = useCallback(
@@ -315,23 +362,8 @@ export function InspectorPanel({
   useEffect(() => {
     setLoadedDirs({});
     setOpenDirs(new Set());
+    setRenamingPath(undefined);
   }, [scopePrefix]);
-
-  const loadDirectory = useCallback(
-    async (relPath: string): Promise<TreeEntryDTO[]> => {
-      if (!transport || !projectId) return [];
-      const params = new URLSearchParams({ path: relPath, depth: '2' });
-      if (worktreeId) params.set('worktree_id', worktreeId);
-      const res = await transport.request<FileTreeResponse>(
-        'GET',
-        `/api/v1/projects/${encodeURIComponent(projectId)}/files?${params.toString()}`,
-      );
-      const entries = res.entries ?? [];
-      setLoadedDirs((prev) => ({ ...prev, [relPath]: entries }));
-      return entries;
-    },
-    [transport, projectId, worktreeId],
-  );
 
   const setDirOpen = useCallback((relPath: string, nextOpen: boolean) => {
     setOpenDirs((prev) => {
@@ -481,6 +513,9 @@ export function InspectorPanel({
                 selectedId={selectedFilePath}
                 onSelect={(item) => onSelectFile(item.id)}
                 onLoadChildren={transport && projectId ? (item) => loadDirectory(item.id) : undefined}
+                onRename={transport && projectId ? renameEntry : undefined}
+                renamingId={renamingPath}
+                onRenamingChange={setRenamingPath}
               />
             )}
           </div>
@@ -1049,8 +1084,6 @@ export function InspectorPanel({
                 ? fileModal.isDir
                   ? 'New Folder'
                   : 'New File'
-                : fileModal.kind === 'rename'
-                  ? 'Rename / Move'
                   : fileModal.kind === 'delete'
                     ? `Delete ${fileModal.isDir ? 'folder' : 'file'}?`
                     : fileModal.all
@@ -1060,8 +1093,6 @@ export function InspectorPanel({
             <DialogDescription className="text-xs break-all">
               {fileModal.kind === 'create'
                 ? 'Enter a worktree-relative path (nested parent folders are created automatically).'
-                : fileModal.kind === 'rename'
-                  ? `Rename or move ${fileModal.oldPath}`
                   : fileModal.kind === 'delete'
                     ? `Permanently delete ${fileModal.path}? This cannot be undone.`
                     : fileModal.all
@@ -1069,7 +1100,7 @@ export function InspectorPanel({
                       : `Revert changes to ${fileModal.paths?.[0]}? Unsaved edits or untracked content will be lost.`}
             </DialogDescription>
 
-            {(fileModal.kind === 'create' || fileModal.kind === 'rename') ? (
+            {fileModal.kind === 'create' ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1081,7 +1112,7 @@ export function InspectorPanel({
                   autoFocus
                   value={fileModalInput}
                   onChange={(e) => setFileModalInput(e.target.value)}
-                  placeholder={fileModal.kind === 'create' && fileModal.isDir ? 'src/components' : 'src/example.ts'}
+                  placeholder={fileModal.isDir ? 'src/components' : 'src/example.ts'}
                   aria-label="Target path"
                   className="h-8 font-mono text-xs"
                   disabled={fileModalBusy}
@@ -1092,7 +1123,7 @@ export function InspectorPanel({
                   </Button>
                   <Button type="submit" size="sm" disabled={fileModalBusy || !fileModalInput.trim()}>
                     {fileModalBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                    <span>{fileModal.kind === 'create' ? 'Create' : 'Rename'}</span>
+                    <span>Create</span>
                   </Button>
                 </div>
               </form>
