@@ -114,5 +114,6 @@ func (s *session) redactEvent(event *nativeEvent) {
 		}
 		event.Part.State.Input = redactJSON(event.Part.State.Input, secret)
 		event.Part.State.Error = redactJSON(event.Part.State.Error, secret)
+		event.Error = redactJSON(event.Error, secret)
 	}
 }

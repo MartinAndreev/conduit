@@ -5,6 +5,8 @@ import { Badge } from '@/shared/ui/badge';
 import { HintTooltip } from '@/shared/ui/tooltip';
 import { useComposerState } from '@/features/chat';
 import { useVoiceDictation } from '@/features/voice';
+import { useSentHistory } from '../hooks/useSentHistory';
+import { keepDraft, readDraft } from '../lib/composerDrafts';
 import { onComposeRequest, takeComposeRequest } from '../lib/composeRequest';
 import { ModelSwitcherPopover, type ModelSwitcherPopoverProps } from './ModelSwitcherPopover';
 import { ContextWindowPopover, type ContextWindowPopoverProps } from './ContextWindowPopover';
@@ -42,7 +44,13 @@ export interface ComposerProps {
   transport?: DaemonTransport | null;
   locale: Locale;
   initialValue?: string;
+  /** Names the chat whose unsent text is kept while the composer is closed. */
+  draftKey?: string;
+  /** Messages that the user sent in this chat, oldest first. */
+  sentMessages?: string[];
 }
+
+const NO_MESSAGES: string[] = [];
 
 function ComposerVoiceControls({
   transport,
@@ -136,8 +144,11 @@ export function Composer({
   transport = null,
   locale,
   initialValue = '',
+  draftKey,
+  sentMessages = NO_MESSAGES,
 }: ComposerProps) {
-  const [state, dispatch] = useComposerState(initialValue);
+  const [state, dispatch] = useComposerState(initialValue || readDraft(draftKey));
+  const recallSent = useSentHistory(sentMessages);
   const { text, activeIndex, popoverDismissed } = state;
   const textRef = useRef(text);
   textRef.current = text;
@@ -145,6 +156,16 @@ export function Composer({
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => keepDraft(draftKey, text), [draftKey, text]);
+
+  // A kept draft can have several lines.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el?.value) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, []);
 
   const handleVoiceTranscript = useCallback(
     (transcript: string) => {
@@ -302,6 +323,27 @@ export function Composer({
       if (e.key === 'Escape') {
         e.preventDefault();
         onDismissSuggestion?.();
+        return;
+      }
+    }
+
+    const el = e.currentTarget;
+    if (
+      (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+      !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) &&
+      el.selectionStart === el.selectionEnd
+    ) {
+      const recalled = recallSent(e.key, text, el.selectionStart);
+      if (recalled !== null) {
+        e.preventDefault();
+        dispatch({ type: 'set_text', text: recalled });
+        // The arrows belong to the history now, not to a list for "/" or "@".
+        dispatch({ type: 'dismiss_popover' });
+        requestAnimationFrame(() => {
+          el.setSelectionRange(recalled.length, recalled.length);
+          el.style.height = 'auto';
+          el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+        });
         return;
       }
     }

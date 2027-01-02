@@ -289,7 +289,7 @@ func (h *HarnessInspector) discoverClaude(home string) queries.HarnessCatalogIte
 		SupportsReadOnly: false,
 		EffortLevels:     discoveredEffortLevels,
 		PermissionModes: []queries.HarnessPermissionMode{
-			{ID: "plan", Label: "Plan (read-only analysis)", Writable: false},
+			{ID: "read-only", Label: "Read-only (safe audit)", Writable: false},
 			{ID: "acceptEdits", Label: "Accept edits (approval-gated)", Writable: true},
 			{ID: "auto", Label: "Auto (sandboxed tools)", Writable: true},
 		},
@@ -469,7 +469,7 @@ func (h *HarnessInspector) discoverAntigravity(ctx context.Context, home string)
 		SupportsReadOnly: false,
 		EffortLevels:     []string{"low", "medium", "high", "xhigh"},
 		PermissionModes: []queries.HarnessPermissionMode{
-			{ID: "plan", Label: "Plan (read-only)", Writable: false},
+			{ID: "read-only", Label: "Read-only (safe audit)", Writable: false},
 			{ID: "accept-edits", Label: "Accept edits (approval-gated)", Writable: true},
 			{ID: "auto", Label: "Auto (full tools)", Writable: true},
 		},

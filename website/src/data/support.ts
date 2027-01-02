@@ -13,7 +13,7 @@ export const harnesses: readonly Harness[] = [
   { name: "Codex", command: "codex app-server", connection: "App server protocol", readOnly: true, limits: "Writes only to its worktree and temporary folders. No network access." },
   { name: "Claude Code", command: "claude", connection: "Streaming JSON", readOnly: true, limits: "Shell commands run in its sandbox. Web tools are off." },
   { name: "OpenCode", command: "opencode serve", connection: "Local HTTP server", readOnly: true, limits: "On macOS, a system sandbox closes off Conduit's own data. No system sandbox on Windows and Linux." },
-  { name: "Antigravity", command: "agy acp", connection: "Agent Client Protocol", readOnly: true, limits: "Shell commands run in its own terminal sandbox." },
+  { name: "Antigravity", command: "agy acp", connection: "Agent Client Protocol", readOnly: true, limits: "Shell commands run in its own terminal sandbox. Where your account lacks its auto mode, each command asks first." },
   { name: "fx", command: "fx acp", connection: "Agent Client Protocol", readOnly: false, limits: "No sandbox yet. Use it for work you trust." },
 ];
 

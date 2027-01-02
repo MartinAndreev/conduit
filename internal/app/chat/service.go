@@ -411,7 +411,7 @@ func (s *Service) OpenThreadDM(ctx context.Context, projectID, threadID, rawBotI
 }
 
 // OpenGlobalHomeChat gets or creates a 1:1 Global Bot Home Chat outside any
-// project context (ScopeGlobalHome) for research, SOUL.md, SKILL.md, and global Bot Memory.
+// project context (ScopeGlobalHome). The bot works there in a folder of its own.
 func (s *Service) OpenGlobalHomeChat(ctx context.Context, rawBotID string) (domain.Conversation, error) {
 	bid, ok := botsrules.NormalizeBotID(rawBotID)
 	if !ok {
@@ -1119,6 +1119,7 @@ func (s *Service) CompactConversation(ctx context.Context, req CompactRequest) (
 					WorkspaceDir:   ws,
 					ScopeKind:      scopeKind,
 					DisablePooling: true,
+					ReadOnly:       true,
 					Unattended:     true,
 					Prompt:         prompt,
 					Parts:          []provider.InputPart{{Kind: provider.InputInstruction, Text: prompt}},
@@ -2240,9 +2241,8 @@ func (s *Service) executeSingleBotTurn(
 	}
 
 	if scopeKind == domainmcp.ScopeGlobalHome {
-		if note := s.homeProjectsNote(ctx); note != "" {
-			parts = append([]provider.InputPart{{Kind: provider.InputInstruction, Text: note}}, parts...)
-		}
+		note := s.homeChatNote(ctx, botProfile.WorkspaceWritable)
+		parts = append([]provider.InputPart{{Kind: provider.InputInstruction, Text: note}}, parts...)
 	}
 
 	effectiveWS := wsDir

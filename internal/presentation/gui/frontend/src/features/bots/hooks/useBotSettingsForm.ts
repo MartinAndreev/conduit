@@ -15,7 +15,7 @@ export const FALLBACK_HARNESS_CATALOG: HarnessCatalogItemDTO[] = [
     installed: true,
     supports_read_only: false,
     permission_modes: [
-      { id: 'plan', label: 'Plan (read-only analysis)', writable: false },
+      { id: 'read-only', label: 'Read-only (safe audit)', writable: false },
       { id: 'acceptEdits', label: 'Accept edits (approval-gated)', writable: true },
       { id: 'auto', label: 'Auto (sandboxed tools)', writable: true },
     ],
@@ -59,7 +59,7 @@ export const FALLBACK_HARNESS_CATALOG: HarnessCatalogItemDTO[] = [
     installed: true,
     supports_read_only: false,
     permission_modes: [
-      { id: 'plan', label: 'Plan (read-only)', writable: false },
+      { id: 'read-only', label: 'Read-only (safe audit)', writable: false },
       { id: 'accept-edits', label: 'Accept edits (approval-gated)', writable: true },
       { id: 'auto', label: 'Auto (full tools)', writable: true },
     ],

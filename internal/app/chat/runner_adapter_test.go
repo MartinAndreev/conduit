@@ -3,6 +3,8 @@ package chat
 import (
 	"testing"
 
+	"github.com/MartinAndreev/conduit/internal/bots"
+	domainmcp "github.com/MartinAndreev/conduit/internal/mcp"
 	"github.com/MartinAndreev/conduit/internal/sessions/provider"
 )
 
@@ -55,5 +57,28 @@ func TestCollapsibleCollectorMergesReasoningDeltasAndFinalSnapshot(t *testing.T)
 	}
 	if entries[2].Kind != "reasoning" || entries[2].Detail != "Now done." {
 		t.Fatalf("unexpected second reasoning entry: %+v", entries[2])
+	}
+}
+
+func TestTurnIsReadOnly(t *testing.T) {
+	cases := []struct {
+		name               string
+		role               domainmcp.Role
+		scope              domainmcp.ScopeKind
+		writable, textOnly bool
+		want               bool
+	}{
+		{"coder in a project", domainmcp.RoleCoder, domainmcp.ScopeProjectThread, true, false, false},
+		{"reviewer in a project", domainmcp.RoleReviewer, domainmcp.ScopeProjectThread, true, false, true},
+		{"coder in its own chat", domainmcp.RoleCoder, domainmcp.ScopeGlobalHome, true, false, false},
+		{"assistant that may write, in its own chat", domainmcp.RoleAssistant, domainmcp.ScopeGlobalHome, true, false, false},
+		{"bot set to read-only, in its own chat", domainmcp.RoleCoder, domainmcp.ScopeGlobalHome, false, false, true},
+		{"suggestion", domainmcp.RoleCoder, domainmcp.ScopeGlobalHome, true, true, true},
+	}
+	for _, tc := range cases {
+		request := BotTurnRequest{Bot: bots.EffectiveBotProfile{Role: tc.role, WorkspaceWritable: tc.writable}, ScopeKind: tc.scope, ReadOnly: tc.textOnly}
+		if got := turnIsReadOnly(request); got != tc.want {
+			t.Errorf("%s: read-only = %t", tc.name, got)
+		}
 	}
 }

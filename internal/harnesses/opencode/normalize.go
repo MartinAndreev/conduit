@@ -13,7 +13,9 @@ import (
 type nativeEvent struct {
 	Type      string `json:"type"`
 	SessionID string `json:"sessionID"`
-	Part      struct {
+	// Error is the top-level `{type, message}` of an "error" event.
+	Error json.RawMessage `json:"error"`
+	Part  struct {
 		ID    string `json:"id"`
 		Type  string `json:"type"`
 		Text  string `json:"text"`
@@ -80,6 +82,13 @@ func (s *session) normalizeLine(line []byte, turn provider.TurnRef) {
 		s.emit(provider.ReasoningSummaryEvent{Availability: provider.ReasoningUnknown, Update: provider.TextSegmentUpdate{ItemID: provider.ItemID(id), SegmentID: provider.SegmentID(id), Mode: provider.UpdateSnapshot, Version: 1}})
 	case "tool_use":
 		s.normalizeTool(event)
+	case "error":
+		// OpenCode reports why a run failed and then exits with a nonzero code.
+		message := nativeErrorText(event.Error)
+		if message == "" {
+			message = "OpenCode reported an error without a message"
+		}
+		s.emit(provider.ProtocolWarningEvent{Code: "native_turn_error", Detail: boundedtext.String(s.redact(message), s.config.MaxTextBytes), OffendingNativeKind: event.Type})
 	case "step_start", "step_finish":
 		return
 	default:
@@ -103,7 +112,7 @@ func (s *session) normalizeTool(event nativeEvent) {
 	s.emit(provider.ToolStartedEvent{ToolCallID: callID, ToolName: s.redact(event.Part.Tool), Arguments: args})
 	state := event.Part.State
 	commandTool := event.Part.Tool == "shell" || event.Part.Tool == "bash"
-	errorText := nativeToolError(state.Error)
+	errorText := nativeErrorText(state.Error)
 	facts := rules.ToolOutcomeFacts{NativeStatus: state.Status, CommandTool: commandTool, ErrorText: errorText, Interrupted: state.Metadata.Interrupted}
 	if state.Metadata.Exit != nil {
 		facts.ExitKnown, facts.ExitCode = true, *state.Metadata.Exit
@@ -156,8 +165,9 @@ func toolOutcome(kind rules.ToolOutcomeKind) provider.ToolOutcome {
 	return provider.ToolUnknown
 }
 
-// nativeToolError decodes `state.error`, which recorded parts carry as a string.
-func nativeToolError(raw json.RawMessage) string {
+// nativeErrorText decodes an error of OpenCode: a string in recorded tool parts
+// (`state.error`), an object with a message in "error" events.
+func nativeErrorText(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		return text

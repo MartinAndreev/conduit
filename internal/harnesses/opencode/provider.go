@@ -35,6 +35,7 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	if request.Model.ProviderID == "" || request.Model.ModelID == "" || request.Workspace.Path == "" {
 		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorProtocolViolation, provider.RemoteEffectNotSent, "workspace directory and exact model are required", nil)
 	}
+	request.Model.ModelID = rules.DecideNativeModelID(request.Model.ProviderID, request.Model.ModelID)
 	if request.PermissionMode != provider.PermissionDeny && request.PermissionMode != provider.PermissionAsk {
 		return provider.OpenSessionResult{}, adaptererror.NewWithDetail(provider.OperationOpenSession, provider.ErrorCapabilityUnsupported, provider.RemoteEffectNotSent, "OpenCode adapter supports the deny and ask permission modes only", nil)
 	}

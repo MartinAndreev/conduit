@@ -206,8 +206,10 @@ func TestRenderBotContextEnforcesProjectIsolation(t *testing.T) {
 		},
 		ActiveSkills: []Skill{
 			{ID: "plan", Name: "Plan", SlashCommand: "/plan", Body: "Always plan first."},
+			{ID: "review", Name: "Review", SlashCommand: "/review", Body: "Read the diff."},
 		},
-		Marker: render.Marker("deadbeef"),
+		RequestedSkills: []SkillID{"review"},
+		Marker:          render.Marker("deadbeef"),
 	})
 	if err != nil {
 		t.Fatalf("RenderBotContext failed: %v", err)
@@ -223,6 +225,8 @@ func TestRenderBotContextEnforcesProjectIsolation(t *testing.T) {
 		"Project Bot Memory",
 		"expected_version",
 		"Never store",
+		"Skill: Plan (/plan) [shared]",
+		"Skill: Review (/review) [shared, requested now]",
 		"# Coder Soul",
 		"Global preference: concise answers",
 		"Project A uses ./scripts/go.sh",

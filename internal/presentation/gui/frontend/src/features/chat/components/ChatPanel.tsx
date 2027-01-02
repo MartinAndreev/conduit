@@ -31,6 +31,7 @@ import { ChatMembersPopover } from './ChatMembersPopover';
 import { NewChatTabPopover } from './NewChatTabPopover';
 import { hasCardDirective } from '../lib/visualShell';
 import { splitBrowserContext } from '../lib/parseBrowserContext';
+import { sentTexts } from '../lib/sentTexts';
 import { buildMergedApprovalTimeline, type MergedApprovalEntry } from '../lib/approvalTimeline';
 import { ApprovalTimelineRow } from './ApprovalTimelineRow';
 import type { ActiveBotTurn, ObservedBotTask } from '../hooks/useBotTurnActivity';
@@ -498,6 +499,12 @@ export function ChatPanel({
     isGenerating: activeBots.length > 0,
     disabled: isPaused,
   });
+
+  const draftKey =
+    mode === 'global_home'
+      ? `home:${activeDMBotId ?? ''}`
+      : [projectId, threadId, mode, mode === 'thread_dm' ? activeDMBotId : '', activeSubChatId].map((id) => id ?? '').join(':');
+  const sentMessages = useMemo(() => sentTexts(messages), [messages]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -970,6 +977,9 @@ export function ChatPanel({
 
       {/* Rich Composer */}
       <Composer
+        key={draftKey}
+        draftKey={draftKey}
+        sentMessages={sentMessages}
         bots={projectVisibleBots}
         groups={groups}
         slashCommands={slashCommands}

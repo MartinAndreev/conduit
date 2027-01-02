@@ -21,19 +21,25 @@ type ProjectListPort interface {
 	ListProjects(ctx context.Context) ([]ProjectSummary, error)
 }
 
-// homeProjectsNote tells a bot in its own chat which projects there are. That
-// chat belongs to no project, so otherwise the bot would search the whole disk
-// for one that the user names.
-func (s *Service) homeProjectsNote(ctx context.Context) string {
+// homeChatNote tells a bot in its own chat where it is, what it may do there
+// and which projects there are. That chat belongs to no project, so otherwise
+// the bot would search the whole disk for one that the user names.
+func (s *Service) homeChatNote(ctx context.Context, writable bool) string {
+	var b strings.Builder
+	b.WriteString("This is your own chat with the user, outside any project. ")
+	if writable {
+		b.WriteString("Your working folder belongs to you alone and stays between chats: create files and run commands there as the task needs. Do the work when the user asks for it, not only a plan. An action outside the folder asks the user with a card.\n")
+	} else {
+		b.WriteString("The user set you to read-only, so you cannot change files or run commands here.\n")
+	}
 	if s.ProjectList == nil {
-		return ""
+		return b.String()
 	}
 	projects, err := s.ProjectList.ListProjects(ctx)
 	if err != nil || len(projects) == 0 {
-		return ""
+		return b.String()
 	}
-	var b strings.Builder
-	b.WriteString("This is your own chat with the user, outside any project. Your working folder here is empty on purpose. The user's projects in Conduit (name: folder):\n")
+	b.WriteString("The user's projects in Conduit (name: folder):\n")
 	for i, project := range projects {
 		if i == maxHomeProjects {
 			fmt.Fprintf(&b, "- and %d more\n", len(projects)-i)
@@ -41,7 +47,12 @@ func (s *Service) homeProjectsNote(ctx context.Context) string {
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", oneLine(project.Name), oneLine(project.Path))
 	}
-	b.WriteString("When the user speaks about one of them, look in its folder instead of searching the disk. You can only read it from here. To change its files, or when reading is refused, tell the user to write to you in a thread of that project.")
+	b.WriteString("When the user speaks about one of them, look in its folder instead of searching the disk. ")
+	if writable {
+		b.WriteString("Change something there only when the user asks for it. For more than a small change suggest a thread of that project, where you can get a branch of your own and the user sees the diff.")
+	} else {
+		b.WriteString("You can only read it. To change its files, the user can write to a bot in a thread of that project.")
+	}
 	return b.String()
 }
 

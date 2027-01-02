@@ -257,6 +257,29 @@ func TestOpenStartAndSteerPreserveBindings(t *testing.T) {
 	}
 }
 
+// A bot is saved with the model name of `opencode models`, which repeats the
+// provider.
+func TestOpenSessionSendsModelWithoutRepeatedProvider(t *testing.T) {
+	control := &fakeControl{}
+	launcher := &fakeLauncher{output: `{"type":"text","sessionID":"native-session","part":{"id":"text-1","text":"hello"}}` + "\n"}
+	adapter := New(withFakeServer(Config{Control: control, Launcher: launcher, NewID: func(prefix string) (string, error) { return prefix + "-id", nil }}))
+	assignment := provider.AssignmentRef{AssignmentID: "x", Revision: 1}
+	contract := provider.ResultContractRef{Requested: provider.SchemaNone}
+	opened, err := adapter.OpenSession(context.Background(), provider.OpenSessionRequest{Assignment: assignment, Workspace: provider.WorkspaceBinding{Path: "/work", Writable: true}, Model: provider.ModelSelection{ProviderID: "opencode-go", ModelID: "opencode-go/deepseek-v4.1-flash", Variant: "medium"}, ResultContract: contract, PermissionMode: provider.PermissionDeny})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (provider.ModelSelection{ProviderID: "opencode-go", ModelID: "deepseek-v4.1-flash", Variant: "medium"}); control.create.Model != want {
+		t.Fatalf("created with model %#v, want %#v", control.create.Model, want)
+	}
+	if _, err := opened.Session.StartTurn(context.Background(), provider.StartTurnRequest{Session: opened.Session.Ref(), Assignment: assignment, Input: []provider.InputPart{{Kind: provider.InputInstruction, Text: "hi"}}, ResultContract: contract}); err != nil {
+		t.Fatal(err)
+	}
+	if args := strings.Join(launcher.spec.Args, " "); !strings.Contains(args, "--model opencode-go/deepseek-v4.1-flash") {
+		t.Fatalf("run arguments = %s", args)
+	}
+}
+
 func TestSteerCancellationAfterDispatchIsUncertainAndDoesNotAdvanceRevision(t *testing.T) {
 	control := &fakeControl{promptSent: true, promptErr: context.Canceled}
 	launcher := &fakeLauncher{output: ""}
