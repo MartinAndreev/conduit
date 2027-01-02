@@ -158,6 +158,23 @@ export function parseApprovalSystemMessage(content: string): ParsedApprovalNotic
   return { id, kindRaw, state, summary, botId, resolutionNote };
 }
 
+/**
+ * The approvals to show in the open chat: those asked in it, and all others of
+ * its thread. The home chat and private chats have no thread.
+ */
+export function approvalsOfChat(
+  approvals: ApprovalCardDTO[],
+  messages: ChatMessageDTO[],
+  threadId: string | undefined,
+): ApprovalCardDTO[] {
+  const conversationId = messages.at(-1)?.conversation_id;
+  return approvals.filter((card) => {
+    if (card.conversation_id && card.conversation_id === conversationId) return true;
+    if (card.thread_id) return card.thread_id === threadId;
+    return !card.conversation_id && threadId !== undefined;
+  });
+}
+
 export type MergedTimelineItem =
   | { kind: 'message'; key: string; msg: ChatMessageDTO }
   | { kind: 'approval_entry'; key: string; entry: MergedApprovalEntry };

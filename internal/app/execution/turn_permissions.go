@@ -23,12 +23,13 @@ type DeniedPermission struct {
 // turnPermissions owns the permission requests of one turn. Every request gets
 // an answer, and Finish leaves no request waiting after the turn.
 type turnPermissions struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	bridge   *PermissionBridge
-	session  provider.Session
-	req      RunTurnRequest
-	handling PermissionHandlingDecision
+	ctx     context.Context
+	cancel  context.CancelFunc
+	bridge  *PermissionBridge
+	session provider.Session
+	req     RunTurnRequest
+	// facts describe the turn; each request adds its own.
+	facts PermissionHandlingFacts
 
 	inFlight sync.WaitGroup
 	mu       sync.Mutex
@@ -42,9 +43,7 @@ func (r Runner) newTurnPermissions(ctx context.Context, session provider.Session
 	return &turnPermissions{
 		ctx: turnCtx, cancel: cancel, bridge: r.PermissionBridge, session: session, req: req,
 		waiting: make(map[provider.PermissionID]context.CancelFunc),
-		handling: DecidePermissionHandling(PermissionHandlingFacts{
-			Writable: writable, Unattended: req.Unattended, CanAskHuman: r.PermissionBridge != nil,
-		}),
+		facts:   PermissionHandlingFacts{Writable: writable, Unattended: req.Unattended, CanAskHuman: r.PermissionBridge != nil},
 	}
 }
 
@@ -55,10 +54,13 @@ func (t *turnPermissions) Handle(ev provider.PermissionRequestedEvent) {
 		t.waiting[ev.PermissionID] = stopWaiting
 		return nil
 	})
+	facts := t.facts
+	facts.MCPTool = ev.Scope.Kind == provider.PermissionScopeMCPTool
+	handling := DecidePermissionHandling(facts)
 	t.inFlight.Go(func() {
 		defer stopWaiting()
-		reason := t.handling.Reason
-		if t.handling.Kind == PermissionAskHuman {
+		reason := handling.Reason
+		if handling.Kind == PermissionAskHuman {
 			err := t.bridge.HandlePermissionRequest(ctx, t.session, t.req, ev)
 			if err == nil || ctx.Err() != nil {
 				return

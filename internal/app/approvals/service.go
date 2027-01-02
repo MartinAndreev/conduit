@@ -182,8 +182,8 @@ func (s *Service) RequestApproval(ctx context.Context, req domainmcp.ApprovalReq
 		return domainmcp.ApprovalPending{}, err
 	}
 
-	if s.ChatCards != nil && savedCard.ProjectID != "" && savedCard.ThreadID != "" {
-		if convID, msgID, pubErr := s.ChatCards.PublishApprovalCard(ctx, savedCard.ProjectID, savedCard.ThreadID, strings.TrimSpace(req.ConversationID), domain.RenderChatCardNotice(savedCard)); pubErr == nil && convID != "" && msgID != "" {
+	if conversationID := strings.TrimSpace(req.ConversationID); s.ChatCards != nil && savedCard.ProjectID != "" && (savedCard.ThreadID != "" || conversationID != "") {
+		if convID, msgID, pubErr := s.ChatCards.PublishApprovalCard(ctx, savedCard.ProjectID, savedCard.ThreadID, conversationID, domain.RenderChatCardNotice(savedCard)); pubErr == nil && convID != "" && msgID != "" {
 			if attachErr := s.Store.AttachChatMessage(ctx, savedCard.ID, convID, msgID); attachErr == nil {
 				savedCard.ConversationID = convID
 				savedCard.ChatMessageID = msgID
@@ -515,7 +515,7 @@ func (s *Service) persistExpiredIfPending(ctx context.Context, card domain.Appro
 }
 
 func (s *Service) publishResolutionEffects(ctx context.Context, card domain.ApprovalCard, now time.Time) {
-	if s.ChatCards != nil && card.ProjectID != "" && card.ThreadID != "" {
+	if s.ChatCards != nil && card.ProjectID != "" && (card.ThreadID != "" || card.ConversationID != "") {
 		_, _, _ = s.ChatCards.PublishApprovalCard(ctx, card.ProjectID, card.ThreadID, card.ConversationID, domain.RenderResolutionChatNotice(card))
 	}
 	notifID, err := s.newID("ntf")

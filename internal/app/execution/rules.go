@@ -59,6 +59,9 @@ type PermissionHandlingFacts struct {
 	Writable    bool
 	Unattended  bool
 	CanAskHuman bool
+	// MCPTool is true for a tool of an MCP server that the user gave to the
+	// harness, and not for an action in the workspace.
+	MCPTool bool
 }
 
 // PermissionHandlingDecision is the decision of DecidePermissionHandling. Reason
@@ -68,12 +71,13 @@ type PermissionHandlingDecision struct {
 	Reason string
 }
 
-// DecidePermissionHandling lets a human decide only in a writable turn that a
-// human started. A read-only turn must not gain rights through a card, and a
-// scheduled or automated turn has nobody to wait for.
+// DecidePermissionHandling lets a human decide only in a turn that a human
+// started; a scheduled or automated turn has nobody to wait for. A read-only
+// turn must not gain rights over the workspace through a card, but the tools of
+// the user's own MCP servers are not part of the workspace.
 func DecidePermissionHandling(f PermissionHandlingFacts) PermissionHandlingDecision {
 	switch {
-	case !f.Writable:
+	case !f.Writable && !f.MCPTool:
 		return PermissionHandlingDecision{Kind: PermissionAutoDeny, Reason: "the bot is read-only here"}
 	case f.Unattended:
 		return PermissionHandlingDecision{Kind: PermissionAutoDeny, Reason: "the turn was started automatically"}

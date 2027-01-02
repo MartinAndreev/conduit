@@ -40,7 +40,7 @@ import { CreateProjectModal, type CreateProjectModalInput } from './CreateProjec
 import { ProjectSettingsModal, type SaveProjectSettingsInput } from './ProjectSettingsModal';
 import { UsageStatusBar } from '@/features/usage';
 import { KeepAwakePopover, ResourceMonitorPopover } from '@/features/resources';
-import { ChatPanel, composeInChat, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
+import { ChatPanel, approvalsOfChat, composeInChat, type ActiveBotTurn, type ObservedBotTask, type PendingAttachment } from '@/features/chat';
 import { FileDiffViewer, QuickOpenModal, type EditorExternalCommand } from '@/features/editor';
 import { InspectorPanel } from '@/features/inspector';
 import { BotHomeView, BotsDirectoryView } from '@/features/bots';
@@ -459,6 +459,11 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [layoutDispatch, props.onSelectRailSection]);
 
+  const chatApprovals = approvalsOfChat(
+    approvals,
+    props.messages,
+    activeSelection.kind === 'thread' ? activeSelection.threadId : undefined,
+  );
   const pendingApprovalsCount = approvals.filter((a) => a.status === 'pending').length;
   const unreadNotifsCount = notifications.filter((n) => !n.read_at && !n.dismissed_at).length;
 
@@ -1415,7 +1420,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                       hasMoreMessages={props.hasMoreMessages}
                       loadingOlderMessages={props.loadingOlderMessages}
                       onLoadOlderMessages={props.onLoadOlderMessages}
-                      approvals={[]}
+                      approvals={chatApprovals}
                       bots={bots}
                       groups={props.groups}
                       slashCommands={props.slashCommands}
@@ -1466,11 +1471,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}
-                        approvals={approvals.filter(
-                          (a) =>
-                            activeSelection.kind === 'thread' &&
-                            (!a.thread_id || a.thread_id === activeSelection.threadId),
-                        )}
+                        approvals={chatApprovals}
                         bots={bots}
                         groups={props.groups}
                         slashCommands={props.slashCommands}
@@ -1599,11 +1600,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
                         hasMoreMessages={props.hasMoreMessages}
                         loadingOlderMessages={props.loadingOlderMessages}
                         onLoadOlderMessages={props.onLoadOlderMessages}
-                        approvals={approvals.filter(
-                          (a) =>
-                            activeSelection.kind === 'thread' &&
-                            (!a.thread_id || a.thread_id === activeSelection.threadId),
-                        )}
+                        approvals={chatApprovals}
                         bots={bots}
                         groups={props.groups}
                         slashCommands={props.slashCommands}

@@ -13,6 +13,8 @@ func TestDecideServerRequest(t *testing.T) {
 		{ServerRequestFacts{Method: MethodElicitation, AsksPermission: true, ToolApproval: true}, ServerRequestAskHuman},
 		{ServerRequestFacts{Method: MethodElicitation, AsksPermission: true}, ServerRequestDecline},
 		{ServerRequestFacts{Method: "item/tool/requestUserInput", AsksPermission: true}, ServerRequestUnsupported},
+		{ServerRequestFacts{Method: MethodElicitation, AsksPermission: true, ToolApproval: true, ReadOnly: true}, ServerRequestAskHuman},
+		{ServerRequestFacts{Method: MethodCommandApproval, AsksPermission: true, ReadOnly: true}, ServerRequestUnsupported},
 		{ServerRequestFacts{Method: MethodCommandApproval}, ServerRequestUnsupported},
 	}
 	for _, tc := range tests {

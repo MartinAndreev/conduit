@@ -39,6 +39,8 @@ type fakeClaude struct {
 	killErr error
 	// onInterrupt, when set, replaces the default interrupt control_response.
 	onInterrupt func(f *fakeClaude, requestID string)
+	// onMCPStatus answers mcp_status; without it the request stays unanswered.
+	onMCPStatus func(f *fakeClaude, requestID string)
 
 	mu       sync.Mutex
 	spec     processruntime.Spec
@@ -113,6 +115,10 @@ func (f *fakeClaude) serve(proc *fakeProcess) {
 					continue
 				}
 				f.write(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{"still_queued":[]}}}`, requestID))
+			case "mcp_status":
+				if f.onMCPStatus != nil {
+					f.onMCPStatus(f, requestID)
+				}
 			}
 		case "user":
 			if f.onUser != nil {

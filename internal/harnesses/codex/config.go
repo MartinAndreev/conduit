@@ -25,6 +25,14 @@ const (
 	ApprovalOnRequest ApprovalPolicy = "on-request"
 )
 
+// onlyMCPApprovals is the policy of a read-only session: Codex asks about tools
+// of MCP servers that are not read-only, and refuses the rest by itself.
+type onlyMCPApprovals struct{}
+
+func (onlyMCPApprovals) MarshalJSON() ([]byte, error) {
+	return []byte(`{"granular":{"sandbox_approval":false,"rules":false,"skill_approval":false,"request_permissions":false,"mcp_elicitations":true}}`), nil
+}
+
 type ReasoningEffort string
 
 const (

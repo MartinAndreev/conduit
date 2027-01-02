@@ -24,6 +24,9 @@ type ServerRequestFacts struct {
 	Method string
 	// AsksPermission is true when the session was opened in ask mode.
 	AsksPermission bool
+	// ReadOnly is true when the session may not change the workspace. Then only
+	// the tools of the user's own MCP servers are left to ask about.
+	ReadOnly bool
 	// ToolApproval is true for an elicitation in which Codex itself asks
 	// whether an MCP tool may run.
 	ToolApproval bool
@@ -38,6 +41,9 @@ type ServerRequestDecision struct {
 func DecideServerRequest(f ServerRequestFacts) ServerRequestDecision {
 	if !f.AsksPermission {
 		return ServerRequestDecision{Kind: ServerRequestUnsupported, Reason: "the session was opened without permission requests"}
+	}
+	if f.ReadOnly && f.Method != MethodElicitation {
+		return ServerRequestDecision{Kind: ServerRequestUnsupported, Reason: "the session is read-only"}
 	}
 	switch f.Method {
 	case MethodCommandApproval, MethodFileChangeApproval, MethodPermissionsApproval:

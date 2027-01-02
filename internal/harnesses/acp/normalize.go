@@ -238,9 +238,11 @@ func (s *session) answerPermission(ctx context.Context, id json.RawMessage, para
 		resource, rationale := describePermission(request.ToolCall.Title, request.ToolCall.RawInput, request.ToolCall.Locations)
 		scope := acpPermissionScopeKind(request.ToolCall.Kind)
 		if mcpCall.Server != "" {
-			scope = provider.PermissionScopeOther
+			scope = provider.PermissionScopeMCPTool
 			resource = strings.TrimSpace(mcpCall.Server + "/" + mcpCall.Tool + " " + string(mcpCall.Arguments))
 			rationale = request.ToolCall.Title
+		} else if structuredServer != "" && scope == provider.PermissionScopeOther {
+			scope = provider.PermissionScopeMCPTool
 		}
 		s.emit(provider.PermissionRequestedEvent{
 			PermissionID: permID,

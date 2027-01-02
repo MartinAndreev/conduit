@@ -39,6 +39,7 @@ type session struct {
 	// asksPermission forwards approval requests to a human; permissions holds
 	// the ones that wait for an answer.
 	asksPermission bool
+	readOnly       bool
 	permissions    pendingpermission.Set[pendingApproval]
 	// fileChanges holds the paths of started patches by item ID. Only the
 	// transport's reader goroutine uses it.
@@ -118,7 +119,7 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 	params := struct {
 		CWD                   string   `json:"cwd"`
 		Model                 string   `json:"model,omitempty"`
-		ApprovalPolicy        string   `json:"approvalPolicy"`
+		ApprovalPolicy        any      `json:"approvalPolicy"`
 		ApprovalsReviewer     string   `json:"approvalsReviewer,omitempty"`
 		Ephemeral             bool     `json:"ephemeral"`
 		RuntimeWorkspaceRoots []string `json:"runtimeWorkspaceRoots"`
@@ -130,7 +131,15 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 	if s.asksPermission {
 		params.ApprovalPolicy, params.ApprovalsReviewer = string(ApprovalOnRequest), approvalsReviewerUser
 	}
+	if s.asksPermission && s.readOnly {
+		params.ApprovalPolicy = onlyMCPApprovals{}
+	}
 	result, sent, err := s.rpc.call(ctx, "thread/start", params, nil)
+	if refused := (*rpcError)(nil); s.asksPermission && s.readOnly && errors.As(err, &refused) {
+		// A Codex without this policy refuses tools that are not read-only.
+		params.ApprovalPolicy, params.ApprovalsReviewer = string(s.config.Approval), ""
+		result, sent, err = s.rpc.call(ctx, "thread/start", params, nil)
+	}
 	if err != nil {
 		return adaptererror.Delivery(provider.OperationOpenSession, request.RequestID, sent, err)
 	}

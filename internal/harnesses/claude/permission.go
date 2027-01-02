@@ -47,12 +47,37 @@ type toolPermissionAnswer struct {
 }
 
 // handleToolPermission forwards a can_use_tool request to a human, or refuses
-// it visibly when an approval card could not answer it.
+// it visibly when an approval card could not answer it. The request is pending
+// from the start, so claude can withdraw it while Conduit learns about the tool.
 func (s *session) handleToolPermission(requestID string, raw json.RawMessage) {
 	var request toolPermissionRequest
 	_ = json.Unmarshal(raw, &request) // An unreadable request names no tool and is refused.
-	decision := rules.DecideToolPermission(rules.ToolPermissionFacts{ToolName: request.ToolName})
-	if decision.Kind != rules.ToolPermissionAskHuman {
+	id := s.permissions.Add(request.ToolUseID, pendingToolPermission{requestID: requestID, input: request.Input})
+	if !rules.IsMCPTool(request.ToolName) {
+		s.decideToolPermission(id, requestID, request, false)
+		return
+	}
+	s.whetherToolReads(request.ToolName, func(reads bool) {
+		if s.permissions.Waits(id) {
+			s.decideToolPermission(id, requestID, request, reads)
+		}
+	})
+}
+
+func (s *session) decideToolPermission(id provider.PermissionID, requestID string, request toolPermissionRequest, reads bool) {
+	decision := rules.DecideToolPermission(rules.ToolPermissionFacts{
+		ToolName: request.ToolName, ReadOnlySession: !s.writable, ReadOnlyTool: reads,
+	})
+	switch decision.Kind {
+	case rules.ToolPermissionAllow:
+		if _, waiting := s.permissions.Take(id); waiting {
+			s.answerToolPermission(requestID, toolPermissionAnswer{Behavior: "allow", UpdatedInput: request.Input})
+		}
+		return
+	case rules.ToolPermissionRefuse:
+		if _, waiting := s.permissions.Take(id); !waiting {
+			return
+		}
 		s.answerToolPermission(requestID, toolPermissionAnswer{Behavior: "deny", Message: decision.Reason})
 		s.emit(provider.ProtocolWarningEvent{
 			Code:                provider.WarningPermissionAutoRejected,
@@ -61,7 +86,6 @@ func (s *session) handleToolPermission(requestID string, raw json.RawMessage) {
 		})
 		return
 	}
-	id := s.permissions.Add(request.ToolUseID, pendingToolPermission{requestID: requestID, input: request.Input})
 	scope, rationale := describeToolPermission(request)
 	s.emit(provider.PermissionRequestedEvent{PermissionID: id, Scope: scope, Rationale: rationale})
 }
@@ -121,6 +145,8 @@ func describeToolPermission(request toolPermissionRequest) (provider.PermissionS
 	rationale := strings.Join(nonEmpty(request.Description, request.DecisionReason), " — ")
 	path := cmp.Or(input.FilePath, input.NotebookPath, input.Path, request.BlockedPath)
 	switch {
+	case rules.IsMCPTool(request.ToolName):
+		return provider.PermissionScope{Kind: provider.PermissionScopeMCPTool, Resource: strings.TrimSpace(request.ToolName + " " + string(request.Input))}, rationale
 	case input.Command != "":
 		resource := input.Command
 		if input.Unsandboxed {
@@ -131,7 +157,7 @@ func describeToolPermission(request toolPermissionRequest) (provider.PermissionS
 		return provider.PermissionScope{Kind: provider.PermissionScopeNetwork, Resource: cmp.Or(input.URL, input.Host)}, rationale
 	case request.ToolName == "WebSearch":
 		return provider.PermissionScope{Kind: provider.PermissionScopeNetwork, Resource: "search the web for: " + input.Query}, rationale
-	case path != "" && !strings.HasPrefix(request.ToolName, "mcp__"):
+	case path != "":
 		return provider.PermissionScope{Kind: provider.PermissionScopeFilesystem, Resource: request.ToolName + " " + path}, rationale
 	default:
 		return provider.PermissionScope{Kind: provider.PermissionScopeOther, Resource: strings.TrimSpace(request.ToolName + " " + string(request.Input))}, rationale
