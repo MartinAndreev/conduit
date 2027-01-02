@@ -63,14 +63,16 @@ export function botsDirectoryReducer(state: BotsDirectoryState, action: BotsDire
         };
       }
       const b = action.bot;
+      const mapped = b.mapping?.Target?.HarnessID || b.mapping?.harness;
       return {
         ...state,
         baseBotId: b.id,
         newName: state.newName || `${b.name} Copy`,
         newRole: b.role,
-        newHarness: b.mapping?.Target?.HarnessID || b.mapping?.harness || state.newHarness,
+        newHarness: mapped || state.newHarness,
         newModel: b.mapping?.Target?.ModelID || b.mapping?.model || state.newModel,
-        newProviderId: b.mapping?.Target?.ProviderID || state.newProviderId,
+        // Some harnesses have no provider, and the one of the draft is for another harness.
+        newProviderId: mapped ? b.mapping?.Target?.ProviderID || '' : state.newProviderId,
         newDesc: b.description ?? '',
         newSoul: b.soul ?? '',
         newSkills: [...(b.skills ?? [])],

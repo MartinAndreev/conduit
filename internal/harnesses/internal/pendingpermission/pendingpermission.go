@@ -49,6 +49,16 @@ func (s *Set[T]) Take(id provider.PermissionID) (T, bool) {
 	return request, found
 }
 
+// Waits reports whether the request still has no answer.
+func (s *Set[T]) Waits(id provider.PermissionID) bool {
+	var found bool
+	_ = lockscope.WithMutexLock(&s.mu, func() error {
+		_, found = s.waiting[id]
+		return nil
+	})
+	return found
+}
+
 // TakeWhere removes every request that match accepts and returns their IDs.
 func (s *Set[T]) TakeWhere(match func(T) bool) []provider.PermissionID {
 	var taken []provider.PermissionID

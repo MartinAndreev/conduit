@@ -263,7 +263,7 @@ export function BotsDirectoryView({
                         type: 'set_draft',
                         patch: {
                           newHarness,
-                          newModel: first?.id ?? state.newModel,
+                          newModel: first?.id ?? '',
                           newProviderId: first?.provider_id ?? '',
                         },
                       });
@@ -294,7 +294,7 @@ export function BotsDirectoryView({
                       const found = modelsForHarness.find((m) => m.id === newModel);
                       dispatch({
                         type: 'set_draft',
-                        patch: { newModel, newProviderId: found?.provider_id ?? state.newProviderId },
+                        patch: { newModel, newProviderId: found?.provider_id ?? '' },
                       });
                     }}
                   />
@@ -309,7 +309,7 @@ export function BotsDirectoryView({
             </div>
 
             <div className="flex justify-end">
-              <Button size="sm" onClick={submitCreate} disabled={!state.newName.trim()}>
+              <Button size="sm" onClick={submitCreate} disabled={!state.newName.trim() || !state.newModel}>
                 <Plus className="h-3.5 w-3.5" />
                 <span>Create Bot</span>
               </Button>

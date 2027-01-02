@@ -210,6 +210,9 @@ func (b *PermissionBridge) approvalRequest(approvalID string, session provider.S
 		return domainmcp.ApprovalRequest{}, err
 	}
 	projectID, threadID, botID := strings.TrimSpace(meta.ProjectID), strings.TrimSpace(meta.ThreadID), strings.TrimSpace(meta.BotID)
+	if projectID == "" {
+		projectID = globalHomeProjectID // The home chat and private chats belong to no project.
+	}
 	args := string(argsJSON)
 	now := b.Now().UTC()
 	return domainmcp.ApprovalRequest{

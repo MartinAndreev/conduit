@@ -21,6 +21,8 @@ import (
 // records everything the adapter sends.
 type approvalServer struct {
 	lines []string
+	// onlyPlainPolicies refuses an approval policy that is not a word.
+	onlyPlainPolicies bool
 
 	mu       sync.Mutex
 	received []map[string]any
@@ -53,7 +55,12 @@ func (l *approvalServer) Start(processruntime.Spec) (processruntime.Process, err
 			case "turn/start":
 				result["turn"] = map[string]any{"id": "turn-1"}
 			}
-			out, _ := json.Marshal(map[string]any{"id": message["id"], "result": result})
+			reply := map[string]any{"id": message["id"], "result": result}
+			params, _ := message["params"].(map[string]any)
+			if _, plain := params["approvalPolicy"].(string); l.onlyPlainPolicies && message["method"] == "thread/start" && !plain {
+				reply = map[string]any{"id": message["id"], "error": map[string]any{"code": -32600, "message": "unknown variant"}}
+			}
+			out, _ := json.Marshal(reply)
 			if message["method"] == "turn/start" {
 				out = append(out, "\n"+strings.Join(l.lines, "\n")...)
 			}
@@ -177,7 +184,7 @@ func TestApprovalRequestsReachTheHumanAndTheAnswerReachesCodex(t *testing.T) {
 		{
 			name:  "tool of another MCP server",
 			lines: []string{`{"id":7,"method":"mcpServer/elicitation/request","params":{"serverName":"jira","message":"Allow it?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"close","tool_params":{"key":"A-1"}}}}`},
-			want:  provider.PermissionRequestedEvent{PermissionID: "permission-1", Scope: provider.PermissionScope{Kind: provider.PermissionScopeOther, Resource: `jira/close {"key":"A-1"}`}, Rationale: "Allow it?"},
+			want:  provider.PermissionRequestedEvent{PermissionID: "permission-1", Scope: provider.PermissionScope{Kind: provider.PermissionScopeMCPTool, Resource: `jira/close {"key":"A-1"}`}, Rationale: "Allow it?"},
 			allow: map[string]any{"action": "accept"}, deny: map[string]any{"action": "decline"},
 		},
 	}
@@ -259,5 +266,59 @@ func TestOnlyAWritableAskSessionMakesCodexAsk(t *testing.T) {
 				t.Fatalf("answer = %v, want an error", answer)
 			}
 		})
+	}
+}
+
+func TestReadOnlyCodexAsksOnlyAboutMCPTools(t *testing.T) {
+	const tool = `{"id":8,"method":"mcpServer/elicitation/request","params":{"serverName":"jira","message":"Allow it?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"close","tool_params":{}}}}`
+	const command = `{"id":7,"method":"item/commandExecution/requestApproval","params":{"itemId":"call-1","command":"ls"}}`
+	open := func(server *approvalServer) (provider.Session, provider.EventStream) {
+		opened, err := New(Config{Launcher: server, Sandbox: SandboxReadOnly, CloseGrace: 20 * time.Millisecond}).OpenSession(context.Background(), provider.OpenSessionRequest{
+			Assignment: testAssignment(1), Workspace: provider.WorkspaceBinding{Path: t.TempDir()},
+			Model: provider.ModelSelection{ModelID: "model"}, ResultContract: robustnessContract, PermissionMode: provider.PermissionAsk,
+			MCPServers: []provider.MCPServerConfig{{Name: "conduit", Command: "/bin/false"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+		})
+		stream, err := opened.Session.Events(context.Background(), provider.EventCursor{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return opened.Session, stream
+	}
+	policy := func(server *approvalServer) any {
+		params, _ := server.find(func(m map[string]any) bool { return m["method"] == "thread/start" })["params"].(map[string]any)
+		return params["approvalPolicy"]
+	}
+
+	server := &approvalServer{lines: []string{command, tool}}
+	s, stream := open(server)
+	granular, _ := policy(server).(map[string]any)
+	allowed, _ := granular["granular"].(map[string]any)
+	if allowed["mcp_elicitations"] != true || allowed["sandbox_approval"] != false {
+		t.Fatalf("policy = %v", granular)
+	}
+	if _, err := s.StartTurn(context.Background(), provider.StartTurnRequest{
+		Session: s.Ref(), Assignment: testAssignment(1),
+		Input: []provider.InputPart{{Kind: provider.InputInstruction, Text: "work"}}, ResultContract: robustnessContract,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	asked := receiveBody[provider.PermissionRequestedEvent](t, stream)
+	if asked.Scope.Kind != provider.PermissionScopeMCPTool {
+		t.Fatalf("asked = %+v", asked)
+	}
+	if answer := server.answerTo(t, 7); answer["error"] == nil {
+		t.Fatalf("a command in a read-only session: %v", answer)
+	}
+
+	older := &approvalServer{onlyPlainPolicies: true}
+	open(older)
+	if got := policy(older); got != "never" {
+		t.Fatalf("an older Codex got the policy %v", got)
 	}
 }

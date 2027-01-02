@@ -76,11 +76,16 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 	}
 	mcpEnabled := len(request.MCPServers) > 0
 	writable := request.Workspace.Writable
-	// A read-only session keeps its launch in every mode: a card must not give
-	// it rights that it was opened without.
-	asksPermission := writable && request.PermissionMode == provider.PermissionAsk
+	// A read-only session asks only about MCP tools: a card must not give it
+	// rights over the workspace that it was opened without.
+	asksPermission := request.PermissionMode == provider.PermissionAsk && (writable || mcpEnabled)
+	environment := a.config.Environ()
+	var own userMCP
+	if mcpEnabled {
+		own = findUserMCP(environment, request.Workspace.Path, request.MCPServers)
+	}
 	proc, err := a.config.Launcher.Start(processruntime.Spec{
-		Path:       a.config.ExecutablePath,
+		Path: a.config.ExecutablePath,
 		Args: launchArgumentsForSession(
 			nativeSessionID,
 			request.Model.ModelID,
@@ -89,12 +94,13 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 			request.Model.ContextWindowTokens,
 			schema,
 			request.MCPServers,
+			own,
 			writable,
 			asksPermission,
 			request.Workspace.Path,
 		),
 		Dir:        request.Workspace.Path,
-		Env:        launchEnvironment(a.config.Environ()),
+		Env:        launchEnvironment(environment),
 		ReplaceEnv: true,
 	})
 	if err != nil {
@@ -108,14 +114,14 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		request.OnProcessStarted(proc.PID())
 	}
 	s := newSession(a.config, sessionBinding{
-		ref:           provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)},
-		nativeSession: nativeSessionID,
-		workspace:     request.Workspace.Path,
-		writable:      writable,
-		assignment:    request.Assignment,
-		model:         request.Model,
-		contract:      provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
-		mcpEnabled:    mcpEnabled,
+		ref:            provider.SessionRef{AdapterSessionID: provider.AdapterSessionID(adapterSessionID)},
+		nativeSession:  nativeSessionID,
+		workspace:      request.Workspace.Path,
+		writable:       writable,
+		assignment:     request.Assignment,
+		model:          request.Model,
+		contract:       provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
+		mcpEnabled:     mcpEnabled,
 		asksPermission: asksPermission,
 	}, proc)
 	s.start()

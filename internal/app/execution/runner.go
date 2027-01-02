@@ -32,6 +32,10 @@ import (
 // context has already been cancelled.
 const DefaultCloseTimeout = 10 * time.Second
 
+// globalHomeProjectID stands for the project where one is required, in chats
+// that belong to no project.
+const globalHomeProjectID = "_global_home"
+
 var (
 	// ErrNilProvider reports a lifecycle call without a harness provider.
 	ErrNilProvider = errors.New("app execution: provider is required")
@@ -666,7 +670,7 @@ func (r Runner) allocateIDs(req RunTurnRequest) (allocatedIDs, error) {
 	}
 	assignProjectID := strings.TrimSpace(req.ProjectID)
 	if assignProjectID == "" && req.ScopeKind == domainmcp.ScopeGlobalHome {
-		assignProjectID = "_global_home"
+		assignProjectID = globalHomeProjectID
 	}
 	return allocatedIDs{
 		sessionID:      sessions.ID(sessionID),

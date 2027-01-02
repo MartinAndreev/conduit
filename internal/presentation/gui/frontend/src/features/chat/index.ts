@@ -21,3 +21,4 @@ export { Composer, type PendingAttachment } from './components/Composer';
 export { ModelSwitcherPopover, type ModelSwitcherPopoverProps } from './components/ModelSwitcherPopover';
 export { ContextWindowPopover, type ContextWindowPopoverProps } from './components/ContextWindowPopover';
 export { composeInChat } from './lib/composeRequest';
+export { approvalsOfChat } from './lib/approvalTimeline';

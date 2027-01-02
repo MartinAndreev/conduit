@@ -81,6 +81,8 @@ type session struct {
 	// holds the ones that wait for an answer.
 	asksPermission bool
 	permissions    pendingpermission.Set[pendingToolPermission]
+	// readingTools are the MCP tools that only read, as their servers declare.
+	readingTools readingTools
 	// capabilities is replaced by initialize before the session is returned
 	// to the caller and is read-only afterwards.
 	capabilities provider.CapabilitySnapshot
@@ -227,7 +229,7 @@ func (s *session) initialize(ctx context.Context, request provider.OpenSessionRe
 	}
 	expectedPermMode := permissionModeArgument
 	if !s.writable {
-		expectedPermMode = readOnlyPermissionModeArgument
+		expectedPermMode = readOnlyPermissionMode(s.asksPermission)
 	}
 	if response.CurrentPermissionMode != "" && response.CurrentPermissionMode != expectedPermMode {
 		s.emit(provider.ProtocolWarningEvent{

@@ -129,7 +129,7 @@ func TestBotStillAnswersAfterARefusal(t *testing.T) {
 		t.Fatalf("turn = %+v", seen)
 	}
 	if len(seen.asked) != 2 ||
-		seen.asked[0].Kind != provider.PermissionScopeOther || !strings.HasPrefix(seen.asked[0].Resource, "other/conduit_fake") ||
+		seen.asked[0].Kind != provider.PermissionScopeMCPTool || !strings.HasPrefix(seen.asked[0].Resource, "other/conduit_fake") ||
 		seen.asked[1].Kind != provider.PermissionScopeProcess || seen.asked[1].Resource != "echo hi" {
 		t.Fatalf("asked = %+v", seen.asked)
 	}

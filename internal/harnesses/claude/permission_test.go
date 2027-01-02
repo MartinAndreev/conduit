@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -151,7 +152,7 @@ func TestDescribeToolPermissionNamesWhatIsTouched(t *testing.T) {
 		{"WebFetch", `{"url":"https://example.com","prompt":"x"}`, "", provider.PermissionScopeNetwork, "https://example.com"},
 		{"WebSearch", `{"query":"go 1.26"}`, "", provider.PermissionScopeNetwork, "search the web for: go 1.26"},
 		{"SandboxNetworkAccess", `{"host":"registry.npmjs.org"}`, "", provider.PermissionScopeNetwork, "registry.npmjs.org"},
-		{"mcp__other__deploy", `{"path":"/x","target":"prod"}`, "", provider.PermissionScopeOther, `mcp__other__deploy {"path":"/x","target":"prod"}`},
+		{"mcp__other__deploy", `{"path":"/x","target":"prod"}`, "", provider.PermissionScopeMCPTool, `mcp__other__deploy {"path":"/x","target":"prod"}`},
 	}
 	for _, tc := range tests {
 		scope, _ := describeToolPermission(toolPermissionRequest{ToolName: tc.tool, Input: json.RawMessage(tc.input), BlockedPath: tc.blocked})
@@ -191,5 +192,104 @@ func TestOnlyAWritableAskSessionLaunchesWithThePrompt(t *testing.T) {
 	}
 	if launchConfigHashForSession(false, true, true) == launchConfigHash() {
 		t.Fatal("ask mode reuses the evidence hash of deny mode")
+	}
+}
+
+// openReadOnlyAskSession is a read-only session with Conduit's MCP bridge, in
+// which claude wants to use tools.
+func openReadOnlyAskSession(t *testing.T, onStatus func(f *fakeClaude, requestID string), tools ...string) (*fakeClaude, provider.Session, provider.EventStream) {
+	t.Helper()
+	fake := newFakeClaude(t)
+	// claude reads its input while it writes, so the fake writes on the side.
+	fake.onMCPStatus = func(f *fakeClaude, requestID string) { go onStatus(f, requestID) }
+	fake.onUser = func(f *fakeClaude, message map[string]any) {
+		echoAndStart(f, message)
+		go func() {
+			for _, tool := range tools {
+				f.write(`{"type":"control_request","request_id":"ask-` + tool + `","request":{"subtype":"can_use_tool","tool_name":"` + tool + `","tool_use_id":"use-` + tool + `","input":{"id":"1"}}}`)
+			}
+		}()
+	}
+	request := openRequest(t, noneContract)
+	request.PermissionMode, request.Workspace.Writable = provider.PermissionAsk, false
+	request.MCPServers = []provider.MCPServerConfig{{Name: "conduit", Command: "/bin/false", ConfigFilePath: filepath.Join(t.TempDir(), "mcp.json")}}
+	opened, err := New(testConfig(fake)).OpenSession(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+	})
+	stream, err := opened.Session.Events(context.Background(), provider.EventCursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startTurn(t, opened.Session, noneContract)
+	return fake, opened.Session, stream
+}
+
+func answerMCPStatus(f *fakeClaude, requestID string) {
+	f.write(`{"type":"control_response","response":{"subtype":"success","request_id":"` + requestID + `","response":{"mcpServers":[{"name":"claude.ai Docs","tools":[` +
+		`{"name":"read","annotations":{"readOnly":true}},{"name":"edit","annotations":{"destructive":true}},{"name":"both","annotations":{"readOnly":true,"destructive":true}}]}]}}}`)
+}
+
+func TestReadOnlyBotReadsThroughMCPAndAsksForTheRest(t *testing.T) {
+	fake, s, stream := openReadOnlyAskSession(t, answerMCPStatus, "mcp__claude_ai_Docs__read", "Bash", "mcp__claude_ai_Docs__edit")
+	behavior := func(tool string) any {
+		answer, _ := nativeAnswer(t, fake, "ask-"+tool)["response"].(map[string]any)
+		return answer["behavior"]
+	}
+	if got := behavior("mcp__claude_ai_Docs__read"); got != "allow" {
+		t.Fatalf("a reading tool: %v", got)
+	}
+	if got := behavior("Bash"); got != "deny" {
+		t.Fatalf("a shell command in a read-only session: %v", got)
+	}
+	asked := receiveBody[provider.PermissionRequestedEvent](t, stream)
+	want := provider.PermissionScope{Kind: provider.PermissionScopeMCPTool, Resource: `mcp__claude_ai_Docs__edit {"id":"1"}`}
+	if asked.PermissionID != "use-mcp__claude_ai_Docs__edit" || asked.Scope != want {
+		t.Fatalf("asked = %+v", asked)
+	}
+	if err := respond(s, asked.PermissionID, provider.PermissionAllowOnce); err != nil {
+		t.Fatal(err)
+	}
+	if got := behavior("mcp__claude_ai_Docs__edit"); got != "allow" {
+		t.Fatalf("an approved tool: %v", got)
+	}
+}
+
+func TestToolOfUnknownEffectIsAskedAbout(t *testing.T) {
+	refuse := func(f *fakeClaude, requestID string) {
+		f.write(`{"type":"control_response","response":{"subtype":"error","request_id":"` + requestID + `","error":"Unsupported control request subtype"}}`)
+	}
+	for _, tool := range []string{"mcp__claude_ai_Docs__both", "mcp__claude_ai_Docs__new"} {
+		_, _, stream := openReadOnlyAskSession(t, answerMCPStatus, tool)
+		receiveBody[provider.PermissionRequestedEvent](t, stream)
+	}
+	_, _, stream := openReadOnlyAskSession(t, refuse, "mcp__claude_ai_Docs__read")
+	receiveBody[provider.PermissionRequestedEvent](t, stream)
+}
+
+func TestRequestCancelledWhileAskingAboutTheToolShowsNoCard(t *testing.T) {
+	const tool = "mcp__claude_ai_Docs__edit"
+	fake, _, stream := openReadOnlyAskSession(t, func(f *fakeClaude, requestID string) {
+		f.write(`{"type":"control_cancel_request","request_id":"ask-` + tool + `"}`)
+		answerMCPStatus(f, requestID)
+		f.write(`{"type":"control_request","request_id":"last","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"last","input":{}}}`)
+	}, tool)
+	events := receiveUntil(t, stream, func(event provider.ProviderEvent) bool {
+		_, last := event.Body().(provider.ProtocolWarningEvent)
+		return last
+	})
+	for _, event := range events {
+		if asked, ok := event.Body().(provider.PermissionRequestedEvent); ok {
+			t.Fatalf("a cancelled request became a card: %+v", asked)
+		}
+	}
+	nativeAnswer(t, fake, "last")
+	for _, message := range fake.messages("control_response") {
+		if response, _ := message["response"].(map[string]any); response["request_id"] == "ask-"+tool {
+			t.Fatalf("a cancelled request was answered: %v", response)
+		}
 	}
 }

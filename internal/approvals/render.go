@@ -27,6 +27,8 @@ func HarnessPermissionSummary(scopeKind, resource string) string {
 		verb = "Access files"
 	case "network":
 		verb = "Access network"
+	case "mcp_tool":
+		verb = "Use tool"
 	}
 	resource = strings.TrimSpace(resource)
 	if resource == "" {

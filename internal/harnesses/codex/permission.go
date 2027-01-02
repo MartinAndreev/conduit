@@ -77,7 +77,7 @@ func (s *session) handleServerRequest(id json.RawMessage, method string, params 
 	var request approvalRequest
 	readable := json.Unmarshal(params, &request) == nil
 	decision := rules.DecideServerRequest(rules.ServerRequestFacts{
-		Method: method, AsksPermission: s.asksPermission && readable,
+		Method: method, AsksPermission: s.asksPermission && readable, ReadOnly: s.readOnly,
 		ToolApproval: request.Meta.ApprovalKind == toolApprovalKind,
 	})
 	switch decision.Kind {
@@ -124,7 +124,7 @@ func (s *session) forwardApproval(id json.RawMessage, method string, request app
 		pending.deny = permissionsAnswer{Permissions: json.RawMessage(`{}`), Scope: "turn"}
 	case rules.MethodElicitation:
 		tool := request.ServerName + "/" + request.Meta.ToolName
-		scope = provider.PermissionScope{Kind: provider.PermissionScopeOther, Resource: strings.TrimSpace(tool + " " + string(request.Meta.ToolParams))}
+		scope = provider.PermissionScope{Kind: provider.PermissionScopeMCPTool, Resource: strings.TrimSpace(tool + " " + string(request.Meta.ToolParams))}
 		rationale = request.Message
 		pending.allow, pending.deny = elicitationAnswer{"accept"}, elicitationAnswer{"decline"}
 	}

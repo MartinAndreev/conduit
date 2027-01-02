@@ -30,14 +30,17 @@ import (
 // the sandbox alone the agent can still read ~/.conduit. The value is a literal
 // so its key order, and therefore the launch hash, is deterministic.
 const (
-	permissionModeArgument          = "acceptEdits"
-	readOnlyPermissionModeArgument  = "dontAsk"
-	disallowedToolsArgument         = "WebFetch,WebSearch"
-	readOnlyDisallowedToolsArgument = "Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch"
-	permissionPromptToolArgument    = "stdio"
-	settingSourcesArgument          = "project,local"
-	launchSettingsArgument          = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
-	readOnlyLaunchSettingsArgument  = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":false,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Edit","Write","NotebookEdit","Bash","Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
+	permissionModeArgument         = "acceptEdits"
+	readOnlyPermissionModeArgument = "dontAsk"
+	// readOnlyAskPermissionModeArgument sends what a read-only session may not
+	// do by itself to Conduit, which shows a card only for MCP tools.
+	readOnlyAskPermissionModeArgument = "default"
+	disallowedToolsArgument           = "WebFetch,WebSearch"
+	readOnlyDisallowedToolsArgument   = "Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch"
+	permissionPromptToolArgument      = "stdio"
+	settingSourcesArgument            = "project,local"
+	launchSettingsArgument            = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
+	readOnlyLaunchSettingsArgument    = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":false,"filesystem":{"denyRead":["~/.conduit"]}},"permissions":{"deny":["Edit","Write","NotebookEdit","Bash","Read(~/.conduit/**)"]},"autoMemoryEnabled":false}`
 )
 
 // launchProtocolArguments are the fixed arguments selecting the stream protocol.
@@ -53,8 +56,8 @@ func launchProtocolArguments() []string {
 }
 
 // launchPolicyArguments are the fixed arguments that decide what claude may
-// load and reach. --mcp-config is deliberately absent because Conduit passes no
-// MCP servers, and --bare is never used because it breaks subscription login.
+// load and reach in a session without the tools of Conduit, such as the one that
+// writes reply suggestions. It needs no MCP servers, and --bare is never used because it breaks subscription login.
 func launchPolicyArguments() []string {
 	return []string{
 		"--setting-sources", settingSourcesArgument,
@@ -79,10 +82,10 @@ func launchArguments(nativeSessionID, model string, schema json.RawMessage) []st
 // --allowedTools, and extends --settings denyRead/permissions.deny to hide the
 // shared MCP runtime root from sibling sessions.
 func launchArgumentsWithMCP(nativeSessionID, model string, schema json.RawMessage, mcpServers []provider.MCPServerConfig) []string {
-	return launchArgumentsForSession(nativeSessionID, model, "", "", 0, schema, mcpServers, true, false, "")
+	return launchArgumentsForSession(nativeSessionID, model, "", "", 0, schema, mcpServers, userMCP{}, true, false, "")
 }
 
-func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string, contextWindowTokens int64, schema json.RawMessage, mcpServers []provider.MCPServerConfig, writable, asksPermission bool, workspacePath string) []string {
+func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string, contextWindowTokens int64, schema json.RawMessage, mcpServers []provider.MCPServerConfig, own userMCP, writable, asksPermission bool, workspacePath string) []string {
 	args := launchProtocolArguments()
 	args = append(args, "--session-id", nativeSessionID, "--model", model)
 	if trimmedEffort := strings.TrimSpace(effort); trimmedEffort != "" && !strings.EqualFold(trimmedEffort, "default") {
@@ -102,17 +105,17 @@ func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string,
 	}
 	permMode := permissionModeArgument
 	disallowedTools := disallowedToolsArgument
-	settingsArg := launchSettingsWithMCP(mcpServers, writable, workspacePath, fastMode)
+	settingsArg := launchSettingsWithMCP(mcpServers, own.rejected, writable, workspacePath, fastMode)
 	if !writable {
-		permMode = readOnlyPermissionModeArgument
+		permMode = readOnlyPermissionMode(asksPermission)
 		disallowedTools = readOnlyDisallowedToolsArgument
 	}
-	args = append(args,
-		"--setting-sources", settingSourcesArgument,
-		"--strict-mcp-config",
-	)
+	args = append(args, "--setting-sources", settingSourcesArgument)
+	if !own.allowed {
+		args = append(args, "--strict-mcp-config")
+	}
 	if asksPermission {
-		disallowedTools = askDisallowedToolsArgument()
+		disallowedTools = askDisallowedToolsArgument(writable)
 		args = append(args, "--permission-prompt-tool", permissionPromptToolArgument)
 	}
 	var allowedTools []string
@@ -122,6 +125,9 @@ func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string,
 		// --disallowedTools and settings.permissions.deny keep write/bash/
 		// ~/.conduit access strictly blocked.
 		allowedTools = append(allowedTools, "Read", "Glob", "Grep", "LS")
+	}
+	if own.configFile != "" {
+		args = append(args, "--mcp-config", own.configFile)
 	}
 	for _, srv := range mcpServers {
 		if srv.ConfigFilePath != "" {
@@ -143,9 +149,21 @@ func launchArgumentsForSession(nativeSessionID, model, effort, speedMode string,
 }
 
 // askDisallowedToolsArgument removes the tools that would ask for more than a
-// yes or no, so claude does not try them.
-func askDisallowedToolsArgument() string {
-	return strings.Join(rules.InteractionTools, ",")
+// yes or no, so claude does not try them. A read-only session also loses the
+// tools that change something.
+func askDisallowedToolsArgument(writable bool) string {
+	tools := strings.Join(rules.InteractionTools, ",")
+	if !writable {
+		tools = readOnlyDisallowedToolsArgument + "," + tools
+	}
+	return tools
+}
+
+func readOnlyPermissionMode(asksPermission bool) string {
+	if asksPermission {
+		return readOnlyAskPermissionModeArgument
+	}
+	return readOnlyPermissionModeArgument
 }
 
 func isInsideConduitStateDir(workspacePath string) bool {
@@ -196,7 +214,7 @@ func readRuleFor(dir string) string {
 	return "Read(" + dir + "/**)"
 }
 
-func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool, workspacePath string, fastMode bool) string {
+func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, rejectedProjectServers []string, writable bool, workspacePath string, fastMode bool) string {
 	inConduitDir := isInsideConduitStateDir(workspacePath)
 	if !writable && len(mcpServers) == 0 && !inConduitDir && !fastMode {
 		return readOnlyLaunchSettingsArgument
@@ -269,6 +287,9 @@ func launchSettingsWithMCP(mcpServers []provider.MCPServerConfig, writable bool,
 	if fastMode {
 		payload["fastMode"] = true
 	}
+	if len(rejectedProjectServers) > 0 {
+		payload["disabledMcpjsonServers"] = rejectedProjectServers
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		if !writable {
@@ -303,18 +324,20 @@ func launchConfigHashForSession(mcpEnabled, writable, asksPermission bool) strin
 	disallowedTools := disallowedToolsArgument
 	settingsPlaceholder := "<mcp-settings>"
 	if !writable {
-		permMode = readOnlyPermissionModeArgument
+		permMode = readOnlyPermissionMode(asksPermission)
 		disallowedTools = readOnlyDisallowedToolsArgument
 		if !mcpEnabled {
 			settingsPlaceholder = readOnlyLaunchSettingsArgument
 		}
 	}
-	args := append(launchProtocolArguments(),
-		"--setting-sources", settingSourcesArgument,
-		"--strict-mcp-config",
-	)
+	args := append(launchProtocolArguments(), "--setting-sources", settingSourcesArgument)
+	if mcpEnabled {
+		args = append(args, "<user-mcp-servers>")
+	} else {
+		args = append(args, "--strict-mcp-config")
+	}
 	if asksPermission {
-		disallowedTools = askDisallowedToolsArgument()
+		disallowedTools = askDisallowedToolsArgument(writable)
 		args = append(args, "--permission-prompt-tool", permissionPromptToolArgument)
 	}
 	if mcpEnabled || !writable {

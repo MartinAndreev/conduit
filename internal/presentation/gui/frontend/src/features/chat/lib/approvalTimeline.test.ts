@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCardDTO, ChatMessageDTO } from '@/shared/api/types';
-import { buildMergedApprovalTimeline, parseApprovalSystemMessage } from './approvalTimeline';
+import { approvalsOfChat, buildMergedApprovalTimeline, parseApprovalSystemMessage } from './approvalTimeline';
 import { suggestAutoApproveRulesForCard } from '@/shared/lib/autoApprovePresets';
 
 const baseMsg = (id: string, content: string, created_at: string): ChatMessageDTO => ({
@@ -11,6 +11,25 @@ const baseMsg = (id: string, content: string, created_at: string): ChatMessageDT
   author_id: 'conduit',
   content,
   created_at,
+});
+
+describe('approvalsOfChat', () => {
+  const card = (id: string, where: Partial<ApprovalCardDTO>) => ({ id, ...where }) as ApprovalCardDTO;
+  const home = card('home', { conversation_id: 'chat-1' });
+  const otherHome = card('other-home', { conversation_id: 'chat-2' });
+  const thread = card('thread', { conversation_id: 'chat-3', thread_id: 'thread-1' });
+  const nowhere = card('nowhere', {});
+  const all = [home, otherHome, thread, nowhere];
+  const open = [baseMsg('m1', 'hi', '2027-01-02T10:00:00Z')];
+
+  it('shows a card of the home chat only there', () => {
+    expect(approvalsOfChat(all, open, undefined)).toEqual([home]);
+    expect(approvalsOfChat(all, [], undefined)).toEqual([]);
+  });
+
+  it('shows the cards of a thread in all its chats, but none of other chats', () => {
+    expect(approvalsOfChat(all, [{ ...open[0], conversation_id: 'chat-9' }], 'thread-1')).toEqual([thread, nowhere]);
+  });
 });
 
 describe('buildMergedApprovalTimeline', () => {

@@ -319,6 +319,46 @@ func TestDecidePermissionHandling(t *testing.T) {
 	}
 }
 
+func TestReadOnlyTurnMayAskOnlyAboutMCPTools(t *testing.T) {
+	facts := appexec.PermissionHandlingFacts{MCPTool: true, CanAskHuman: true}
+	if got := appexec.DecidePermissionHandling(facts).Kind; got != appexec.PermissionAskHuman {
+		t.Fatalf("MCP tool in a read-only turn = %q", got)
+	}
+	facts.Unattended = true
+	if got := appexec.DecidePermissionHandling(facts).Kind; got != appexec.PermissionAutoDeny {
+		t.Fatalf("MCP tool in a scheduled turn = %q", got)
+	}
+}
+
+// The home chat belongs to no project and no thread.
+func TestHomeChatShowsItsCard(t *testing.T) {
+	f := newPermissionFixture(t)
+	meta := appexec.RunTurnRequest{ConversationID: "home-1", BotID: "assistant"}
+	request := provider.PermissionRequestedEvent{
+		PermissionID: "perm-1", Scope: provider.PermissionScope{Kind: provider.PermissionScopeMCPTool, Resource: "jira/close"},
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.bridge.HandlePermissionRequest(context.Background(), f.session, meta, request) }()
+	var pending []domainapprovals.ApprovalCard
+	for deadline := time.Now().Add(5 * time.Second); len(pending) == 0 || pending[0].ConversationID == ""; time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no card in the home chat: %+v", pending)
+		}
+		var err error
+		pending, err = f.service.ListApprovals(context.Background(), domainapprovals.ApprovalFilter{Statuses: []domainapprovals.Status{domainapprovals.StatusPending}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if card := pending[0]; card.ConversationID != "home-1" || card.Summary != "Use tool: jira/close" {
+		t.Fatalf("card = %+v", card)
+	}
+	if _, err := f.service.Approve(context.Background(), appapprovals.ApproveRequest{ApprovalID: pending[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantAnswer(done, provider.PermissionAllowOnce)
+}
+
 func TestWithdrawnRequestClosesItsCardDuringTheTurn(t *testing.T) {
 	f := newPermissionFixture(t)
 	f.session.next = []func() provider.ProviderEvent{

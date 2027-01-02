@@ -41,6 +41,33 @@ const CATALOG: HarnessCatalogItemDTO[] = [
 ];
 
 describe('ModelSwitcherPopover', () => {
+  it('says so when OpenCode listed no models instead of offering made-up ones', () => {
+    render(
+      <TooltipProvider>
+        <ModelSwitcherPopover
+          active={{ harness_id: 'opencode', provider_id: 'openai', model_id: 'openai/gpt-6' }}
+          harnessesCatalog={[
+            ...CATALOG,
+            {
+              id: 'opencode',
+              label: 'OpenCode',
+              installed: true,
+              supports_read_only: false,
+              permission_modes: [],
+              models: [],
+            },
+          ]}
+          onSelectModel={vi.fn()}
+        />
+      </TooltipProvider>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Switch conversation model' });
+    expect(trigger).toHaveTextContent('openai/gpt-6');
+    fireEvent.click(trigger);
+    expect(screen.getByText(/OpenCode did not list its models/)).toBeInTheDocument();
+  });
+
   it('opens popover, switches harness tab, searches across harnesses, and selects model with effort', () => {
     const onSelectModel = vi.fn();
     render(

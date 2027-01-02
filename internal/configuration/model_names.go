@@ -12,19 +12,17 @@ var antigravityModelNames = map[string]string{
 }
 
 // CanonicalModel returns the provider and model a harness accepts for a saved
-// selection. Earlier versions saved provider "google" and invented model names
-// for Antigravity, which has no provider choice, so those selections could not
-// open a session. Every other selection is returned trimmed and unchanged.
+// selection. Antigravity has no provider choice and opens no session with one,
+// but earlier versions saved "google", or "anthropic" for a bot made from
+// another bot. They also saved invented model names for it. Every other
+// selection is returned trimmed and unchanged.
 func CanonicalModel(harness HarnessID, providerID, modelID string) (provider, model string) {
 	provider, model = strings.TrimSpace(providerID), strings.TrimSpace(modelID)
 	if harness != Antigravity {
 		return provider, model
 	}
-	if provider == "google" {
-		provider = ""
-	}
 	if current, ok := antigravityModelNames[model]; ok {
 		model = current
 	}
-	return provider, model
+	return "", model
 }

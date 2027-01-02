@@ -83,8 +83,9 @@ func (a *Adapter) OpenSession(ctx context.Context, request provider.OpenSessionR
 		model:      request.Model,
 		contract:   provider.ResultContractNegotiation{Contract: request.ResultContract, Actual: actual},
 		workspace:  request.Workspace.Path,
-		// A read-only session must not gain rights through a card.
-		asksPermission: access == projectRootsWrite && request.PermissionMode == provider.PermissionAsk,
+		// A read-only session asks only about the user's own MCP servers.
+		asksPermission: request.PermissionMode == provider.PermissionAsk && (access == projectRootsWrite || mcpEnabled),
+		readOnly:       access != projectRootsWrite,
 		launchHash:     hash,
 		capabilities:   codexCapabilities(request.Model, "", hash, a.config.Now()),
 		process:        proc,

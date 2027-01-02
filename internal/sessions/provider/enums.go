@@ -297,7 +297,10 @@ const (
 	PermissionScopeFilesystem PermissionScopeKind = "filesystem"
 	PermissionScopeProcess    PermissionScopeKind = "process"
 	PermissionScopeNetwork    PermissionScopeKind = "network"
-	PermissionScopeOther      PermissionScopeKind = "other"
+	// PermissionScopeMCPTool is one call of a tool of an MCP server that the
+	// user gave to the harness.
+	PermissionScopeMCPTool PermissionScopeKind = "mcp_tool"
+	PermissionScopeOther   PermissionScopeKind = "other"
 )
 
 type PendingRequestKind string

@@ -125,6 +125,11 @@ cd conduit
       <li><code>conduit_watch</code> wakes the bot after a timer, a CI result, another bot's turn or a quiet terminal.</li>
       <li><code>conduit_record_verification</code> records which checks passed.</li>
     </ul>
+    <p>
+      The MCP servers you added to Claude Code, Codex, OpenCode or Antigravity work in Conduit too, and so do the
+      connectors of your claude.ai account. Conduit does not start a server from the <code>.mcp.json</code> of a
+      repository until you approve it in Claude Code.
+    </p>
     <p>By default two bots work at the same time in one thread and six in total. Change the limit for one thread with <code>conduit chat settings --max-concurrent</code>.</p>
   </section>
 
@@ -173,8 +178,9 @@ cd conduit
     <p>
       The harness itself can also ask, for example before a command outside the sandbox, a file outside the
       workspace or a web page. That request becomes a card in the same chat, and the bot waits up to five
-      minutes. This works with all five harnesses. Edits inside the workspace do not ask. In a scheduled,
-      automated or read-only turn Conduit refuses the request, and the chat says what was refused.
+      minutes. This works with all five harnesses. Edits inside the workspace do not ask. In a scheduled
+      or automated turn Conduit refuses the request, and the chat says what was refused. A read-only bot can ask
+      only about tools of your MCP servers.
     </p>
   </section>
 
