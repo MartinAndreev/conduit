@@ -109,6 +109,7 @@ cd conduit
     </ul>
     <p>A repository can bring its own bots, groups and skills in a <code>.conduit/</code> folder. Conduit asks you to trust that folder before it loads anything, and asks again when the files change.</p>
     <p>Talk to several bots in the group chat of a thread, or to one bot in a direct chat. In a direct chat you can change harness, model and reasoning effort as you go.</p>
+    <p>The home chat belongs to no project. There each bot works in a folder of its own under <code>~/.conduit/home-workspace</code>. A bot that may write can create files and run commands in that folder, whatever its role. For anything outside it, the harness asks you with a card or refuses, except fx, which has no sandbox yet. The assistant, the architect and the reviewer are read-only until you change that in their settings.</p>
   </section>
 
   <section id="tools">
