@@ -80,3 +80,58 @@ describe('Composer autocomplete popover', () => {
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('what was written', () => {
+  const composer = (props: Partial<Parameters<typeof Composer>[0]> = {}) => (
+    <TooltipProvider>
+      <Composer bots={mockBots} slashCommands={mockSlashCommands} onSend={vi.fn()} locale="en" {...props} />
+    </TooltipProvider>
+  );
+  const box = () => screen.getByRole<HTMLTextAreaElement>('textbox');
+  const press = (key: string, caret = box().value.length) => {
+    box().setSelectionRange(caret, caret);
+    fireEvent.keyDown(box(), { key });
+  };
+
+  it('comes back with Arrow Up, also a command, and Arrow Down returns to the draft', () => {
+    render(composer({ sentMessages: ['first', '/plan it'], initialValue: 'my draft' }));
+    press('ArrowUp');
+    expect(box()).toHaveValue('my draft');
+    press('ArrowUp', 0);
+    expect(box()).toHaveValue('/plan it');
+    press('ArrowUp');
+    expect(box()).toHaveValue('first');
+    press('ArrowUp');
+    expect(box()).toHaveValue('first');
+    press('ArrowDown');
+    press('ArrowDown');
+    expect(box()).toHaveValue('my draft');
+  });
+
+  it('is left alone once a message from before is edited', () => {
+    render(composer({ sentMessages: ['first', 'second'] }));
+    press('ArrowUp');
+    fireEvent.change(box(), { target: { value: 'second, changed' } });
+    press('ArrowUp');
+    press('ArrowDown');
+    expect(box()).toHaveValue('second, changed');
+  });
+
+  it('is kept for its chat until it is sent', () => {
+    const first = render(composer({ draftKey: 'home:craig' }));
+    fireEvent.change(box(), { target: { value: 'not sent yet' } });
+    first.unmount();
+
+    const other = render(composer({ draftKey: 'home:kyle' }));
+    expect(box()).toHaveValue('');
+    other.unmount();
+
+    const again = render(composer({ draftKey: 'home:craig' }));
+    expect(box()).toHaveValue('not sent yet');
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    again.unmount();
+
+    render(composer({ draftKey: 'home:craig' }));
+    expect(box()).toHaveValue('');
+  });
+});
