@@ -288,7 +288,7 @@ export function BotSettingsPanel({
                   }))}
                   onValueChange={(modelId) => {
                     const found = modelsForHarness.find((m) => m.id === modelId);
-                    dispatch({ type: 'set_model', model: modelId, providerId: found?.provider_id });
+                    dispatch({ type: 'set_model', model: modelId, providerId: found?.provider_id ?? '' });
                   }}
                 />
               </div>

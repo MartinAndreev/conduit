@@ -322,7 +322,7 @@ func TestOpenSessionMapsUnauthenticatedError(t *testing.T) {
 	}
 }
 
-func TestOpenSessionFailsClosedOnUnsupportedModeProviderOrVariant(t *testing.T) {
+func TestOpenSessionFailsClosedOnUnsupportedModeOrVariant(t *testing.T) {
 	cases := []struct {
 		name           string
 		model          provider.ModelSelection
@@ -332,10 +332,6 @@ func TestOpenSessionFailsClosedOnUnsupportedModeProviderOrVariant(t *testing.T) 
 		{
 			name:         "missing auto mode",
 			omitAutoMode: true,
-		},
-		{
-			name:  "non-empty provider is unsupported",
-			model: provider.ModelSelection{ProviderID: "openai"},
 		},
 		{
 			name:  "unlisted thought_level variant",
@@ -716,8 +712,8 @@ func (p *fakeProcess) Wait() processruntime.Result {
 	return processruntime.Result{ExitedAt: time.Now()}
 }
 
-// Bots saved by earlier versions carry provider "google", a model name `agy`
-// does not know and an effort the model may not offer. They must still open.
+// Bots saved by earlier versions carry a provider, a model name `agy` does
+// not know and an effort the model may not offer. They must still open.
 func TestSelectionsSavedByEarlierVersionsOpen(t *testing.T) {
 	cases := []struct {
 		model provider.ModelSelection
@@ -728,7 +724,7 @@ func TestSelectionsSavedByEarlierVersionsOpen(t *testing.T) {
 			want:  []string{`"configId":"model","value":"gemini-4-neon"`, `"configId":"thought_level","value":"xhigh"`, `"configId":"mode","value":"auto"`},
 		},
 		{
-			model: provider.ModelSelection{ProviderID: "google", ModelID: "gemini-3.8-flash", Variant: "max"},
+			model: provider.ModelSelection{ProviderID: "anthropic", ModelID: "gemini-3.8-flash", Variant: "max"},
 			// high is already current, so no call sets it.
 			want: []string{`"configId":"model","value":"gemini-3.8-flash"`, `"configId":"mode","value":"auto"`},
 		},

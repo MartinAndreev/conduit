@@ -11,7 +11,7 @@ func TestCanonicalModel(t *testing.T) {
 		{Antigravity, "", " gemini-carbon ", "", "gemini-4-carbon"},
 		{Antigravity, "google", "gemini-hydrogen", "", "gemini-4-hydrogen"},
 		{Antigravity, "google", "gemini-helium", "", "gemini-helium"},
-		{Antigravity, "openai", "gemini-4-neon", "openai", "gemini-4-neon"},
+		{Antigravity, "anthropic", "gemini-4-neon", "", "gemini-4-neon"},
 		{OpenCode, "google", "gemini-neon", "google", "gemini-neon"},
 	}
 	for _, tc := range cases {

@@ -294,7 +294,7 @@ export function BotsDirectoryView({
                       const found = modelsForHarness.find((m) => m.id === newModel);
                       dispatch({
                         type: 'set_draft',
-                        patch: { newModel, newProviderId: found?.provider_id ?? state.newProviderId },
+                        patch: { newModel, newProviderId: found?.provider_id ?? '' },
                       });
                     }}
                   />
