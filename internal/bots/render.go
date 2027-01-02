@@ -2,6 +2,7 @@ package bots
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/MartinAndreev/conduit/internal/memory/render"
@@ -15,7 +16,9 @@ type RenderContextRequest struct {
 	ProjectMemory *BotMemoryDocument
 	ProjectID     string
 	ActiveSkills  []Skill
-	Marker        render.Marker
+	// RequestedSkills are the active skills that the user called in this message.
+	RequestedSkills []SkillID
+	Marker          render.Marker
 }
 
 // RenderedBotContext is the bounded, marker-delimited context block produced
@@ -103,11 +106,15 @@ func RenderBotContext(req RenderContextRequest) (RenderedBotContext, error) {
 	includedSkills := make([]SkillID, 0, len(req.ActiveSkills))
 	if len(req.ActiveSkills) > 0 {
 		b.WriteString("\n## Active Skills (SKILL.md)\n")
+		b.WriteString("Guides to follow when the task calls for them. The user asked for a skill now only where it says so.\n")
 		for _, sk := range req.ActiveSkills {
 			includedSkills = append(includedSkills, sk.ID)
 			scopeTag := "shared"
 			if sk.OwnerBotID != "" {
 				scopeTag = "bot-private"
+			}
+			if slices.Contains(req.RequestedSkills, sk.ID) {
+				scopeTag += ", requested now"
 			}
 			fmt.Fprintf(&b, "\n### Skill: %s (%s) [%s]\n", sanitize(sk.Name), sanitize(sk.SlashCommand), scopeTag)
 			b.WriteString(sanitize(strings.TrimSpace(sk.Body)))

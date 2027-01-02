@@ -62,6 +62,9 @@ type BotTurnRequest struct {
 	DisablePooling      bool
 	DisableMCP          bool
 	DisableMemory       bool
+	// ReadOnly narrows a turn that only produces text, such as a suggestion or a
+	// summary, whatever the bot itself may do.
+	ReadOnly            bool
 	Prompt              string
 	Parts          []provider.InputPart
 	ActiveSkills   []bots.SkillID

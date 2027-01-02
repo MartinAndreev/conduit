@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -103,6 +105,22 @@ func (e RunnerBotExecutor) EvictAllSessions() {
 	}
 }
 
+// turnIsReadOnly says whether the bot may change its workspace in this turn. In
+// a project the role also decides, because assistants, reviewers and architects
+// leave the code to others. In its own chat there are no others and no code of
+// the user, so there only the bot's setting counts.
+func turnIsReadOnly(req BotTurnRequest) bool {
+	if req.ReadOnly || !req.Bot.WorkspaceWritable {
+		return true
+	}
+	if req.ScopeKind == domainmcp.ScopeGlobalHome {
+		return false
+	}
+	return req.Bot.Role == domainmcp.RoleAssistant ||
+		req.Bot.Role == domainmcp.RoleReviewer ||
+		req.Bot.Role == domainmcp.RoleArchitect
+}
+
 // RunBotTurn resolves the bot's local harness/model mapping, constructs the
 // concrete provider adapter, and runs one bounded turn via appexec.Runner.
 func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (BotTurnResult, error) {
@@ -119,11 +137,7 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	}
 
 	target := req.Bot.Mapping.Target
-	readOnly := !req.Bot.WorkspaceWritable ||
-		req.Bot.Role == domainmcp.RoleAssistant ||
-		req.Bot.Role == domainmcp.RoleReviewer ||
-		req.Bot.Role == domainmcp.RoleArchitect ||
-		req.ScopeKind == domainmcp.ScopeGlobalHome
+	readOnly := turnIsReadOnly(req)
 	factory := registry.Factory{
 		Options: registry.Options{
 			ReadOnly:       readOnly && target.HarnessID != configuration.FX,
@@ -141,6 +155,11 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 		workspaceDir = strings.TrimSpace(e.HomeWorkspace)
 		if workspaceDir == "" {
 			return BotTurnResult{}, fmt.Errorf("%w: dedicated isolated HomeWorkspace is required for global_home chat", domain.ErrInvalidRequest)
+		}
+		// Bots write there, so they must not share a folder.
+		workspaceDir = filepath.Join(workspaceDir, string(req.Bot.ID))
+		if err := os.MkdirAll(workspaceDir, 0o700); err != nil {
+			return BotTurnResult{}, fmt.Errorf("create the home folder of %s: %w", req.Bot.Handle, err)
 		}
 	}
 
@@ -279,7 +298,8 @@ func (e RunnerBotExecutor) RunBotTurn(ctx context.Context, req BotTurnRequest) (
 	if !runRes.Report.HasReply() {
 		detail := runRes.Report.Reason
 		if lastNativeError != "" {
-			detail = fmt.Sprintf("%s (%s)", detail, lastNativeError)
+			// The harness knows the cause, so its words come first.
+			detail = fmt.Sprintf("%s (%s)", lastNativeError, detail)
 		}
 		return BotTurnResult{
 			SessionID:         string(runRes.SessionID),

@@ -108,6 +108,9 @@ type LaunchPlan struct {
 type ConfigSetting struct {
 	ConfigID string
 	Value    string
+	// AskFallback is the value for an agent that does not offer Value, and only
+	// in a session where a human answers what the agent then asks about.
+	AskFallback string
 }
 
 // AgentFacts are the native observations from the initialize response that a

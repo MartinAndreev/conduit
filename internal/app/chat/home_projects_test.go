@@ -54,6 +54,9 @@ func TestABotKnowsWhereItWorks(t *testing.T) {
 	if !strings.Contains(text, `- shipyard: D:\Games\shipyard`) || !strings.Contains(text, "- two lines: /srv/two") {
 		t.Fatalf("the bot's own chat must name the projects:\n%s", text)
 	}
+	if !strings.Contains(text, "create files and run commands") || strings.Contains(text, "only read") {
+		t.Fatalf("a bot that may write must know it:\n%s", text)
+	}
 
 	group, err := h.chatSvc.OpenGroupChat(ctx, "proj-1", "thr-1")
 	if err != nil {

@@ -523,6 +523,7 @@ func (s Service) ComposeBotContext(ctx context.Context, req ComposeContextReques
 		ProjectMemory: projectMem,
 		ProjectID:     strings.TrimSpace(req.Project.ProjectID),
 		ActiveSkills:  activeSkills,
+		RequestedSkills: req.ExtraSkillIDs,
 		Marker:        marker,
 	})
 	if err != nil {

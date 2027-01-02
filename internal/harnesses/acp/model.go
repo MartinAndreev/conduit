@@ -211,11 +211,17 @@ func (s *session) applySessionSettings(ctx context.Context, request provider.Ope
 	if !s.writable {
 		settings = s.descriptor.ReadOnlySessionSettings
 	}
-	var err error
 	for _, setting := range settings {
-		if options, err = s.applyConfigValue(ctx, request.RequestID, setting.ConfigID, setting.ConfigID, setting.Value, options); err != nil {
+		applied, err := s.applyConfigValue(ctx, request.RequestID, setting.ConfigID, setting.ConfigID, setting.Value, options)
+		var refused *provider.ProviderError
+		if errors.As(err, &refused) && refused.Code == provider.ErrorCapabilityUnsupported &&
+			setting.AskFallback != "" && s.permissionMode == provider.PermissionAsk {
+			applied, err = s.applyConfigValue(ctx, request.RequestID, setting.ConfigID, setting.ConfigID, setting.AskFallback, options)
+		}
+		if err != nil {
 			return err
 		}
+		options = applied
 	}
 	return nil
 }

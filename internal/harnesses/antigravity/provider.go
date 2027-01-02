@@ -79,8 +79,15 @@ func Descriptor() acp.Descriptor {
 		// (workspace edits and safe commands approved automatically; default
 		// mode would turn edits and commands into auto-rejected permission
 		// requests).
-		SessionSettings:         []acp.ConfigSetting{{ConfigID: "mode", Value: "auto"}},
-		ReadOnlySessionSettings: []acp.ConfigSetting{{ConfigID: "mode", Value: "plan"}},
+		// Recorded against agy 1.6.7 (2027-01-02): "auto" is not offered without
+		// the OS terminal sandbox, or to every account. "accept-edits" edits the
+		// workspace freely too, and asks about each command.
+		SessionSettings: []acp.ConfigSetting{{ConfigID: "mode", Value: "auto", AskFallback: "accept-edits"}},
+		// Recorded against agy 1.6.7 (2027-01-02): "default" asks about every
+		// edit and command, and Conduit refuses them. "plan" asks about the same
+		// and protects nothing more, but makes the model write a plan and wait
+		// for the user instead of doing what it was asked.
+		ReadOnlySessionSettings: []acp.ConfigSetting{{ConfigID: "mode", Value: "default"}},
 		CapabilityOverrides:     capabilityOverrides,
 		NativeContextEvidence:   rules.NativeContextEvidence(),
 		PlanLaunch: func(execPath, workspaceDir string) acp.LaunchPlan {

@@ -34,8 +34,8 @@ func TestDescriptorLaunchesAntigravityACP(t *testing.T) {
 	if descriptor.ProviderConfigID != "" || descriptor.VariantConfigID != "thought_level" {
 		t.Fatalf("antigravity selection mapping = %q/%q", descriptor.ProviderConfigID, descriptor.VariantConfigID)
 	}
-	if len(descriptor.SessionSettings) != 1 || descriptor.SessionSettings[0] != (acp.ConfigSetting{ConfigID: "mode", Value: "auto"}) {
-		t.Fatalf("antigravity must require mode=auto: %+v", descriptor.SessionSettings)
+	if len(descriptor.SessionSettings) != 1 || descriptor.SessionSettings[0] != (acp.ConfigSetting{ConfigID: "mode", Value: "auto", AskFallback: "accept-edits"}) {
+		t.Fatalf("antigravity must ask for mode=auto first: %+v", descriptor.SessionSettings)
 	}
 	if len(descriptor.RecognizedNotifications) != 0 {
 		t.Fatalf("no antigravity extension notification is recorded: %v", descriptor.RecognizedNotifications)
@@ -489,6 +489,7 @@ func (l *fakeLauncher) sessionNewResult() any {
 		}
 		option["options"] = []map[string]any{
 			{"value": "default", "name": "Default"},
+			{"value": "accept-edits", "name": "Accept edits"},
 			{"value": "plan", "name": "Plan"},
 		}
 	}
@@ -745,6 +746,39 @@ func TestSelectionsSavedByEarlierVersionsOpen(t *testing.T) {
 				if !strings.Contains(sets, want) {
 					t.Errorf("set_config_option = %s, missing %s", sets, want)
 				}
+			}
+		})
+	}
+}
+
+// "plan" made the bot write plans and wait, and protected nothing more than
+// "default". Without "auto" a bot can still work where a human answers.
+func TestModeOfTheSession(t *testing.T) {
+	cases := []struct {
+		name               string
+		writable, omitAuto bool
+		want               string
+	}{
+		{"writable", true, false, "auto"},
+		{"writable without auto", true, true, "accept-edits"},
+		{"read-only", false, false, "default"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &fakeLauncher{t: t, responses: loadResponses(t), omitAutoMode: tc.omitAuto}
+			request := openRequest(t.TempDir(), provider.ModelSelection{})
+			request.Workspace.Writable, request.PermissionMode = tc.writable, provider.PermissionAsk
+			opened, err := New(acp.Config{Launcher: launcher, StopGrace: 200 * time.Millisecond}).OpenSession(context.Background(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_, _ = opened.Session.Close(context.Background(), provider.CloseSessionRequest{Session: opened.Session.Ref(), Policy: provider.CloseInterruptThenClose})
+			}()
+			sets := strings.Join(launcher.paramsFor("session/set_config_option"), "\n")
+			// A value that is already current is not set again.
+			if tc.want != "default" && !strings.Contains(sets, `"configId":"mode","value":"`+tc.want+`"`) || strings.Contains(sets, `"plan"`) {
+				t.Fatalf("set_config_option = %s", sets)
 			}
 		})
 	}
