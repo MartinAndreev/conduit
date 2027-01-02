@@ -884,7 +884,7 @@ export function BotSettingsPanel({
               </span>
             ) : null}
 
-            <Button size="sm" onClick={() => void handleSave()} disabled={isSaving} className="shrink-0">
+            <Button size="sm" onClick={() => void handleSave()} disabled={isSaving || !state.model} className="shrink-0">
               {isSaving ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

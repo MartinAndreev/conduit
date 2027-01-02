@@ -96,9 +96,8 @@ const FALLBACK_CATALOG: HarnessCatalogItemDTO[] = [
     supports_read_only: false,
     permission_modes: [],
     effort_levels: ['low', 'medium', 'high', 'xhigh'],
-    models: [
-      { id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro', provider_id: 'google' },
-    ],
+    // They depend on the accounts connected in OpenCode, so none are guessed.
+    models: [],
   },
 ];
 
@@ -611,7 +610,9 @@ export function ModelSwitcherPopover({
 
             {visibleEntries.length === 0 ? (
               <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                No matching models found.
+                {!trimmedQuery && activeHarnessItem?.installed && activeHarnessItem.models.length === 0
+                  ? `${activeHarnessItem.label} did not list its models. Refresh to ask it again.`
+                  : 'No matching models found.'}
               </div>
             ) : (
               visibleEntries.map(({ harness, model }) => {

@@ -19,6 +19,13 @@ import (
 	"github.com/MartinAndreev/conduit/internal/lockscope"
 )
 
+const (
+	catalogTTL = 45 * time.Second
+	// emptyCatalogTTL holds a catalog without the models of OpenCode, so that
+	// asking again soon helps.
+	emptyCatalogTTL = 5 * time.Second
+)
+
 // HarnessInspector discovers installed local CLI harnesses, their real models,
 // supported permission modes, local session usage telemetry, and live
 // subscription rate limits (Claude OAuth, Codex sessions, Antigravity CLI,
@@ -37,15 +44,20 @@ type HarnessInspector struct {
 	CodexRateLimitsProbe func(ctx context.Context) ([]byte, bool)
 	// AntigravityModels replaces running `agy models`.
 	AntigravityModels func(ctx context.Context, executable string) ([]byte, error)
+	// OpenCodeModels replaces running `opencode models`.
+	OpenCodeModels func(ctx context.Context, executable string, args ...string) ([]byte, error)
 
 	mu               sync.Mutex
 	cachedAt         time.Time
 	cachedCatalog    []queries.HarnessCatalogItem
+	catalogTTL       time.Duration
 	probeCacheAt     time.Time
 	agyCacheAt       time.Time
 	cachedAgyUsage   *queries.HarnessQuotaSummaryView
 	agyModelsAt      time.Time
 	cachedAgyModels  []queries.HarnessModelOption
+	ocModelsAt       time.Time
+	cachedOCModels   []queries.HarnessModelOption
 	claudeLiveAt     time.Time
 	cachedClaudeLive *queries.HarnessQuotaSummaryView
 	codexLiveAt      time.Time
@@ -78,7 +90,7 @@ func (h *HarnessInspector) now() time.Time {
 func (h *HarnessInspector) DiscoverHarnesses(ctx context.Context) ([]queries.HarnessCatalogItem, error) {
 	var cached []queries.HarnessCatalogItem
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
-		if len(h.cachedCatalog) > 0 && h.now().Sub(h.cachedAt) < 45*time.Second {
+		if len(h.cachedCatalog) > 0 && h.now().Sub(h.cachedAt) < h.catalogTTL {
 			cached = append([]queries.HarnessCatalogItem(nil), h.cachedCatalog...)
 		}
 		return nil
@@ -97,9 +109,17 @@ func (h *HarnessInspector) DiscoverHarnesses(ctx context.Context) ([]queries.Har
 	probes.Wait()
 	items = append(items, openCode, antigravity)
 
+	if ctx.Err() != nil {
+		// The caller left, so the answers may be cut short.
+		return items, nil
+	}
+	ttl := catalogTTL
+	if (openCode.Installed || h.OpenCodeModels != nil) && len(openCode.Models) == 0 {
+		ttl = emptyCatalogTTL
+	}
 	_ = lockscope.WithMutexLock(&h.mu, func() error {
 		h.cachedCatalog = append([]queries.HarnessCatalogItem(nil), items...)
-		h.cachedAt = h.now()
+		h.cachedAt, h.catalogTTL = h.now(), ttl
 		return nil
 	})
 	return items, nil
@@ -414,42 +434,10 @@ func (h *HarnessInspector) discoverOpenCode(ctx context.Context, home string) qu
 		filepath.Join(home, ".opencode", "bin", "opencode"),
 		filepath.Join(home, ".local", "bin", "opencode"),
 	)
-	models := make([]queries.HarnessModelOption, 0, 160)
-	if installed {
-		runCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-		defer cancel()
-		cmd := exec.CommandContext(runCtx, exe, "models")
-		if out, err := cmd.Output(); err == nil {
-			seen := make(map[string]bool)
-			sc := bufio.NewScanner(strings.NewReader(string(out)))
-			for sc.Scan() && len(models) < 500 {
-				line := strings.TrimSpace(sc.Text())
-				if line == "" || strings.HasPrefix(line, "#") || strings.ContainsAny(line, " \t") {
-					continue
-				}
-				if seen[line] {
-					continue
-				}
-				seen[line] = true
-				providerID := ""
-				if parts := strings.SplitN(line, "/", 2); len(parts) == 2 {
-					providerID = parts[0]
-				}
-				models = append(models, queries.HarnessModelOption{
-					ID:         line,
-					Label:      line,
-					ProviderID: providerID,
-				})
-			}
-		}
+	models := []queries.HarnessModelOption{}
+	if installed || h.OpenCodeModels != nil {
+		models = append(models, h.openCodeModels(ctx, exe)...)
 	}
-	if len(models) == 0 {
-		models = append(models,
-			queries.HarnessModelOption{ID: "google/gemini-2.5-pro", Label: "google/gemini-2.5-pro", ProviderID: "google"},
-			queries.HarnessModelOption{ID: "deepseek/deepseek-r1", Label: "deepseek/deepseek-r1", ProviderID: "deepseek"},
-		)
-	}
-
 	return queries.HarnessCatalogItem{
 		ID:               "opencode",
 		Label:            "OpenCode",

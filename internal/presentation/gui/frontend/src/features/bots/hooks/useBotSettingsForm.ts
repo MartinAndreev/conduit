@@ -50,10 +50,8 @@ export const FALLBACK_HARNESS_CATALOG: HarnessCatalogItemDTO[] = [
       { id: 'ask', label: 'Ask before write (approval-gated)', writable: true },
       { id: 'auto', label: 'Workspace write (auto)', writable: true },
     ],
-    models: [
-      { id: 'gemini-2.5-pro', label: 'google/gemini-2.5-pro', provider_id: 'google' },
-      { id: 'deepseek-r1', label: 'deepseek/deepseek-r1', provider_id: 'deepseek' },
-    ],
+    // They depend on the accounts connected in OpenCode, so none are guessed.
+    models: [],
   },
   {
     id: 'antigravity',
@@ -142,7 +140,7 @@ function firstModelFor(harness: string, catalog: HarnessCatalogItemDTO[]): Harne
   if (entry && entry.models.length > 0) return entry.models[0];
   const fb = FALLBACK_HARNESS_CATALOG.find((h) => h.id === harness);
   if (fb && fb.models.length > 0) return fb.models[0];
-  return { id: 'default', label: 'default' };
+  return { id: '', label: '' };
 }
 
 export function createInitialBotSettingsState(
