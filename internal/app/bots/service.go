@@ -518,13 +518,13 @@ func (s Service) ComposeBotContext(ctx context.Context, req ComposeContextReques
 		return domain.RenderedBotContext{}, profile, err
 	}
 	rendered, err := domain.RenderBotContext(domain.RenderContextRequest{
-		Bot:           profile,
-		GlobalMemory:  globalMem,
-		ProjectMemory: projectMem,
-		ProjectID:     strings.TrimSpace(req.Project.ProjectID),
-		ActiveSkills:  activeSkills,
+		Bot:             profile,
+		GlobalMemory:    globalMem,
+		ProjectMemory:   projectMem,
+		ProjectID:       strings.TrimSpace(req.Project.ProjectID),
+		ActiveSkills:    activeSkills,
 		RequestedSkills: req.ExtraSkillIDs,
-		Marker:        marker,
+		Marker:          marker,
 	})
 	if err != nil {
 		return domain.RenderedBotContext{}, profile, err

@@ -209,7 +209,7 @@ func TestRenderBotContextEnforcesProjectIsolation(t *testing.T) {
 			{ID: "review", Name: "Review", SlashCommand: "/review", Body: "Read the diff."},
 		},
 		RequestedSkills: []SkillID{"review"},
-		Marker: render.Marker("deadbeef"),
+		Marker:          render.Marker("deadbeef"),
 	})
 	if err != nil {
 		t.Fatalf("RenderBotContext failed: %v", err)
