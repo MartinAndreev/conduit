@@ -175,3 +175,12 @@ func TestCLIControlCreateSessionSendsWorkspacePermissionRules(t *testing.T) {
 		t.Fatalf("session.create payload\n got %s\nwant %s", payload, want)
 	}
 }
+
+// Recorded on OpenCode 2.7.0, 2027-01-02.
+func TestErrorEventKeepsTheReason(t *testing.T) {
+	line := `{"type":"error","timestamp":1798923626473,"sessionID":"n","error":{"type":"provider.no-route","message":"Model unavailable: fake/fake/m1"}}`
+	warning, ok := normalizedEvents(t, line, 1)[0].(provider.ProtocolWarningEvent)
+	if !ok || warning.Code != "native_turn_error" || warning.Detail.Text != "Model unavailable: fake/fake/m1" {
+		t.Fatalf("error event became %#v", warning)
+	}
+}
